@@ -2,6 +2,7 @@ import { el } from '../dom';
 import { normalizeDragVelocity } from '../promotion';
 
 const prevLensIndexMap = new Map<string, number>();
+const cachedGeometryMap = new Map<string, Array<{ left: number; width: number }>>();
 
 export interface AttachLiquidLensOptions {
   container: HTMLElement;
@@ -48,6 +49,19 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
       width: b.offsetWidth,
       center: b.offsetLeft + b.offsetWidth / 2,
     }));
+    if (cachedBtns.every((b) => b.width > 0)) {
+      cachedGeometryMap.set(
+        cacheKey,
+        cachedBtns.map((b) => ({ left: b.left, width: b.width }))
+      );
+    }
+  }
+
+  function applyLensGeom(left: number, width: number, instant = false): void {
+    if (width <= 0) return;
+    lens.style.transition = instant ? 'none' : '';
+    lens.style.width = `${width}px`;
+    lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
   }
 
   function positionLens(index: number, instant = false): void {
@@ -56,14 +70,11 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
     const left = btn.offsetLeft;
     const width = btn.offsetWidth;
     if (width <= 0) return;
-    if (instant) lens.style.transition = 'none';
-    else lens.style.transition = '';
-    lens.style.width = `${width}px`;
-    lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
-    if (instant) {
-      void lens.offsetWidth;
-      lens.style.transition = '';
+    const allGeom = buttons.map((b) => ({ left: b.offsetLeft, width: b.offsetWidth }));
+    if (allGeom.every((b) => b.width > 0)) {
+      cachedGeometryMap.set(cacheKey, allGeom);
     }
+    applyLensGeom(left, width, instant);
   }
 
   function indexFromClientX(clientX: number): number {
@@ -139,7 +150,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
     lastMoveTime = now;
     const vx = normalizeDragVelocity(e.clientX - lastX, dt);
     lastX = e.clientX;
-    if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 4) {
+    if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 3) {
       if (holdTimer) {
         window.clearTimeout(holdTimer);
         holdTimer = null;
@@ -256,7 +267,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
     if (holdTimer) window.clearTimeout(holdTimer);
     holdTimer = window.setTimeout(() => {
       if (pointerDown && !isDragging) enterDrag(lastX);
-    }, 150);
+    }, 90);
   });
 
   // 键盘无障碍直触 click
@@ -266,24 +277,57 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
     });
   });
 
+  // 首帧同步定位（使用上次缓存的像素几何，0 回流、0 白块闪烁、0 延迟）
+  const cachedList = cachedGeometryMap.get(cacheKey);
+  const hasCachedMatch = Boolean(cachedList && cachedList.length === buttons.length);
+  const shouldGlide =
+    prevIdx !== undefined && prevIdx !== safeActive && Boolean(buttons[prevIdx]);
+
+  if (hasCachedMatch && cachedList) {
+    const initialIdx = shouldGlide ? (prevIdx as number) : safeActive;
+    const initGeom = cachedList[initialIdx];
+    if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
+  }
+
   requestAnimationFrame(() => {
-    if (prevIdx !== undefined && prevIdx !== safeActive && buttons[prevIdx]) {
-      positionLens(prevIdx, true);
-      container.dataset.gliding = 'true';
-      requestAnimationFrame(() => {
+    if (!container.isConnected) return;
+    if (shouldGlide) {
+      if (!hasCachedMatch) {
+        positionLens(prevIdx as number, true);
+        requestAnimationFrame(() => {
+          if (!container.isConnected) return;
+          container.dataset.gliding = 'true';
+          positionLens(safeActive, false);
+          glideTimer = window.setTimeout(() => {
+            delete container.dataset.gliding;
+          }, 170);
+        });
+      } else {
+        container.dataset.gliding = 'true';
         positionLens(safeActive, false);
         glideTimer = window.setTimeout(() => {
           delete container.dataset.gliding;
-        }, 360);
-      });
+        }, 240);
+      }
     } else {
       positionLens(safeActive, true);
     }
   });
 
   if (typeof ResizeObserver !== 'undefined') {
+    let roReady = false;
     const ro = new ResizeObserver(() => {
-      if (!isDragging) positionLens(safeActive, true);
+      if (!container.isConnected) {
+        ro.disconnect();
+        return;
+      }
+      if (!roReady) {
+        roReady = true;
+        return;
+      }
+      if (!isDragging && !container.dataset.gliding) {
+        positionLens(safeActive, true);
+      }
     });
     ro.observe(container);
   }

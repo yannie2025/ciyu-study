@@ -1356,6 +1356,18 @@ class StudyView extends ItemView {
 
   refresh(panels = []) {
     if (!this.handle) return;
+    const wideOpen = Boolean(this.plugin.isWideCet6Open?.());
+    if (Array.isArray(panels) && panels.length > 0) {
+      const affectsCurrent = panels.includes(this.tab)
+        || panels.includes('settings')
+        || panels.includes('vocabulary')
+        || panels.includes('review');
+      if (!affectsCurrent) return;
+      if (panels.length === 1 && panels[0] === 'exams' && this.tab === 'exams' && wideOpen && this._lastWideGuardOpen) {
+        return;
+      }
+    }
+    this._lastWideGuardOpen = this.tab === 'exams' && wideOpen;
     if (panels.includes('archive') && this.tab === 'archive') void this.loadArchive().catch(reportError);
     this.handle.update(this.props());
   }

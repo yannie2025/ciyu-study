@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '0.9.9';
+export const CIYU_VERSION = '1.0.0';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,26 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.0',
+    date: '2026-11-30',
+    title: 'v1.0.0 正式版里程碑 · 零拖尾液态玻璃手感与全闭环稳定就绪',
+    highlights: [
+      '全插件毛玻璃滑块手感升级至零拖尾跟手体验：拖动跟随延迟降至 0ms 实现 1:1 粘手追踪，长按起拖缩至 90ms / 3px，全插件 4 处滑块（分段栏、侧栏主导航、设置侧栏与设置开关）统一采用 155ms 高初速爆发曲线',
+      '1.0 正式版全链路闭环稳定就绪：涵盖离线词典秒查、本地大模型词根拆解、截图 OCR 取词、独立生词本与间隔复习、每日归档工作台，以及六级 15 套真题毫秒级逐句精听与错题本',
+      '三端桌面（macOS / Windows / Linux）优雅适配、1.5 MB 轻量打包与 33 项自动化核心测试全量通过，正式迈入 1.0 时代',
+    ],
+  },
+  {
+    version: '0.9.10',
+    date: '2026-11-30',
+    title: '丝滑性能大提速、毛玻璃滑块零延迟与 UI 细节精修',
+    highlights: [
+      '全面优化播放与滚动流畅度：宽屏六级工作区播放时仅增量刷新当前可见子视图并缓存顶栏，右侧栏自动跳过无关面板高频重绘，生词本/档案/听力原文等长列表启用原生 content-visibility: auto 视口虚拟化',
+      '根治点击 Section A/B/C 与全插件毛玻璃滑块的卡顿和加载延迟：音频定位改为异步不阻塞点击，全插件分段滑块（LiquidSegmented / SegmentedNav / SettingsView）接入首帧像素缓存、移除强制重排与 ResizeObserver 泄漏，滑移提速至 220ms',
+      '精修多处 UI 细节：题库卡片次要按钮收束为清爽紧凑胶囊、生词本搜索栏吸顶并展示词数徽章、新增 140ms 柔和入场微动画（遵循减少动效），并统一深色模式、5 套界面风格与 < 360px 窄侧栏排版',
+    ],
+  },
   {
     version: '0.9.9',
     date: '2026-11-30',

@@ -71,16 +71,20 @@ export function createVocabularyView(
 
   searchWrap.append(sIcon, searchInput, clearBtn);
 
+  const stickySearchHost = el('div', 'ciyu-vocab-sticky-search');
+  stickySearchHost.appendChild(searchWrap);
+
   const summaryHost = el('div');
   const editorHost = el('div');
   const listHost = el('div');
 
-  root.append(summaryHost, searchWrap, editorHost, listHost);
+  root.append(summaryHost, stickySearchHost, editorHost, listHost);
 
   function renderSummary(): void {
     summaryHost.innerHTML = '';
     const strip = el('div', 'ciyu-glass ciyu-summary-strip');
 
+    const statGroup = el('div', 'ciyu-paper-info');
     const dueBtn = el('button', 'ciyu-due-pill');
     dueBtn.type = 'button';
     dueBtn.title = '进入今日复习';
@@ -89,6 +93,10 @@ export function createVocabularyView(
       el('span', 'ciyu-due-count', String(props.dueTodayCount))
     );
     dueBtn.addEventListener('click', () => callbacks.onStartReview?.());
+    statGroup.append(
+      dueBtn,
+      el('span', 'ciyu-badge ciyu-badge--neutral', `共 ${props.items.length} 词`)
+    );
 
     const actions = el('div', 'ciyu-toolbar-actions');
 
@@ -125,7 +133,7 @@ export function createVocabularyView(
     exportBtn.addEventListener('click', () => callbacks.onExportAnki?.());
 
     actions.append(addBtn, exportBtn);
-    strip.append(dueBtn, actions);
+    strip.append(statGroup, actions);
     summaryHost.appendChild(strip);
   }
 

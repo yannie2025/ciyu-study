@@ -201,23 +201,23 @@ export function createExamBankView(
 
     ctaGrid.append(primaryBtn, selfCheckBtn);
 
-    const subActions = el('div', 'ciyu-exam-cta-grid');
+    const subActions = el('div', 'ciyu-exam-sub-actions');
 
-    const dlAllBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+    const dlAllBtn = el('button', 'ciyu-mini-btn');
     dlAllBtn.type = 'button';
     dlAllBtn.disabled = isDownloading;
     dlAllBtn.append(
       createIcon('sparkles', 'sm'),
-      el('span', undefined, `一键下载全部 (${props.totalCount} 套)`)
+      el('span', undefined, `全部下载 (${props.totalCount})`)
     );
     dlAllBtn.addEventListener('click', () => callbacks.onDownloadAllPapers?.());
 
-    const indexBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+    const indexBtn = el('button', 'ciyu-mini-btn');
     indexBtn.type = 'button';
     indexBtn.append(createIcon('list', 'sm'), el('span', undefined, '真题索引'));
     indexBtn.addEventListener('click', () => callbacks.onOpenCet6Index?.());
 
-    const mistakeBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+    const mistakeBtn = el('button', 'ciyu-mini-btn');
     mistakeBtn.type = 'button';
     mistakeBtn.append(
       createIcon('flag', 'sm'),
@@ -231,7 +231,7 @@ export function createExamBankView(
     );
     mistakeBtn.addEventListener('click', () => callbacks.onOpenMistakeBook?.());
 
-    const extraImportBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+    const extraImportBtn = el('button', 'ciyu-mini-btn');
     extraImportBtn.type = 'button';
     extraImportBtn.disabled = isDownloading;
     extraImportBtn.append(createIcon('file-plus', 'sm'), el('span', undefined, '导入样卷/本地'));
@@ -243,8 +243,8 @@ export function createExamBankView(
       const batchDeleteBtn = el(
         'button',
         selectedImportedIds.length > 0
-          ? 'ciyu-btn ciyu-btn--danger ciyu-btn--sm'
-          : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm ciyu-btn--danger-subtle'
+          ? 'ciyu-mini-btn ciyu-mini-btn--danger'
+          : 'ciyu-mini-btn'
       );
       batchDeleteBtn.type = 'button';
       batchDeleteBtn.disabled = isDownloading;
@@ -258,8 +258,8 @@ export function createExamBankView(
           'span',
           undefined,
           selectedImportedIds.length > 0
-            ? `批量删除所选（${selectedImportedIds.length} 套）`
-            : `批量删除已导入（${props.downloadedCount} 套）`
+            ? `删除所选 (${selectedImportedIds.length})`
+            : `批量删除 (${props.downloadedCount})`
         )
       );
       batchDeleteBtn.addEventListener('click', () =>

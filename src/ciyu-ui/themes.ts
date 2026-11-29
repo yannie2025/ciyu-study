@@ -3,7 +3,7 @@
  * 收录多套经典 MIT / 开源社区配色方案：
  * - Catppuccin (Latte / Mocha) — github.com/catppuccin/catppuccin (MIT)
  * - Nord — github.com/nordtheme/nord (MIT)
- * - Rosé Pine (Dawn / Main) — github.com/rose-pine/rose-pine-theme (MIT)
+ * - Rosé Pine (Dawn / Main) — github.com/rose-pine/rose-pine (MIT)
  * - Everforest (Light / Dark) — github.com/sainnhe/everforest (MIT)
  * - Solarized Light — github.com/altercation/solarized (MIT)
  * 并支持用户任意自定义 4 项核心色值（强调色 / 背景色 / 卡片色 / 正文色），自动推算可读对比度与玻璃质感派生变量。

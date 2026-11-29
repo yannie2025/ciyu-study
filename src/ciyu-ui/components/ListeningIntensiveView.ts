@@ -62,6 +62,7 @@ export function createListeningIntensiveView(
   let lastStructureSig = '';
   let lastScrollContext = '';
   let audioBarResizeObs: ResizeObserver | null = null;
+  let lastAudioBarHeight = -1;
 
   const root = el('section', 'ciyu-listening-view');
 
@@ -69,14 +70,24 @@ export function createListeningIntensiveView(
     audioBarResizeObs?.disconnect();
     audioBarResizeObs = null;
     if (!barEl) {
-      root.style.setProperty('--ciyu-audio-bar-h', '0px');
+      if (lastAudioBarHeight !== 0) {
+        lastAudioBarHeight = 0;
+        root.style.setProperty('--ciyu-audio-bar-h', '0px');
+      }
       return;
     }
     const syncHeight = () => {
+      if (!barEl.isConnected) {
+        audioBarResizeObs?.disconnect();
+        audioBarResizeObs = null;
+        return;
+      }
       const h = Math.ceil(barEl.getBoundingClientRect().height || barEl.offsetHeight || 0);
-      if (h > 0) root.style.setProperty('--ciyu-audio-bar-h', `${h}px`);
+      if (h > 0 && h !== lastAudioBarHeight) {
+        lastAudioBarHeight = h;
+        root.style.setProperty('--ciyu-audio-bar-h', `${h}px`);
+      }
     };
-    syncHeight();
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncHeight);
     if (typeof ResizeObserver === 'function') {
       audioBarResizeObs = new ResizeObserver(syncHeight);

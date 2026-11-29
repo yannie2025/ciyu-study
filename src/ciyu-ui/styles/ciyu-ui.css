@@ -443,17 +443,16 @@
   z-index: 1;
   border-radius: 12.5px;
   pointer-events: none;
-  will-change: transform, width;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     var(--ciyu-specular-top),
     0 2px 8px rgba(24, 46, 74, 0.09),
     0 0 0 0.5px var(--ciyu-border-outer);
   transition:
-    transform 340ms cubic-bezier(0.22, 1.2, 0.36, 1),
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 160ms ease,
-    box-shadow 160ms ease;
+    transform 155ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 135ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 110ms ease,
+    box-shadow 110ms ease;
 }
 
 /* 共享：悬浮液态玻璃水滴的纯白银亮高光边（无彩虹色） */
@@ -511,30 +510,22 @@
   z-index: 1;
   border-radius: 12px;
   pointer-events: none;
-  will-change: transform, width;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     var(--ciyu-specular-top),
     0 2px 8px rgba(15, 28, 48, 0.08),
     0 0 0 0.5px var(--ciyu-border-outer);
   transition:
-    transform 340ms cubic-bezier(0.22, 1.2, 0.36, 1),
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 160ms ease,
-    box-shadow 160ms ease;
+    transform 155ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 135ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 110ms ease,
+    box-shadow 110ms ease;
 }
 
 .ciyu-ui .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
   z-index: 3;
-  background:
-    radial-gradient(
-      110% 85% at 50% 12%,
-      rgba(255, 255, 255, 0.52) 0%,
-      rgba(255, 255, 255, 0.16) 56%,
-      rgba(255, 255, 255, 0.08) 100%
-    );
-  backdrop-filter: blur(2px) saturate(165%) brightness(1.03);
-  -webkit-backdrop-filter: blur(2px) saturate(165%) brightness(1.03);
+  will-change: transform;
+  background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     inset 0 1.5px 1.5px rgba(255, 255, 255, 0.96),
     inset 0 -1px 1.5px rgba(0, 0, 0, 0.05),
@@ -561,9 +552,9 @@
     inset 0 -1.5px 2px rgba(0, 0, 0, 0.06),
     0 10px 24px rgba(15, 28, 48, 0.13);
   transition:
-    transform var(--ciyu-drag-follow, 62ms) cubic-bezier(0.2, 0.9, 0.3, 1),
-    background 140ms ease,
-    box-shadow 140ms ease;
+    transform var(--ciyu-drag-follow, 0ms) linear,
+    background 90ms ease,
+    box-shadow 90ms ease;
   will-change: transform;
 }
 
@@ -585,15 +576,8 @@
 /* 单击跨页签滑移中的纯白清透液态玻璃水滴 */
 .ciyu-ui .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens {
   z-index: 3;
-  background:
-    radial-gradient(
-      110% 85% at 50% 12%,
-      rgba(255, 255, 255, 0.52) 0%,
-      rgba(255, 255, 255, 0.16) 55%,
-      rgba(255, 255, 255, 0.08) 100%
-    );
-  backdrop-filter: blur(2px) saturate(165%) brightness(1.03);
-  -webkit-backdrop-filter: blur(2px) saturate(165%) brightness(1.03);
+  will-change: transform;
+  background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     inset 0 1.5px 1.5px rgba(255, 255, 255, 0.96),
     inset 0 -1px 1.5px rgba(0, 0, 0, 0.05),
@@ -645,9 +629,9 @@
     0 10px 24px rgba(15, 28, 48, 0.13),
     0 2px 6px rgba(15, 28, 48, 0.05);
   transition:
-    transform var(--ciyu-drag-follow, 62ms) cubic-bezier(0.2, 0.9, 0.3, 1),
-    background 140ms ease,
-    box-shadow 140ms ease;
+    transform var(--ciyu-drag-follow, 0ms) linear,
+    background 90ms ease,
+    box-shadow 90ms ease;
   will-change: transform;
 }
 
@@ -1695,6 +1679,9 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 108px;
+  contain: layout style;
 }
 
 .ciyu-ui .ciyu-vocab-top {
@@ -2100,6 +2087,9 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 92px;
+  contain: layout style;
   transition: border-color var(--ciyu-dur-fast) ease;
 }
 
@@ -3221,17 +3211,16 @@
   z-index: 1;
   border-radius: 14px;
   pointer-events: none;
-  will-change: transform, height;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     var(--ciyu-specular-top),
     0 2px 10px rgba(24, 46, 74, 0.09),
     0 0 0 0.5px var(--ciyu-border-outer);
   transition:
-    transform 360ms cubic-bezier(0.22, 1.2, 0.36, 1),
-    height 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 180ms ease,
-    box-shadow 180ms ease;
+    transform 160ms cubic-bezier(0.16, 1, 0.3, 1),
+    height 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 110ms ease,
+    box-shadow 110ms ease;
 }
 
 .ciyu-ui .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens {
@@ -3264,9 +3253,9 @@
     0 10px 24px rgba(15, 28, 48, 0.13),
     0 2px 6px rgba(15, 28, 48, 0.05);
   transition:
-    transform var(--ciyu-drag-follow, 62ms) cubic-bezier(0.2, 0.9, 0.3, 1),
-    background 140ms ease,
-    box-shadow 140ms ease;
+    transform var(--ciyu-drag-follow, 0ms) linear,
+    background 90ms ease,
+    box-shadow 90ms ease;
   will-change: transform;
 }
 
@@ -3532,17 +3521,16 @@
   z-index: 1;
   border-radius: 999px;
   pointer-events: none;
-  will-change: transform, width;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     var(--ciyu-specular-top),
     0 2px 8px rgba(24, 46, 74, 0.1),
     0 0 0 0.5px var(--ciyu-border-outer);
   transition:
-    transform 340ms cubic-bezier(0.22, 1.2, 0.36, 1),
-    width 240ms cubic-bezier(0.22, 1, 0.36, 1),
-    background 180ms ease,
-    box-shadow 180ms ease;
+    transform 155ms cubic-bezier(0.16, 1, 0.3, 1),
+    width 135ms cubic-bezier(0.16, 1, 0.3, 1),
+    background 110ms ease,
+    box-shadow 110ms ease;
 }
 
 .ciyu-ui .ciyu-apple-segmented[data-dragging="true"] {
@@ -3565,9 +3553,9 @@
     inset 0 -1.5px 2px rgba(0, 0, 0, 0.06),
     0 10px 24px rgba(15, 28, 48, 0.13);
   transition:
-    transform var(--ciyu-drag-follow, 62ms) cubic-bezier(0.2, 0.9, 0.3, 1),
-    background 140ms ease,
-    box-shadow 140ms ease;
+    transform var(--ciyu-drag-follow, 0ms) linear,
+    background 90ms ease,
+    box-shadow 90ms ease;
   will-change: transform;
 }
 
@@ -4719,4 +4707,77 @@
 @keyframes ciyu-pulse-soft {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.65; }
+}
+
+/* ---------- 轻量微动效、生词本吸顶与窄侧栏精修 ---------- */
+@keyframes ciyuSoftReveal {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ciyu-ui .ciyu-flashcard-answer,
+.ciyu-ui .ciyu-rating-grid,
+.ciyu-ui .ciyu-confirm-bar,
+.ciyu-ui .ciyu-ocr-card {
+  animation: ciyuSoftReveal 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ciyu-ui[data-reduced-motion="true"] .ciyu-flashcard-answer,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-rating-grid,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-confirm-bar,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-ocr-card,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-option-zh,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-question-stem-zh,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-audio-help-card {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-flashcard-answer,
+  .ciyu-ui .ciyu-rating-grid,
+  .ciyu-ui .ciyu-confirm-bar,
+  .ciyu-ui .ciyu-ocr-card,
+  .ciyu-ui .ciyu-option-zh,
+  .ciyu-ui .ciyu-question-stem-zh,
+  .ciyu-ui .ciyu-audio-help-card {
+    animation: none !important;
+  }
+}
+
+/* 生词本搜索栏吸顶 */
+.ciyu-ui .ciyu-vocab-sticky-search {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  padding: 2px 0 4px;
+  background: linear-gradient(to bottom, var(--ciyu-surface-page, transparent) 72%, transparent 100%);
+}
+
+/* 5 套 UI 风格对 OCR 卡片一致性精修 */
+.ciyu-ui[data-ui-style="powershell"] .ciyu-ocr-card {
+  border-radius: 4px;
+  font-family: var(--ciyu-font-mono);
+}
+
+.ciyu-ui[data-ui-style="geist"] .ciyu-ocr-card,
+.ciyu-ui[data-ui-style="primer"] .ciyu-ocr-card {
+  border-radius: 6px;
+}
+
+/* 窄侧栏笔记工作台紧凑收紧 */
+@container (width < 360px) {
+  .ciyu-ui .ciyu-notes-manager-card .ciyu-toolbar-actions {
+    gap: 4px;
+  }
+
+  .ciyu-ui .ciyu-notes-manager-card .ciyu-mini-btn {
+    padding: 0 7px;
+    font-size: 11px;
+  }
 }

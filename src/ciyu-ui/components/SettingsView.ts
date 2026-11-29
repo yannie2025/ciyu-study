@@ -74,6 +74,7 @@ function createAppleGroup(
 }
 
 const prevAppleSegIndex = new Map<string, number>();
+const cachedAppleSegGeom = new Map<string, Array<{ left: number; width: number }>>();
 
 function createAppleSegmented<T extends string>(
   options: ReadonlyArray<{ id: T; label: string }>,
@@ -111,20 +112,24 @@ function createAppleSegmented<T extends string>(
     wrap.appendChild(btn);
   });
 
+  function applyLensGeom(left: number, width: number, instant = false): void {
+    if (width <= 0) return;
+    lens.style.transition = instant ? 'none' : '';
+    lens.style.width = `${width}px`;
+    lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
+  }
+
   function positionLens(index: number, instant = false): void {
     const btn = buttons[index];
     if (!btn) return;
     const left = btn.offsetLeft;
     const width = btn.offsetWidth;
     if (width <= 0) return;
-    if (instant) lens.style.transition = 'none';
-    else lens.style.transition = '';
-    lens.style.width = `${width}px`;
-    lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
-    if (instant) {
-      void lens.offsetWidth;
-      lens.style.transition = '';
+    const allGeom = buttons.map((b) => ({ left: b.offsetLeft, width: b.offsetWidth }));
+    if (allGeom.every((b) => b.width > 0)) {
+      cachedAppleSegGeom.set(ariaLabel, allGeom);
     }
+    applyLensGeom(left, width, instant);
   }
 
   function indexFromClientX(clientX: number): number {
@@ -297,16 +302,40 @@ function createAppleSegmented<T extends string>(
   });
 
   // 初次挂载或重绘时：若刚从另一个选项切换过来，则从旧位置弹簧滑移到新位置
+  const cachedList = cachedAppleSegGeom.get(ariaLabel);
+  const hasCached = Boolean(cachedList && cachedList.length === buttons.length);
+  const shouldGlide = prevIdx !== undefined && prevIdx !== activeIdx && Boolean(buttons[prevIdx]);
+  if (hasCached && cachedList) {
+    const initGeom = cachedList[shouldGlide ? (prevIdx as number) : activeIdx];
+    if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
+  }
+
   requestAnimationFrame(() => {
-    if (prevIdx !== undefined && prevIdx !== activeIdx && buttons[prevIdx]) {
-      positionLens(prevIdx, true);
-      requestAnimationFrame(() => positionLens(activeIdx, false));
+    if (!wrap.isConnected) return;
+    if (shouldGlide) {
+      if (!hasCached) {
+        positionLens(prevIdx as number, true);
+        requestAnimationFrame(() => {
+          if (wrap.isConnected) positionLens(activeIdx, false);
+        });
+      } else {
+        positionLens(activeIdx, false);
+      }
     } else {
       positionLens(activeIdx, true);
     }
   });
   if (typeof ResizeObserver !== 'undefined') {
+    let roReady = false;
     const ro = new ResizeObserver(() => {
+      if (!wrap.isConnected) {
+        ro.disconnect();
+        return;
+      }
+      if (!roReady) {
+        roReady = true;
+        return;
+      }
       if (!isDragging) positionLens(activeIdx, true);
     });
     ro.observe(wrap);
@@ -578,7 +607,16 @@ export function createSettingsView(
     };
     requestAnimationFrame(syncLensNow);
     if (typeof ResizeObserver !== 'undefined') {
+      let roReady = false;
       const ro = new ResizeObserver(() => {
+        if (!sideNav.isConnected) {
+          ro.disconnect();
+          return;
+        }
+        if (!roReady) {
+          roReady = true;
+          return;
+        }
         syncLensNow();
       });
       ro.observe(sideNav);

@@ -154,20 +154,20 @@ export function applyProMotionToRoot(root: HTMLElement, state: ProMotionState = 
   root.dataset.refreshHz = String(state.hz);
 
   if (state.tier === 'promotion') {
-    root.style.setProperty('--ciyu-dur-fast', '130ms');
-    root.style.setProperty('--ciyu-dur-base', '220ms');
-    root.style.setProperty('--ciyu-dur-spring', '360ms');
-    root.style.setProperty('--ciyu-drag-follow', '50ms');
+    root.style.setProperty('--ciyu-dur-fast', '110ms');
+    root.style.setProperty('--ciyu-dur-base', '180ms');
+    root.style.setProperty('--ciyu-dur-spring', '165ms');
+    root.style.setProperty('--ciyu-drag-follow', '0ms');
   } else if (state.tier === 'high') {
-    root.style.setProperty('--ciyu-dur-fast', '140ms');
-    root.style.setProperty('--ciyu-dur-base', '230ms');
-    root.style.setProperty('--ciyu-dur-spring', '370ms');
-    root.style.setProperty('--ciyu-drag-follow', '58ms');
+    root.style.setProperty('--ciyu-dur-fast', '120ms');
+    root.style.setProperty('--ciyu-dur-base', '190ms');
+    root.style.setProperty('--ciyu-dur-spring', '175ms');
+    root.style.setProperty('--ciyu-drag-follow', '0ms');
   } else {
-    root.style.setProperty('--ciyu-dur-fast', '155ms');
-    root.style.setProperty('--ciyu-dur-base', '245ms');
-    root.style.setProperty('--ciyu-dur-spring', '385ms');
-    root.style.setProperty('--ciyu-drag-follow', '70ms');
+    root.style.setProperty('--ciyu-dur-fast', '130ms');
+    root.style.setProperty('--ciyu-dur-base', '205ms');
+    root.style.setProperty('--ciyu-dur-spring', '185ms');
+    root.style.setProperty('--ciyu-drag-follow', '0ms');
   }
 }
 

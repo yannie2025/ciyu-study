@@ -578,12 +578,21 @@ class Cet6StudyController {
     }
     if (this.audio) {
       const audio = this.audio;
+      const seekToken = (this._seekToken = (this._seekToken || 0) + 1);
+      const targetSec = clip.startSec;
       const applySeek = () => {
-        if (this.audio !== audio) return;
-        try { audio.currentTime = clip.startSec; } catch {}
+        if (this.audio !== audio || this._seekToken !== seekToken) return;
+        try { audio.currentTime = targetSec; } catch {}
       };
-      if (audio.readyState >= 1) applySeek();
-      else audio.addEventListener('loadedmetadata', applySeek, { once: true });
+      if (audio.readyState >= 1) {
+        if (typeof requestAnimationFrame === 'function') {
+          setTimeout(applySeek, 0);
+        } else {
+          applySeek();
+        }
+      } else {
+        audio.addEventListener('loadedmetadata', applySeek, { once: true });
+      }
     }
   }
 
@@ -2215,8 +2224,15 @@ class Cet6StudyController {
 
   listeningProps(inWideLeaf = false) {
     const paper = CET6_CATALOG.find(item => item.id === this.activePaperId) || CET6_CATALOG[0];
-    const doc = this.decoratedPaperDoc(paper.id);
-    const groups = doc?.listening.groups || [];
+    const rawDoc = this.docCache.get(paper.id);
+    const ansMap = rawDoc ? this.userAnswers(paper.id) : null;
+    const groups = rawDoc
+      ? rawDoc.listening.groups.map(grp => ({
+          ...grp,
+          questions: grp.questions.map(q => ({ ...q, selectedKey: ansMap.get(q.number) })),
+        }))
+      : [];
+    const doc = rawDoc;
     const offlineAudio = this.hasOfflineAudio(paper);
     const savedTranscript = this.hasSavedTranscript(paper);
 
@@ -2702,79 +2718,103 @@ class CiyuCet6WorkspaceView extends ItemView {
     this.workspaceHandle = null;
     this.listeningHandle = null;
     this.mistakesHandle = null;
+    this._lastHeaderSig = '';
+    this._lastAppearanceSig = '';
   }
 
   render() {
     if (!this.shell) return;
     const ctrl = this.plugin.cet6Controller;
-    CiyuUI.applyProMotionToRoot?.(this.shell);
-    CiyuUI.applyGlassPreferences(this.shell, appearance(this.plugin.settings));
-
-    this.header.empty();
-    const brand = this.header.createDiv({ cls: 'ciyu-brand' });
-    const mark = brand.createSpan({ cls: 'ciyu-brand-mark' });
-    if (typeof CiyuUI !== 'undefined' && CiyuUI?.createBrandLogo) {
-      mark.appendChild(CiyuUI.createBrandLogo());
-    } else {
-      mark.setText('屿');
+    const appPrefs = appearance(this.plugin.settings);
+    const appSig = JSON.stringify(appPrefs);
+    if (this._lastAppearanceSig !== appSig) {
+      this._lastAppearanceSig = appSig;
+      CiyuUI.applyProMotionToRoot?.(this.shell);
+      CiyuUI.applyGlassPreferences(this.shell, appPrefs);
     }
-    brand.createSpan({ cls: 'ciyu-brand-title', text: '词屿 · 六级闭环与听力自查' });
 
-    const nav = this.header.createDiv({ cls: 'ciyu-toolbar-actions' });
     const mistakeCount = ctrl.mistakes().length;
-    const tabs = [
-      ['bank', '题库选卷'],
-      ['index', '真题索引'],
-      ['paper', '原卷做题'],
-      ['listening', '听力自查'],
-      ['mistakes', mistakeCount ? `错题本 (${mistakeCount})` : '错题本'],
-    ];
-    for (const [id, label] of tabs) {
-      const btn = nav.createEl('button', {
-        cls: ctrl.subView === id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-        text: label,
-        attr: { type: 'button', 'aria-current': String(ctrl.subView === id) },
-      });
-      btn.addEventListener('click', () => {
-        ctrl.subView = id;
-        if (id === 'index') ctrl.workspaceMode = 'index';
-        if (id === 'paper') {
-          ctrl.workspaceMode = 'paper';
-          void ctrl.ensurePaperLoaded(ctrl.activePaperId);
-        }
-        if (id === 'listening') void ctrl.ensurePaperLoaded(ctrl.activePaperId);
-        ctrl.notify();
-      });
-    }
-
     const ver = this.plugin.manifest?.version || CiyuUI.CIYU_VERSION;
-    const verBadge = nav.createSpan({
-      cls: 'ciyu-version-pill',
-      attr: { title: `当前版本 v${ver}` },
-    });
-    verBadge.createSpan({ cls: 'ciyu-version-text', text: `v${ver}` });
+    const headerSig = `${ctrl.subView}::${mistakeCount}::${ver}`;
+    if (this._lastHeaderSig !== headerSig) {
+      this._lastHeaderSig = headerSig;
+      this.header.empty();
+      const brand = this.header.createDiv({ cls: 'ciyu-brand' });
+      const mark = brand.createSpan({ cls: 'ciyu-brand-mark' });
+      if (typeof CiyuUI !== 'undefined' && CiyuUI?.createBrandLogo) {
+        mark.appendChild(CiyuUI.createBrandLogo());
+      } else {
+        mark.setText('屿');
+      }
+      brand.createSpan({ cls: 'ciyu-brand-title', text: '词屿 · 六级闭环与听力自查' });
 
-    if (!this.bankHandle) {
-      this.bankHandle = CiyuUI.createExamBankView(ctrl.examBankProps(), ctrl.examBankCallbacks());
-      this.workspaceHandle = CiyuUI.createExamWorkspaceView(ctrl.examWorkspaceProps(), ctrl.examWorkspaceCallbacks());
-      this.listeningHandle = CiyuUI.createListeningIntensiveView(ctrl.listeningProps(true), ctrl.listeningCallbacks(true));
-      this.mistakesHandle = CiyuUI.createMistakeBookView(ctrl.mistakesProps(), ctrl.mistakesCallbacks());
-      this.body.append(
-        this.bankHandle.element,
-        this.workspaceHandle.element,
-        this.listeningHandle.element,
-        this.mistakesHandle.element
-      );
-    } else {
-      this.bankHandle.update(ctrl.examBankProps());
-      this.workspaceHandle.update(ctrl.examWorkspaceProps());
-      this.listeningHandle.update(ctrl.listeningProps(true));
-      this.mistakesHandle.update(ctrl.mistakesProps());
+      const nav = this.header.createDiv({ cls: 'ciyu-toolbar-actions' });
+      const tabs = [
+        ['bank', '题库选卷'],
+        ['index', '真题索引'],
+        ['paper', '原卷做题'],
+        ['listening', '听力自查'],
+        ['mistakes', mistakeCount ? `错题本 (${mistakeCount})` : '错题本'],
+      ];
+      for (const [id, label] of tabs) {
+        const btn = nav.createEl('button', {
+          cls: ctrl.subView === id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+          text: label,
+          attr: { type: 'button', 'aria-current': String(ctrl.subView === id) },
+        });
+        btn.addEventListener('click', () => {
+          ctrl.subView = id;
+          if (id === 'index') ctrl.workspaceMode = 'index';
+          if (id === 'paper') {
+            ctrl.workspaceMode = 'paper';
+            void ctrl.ensurePaperLoaded(ctrl.activePaperId);
+          }
+          if (id === 'listening') void ctrl.ensurePaperLoaded(ctrl.activePaperId);
+          ctrl.notify();
+        });
+      }
+
+      const verBadge = nav.createSpan({
+        cls: 'ciyu-version-pill',
+        attr: { title: `当前版本 v${ver}` },
+      });
+      verBadge.createSpan({ cls: 'ciyu-version-text', text: `v${ver}` });
     }
 
-    this.bankHandle.element.hidden = ctrl.subView !== 'bank';
-    this.workspaceHandle.element.hidden = ctrl.subView !== 'index' && ctrl.subView !== 'paper';
-    this.listeningHandle.element.hidden = ctrl.subView !== 'listening';
-    this.mistakesHandle.element.hidden = ctrl.subView !== 'mistakes';
+    const activeView = ctrl.subView;
+    if (activeView === 'bank') {
+      if (!this.bankHandle) {
+        this.bankHandle = CiyuUI.createExamBankView(ctrl.examBankProps(), ctrl.examBankCallbacks());
+        this.body.appendChild(this.bankHandle.element);
+      } else {
+        this.bankHandle.update(ctrl.examBankProps());
+      }
+    } else if (activeView === 'index' || activeView === 'paper') {
+      if (!this.workspaceHandle) {
+        this.workspaceHandle = CiyuUI.createExamWorkspaceView(ctrl.examWorkspaceProps(), ctrl.examWorkspaceCallbacks());
+        this.body.appendChild(this.workspaceHandle.element);
+      } else {
+        this.workspaceHandle.update(ctrl.examWorkspaceProps());
+      }
+    } else if (activeView === 'listening') {
+      if (!this.listeningHandle) {
+        this.listeningHandle = CiyuUI.createListeningIntensiveView(ctrl.listeningProps(true), ctrl.listeningCallbacks(true));
+        this.body.appendChild(this.listeningHandle.element);
+      } else {
+        this.listeningHandle.update(ctrl.listeningProps(true));
+      }
+    } else if (activeView === 'mistakes') {
+      if (!this.mistakesHandle) {
+        this.mistakesHandle = CiyuUI.createMistakeBookView(ctrl.mistakesProps(), ctrl.mistakesCallbacks());
+        this.body.appendChild(this.mistakesHandle.element);
+      } else {
+        this.mistakesHandle.update(ctrl.mistakesProps());
+      }
+    }
+
+    if (this.bankHandle) this.bankHandle.element.hidden = activeView !== 'bank';
+    if (this.workspaceHandle) this.workspaceHandle.element.hidden = activeView !== 'index' && activeView !== 'paper';
+    if (this.listeningHandle) this.listeningHandle.element.hidden = activeView !== 'listening';
+    if (this.mistakesHandle) this.mistakesHandle.element.hidden = activeView !== 'mistakes';
   }
 }

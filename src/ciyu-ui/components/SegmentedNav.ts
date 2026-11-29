@@ -100,17 +100,9 @@ export function createSegmentedNav(
     }
     const left = btnRect.left - navRect.left;
     const width = btnRect.width;
-    if (instant) {
-      lens.style.transition = 'none';
-    } else {
-      lens.style.transition = '';
-    }
+    lens.style.transition = instant ? 'none' : '';
     lens.style.width = `${width}px`;
     lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
-    if (instant) {
-      void lens.offsetWidth;
-      lens.style.transition = '';
-    }
   }
 
   function syncSelection(instantLens = false): void {
@@ -154,7 +146,7 @@ export function createSegmentedNav(
     glideTimer = window.setTimeout(() => {
       delete nav.dataset.gliding;
       glideTimer = null;
-    }, 360);
+    }, 170);
   }
 
   let cachedNavRect: DOMRect | null = null;
