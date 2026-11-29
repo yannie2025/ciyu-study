@@ -6,7 +6,7 @@ const { buildSync, transformSync } = require('esbuild');
 
 const project = join(__dirname, '..');
 const output = process.argv[2] || join(project, 'dist', 'ciyu-study');
-const runtime = ['core.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'cet6-timings.js', 'cet6-catalog.js', 'ui.js', 'settings-ui.js'];
+const runtime = ['core.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-parser.js', 'cet6-alignment.js', 'ui.js', 'settings-ui.js'];
 const code = runtime.map(file =>
   '// src/' + file + '\n' + readFileSync(join(project, 'src', file), 'utf8'),
 ).join('\n');

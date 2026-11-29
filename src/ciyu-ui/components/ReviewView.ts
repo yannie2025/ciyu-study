@@ -297,10 +297,12 @@ export function createReviewView(
     }
   }
 
-  // 键盘快捷复习：Space 揭晓释义，1–4 快速评分（仅在复习页可见且焦点不在输入框时生效）
+  // 键盘快捷复习：Space/Enter 揭晓释义，1–4 快速评分，R 重听发音（捕获阶段监听，避免被页面滚动或后台听力视图截断）
   const onReviewKeydown = (e: KeyboardEvent) => {
     if (e.metaKey || e.ctrlKey || e.altKey) return;
-    if (!root.isConnected || root.hidden || root.offsetParent === null) return;
+    if (!root.isConnected || root.hidden) return;
+    const rect = root.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
     if (props.status !== 'active' || !props.currentCard) return;
     const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
     if (
@@ -312,8 +314,20 @@ export function createReviewView(
     ) {
       return;
     }
-    if (!props.revealed && (e.code === 'Space' || e.key === ' ')) {
+    if (e.key === 'r' || e.key === 'R') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      callbacks.onSpeak?.(props.currentCard.word);
+      return;
+    }
+    if (!props.revealed && (e.code === 'Space' || e.key === ' ' || e.key === 'Enter')) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (activeEl && activeEl.tagName === 'BUTTON' && root.contains(activeEl)) {
+        activeEl.blur();
+      }
       callbacks.onReveal?.();
       return;
     }
@@ -321,12 +335,15 @@ export function createReviewView(
       const cfg = RATING_CONFIG[Number(e.key) - 1];
       if (cfg) {
         e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
         callbacks.onRate?.(props.currentCard.id, cfg.key);
       }
     }
   };
-  if (typeof window !== 'undefined') {
-    window.addEventListener('keydown', onReviewKeydown);
+  const keyDoc = root.ownerDocument;
+  if (keyDoc) {
+    keyDoc.addEventListener('keydown', onReviewKeydown, true);
   }
 
   render();
@@ -338,8 +355,8 @@ export function createReviewView(
       render();
     },
     destroy() {
-      if (typeof window !== 'undefined') {
-        window.removeEventListener('keydown', onReviewKeydown);
+      if (keyDoc) {
+        keyDoc.removeEventListener('keydown', onReviewKeydown, true);
       }
       root.remove();
     },

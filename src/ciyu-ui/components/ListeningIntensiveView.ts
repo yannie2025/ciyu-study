@@ -43,6 +43,7 @@ export function createListeningIntensiveView(
   let props = initialProps;
   let showPasteBox = false;
   let pasteDraft = '';
+  let showAudioHelp = false;
 
   // 播放器局部 DOM 引用与拖动状态（防止 timeupdate / 拖动进度条时重建 DOM 导致滑块失焦卡顿）
   let isScrubbing = false;
@@ -134,6 +135,7 @@ export function createListeningIntensiveView(
       narrowPane: p.narrowPane,
       audioState: p.audioState,
       audioErrorDetail: p.audioErrorDetail,
+      audioStalled: Boolean(p.audioStalled),
       transcriptDownloadStatus: p.transcriptDownloadStatus,
       transcriptSavedPath: p.transcriptSavedPath,
       audioDownloadStatus: p.audioDownloadStatus,
@@ -141,6 +143,8 @@ export function createListeningIntensiveView(
       audioAlignmentStatus: p.audioAlignmentStatus ?? 'idle',
       playbackRate: p.playbackRate,
       loopSegmentId: p.loopSegmentId,
+      loopSentenceId: p.loopSentenceId ?? null,
+      highlightOffsetMs: p.highlightOffsetMs ?? 280,
       highlightedQuestionBlockId: p.highlightedQuestionBlockId,
       answersExpanded: p.answersExpanded,
       selfCheck: p.selfCheck,
@@ -430,6 +434,31 @@ export function createListeningIntensiveView(
         );
         followHighlightBtnEl = followBtn;
         metaTools.appendChild(followBtn);
+
+        if (callbacks.onAdjustHighlightOffset && followOn) {
+          const curOffset = props.highlightOffsetMs ?? 280;
+          const stepper = el('span', 'ciyu-offset-stepper');
+          stepper.title = '微调高亮提前量（适配蓝牙耳机延迟；点中间数值恢复默认 +0.28s）';
+          const minusBtn = el('button', 'ciyu-offset-btn', '-0.1s');
+          minusBtn.type = 'button';
+          minusBtn.addEventListener('click', () =>
+            callbacks.onAdjustHighlightOffset?.((props.highlightOffsetMs ?? 280) - 100)
+          );
+          const valBtn = el(
+            'button',
+            'ciyu-offset-val',
+            `${curOffset >= 0 ? '+' : ''}${(curOffset / 1000).toFixed(2)}s`
+          );
+          valBtn.type = 'button';
+          valBtn.addEventListener('click', () => callbacks.onAdjustHighlightOffset?.(280));
+          const plusBtn = el('button', 'ciyu-offset-btn', '+0.1s');
+          plusBtn.type = 'button';
+          plusBtn.addEventListener('click', () =>
+            callbacks.onAdjustHighlightOffset?.((props.highlightOffsetMs ?? 280) + 100)
+          );
+          stepper.append(minusBtn, valBtn, plusBtn);
+          metaTools.appendChild(stepper);
+        }
       }
 
       if (props.transcriptMode === 'bilingual') {
@@ -614,10 +643,13 @@ export function createListeningIntensiveView(
             for (const sent of seg.sentences) {
               const isSentActive =
                 tsLevel === 'sentence' && props.activeSentenceId === sent.id;
+              const isSentLooping = props.loopSentenceId === sent.id;
               const pair = el('div', 'ciyu-sentence-pair');
               pair.dataset.active = String(isSentActive);
+              pair.dataset.looping = String(isSentLooping);
               pair.dataset.sentenceId = sent.id;
 
+              const pairBody = el('div', 'ciyu-sentence-pair-body');
               const enLine = el('p', 'ciyu-segment-en ciyu-selectable-prose');
               if (tsLevel === 'sentence' && typeof sent.startSec === 'number') {
                 enLine.classList.add('ciyu-sentence-clickable');
@@ -629,7 +661,7 @@ export function createListeningIntensiveView(
                 });
               }
               enLine.textContent = sent.en;
-              pair.appendChild(enLine);
+              pairBody.appendChild(enLine);
 
               if (effectiveMode === 'bilingual') {
                 if (sent.zh) {
@@ -643,12 +675,38 @@ export function createListeningIntensiveView(
                       callbacks.onSelectSentence?.(seg.id, sent.id, sent.startSec);
                     });
                   }
-                  pair.appendChild(zhLine);
+                  pairBody.appendChild(zhLine);
                 } else {
-                  pair.appendChild(
+                  pairBody.appendChild(
                     el('p', 'ciyu-segment-zh ciyu-segment-zh--missing', '（来源暂无该句中文译文）')
                   );
                 }
+              }
+
+              pair.appendChild(pairBody);
+
+              if (
+                callbacks.onToggleLoopSentence &&
+                tsLevel === 'sentence' &&
+                typeof sent.startSec === 'number' &&
+                typeof sent.endSec === 'number' &&
+                sent.endSec > sent.startSec
+              ) {
+                const loopSentBtn = el(
+                  'button',
+                  isSentLooping
+                    ? 'ciyu-sent-loop-btn ciyu-sent-loop-btn--active'
+                    : 'ciyu-sent-loop-btn'
+                );
+                loopSentBtn.type = 'button';
+                loopSentBtn.setAttribute('aria-pressed', String(isSentLooping));
+                loopSentBtn.title = isSentLooping ? '取消单句循环复读' : '单句循环复读本句';
+                loopSentBtn.appendChild(createIcon('repeat', 'sm'));
+                loopSentBtn.addEventListener('click', (e) => {
+                  e.stopPropagation();
+                  callbacks.onToggleLoopSentence?.(seg.id, sent.id, sent.startSec!, sent.endSec!);
+                });
+                pair.appendChild(loopSentBtn);
               }
               sentWrap.appendChild(pair);
             }
@@ -1107,30 +1165,80 @@ export function createListeningIntensiveView(
     const tsLevel = activeGroup?.timestampLevel ?? (activeGroup?.hasTimestamps ? 'paragraph' : 'none');
     const hasAnyTimestamp = tsLevel !== 'none' || clip.hasGroupClip;
 
-    // 3. 在线/离线音频播放器（支持题组精准片段截取 + 60fps 丝滑拖动进度条）
-    if (props.audioState === 'audio_error') {
-      const errBar = el('div', 'ciyu-banner ciyu-banner--error');
-      errBar.setAttribute('role', 'alert');
-      const main = el('div', 'ciyu-banner-main');
-      main.append(
-        createIcon('alert-circle', 'sm'),
-        el('span', undefined, props.audioErrorDetail ?? '语音加载失败，请重试加载或打开来源链接。')
+    const renderAudioHelpCard = (dismissible = true): HTMLElement => {
+      const card = el('div', 'ciyu-audio-help-card');
+      card.setAttribute('role', dismissible ? 'note' : 'alert');
+      const head = el('div', 'ciyu-audio-help-head');
+      head.appendChild(
+        el('strong', undefined, dismissible ? '音频加载不出？常见原因与解决' : '在线听力音频暂未加载 · 常见原因与解决')
       );
-      const actions = el('div', 'ciyu-toolbar-actions');
-      const retryBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '重试加载');
-      retryBtn.type = 'button';
-      retryBtn.addEventListener('click', () => callbacks.onRetryLoadAudio?.());
-      actions.appendChild(retryBtn);
+      if (dismissible) {
+        const closeBtn = el('button', 'ciyu-mini-btn', '收起');
+        closeBtn.type = 'button';
+        closeBtn.addEventListener('click', () => {
+          showAudioHelp = false;
+          render();
+        });
+        head.appendChild(closeBtn);
+      }
+      const list = el('ul', 'ciyu-audio-help-list');
+      list.append(
+        el('li', undefined, '请先关闭代理 / VPN，或将 eol.nju.edu.cn 设为「直连（DIRECT）」：南京大学校园网会拦截走海外节点的连接，开着全局代理时在线播放与离线下载都会失败。'),
+        el('li', undefined, '直连下点一次「下载离线音频」保存到本地库后，以后再开代理或断网均可永久离线秒播。')
+      );
+      const bar = el('div', 'ciyu-toolbar-actions');
+      if (callbacks.onRetryLoadAudio) {
+        const retryNow = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '重试加载音频');
+        retryNow.type = 'button';
+        retryNow.addEventListener('click', () => callbacks.onRetryLoadAudio?.());
+        bar.appendChild(retryNow);
+      }
+      if (callbacks.onDownloadAudioOffline && props.audioDownloadStatus !== 'saved') {
+        const dlNow = el(
+          'button',
+          'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
+          props.audioDownloadStatus === 'downloading'
+            ? `下载中 ${props.audioDownloadPercent ?? 0}%`
+            : '下载离线音频'
+        );
+        dlNow.type = 'button';
+        dlNow.disabled = props.audioDownloadStatus === 'downloading';
+        dlNow.addEventListener('click', () => callbacks.onDownloadAudioOffline?.(props.paperId));
+        bar.appendChild(dlNow);
+      }
       if (props.sourceAudioUrl && callbacks.onOpenSourceAudioLink) {
-        const extBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '外部播放音频');
-        extBtn.type = 'button';
-        extBtn.addEventListener('click', () =>
+        const extNow = el('button', 'ciyu-mini-btn', '外部播放音频');
+        extNow.type = 'button';
+        extNow.addEventListener('click', () =>
           callbacks.onOpenSourceAudioLink?.(props.sourceAudioUrl!)
         );
-        actions.appendChild(extBtn);
+        bar.appendChild(extNow);
       }
-      errBar.append(main, actions);
-      root.appendChild(errBar);
+      card.append(head, list);
+      if (bar.childElementCount > 0) card.appendChild(bar);
+      return card;
+    };
+
+    const createAudioHelpTrigger = (): HTMLButtonElement => {
+      const btn = el(
+        'button',
+        showAudioHelp ? 'ciyu-audio-help-btn ciyu-audio-help-btn--active' : 'ciyu-audio-help-btn',
+        '?'
+      );
+      btn.type = 'button';
+      btn.setAttribute('aria-expanded', String(showAudioHelp));
+      btn.setAttribute('aria-label', '音频无法加载排查说明');
+      btn.title = '音频加载不出？点此查看代理直连与离线下载说明';
+      btn.addEventListener('click', () => {
+        showAudioHelp = !showAudioHelp;
+        render();
+      });
+      return btn;
+    };
+
+    // 3. 在线/离线音频播放器（支持题组精准片段截取 + 60fps 丝滑拖动进度条）
+    if (props.audioState === 'audio_error') {
+      root.appendChild(renderAudioHelpCard(false));
     } else if (props.audioState === 'no_audio') {
       const noBar = el('div', 'ciyu-banner');
       const main = el('div', 'ciyu-banner-main');
@@ -1336,12 +1444,17 @@ export function createListeningIntensiveView(
         segActions.append(replayBtn, loopBtn);
       }
 
+      if (props.audioDownloadStatus !== 'saved') {
+        segActions.appendChild(createAudioHelpTrigger());
+      }
+
       if (segActions.childElementCount > 0) {
         toolsRow.appendChild(segActions);
       }
 
       player.append(mainRow, toolsRow);
       root.appendChild(player);
+      if (showAudioHelp || props.audioStalled) root.appendChild(renderAudioHelpCard());
       trackStickyAudioBarHeight(player);
     }
 

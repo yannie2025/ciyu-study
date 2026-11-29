@@ -171,6 +171,7 @@ class Dictionaries {
     this.plugin = plugin;
     this.loaded = new Map();
     this.aliases = new Map();
+    this.downloading = new Set();
   }
 
   load(id) {
@@ -196,29 +197,54 @@ class Dictionaries {
         return JSON.parse(text);
       } catch {}
 
-      // 按需从 GitHub 仓库拉取可选词库并本地 gzip 缓存
+      // 按需从镜像 / GitHub 仓库拉取可选词库并本地 gzip 缓存
       if (typeof requestUrl !== 'function') {
         throw new Error(`本地未找到词库 ${id}，且当前环境不支持在线下载。`);
       }
       const repo = normalizeGithubRepo(this.plugin.settings?.githubRepo || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
-      const rawUrl = `https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`;
-      const res = await requestUrl({ url: rawUrl, method: 'GET' });
-      const text = typeof res?.text === 'string' ? res.text : '';
-      const parsed = JSON.parse(text);
-      if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length < 100) {
-        throw new Error(`下载的词库 ${id} 内容无效。`);
-      }
+      const candidates = [
+        `https://cdn.jsdelivr.net/gh/${repo}@main/dictionaries/${id}.json`,
+        `https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`,
+        `https://gh-proxy.com/https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`,
+      ];
+      this.downloading.add(id);
+      this.plugin.refresh?.(['dictionaries']);
+      let text = '';
+      let lastErr = null;
       try {
-        if (typeof adapter.mkdir === 'function') await adapter.mkdir(root + '/dictionaries');
-        if (typeof adapter.writeBinary === 'function') {
-          const zlib = require('zlib');
-          const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
-          await adapter.writeBinary(gzPath, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
-        } else if (typeof adapter.write === 'function') {
-          await adapter.write(jsonPath, text);
+        for (const url of candidates) {
+          try {
+            const res = await requestUrl({ url, method: 'GET', throw: false });
+            if (res?.status >= 200 && res?.status < 300 && typeof res.text === 'string' && res.text.length > 1000) {
+              text = res.text;
+              break;
+            }
+          } catch (err) {
+            lastErr = err;
+          }
         }
-      } catch {}
-      return parsed;
+        if (!text) {
+          throw new Error(lastErr?.message || `词库 ${id} 下载失败，请检查网络后重试。`);
+        }
+        const parsed = JSON.parse(text);
+        if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length < 100) {
+          throw new Error(`下载的词库 ${id} 内容无效。`);
+        }
+        try {
+          if (typeof adapter.mkdir === 'function') await adapter.mkdir(root + '/dictionaries');
+          if (typeof adapter.writeBinary === 'function') {
+            const zlib = require('zlib');
+            const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
+            await adapter.writeBinary(gzPath, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
+          } else if (typeof adapter.write === 'function') {
+            await adapter.write(jsonPath, text);
+          }
+        } catch {}
+        return parsed;
+      } finally {
+        this.downloading.delete(id);
+        this.plugin.refresh?.(['dictionaries']);
+      }
     };
 
     const loading = readLocal().catch(error => {

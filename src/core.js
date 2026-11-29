@@ -77,6 +77,9 @@ function initialData(raw) {
     settings,
     cards: Array.isArray(data.cards) ? data.cards : [],
     mistakes: Array.isArray(data.mistakes) ? data.mistakes : [],
+    questionTranslations: data.questionTranslations && typeof data.questionTranslations === 'object'
+      ? { ...data.questionTranslations }
+      : {},
   };
 }
 

@@ -918,12 +918,18 @@ export interface ListeningIntensiveProps {
   hideChineseInBilingual: boolean;
   /** 播放音频时是否实时高亮右侧对应段落并自动滚动 */
   followHighlight?: boolean;
+  /** 逐句高亮提前量（毫秒，默认 280ms，支持蓝牙耳机微调） */
+  highlightOffsetMs?: number;
+  /** 当前正在单句循环复读的句子 ID */
+  loopSentenceId?: string | null;
   /** 音频波形毫秒级句对齐状态 */
   audioAlignmentStatus?: 'idle' | 'aligning' | 'aligned' | 'fallback';
   /** 窄侧栏当前页签：题目 / 原文 / 中英 */
   narrowPane: ListeningNarrowPane;
   audioState: ListeningAudioState;
   audioErrorDetail?: string;
+  /** 点击播放后长时间未响应，自动展开代理/离线下载提醒 */
+  audioStalled?: boolean;
   sourceAudioUrl?: string;
   /** 独立下载状态 1：下载全文为 Markdown */
   transcriptDownloadStatus: 'idle' | 'saving' | 'saved';
@@ -968,6 +974,8 @@ export interface ListeningIntensiveCallbacks {
   onChangeTranscriptMode?: (mode: ListeningTranscriptMode) => void;
   onToggleHideChinese?: (hide: boolean) => void;
   onToggleFollowHighlight?: (enabled: boolean) => void;
+  onAdjustHighlightOffset?: (nextOffsetMs: number) => void;
+  onToggleLoopSentence?: (segmentId: string, sentenceId: string, startSec: number, endSec: number) => void;
   onChangeNarrowPane?: (pane: ListeningNarrowPane) => void;
   onTogglePlay?: () => void;
   onStepSkip?: (deltaSec: number) => void;
@@ -1242,6 +1250,7 @@ export interface DictionaryPackItem {
   sourceLabel?: string;
   enabled: boolean;
   isPrimary: boolean;
+  downloading?: boolean;
 }
 
 export interface DictionaryPacksViewProps {

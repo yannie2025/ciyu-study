@@ -244,8 +244,37 @@ class ModelSettings {
       });
       this.connectionStatus = 'connected';
       this.connectionDetail = '已检测到 ' + this.installed.length + ' 个本地模型。';
+      // 若当前配置的默认模型未安装，但本机已有其他已安装模型，自动切换为已安装模型避免误报「模型不可用」
+      if (
+        this.installed.length > 0 &&
+        !this.plugin.settings.inference &&
+        !this.installed.some(m => m.id === this.plugin.settings.model)
+      ) {
+        const preferred =
+          this.installed.find(m => /^qwen/iu.test(m.id)) ||
+          this.installed.find(m => /^gemma/iu.test(m.id)) ||
+          this.installed[0];
+        if (preferred?.id) {
+          this.plugin.settings.model = preferred.id;
+          void this.save('model', preferred.id).catch(() => {});
+        }
+      }
     } catch (error) {
       if (request.signal.aborted) return;
+      // Ollama 默认端口不可达时，自动尝试探测本机其他兼容服务（如 LM Studio / 8080）
+      try {
+        const discovered = await discoverLocalModels(this.plugin.settings, request.signal);
+        if (!request.signal.aborted && discovered.length > 0) {
+          const picked = discovered[0];
+          this.connectionStatus = 'connected';
+          this.connectionDetail = `已自动发现 ${picked.label}（${picked.model}）。`;
+          if (picked.provider === 'openai' && !this.plugin.settings.inference) {
+            void this.useDiscovered(picked).catch(() => {});
+          }
+          this.notify();
+          return;
+        }
+      } catch {}
       this.connectionStatus = 'error';
       this.connectionDetail = error.message;
     }
@@ -417,7 +446,9 @@ class ModelSettings {
   hotkeyItems() {
     const pluginId = this.plugin.manifest?.id || 'ciyu-study';
     const defs = [
-      { id: 'capture-image-ocr', name: '截图识别图片中的单词', description: '呼出系统框选截图并离线识别图片里的英文单词' },
+      ...(process.platform === 'darwin'
+        ? [{ id: 'capture-image-ocr', name: '截图识别图片中的单词', description: '呼出系统框选截图并离线识别图片里的英文单词' }]
+        : []),
       { id: 'lookup', name: '搜词翻译', description: '打开「词屿」查词侧边栏' },
       { id: 'translate-selection', name: '翻译选中文字', description: '直接查词或翻译当前编辑器选中的词句' },
       { id: 'quick-add-selection', name: '快速加入生词本', description: '一键将当前选中的单词收入生词本' },

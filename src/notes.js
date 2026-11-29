@@ -40,6 +40,7 @@ function manageWordPacks(root, plugin) {
     sourceLabel: 'ECDICT 离线词库',
     enabled: selected.includes(pack.id),
     isPrimary: selected[0] === pack.id,
+    downloading: Boolean(plugin.dictionaries?.downloading?.has(pack.id)),
   }));
 
   const handle = CiyuUI.createDictionaryPacksView({ packs }, {

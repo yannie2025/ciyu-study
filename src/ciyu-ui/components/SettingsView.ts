@@ -1167,7 +1167,7 @@ export function createSettingsView(
       createAppleGroup(
         '英语真人发音',
         [engineRow, accentRow, previewRow],
-        '单词与短语优先使用有道真人录音并自动本地缓存，整句优先自然语音，离线自动优选 macOS 高级/增强音色。'
+        '单词与短语优先使用有道真人录音并自动本地缓存，整句优先自然语音，离线自动优选系统原生自然音色。'
       )
     );
 

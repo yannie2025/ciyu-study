@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '0.9.6';
+export const CIYU_VERSION = '0.9.9';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,36 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '0.9.9',
+    date: '2026-11-30',
+    title: '本地模型启动自检与听力网络排查引导',
+    highlights: [
+      '启动时后台自动检测本地 Ollama / LM Studio 服务，若默认模型未安装则自动切换为本机已有模型，解决首次启动误报「模型不可用」的问题',
+      '听力播放器新增「?」排查提示按钮与点击播放 3.5 秒无响应自动提醒，遇到代理拦截 eol.nju.edu.cn 时清晰引导设置直连或下载离线音频',
+      '精简音频加载失败界面为清爽白底排查卡片，统一整合重试加载、下载离线音频与外部播放入口，去除冗余红色横幅',
+    ],
+  },
+  {
+    version: '0.9.8',
+    date: '2026-11-29',
+    title: '单句循环复读、跨平台三端通用与模块解耦',
+    highlights: [
+      '六级精听新增「单句循环复读」按钮与「±0.1s 高亮提前量微调器」（自动记忆，随时适配 AirPods / 蓝牙耳机延迟）',
+      '补齐社区插件商店必需的 versions.json，并完善 Windows / Linux 桌面端优雅降级（自动隐藏 macOS 专属原生项，实现一份安装包三端桌面通用）',
+      '重构拆分六级题库模块：将解析器与毫秒对齐引擎独立解耦，结构更清晰易维护',
+    ],
+  },
+  {
+    version: '0.9.7',
+    date: '2026-11-29',
+    title: '词库镜像加速、题目译文持久化与复习快捷键修复',
+    highlights: [
+      '可选离线词库按需下载接入多级高速镜像回退（jsDelivr → GitHub Raw → gh-proxy），并在下载时实时显示「下载中…」徽章与防重复开关锁',
+      '六级「题目翻译」结果跨重载持久化缓存至插件数据，翻过的题目下次打开 0ms 秒出，无需重复调用本地模型',
+      '复习页全键盘极速刷词加固：在捕获阶段监听 Space / Enter 揭晓释义、1–4 评分与 R 重听发音，修复 Space 键偶发失效问题',
+    ],
+  },
   {
     version: '0.9.6',
     date: '2026-11-29',

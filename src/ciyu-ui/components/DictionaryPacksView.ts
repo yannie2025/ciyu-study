@@ -52,18 +52,23 @@ export function createDictionaryPacksView(
     if (pack.isPrimary) {
       titleLine.appendChild(el('span', 'ciyu-badge ciyu-badge--ok', '首选'));
     }
+    if (pack.downloading) {
+      titleLine.appendChild(el('span', 'ciyu-badge ciyu-badge--accent', '下载中…'));
+    }
     text.append(
       titleLine,
       el(
         'span',
         'ciyu-toggle-desc',
-        `${pack.count.toLocaleString('zh-CN')} 词 · ${pack.sourceLabel ?? 'ECDICT 离线包'}`
+        pack.downloading
+          ? '正在从镜像高速下载并压缩缓存到本地…'
+          : `${pack.count.toLocaleString('zh-CN')} 词 · ${pack.sourceLabel ?? 'ECDICT 离线包'}`
       )
     );
     lead.appendChild(text);
 
     const actions = el('div', 'ciyu-toolbar-actions');
-    if (pack.enabled && !pack.isPrimary) {
+    if (pack.enabled && !pack.isPrimary && !pack.downloading) {
       const primaryBtn = el('button', 'ciyu-mini-btn', '设为首选');
       primaryBtn.type = 'button';
       primaryBtn.addEventListener('click', () => callbacks.onSetPrimary?.(pack.id));
@@ -72,6 +77,7 @@ export function createDictionaryPacksView(
 
     const sw = el('button', 'ciyu-switch');
     sw.type = 'button';
+    sw.disabled = Boolean(pack.downloading);
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(pack.enabled));
     sw.setAttribute('aria-label', `${pack.enabled ? '停用' : '启用'} ${pack.label}`);

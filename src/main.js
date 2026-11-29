@@ -153,11 +153,13 @@ module.exports = class CiyuPlugin extends Plugin {
       this.cet6Controller.notify();
     } });
     this.addCommand({ id: 'open-dictionaries', name: '打开词库', callback: () => this.showStudy('dictionaries').catch(reportError) });
-    this.addCommand({
-      id: 'capture-image-ocr',
-      name: '截图识别图片中的单词',
-      callback: () => this.captureImageOcr().catch(reportError),
-    });
+    if (process.platform === 'darwin') {
+      this.addCommand({
+        id: 'capture-image-ocr',
+        name: '截图识别图片中的单词',
+        callback: () => this.captureImageOcr().catch(reportError),
+      });
+    }
     this.addSettingTab(new CiyuSettings(this.app, this));
     this.registerDomEvent(document, 'contextmenu', event => {
       const target = event.target;
@@ -205,6 +207,7 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     });
     this.registerInterval(window.setInterval(() => this.refresh(['vocabulary', 'review', 'lookup']), 30_000));
+    void this.modelUi?.check?.();
     if (this.settings.autoCheckUpdates !== false && (this.settings.githubRepo || DEFAULT_SETTINGS.githubRepo)) {
       this.updateCheckTimer = window.setTimeout(() => {
         this.updateCheckTimer = null;
