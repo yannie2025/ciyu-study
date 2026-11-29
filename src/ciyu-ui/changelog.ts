@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '0.9.5';
+export const CIYU_VERSION = '0.9.6';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '0.9.6',
+    date: '2026-11-29',
+    title: '自动更新重载修复与稳定性改进',
+    highlights: [
+      '修复「设置 → 关于词屿」自动更新完成后点击「立即重载生效」无响应的问题：改为关闭设置弹窗并直接调用 Obsidian 原生重载命令完整加载新版插件文件',
+      '修复了一些已知的问题',
+    ],
+  },
   {
     version: '0.9.5',
     date: '2026-11-29',

@@ -656,15 +656,24 @@ class ModelSettings {
   }
 
   async reloadPlugin() {
+    new Notice('正在重载 Obsidian 以启用新版词屿…', 2000);
+    const app = this.plugin.app;
+    try { app?.setting?.close?.(); } catch {}
+    await new Promise(resolve => setTimeout(resolve, 120));
+    if (app?.commands?.executeCommandById?.('app:reload')) return;
+    if (typeof window !== 'undefined' && typeof window.location?.reload === 'function') {
+      window.location.reload();
+      return;
+    }
     const pluginId = this.plugin.manifest?.id || 'ciyu-study';
-    const pluginsMgr = this.plugin.app?.plugins;
+    const pluginsMgr = app?.plugins;
     if (pluginsMgr?.disablePlugin && pluginsMgr?.enablePlugin) {
-      new Notice('正在重载词屿插件…');
+      await pluginsMgr.loadManifests?.();
       await pluginsMgr.disablePlugin(pluginId);
       await pluginsMgr.enablePlugin(pluginId);
       return;
     }
-    new Notice('请前往 Obsidian「设置 → 第三方插件」关闭再开启「词屿」以完成重载。', 6000);
+    new Notice('请按 ⌘P 执行「重新加载应用」以启用新版词屿。', 6000);
   }
 
   callbacks() {
