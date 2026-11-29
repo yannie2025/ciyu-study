@@ -507,16 +507,18 @@ export function createSettingsView(
     function positionNavLens(index: number, instant = false): void {
       const targetBtn = navButtons[index];
       if (!targetBtn) return;
-      const top = targetBtn.offsetTop;
-      const height = targetBtn.offsetHeight;
+      const navRect = sideNav.getBoundingClientRect();
+      const btnRect = targetBtn.getBoundingClientRect();
+      const height = btnRect.height || targetBtn.offsetHeight;
       if (height <= 0) return;
+      const top = navRect.height > 0 ? btnRect.top - navRect.top : targetBtn.offsetTop;
       if (instant) {
         navLens.style.transition = 'none';
       } else {
         navLens.style.transition = '';
       }
       navLens.style.height = `${height}px`;
-      navLens.style.transform = `translate3d(0, ${top}px, 0) scale(1, 1)`;
+      navLens.style.transform = `translate3d(0, ${top.toFixed(1)}px, 0) scale(1, 1)`;
       if (instant) {
         void navLens.offsetHeight;
         navLens.style.transition = '';
@@ -562,195 +564,10 @@ export function createSettingsView(
       sideNav.appendChild(itemBtn);
     }
 
-    // 左侧边栏交互：单击弹簧纵移 + 长按/上下拖拽液态水滴折射 + 缓存几何尺寸与 rAF 合帧防卡顿
-    let pointerActive = false;
-    let isDragging = false;
-    let activePointerId = -1;
-    let startX = 0;
-    let startY = 0;
-    let lastY = 0;
-    let lastTime = 0;
-    let hoveredIdx = categories.findIndex((c) => c.id === activeCategory);
-    let holdTimer: number | null = null;
-    let navDragRaf: number | null = null;
-    let downCatId: AppleSettingsCategory | null = null;
-    let cachedNavRect: DOMRect | null = null;
-    let cachedNavBtns: Array<{ top: number; height: number; center: number }> = [];
-
-    function cacheNavGeometry(): void {
-      cachedNavRect = sideNav.getBoundingClientRect();
-      cachedNavBtns = navButtons.map((b) => ({
-        top: b.offsetTop,
-        height: b.offsetHeight,
-        center: b.offsetTop + b.offsetHeight / 2,
-      }));
-    }
-
-    function indexFromClientY(clientY: number): number {
-      const rect = cachedNavRect ?? sideNav.getBoundingClientRect();
-      if (rect.height <= 0 || navButtons.length === 0) return 0;
-      const rel = Math.max(0, Math.min(rect.height - 1, clientY - rect.top));
-      const list = cachedNavBtns.length === navButtons.length
-        ? cachedNavBtns
-        : navButtons.map((b) => ({
-            top: b.offsetTop,
-            height: b.offsetHeight,
-            center: b.offsetTop + b.offsetHeight / 2,
-          }));
-      let best = 0;
-      let bestDist = Infinity;
-      for (let i = 0; i < list.length; i++) {
-        const d = Math.abs(rel - list[i].center);
-        if (d < bestDist) {
-          bestDist = d;
-          best = i;
-        }
-      }
-      return best;
-    }
-
-    function updateNavDragLens(clientY: number, velocityY: number): void {
-      const rect = cachedNavRect ?? sideNav.getBoundingClientRect();
-      const ref = cachedNavBtns[hoveredIdx] ?? cachedNavBtns[0];
-      if (!ref || rect.height <= 0) return;
-      const lensH = ref.height;
-      const minY = cachedNavBtns[0]?.top ?? 8;
-      const lastBtn = cachedNavBtns[cachedNavBtns.length - 1];
-      const maxY = lastBtn ? lastBtn.top : Math.max(minY, rect.height - lensH - 8);
-      let rawY = clientY - rect.top - lensH / 2;
-      if (rawY < minY) rawY = minY - Math.min(10, (minY - rawY) * 0.18);
-      else if (rawY > maxY) rawY = maxY + Math.min(10, (rawY - maxY) * 0.18);
-
-      const speed = Math.min(1.4, Math.abs(velocityY));
-      const scaleY = 1.07 + speed * 0.08;
-      const scaleX = Math.max(0.96, 1.03 - speed * 0.03);
-      navLens.style.height = `${lensH}px`;
-      navLens.style.transform = `translate3d(0, ${rawY.toFixed(1)}px, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
-
-      const idx = indexFromClientY(clientY);
-      if (idx !== hoveredIdx) {
-        hoveredIdx = idx;
-        navButtons.forEach((b, i) => {
-          if (i === hoveredIdx) b.dataset.dragHover = 'true';
-          else delete b.dataset.dragHover;
-        });
-      }
-    }
-
-    function enterNavDrag(clientY: number): void {
-      if (isDragging) return;
-      isDragging = true;
-      sideNav.dataset.dragging = 'true';
-      hoveredIdx = indexFromClientY(clientY);
-      updateNavDragLens(clientY, 0);
-    }
-
-    const onNavWinMove = (e: PointerEvent) => {
-      if (!pointerActive || e.pointerId !== activePointerId) return;
-      if (e.pointerType === 'mouse' && e.buttons === 0) {
-        finishNavPointer(e, false);
-        return;
-      }
-      const now = performance.now();
-      const dt = Math.max(4, now - lastTime);
-      const dy = e.clientY - lastY;
-      const vel = dy / dt;
-      lastY = e.clientY;
-      lastTime = now;
-      if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 5) {
-        if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-        enterNavDrag(e.clientY);
-      }
-      if (isDragging) {
-        if (navDragRaf) cancelAnimationFrame(navDragRaf);
-        const cy = e.clientY;
-        navDragRaf = requestAnimationFrame(() => {
-          navDragRaf = null;
-          if (isDragging) updateNavDragLens(cy, vel);
-        });
-      }
-    };
-
-    const onNavWinUp = (e: PointerEvent) => finishNavPointer(e, false);
-    const onNavWinCancel = (e: PointerEvent) => finishNavPointer(e, true);
-    const onNavWinBlur = () => {
-      if (!pointerActive) return;
-      detachNavWinListeners();
-      pointerActive = false;
-      if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-      if (navDragRaf) { cancelAnimationFrame(navDragRaf); navDragRaf = null; }
-      const wasDrag = isDragging;
-      isDragging = false;
-      delete sideNav.dataset.dragging;
-      const targetIdx = wasDrag ? indexFromClientY(lastY) : categories.findIndex((c) => c.id === activeCategory);
-      cachedNavRect = null;
-      selectCategory(categories[targetIdx]?.id ?? activeCategory, true);
-      downCatId = null;
-    };
-
-    function attachNavWinListeners(): void {
-      window.addEventListener('pointermove', onNavWinMove, true);
-      window.addEventListener('pointerup', onNavWinUp, true);
-      window.addEventListener('pointercancel', onNavWinCancel, true);
-      window.addEventListener('blur', onNavWinBlur);
-    }
-
-    function detachNavWinListeners(): void {
-      window.removeEventListener('pointermove', onNavWinMove, true);
-      window.removeEventListener('pointerup', onNavWinUp, true);
-      window.removeEventListener('pointercancel', onNavWinCancel, true);
-      window.removeEventListener('blur', onNavWinBlur);
-    }
-
-    sideNav.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0) return;
-      cacheNavGeometry();
-      const hitBtn = (e.target as HTMLElement | null)?.closest<HTMLButtonElement>('.ciyu-apple-nav-item');
-      downCatId = (hitBtn?.dataset.catId as AppleSettingsCategory | undefined) ?? null;
-      pointerActive = true;
-      isDragging = false;
-      activePointerId = e.pointerId;
-      startX = e.clientX;
-      startY = e.clientY;
-      lastY = e.clientY;
-      lastTime = performance.now();
-      try { sideNav.setPointerCapture(e.pointerId); } catch {}
-      attachNavWinListeners();
-      if (holdTimer) window.clearTimeout(holdTimer);
-      holdTimer = window.setTimeout(() => {
-        if (pointerActive && !isDragging) enterNavDrag(lastY);
-      }, 160);
-    });
-
-    const finishNavPointer = (e: PointerEvent, cancelled = false) => {
-      if (!pointerActive || e.pointerId !== activePointerId) return;
-      detachNavWinListeners();
-      pointerActive = false;
-      if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-      if (navDragRaf) { cancelAnimationFrame(navDragRaf); navDragRaf = null; }
-      try {
-        if (sideNav.hasPointerCapture?.(e.pointerId)) sideNav.releasePointerCapture(e.pointerId);
-      } catch {}
-      if (isDragging) {
-        isDragging = false;
-        delete sideNav.dataset.dragging;
-        const releaseIdx = indexFromClientY(e.clientY);
-        cachedNavRect = null;
-        const target = !cancelled ? categories[releaseIdx]?.id : activeCategory;
-        selectCategory(target ?? activeCategory, true);
-      } else if (!cancelled && downCatId) {
-        cachedNavRect = null;
-        selectCategory(downCatId, true);
-      } else {
-        cachedNavRect = null;
-      }
-      downCatId = null;
-    };
-
-    // 键盘回车/空格无障碍支持
+    // 左侧分类栏点击即刻弹簧滑移切换（不使用 pointerCapture 拖拽锁，彻底杜绝弹窗内透镜卡住或遮挡文字）
     navButtons.forEach((btn, idx) => {
-      btn.addEventListener('click', (e) => {
-        if (e.detail === 0) selectCategory(categories[idx].id, true);
+      btn.addEventListener('click', () => {
+        selectCategory(categories[idx].id, true);
       });
     });
 
@@ -762,7 +579,7 @@ export function createSettingsView(
     requestAnimationFrame(syncLensNow);
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => {
-        if (!isDragging) syncLensNow();
+        syncLensNow();
       });
       ro.observe(sideNav);
     }

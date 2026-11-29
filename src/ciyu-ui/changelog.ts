@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '0.9.4';
+export const CIYU_VERSION = '0.9.5';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -14,11 +14,22 @@ export const CIYU_CHANGELOG_FOREWORD = {
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
   {
+    version: '0.9.5',
+    date: '2026-11-29',
+    title: '设置导航透镜根治与分段控件交互加固',
+    highlights: [
+      '彻底根治 Obsidian 设置弹窗内左侧分类栏玻璃透镜错位、遮挡文字与拖拽卡死问题：移除易在弹窗内锁死的指针捕获拖拽逻辑，改用纯点击弹簧滑移与像素级定位',
+      '固定设置左侧导航透镜滑移层级位于文字下方，杜绝毛玻璃胶囊遮挡或模糊分类文字',
+      '同步为全局分段控件补充 lostpointercapture 与全局 mouseup 释放兜底，防止弹窗或系统手势中断时滑块停滞',
+    ],
+  },
+  {
     version: '0.9.4',
     date: '2026-11-29',
-    title: '六级在线听力播放重试',
+    title: '六级在线听力音频自动回退修复',
     highlights: [
-      '六级在线音频直连失败时，自动尝试下载到内存后播放，点击播放可重新尝试加载。',
+      '修复六级听力在线音频偶发加载失败后播放器锁死无法播放的问题：自动检测失效音频实例并重建，重新点击播放即可重试加载',
+      '当直连音频流超时或报错时，自动通过 requestUrl 将音频拉取到内存 Blob 回退播放，并在卸载时自动释放内存引用',
     ],
   },
   {

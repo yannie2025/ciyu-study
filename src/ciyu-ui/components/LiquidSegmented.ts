@@ -157,9 +157,12 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
   };
 
   const onWinUp = (e: PointerEvent) => finishPointer(e, true);
+  const onWinMouseUp = () => {
+    if (pointerDown || isDragging) onWinBlur();
+  };
   const onWinCancel = (e: PointerEvent) => finishPointer(e, false);
   const onWinBlur = () => {
-    if (!pointerDown) return;
+    if (!pointerDown && !isDragging) return;
     detachWin();
     pointerDown = false;
     if (holdTimer) {
@@ -183,6 +186,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
   function attachWin(): void {
     window.addEventListener('pointermove', onWinMove, true);
     window.addEventListener('pointerup', onWinUp, true);
+    window.addEventListener('mouseup', onWinMouseUp, true);
     window.addEventListener('pointercancel', onWinCancel, true);
     window.addEventListener('blur', onWinBlur);
   }
@@ -190,9 +194,14 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
   function detachWin(): void {
     window.removeEventListener('pointermove', onWinMove, true);
     window.removeEventListener('pointerup', onWinUp, true);
+    window.removeEventListener('mouseup', onWinMouseUp, true);
     window.removeEventListener('pointercancel', onWinCancel, true);
     window.removeEventListener('blur', onWinBlur);
   }
+
+  container.addEventListener('lostpointercapture', () => {
+    if (pointerDown || isDragging) onWinBlur();
+  });
 
   function finishPointer(e: PointerEvent, commit: boolean): void {
     if (!pointerDown || e.pointerId !== activePointerId) return;
