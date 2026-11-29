@@ -1262,6 +1262,8 @@ class Cet6StudyController {
     this._seekGraceUntil = 0;
     this._rafHighlightId = null;
     this.audioAlignmentState = new Map();
+    this.audioBlobUrls = new Map();
+    this._audioBlobFetching = new Set();
 
     this.highlightedQuestionBlockId = null;
     this.highlightedMistakeBlockId = null;
@@ -1314,6 +1316,10 @@ class Cet6StudyController {
 
   destroy() {
     this.stopAudio();
+    for (const url of this.audioBlobUrls.values()) {
+      try { URL.revokeObjectURL(url); } catch {}
+    }
+    this.audioBlobUrls.clear();
     this.modalHandle?.destroy();
     this.modalHandle = null;
     this.deleteModalHandle?.destroy();
@@ -1554,7 +1560,9 @@ class Cet6StudyController {
   safePlayAudio(targetSec = null) {
     const paper = CET6_CATALOG.find(item => item.id === this.activePaperId);
     const doc = this.docCache.get(this.activePaperId);
-    if (!this.audio && paper && doc) this.prepareAudioForPaper(paper, doc);
+    if ((!this.audio || this.audio.error || this.audio.networkState === 3 || this.audioPaperId !== paper?.id) && paper && doc) {
+      this.prepareAudioForPaper(paper, doc);
+    }
     const audio = this.audio;
     if (!audio) return;
     this.audioError = '';
@@ -1581,6 +1589,11 @@ class Cet6StudyController {
         if (err?.name === 'AbortError' || /interrupted by a call to pause|interrupted by a new load/iu.test(msg)) {
           this.audioPlaying = !audio.paused;
           this.notify();
+          return;
+        }
+        // 在线流直连失败时自动回退到 requestUrl 本地 Blob 播放
+        if (paper && doc?.audioUrl && !this.audioBlobUrls.has(paper.id) && typeof requestUrl === 'function') {
+          void this.fallbackAudioToBlob(paper, doc, true);
           return;
         }
         this.audioPlaying = false;
@@ -1622,11 +1635,19 @@ class Cet6StudyController {
     let src = '';
     if (offlineFile && this.plugin.app.vault.adapter.getResourcePath) {
       src = this.plugin.app.vault.adapter.getResourcePath(offlinePath);
+    } else if (this.audioBlobUrls.has(paper.id)) {
+      src = this.audioBlobUrls.get(paper.id);
     } else if (doc?.audioUrl) {
       src = doc.audioUrl;
     }
     if (!src) return;
-    if (this.audio && this.audioPaperId === paper.id && this.audio.src === src) return;
+    if (
+      this.audio &&
+      !this.audio.error &&
+      this.audio.networkState !== 3 &&
+      this.audioPaperId === paper.id &&
+      this.audio.src === src
+    ) return;
 
     this.stopAudio();
     const audio = new Audio(src);
@@ -1725,14 +1746,50 @@ class Cet6StudyController {
     });
     audio.addEventListener('error', () => {
       if (this.audio !== audio) return;
+      const wasTryingToPlay = this.audioPlaying;
       this.audioPlaying = false;
       this.stopHighlightRaf();
+      if (doc?.audioUrl && !this.audioBlobUrls.has(paper.id) && typeof requestUrl === 'function') {
+        void this.fallbackAudioToBlob(paper, doc, wasTryingToPlay);
+        return;
+      }
       this.audioError = '在线听力音频暂无法加载，请点击重试或下载离线音频后播放。';
       this.notify();
     });
 
     // 后台自动执行 5ms 声学波形句级对齐（一次解码缓存，之后全程零算力毫秒高亮）
     void this.alignPaperAudioWaveform(paper, doc);
+  }
+
+  async fallbackAudioToBlob(paper, doc, autoPlay = false) {
+    if (!paper?.id || !doc?.audioUrl || this._audioBlobFetching.has(paper.id)) return;
+    this._audioBlobFetching.add(paper.id);
+    this.audioError = '';
+    this.notify();
+    try {
+      const res = await requestUrl({ url: doc.audioUrl, method: 'GET', throw: false });
+      if (!res?.arrayBuffer || res.arrayBuffer.byteLength < 4096) {
+        throw new Error(`HTTP ${res?.status || '网络异常'}`);
+      }
+      const blobUrl = URL.createObjectURL(new Blob([res.arrayBuffer], { type: 'audio/mpeg' }));
+      this.audioBlobUrls.set(paper.id, blobUrl);
+      if (this.activePaperId === paper.id) {
+        const resumeSec = this.audioCurrentTime;
+        this.prepareAudioForPaper(paper, doc);
+        if (autoPlay) {
+          this.safePlayAudio(resumeSec);
+        } else {
+          this.notify();
+        }
+      }
+    } catch {
+      if (this.activePaperId === paper.id) {
+        this.audioError = '在线听力音频加载失败，请检查网络后点击重试或下载离线音频。';
+        this.notify();
+      }
+    } finally {
+      this._audioBlobFetching.delete(paper.id);
+    }
   }
 
   startHighlightRaf() {
@@ -1840,7 +1897,9 @@ class Cet6StudyController {
   toggleAudioPlay() {
     const paper = CET6_CATALOG.find(item => item.id === this.activePaperId);
     const doc = this.docCache.get(this.activePaperId);
-    if (!this.audio && paper && doc) this.prepareAudioForPaper(paper, doc);
+    if ((!this.audio || this.audio.error || this.audio.networkState === 3 || this.audioPaperId !== paper?.id) && paper && doc) {
+      this.prepareAudioForPaper(paper, doc);
+    }
     if (!this.audio) return;
     if (this.audio.paused) {
       const clip = this.activeClipRange();

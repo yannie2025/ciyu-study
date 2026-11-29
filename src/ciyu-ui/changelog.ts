@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '0.9.3';
+export const CIYU_VERSION = '0.9.4';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,14 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '0.9.4',
+    date: '2026-11-29',
+    title: '六级在线听力播放重试',
+    highlights: [
+      '六级在线音频直连失败时，自动尝试下载到内存后播放，点击播放可重新尝试加载。',
+    ],
+  },
   {
     version: '0.9.3',
     date: '2026-11-29',
