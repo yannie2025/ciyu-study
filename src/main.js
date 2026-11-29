@@ -135,6 +135,7 @@ module.exports = class CiyuPlugin extends Plugin {
       id: 'archive', name: '打开每日归档', callback: () => this.showStudy('archive').catch(reportError),
     });
     this.addCommand({ id: 'undo-note', name: '撤销最近的词屿笔记操作', callback: () => this.undoNote().catch(reportError) });
+    this.addCommand({ id: 'empty-trash', name: '清空词屿回收站', callback: () => this.emptyStudyTrash().catch(reportError) });
     this.addCommand({ id: 'open-exams', name: '打开六级题库', callback: () => {
       this.cet6Controller.subView = 'bank';
       return this.showStudy('exams').catch(reportError);
@@ -152,7 +153,28 @@ module.exports = class CiyuPlugin extends Plugin {
       this.cet6Controller.notify();
     } });
     this.addCommand({ id: 'open-dictionaries', name: '打开词库', callback: () => this.showStudy('dictionaries').catch(reportError) });
+    this.addCommand({
+      id: 'capture-image-ocr',
+      name: '截图识别图片中的单词',
+      callback: () => this.captureImageOcr().catch(reportError),
+    });
     this.addSettingTab(new CiyuSettings(this.app, this));
+    this.registerDomEvent(document, 'contextmenu', event => {
+      const target = event.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      if (!target.closest('.markdown-preview-view, .markdown-source-view')) return;
+      if (process.platform !== 'darwin' || typeof Menu === 'undefined') return;
+      const menu = new Menu();
+      menu.addItem(item => {
+        item
+          .setTitle('词屿：识别图片中的单词')
+          .setIcon('search')
+          .onClick(() => {
+            void this.ocrImageElement(target).catch(reportError);
+          });
+      });
+      menu.showAtMouseEvent(event);
+    });
     this.registerDomEvent(document, 'mouseup', event => {
       window.requestAnimationFrame(() => {
         if (!this.lifecycle.signal.aborted) this.showSelectionButton(event);
@@ -183,9 +205,19 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     });
     this.registerInterval(window.setInterval(() => this.refresh(['vocabulary', 'review', 'lookup']), 30_000));
+    if (this.settings.autoCheckUpdates !== false && (this.settings.githubRepo || DEFAULT_SETTINGS.githubRepo)) {
+      this.updateCheckTimer = window.setTimeout(() => {
+        this.updateCheckTimer = null;
+        void this.modelUi?.checkForUpdates({ silent: true });
+      }, 6000);
+    }
   }
 
   onunload() {
+    if (this.updateCheckTimer) {
+      window.clearTimeout(this.updateCheckTimer);
+      this.updateCheckTimer = null;
+    }
     this.lifecycle?.abort();
     this.removeReadingButton();
     this.closeSelection();
@@ -282,6 +314,38 @@ module.exports = class CiyuPlugin extends Plugin {
       leaf.view.handle?.element.querySelector('.ciyu-search-input')?.focus();
     }
     return leaf.view;
+  }
+
+  async captureImageOcr() {
+    const view = await this.showStudy('lookup');
+    await view?.lookupSession?.captureImageOcr();
+  }
+
+  async ocrImageElement(imgEl) {
+    let bytes = null;
+    try {
+      const w = imgEl.naturalWidth || imgEl.width;
+      const h = imgEl.naturalHeight || imgEl.height;
+      if (w > 0 && h > 0) {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx?.drawImage(imgEl, 0, 0, w, h);
+        const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        if (blob) bytes = new Uint8Array(await blob.arrayBuffer());
+      }
+    } catch {}
+
+    if (!bytes && imgEl.src) {
+      const res = await fetch(imgEl.src);
+      if (res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+    }
+    if (!bytes?.byteLength) {
+      throw new Error('无法读取该图片内容，可改用「截图识词」框选识别。');
+    }
+    const view = await this.showStudy('lookup');
+    await view?.lookupSession?.runImageOcr(bytes, '笔记图片识词');
   }
 
   noteView() {
@@ -599,6 +663,56 @@ module.exports = class CiyuPlugin extends Plugin {
     await this.ensureFolder(STUDY_TRASH);
     const target = STUDY_TRASH + '/' + randomUUID().slice(0, 8) + ' ' + file.name;
     await this.app.vault.rename(file, target);
+  }
+
+  trashFiles() {
+    const folder = this.app.vault.getAbstractFileByPath(STUDY_TRASH);
+    if (!(folder instanceof TFolder)) return [];
+    const out = [];
+    const walk = dir => {
+      for (const child of dir.children || []) {
+        if (child instanceof TFile) out.push(child);
+        else if (child instanceof TFolder) walk(child);
+      }
+    };
+    walk(folder);
+    return out;
+  }
+
+  async emptyStudyTrash() {
+    const folder = this.app.vault.getAbstractFileByPath(STUDY_TRASH);
+    if (!(folder instanceof TFolder)) {
+      new Notice('词屿回收站已经是空的。');
+      return 0;
+    }
+    const files = [];
+    const subFolders = [];
+    const walk = dir => {
+      for (const child of [...(dir.children || [])]) {
+        if (child instanceof TFile) files.push(child);
+        else if (child instanceof TFolder) {
+          walk(child);
+          subFolders.push(child);
+        }
+      }
+    };
+    walk(folder);
+    if (!files.length && !subFolders.length) {
+      new Notice('词屿回收站已经是空的。');
+      return 0;
+    }
+    for (const file of files) {
+      await this.app.vault.delete(file, true);
+    }
+    for (const sub of subFolders) {
+      try { await this.app.vault.delete(sub, true); } catch {}
+    }
+    if (Array.isArray(this.noteUndo)) {
+      this.noteUndo = this.noteUndo.filter(a => !a?.file?.path?.startsWith(STUDY_TRASH + '/'));
+    }
+    this.refresh(['archive', 'exams']);
+    new Notice(`已清空词屿回收站（共清理 ${files.length} 个文件）。`);
+    return files.length;
   }
 
   async removeStudyNote(file) {
@@ -952,6 +1066,39 @@ module.exports = class CiyuPlugin extends Plugin {
     }
     this.refresh(['archive', 'lookup']);
     return { roots, derivatives };
+  }
+
+  async removeArchiveWordBlock(notePath, term, blockId = '') {
+    const file = this.app.vault.getAbstractFileByPath(notePath);
+    if (!(file instanceof TFile)) throw new Error('找不到对应的每日归档笔记。');
+    const editor = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
+      .find(view => view.file === file && view.getMode() === 'source')?.editor;
+    const change = { file };
+    if (editor) {
+      const before = editor.getValue();
+      const res = removeMarkdownArchiveBlock(before, term, blockId);
+      if (!res.removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
+      change.before = before;
+      editor.setValue(res.content);
+      change.after = editor.getValue();
+    } else {
+      let removed = false;
+      await this.app.vault.process(file, text => {
+        const res = removeMarkdownArchiveBlock(text, term, blockId);
+        if (!res.removed) return text;
+        removed = true;
+        change.before = text;
+        change.after = res.content;
+        return res.content;
+      });
+      if (!removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
+    }
+    this.noteChange(change);
+    if (this.archiveReturnTarget?.path === file.path) {
+      this.archiveReturnTarget = null;
+    }
+    this.refresh(['archive', 'lookup']);
+    return true;
   }
 
   async openArchiveEntry(notePath, term, blockId = '', line = 0, jumpedEntryId = '') {

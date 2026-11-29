@@ -1178,6 +1178,23 @@
 .ciyu-ui .ciyu-segment-item[data-active="true"] {
   background: var(--ciyu-accent-soft);
   border-color: var(--ciyu-accent-border);
+  box-shadow: inset 3px 0 0 var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-segment-item[data-active="true"]:has(.ciyu-sentence-stack) {
+  background: var(--ciyu-reading-bg-solid);
+  border-color: var(--ciyu-accent-border);
+  box-shadow: none;
+}
+
+.ciyu-ui .ciyu-segment-item[data-active="true"] .ciyu-segment-zh {
+  color: var(--ciyu-text-primary);
+  font-weight: 500;
+}
+
+.ciyu-ui .ciyu-segment-item[data-active="true"]:has(.ciyu-sentence-stack) .ciyu-segment-zh {
+  color: var(--ciyu-text-secondary);
+  font-weight: 400;
 }
 
 .ciyu-ui .ciyu-segment-top {
@@ -1328,8 +1345,38 @@
   cursor: pointer;
 }
 
-.ciyu-ui .ciyu-option-btn > span:last-child {
+.ciyu-ui .ciyu-option-btn > span:last-child,
+.ciyu-ui .ciyu-option-en {
   cursor: text;
+}
+
+.ciyu-ui .ciyu-option-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-option-zh {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ciyu-text-secondary);
+  cursor: text;
+}
+
+.ciyu-ui .ciyu-question-stem-zh {
+  margin: -2px 0 2px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-question-trans-error {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ciyu-danger);
 }
 
 .ciyu-ui .ciyu-option-btn:hover {
@@ -1641,6 +1688,44 @@
   color: var(--ciyu-warning);
 }
 
+/* 题目与选项中文翻译切换芯片 */
+.ciyu-ui .ciyu-translate-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  height: 23px;
+  min-width: 72px;
+  padding: 0 8px;
+  border-radius: var(--ciyu-radius-pill);
+  font-size: 11px;
+  font-weight: 550;
+  color: var(--ciyu-text-secondary);
+  background: transparent;
+  border: 1px solid var(--ciyu-border-outer);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all var(--ciyu-dur-fast) ease;
+}
+
+.ciyu-ui .ciyu-translate-chip:hover:not(:disabled) {
+  color: var(--ciyu-accent-text);
+  border-color: var(--ciyu-accent-border);
+  background: var(--ciyu-accent-soft);
+}
+
+.ciyu-ui .ciyu-translate-chip--active {
+  color: var(--ciyu-accent-text);
+  border-color: var(--ciyu-accent-border);
+  background: var(--ciyu-accent-soft);
+}
+
+.ciyu-ui .ciyu-translate-chip--loading,
+.ciyu-ui .ciyu-translate-chip:disabled {
+  opacity: 0.68;
+  cursor: wait;
+}
+
 /* 交卷判分后选项状态与双向跳转目标块高亮 */
 .ciyu-ui .ciyu-option-btn--correct {
   border-color: rgba(52, 199, 89, 0.48) !important;
@@ -1673,15 +1758,25 @@
 }
 
 .ciyu-ui .ciyu-sentence-pair {
-  padding: 5px 8px;
+  padding: 6px 9px;
   border-radius: var(--ciyu-radius-xs);
-  border-left: 2px solid transparent;
-  transition: background var(--ciyu-dur-fast) ease, border-color var(--ciyu-dur-fast) ease;
+  border-left: 3px solid transparent;
+  transition: background 60ms ease-out, border-color 60ms ease-out;
 }
 
 .ciyu-ui .ciyu-sentence-pair[data-active="true"] {
   background: var(--ciyu-accent-soft);
   border-left-color: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-sentence-pair[data-active="true"] .ciyu-segment-en {
+  color: var(--ciyu-text-primary);
+  font-weight: 550;
+}
+
+.ciyu-ui .ciyu-sentence-pair[data-active="true"] .ciyu-segment-zh {
+  color: var(--ciyu-text-primary) !important;
+  font-weight: 500 !important;
 }
 
 .ciyu-ui .ciyu-sentence-clickable {

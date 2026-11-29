@@ -12,7 +12,7 @@ import type {
   UIComponentHandle,
 } from '../types';
 
-type AppleSettingsCategory = 'appearance' | 'dictionaries' | 'speech' | 'model' | 'vault' | 'about';
+type AppleSettingsCategory = 'hotkeys' | 'appearance' | 'dictionaries' | 'speech' | 'model' | 'vault' | 'about';
 type SquircleTone = 'blue' | 'cyan' | 'pink' | 'indigo' | 'purple' | 'orange' | 'green' | 'gray';
 
 function connectionMeta(status: OllamaConnectionStatus): {
@@ -325,9 +325,72 @@ export function createSettingsView(
   callbacks: SettingsViewCallbacks = {}
 ): UIComponentHandle<SettingsViewProps> {
   let props = initialProps;
-  let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'appearance';
+  let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'hotkeys';
   let narrowFilter: AppleSettingsCategory | 'all' = initialProps.requestedCategory ?? 'all';
   let aboutChangelogExpanded = false;
+  let recordingCommandId: string | null = null;
+  let hotkeyCaptureCleanup: (() => void) | null = null;
+
+  function stopHotkeyRecording(): void {
+    recordingCommandId = null;
+    hotkeyCaptureCleanup?.();
+    hotkeyCaptureCleanup = null;
+  }
+
+  function formatHotkeyDisplay(h: { modifiers: string[]; key: string }): string[] {
+    const modSymbols: Record<string, string> = {
+      Mod: '⌘',
+      Meta: '⌘',
+      Ctrl: '⌃',
+      Control: '⌃',
+      Alt: '⌥',
+      Shift: '⇧',
+    };
+    const parts = (h.modifiers || []).map((m) => modSymbols[m] ?? m);
+    const keyLabel = h.key === ' ' ? 'Space' : h.key.length === 1 ? h.key.toUpperCase() : h.key;
+    parts.push(keyLabel);
+    return parts;
+  }
+
+  function startHotkeyRecording(commandId: string): void {
+    stopHotkeyRecording();
+    recordingCommandId = commandId;
+    const doc = root.ownerDocument;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (e.key === 'Escape') {
+        stopHotkeyRecording();
+        render();
+        return;
+      }
+      if (['Meta', 'Control', 'Alt', 'Shift', 'CapsLock'].includes(e.key)) return;
+      const modifiers: string[] = [];
+      if (e.metaKey) modifiers.push('Mod');
+      if (e.ctrlKey) modifiers.push('Ctrl');
+      if (e.altKey) modifiers.push('Alt');
+      if (e.shiftKey) modifiers.push('Shift');
+      if (modifiers.length === 0 && !/^F\d{1,2}$/u.test(e.key)) {
+        showCiyuToast('请配合 ⌘ / ⌃ / ⌥ / ⇧ 修饰键组合绑定快捷键', { tone: 'warning' });
+        return;
+      }
+      let key = e.key;
+      if (e.code?.startsWith('Key') && e.code.length === 4) {
+        key = e.code.slice(3).toUpperCase();
+      } else if (e.code?.startsWith('Digit') && e.code.length === 6) {
+        key = e.code.slice(5);
+      } else if (key.length === 1) {
+        key = key.toUpperCase();
+      }
+      stopHotkeyRecording();
+      callbacks.onSetHotkey?.(commandId, { modifiers, key });
+      render();
+    };
+    doc?.addEventListener('keydown', onKey, true);
+    hotkeyCaptureCleanup = () => doc?.removeEventListener('keydown', onKey, true);
+    render();
+  }
   let proMotionBadgeEl: HTMLSpanElement | null = null;
   const unsubProMotion = subscribeProMotion((state) => {
     if (proMotionBadgeEl) {
@@ -388,6 +451,7 @@ export function createSettingsView(
       icon: IconName;
       tone: SquircleTone;
     }> = [
+      { id: 'hotkeys', label: '快捷键绑定', shortLabel: '快捷键', icon: 'scan-text', tone: 'purple' },
       { id: 'appearance', label: '外观与配色', shortLabel: '外观', icon: 'sparkles', tone: 'blue' },
       { id: 'dictionaries', label: '离线词库', shortLabel: '词库', icon: 'book-open', tone: 'green' },
       { id: 'speech', label: '朗读与发音', shortLabel: '发音', icon: 'volume-2', tone: 'pink' },
@@ -702,6 +766,82 @@ export function createSettingsView(
       });
       ro.observe(sideNav);
     }
+
+    // ==================== 分类 0：快捷键绑定（置顶首位） ====================
+    const hotkeysPane = el('div', 'ciyu-apple-pane');
+    hotkeysPane.dataset.applePane = 'hotkeys';
+    const hkHeadRow = el('div', 'ciyu-session-head');
+    hkHeadRow.appendChild(el('h3', 'ciyu-apple-pane-title', '快捷键绑定'));
+    if (callbacks.onOpenObsidianHotkeys) {
+      const openObsHkBtn = el('button', 'ciyu-mini-btn', 'Obsidian 快捷键 ↗');
+      openObsHkBtn.type = 'button';
+      openObsHkBtn.title = '打开 Obsidian 原生快捷键设置并筛选词屿命令';
+      openObsHkBtn.addEventListener('click', () => callbacks.onOpenObsidianHotkeys?.());
+      hkHeadRow.appendChild(openObsHkBtn);
+    }
+    hotkeysPane.appendChild(hkHeadRow);
+
+    const hkItems = props.hotkeys ?? [];
+    const hkRows: HTMLElement[] = [];
+    for (const item of hkItems) {
+      const isRec = recordingCommandId === item.commandId;
+      const row = el('div', 'ciyu-apple-row');
+      const textWrap = el('div', 'ciyu-toggle-text');
+      textWrap.appendChild(el('span', 'ciyu-toggle-title', item.name));
+      if (item.description) {
+        textWrap.appendChild(el('span', 'ciyu-toggle-desc', item.description));
+      }
+
+      const rightWrap = el('div', 'ciyu-toolbar-actions');
+      if (isRec) {
+        const recPill = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-hotkey-recording', '请按下组合键…');
+        recPill.type = 'button';
+        recPill.title = '按 Esc 或点击取消录制';
+        recPill.addEventListener('click', () => {
+          stopHotkeyRecording();
+          render();
+        });
+        rightWrap.appendChild(recPill);
+      } else {
+        if (item.hotkeys.length > 0) {
+          const capWrap = el('span', 'ciyu-hotkey-caps');
+          for (const sym of formatHotkeyDisplay(item.hotkeys[0])) {
+            capWrap.appendChild(el('kbd', 'ciyu-kbd', sym));
+          }
+          rightWrap.appendChild(capWrap);
+        }
+        const bindBtn = el(
+          'button',
+          item.hotkeys.length > 0 ? 'ciyu-mini-btn' : 'ciyu-mini-btn ciyu-mini-btn--accent',
+          item.hotkeys.length > 0 ? '修改' : '绑定'
+        );
+        bindBtn.type = 'button';
+        bindBtn.addEventListener('click', () => startHotkeyRecording(item.commandId));
+        rightWrap.appendChild(bindBtn);
+
+        if (item.hotkeys.length > 0 && callbacks.onClearHotkey) {
+          const clearHkBtn = el('button', 'ciyu-icon-btn');
+          clearHkBtn.type = 'button';
+          clearHkBtn.title = '清除该快捷键';
+          clearHkBtn.setAttribute('aria-label', `清除 ${item.name} 快捷键`);
+          clearHkBtn.appendChild(createIcon('x', 'sm'));
+          clearHkBtn.addEventListener('click', () => callbacks.onClearHotkey?.(item.commandId));
+          rightWrap.appendChild(clearHkBtn);
+        }
+      }
+
+      row.append(textWrap, rightWrap);
+      hkRows.push(row);
+    }
+
+    if (hkRows.length === 0) {
+      const emptyHk = el('div', 'ciyu-apple-row');
+      emptyHk.appendChild(el('span', 'ciyu-toggle-desc', '在 Obsidian 桌面端打开设置即可直接录制并绑定全局快捷键。'));
+      hkRows.push(emptyHk);
+    }
+    hotkeysPane.appendChild(
+      createAppleGroup('全局快捷命令（点击「绑定」后直接按下组合键，如 ⌘⇧O）', hkRows)
+    );
 
     // ==================== 分类 A：外观与配色 ====================
     const appearancePane = el('div', 'ciyu-apple-pane');
@@ -1643,6 +1783,140 @@ export function createSettingsView(
     aboutPane.dataset.applePane = 'about';
     aboutPane.appendChild(el('h3', 'ciyu-apple-pane-title', '关于词屿'));
 
+    // 自动更新板块（自动查找 GitHub 最新 Release 并一键覆盖更新，严格保留 data.json）
+    const upd = props.pluginUpdate ?? {
+      repo: '',
+      autoCheck: true,
+      status: 'idle' as const,
+      currentVersion: CIYU_VERSION,
+    };
+
+    const updateStatusRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
+    const updLead = el('div', 'ciyu-apple-row-lead');
+    updLead.append(
+      createSquircleIcon('refresh-cw', upd.status === 'available' || upd.status === 'updated' ? 'green' : 'blue'),
+      (() => {
+        const t = el('div', 'ciyu-toggle-text');
+        const headLine = el('div', 'ciyu-paper-info');
+        headLine.appendChild(el('span', 'ciyu-toggle-title', '软件更新'));
+        const badgeText =
+          upd.status === 'checking'
+            ? '检查中…'
+            : upd.status === 'updating'
+            ? '正在更新…'
+            : upd.status === 'available'
+            ? `发现 v${upd.latestVersion}`
+            : upd.status === 'updated'
+            ? '已更新 · 待重载'
+            : upd.status === 'up-to-date'
+            ? '已是最新'
+            : upd.status === 'error'
+            ? '检查失败'
+            : `v${upd.currentVersion}`;
+        const badgeCls =
+          upd.status === 'available' || upd.status === 'updated' || upd.status === 'up-to-date'
+            ? 'ciyu-badge ciyu-badge--ok'
+            : upd.status === 'error'
+            ? 'ciyu-badge ciyu-badge--error'
+            : 'ciyu-badge ciyu-badge--neutral';
+        headLine.appendChild(el('span', badgeCls, badgeText));
+        t.append(
+          headLine,
+          el(
+            'span',
+            'ciyu-toggle-desc',
+            upd.message ||
+              (upd.repo
+                ? `当前 v${upd.currentVersion} · 仓库 ${upd.repo}${upd.lastCheckedAt ? ` · 上次检查 ${upd.lastCheckedAt}` : ''}`
+                : `当前 v${upd.currentVersion} · 填入 GitHub 仓库（owner/repo）即可自动检查并一键更新`)
+          )
+        );
+        return t;
+      })()
+    );
+
+    const updActions = el('div', 'ciyu-toolbar-actions');
+    if (upd.status === 'updated') {
+      const reloadBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '立即重载生效');
+      reloadBtn.type = 'button';
+      reloadBtn.addEventListener('click', () => callbacks.onReloadPlugin?.());
+      updActions.appendChild(reloadBtn);
+    } else if (upd.status === 'available') {
+      const installBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+      installBtn.type = 'button';
+      installBtn.append(
+        createIcon('download', 'sm'),
+        el('span', undefined, `更新到 v${upd.latestVersion}`)
+      );
+      installBtn.addEventListener('click', () => callbacks.onInstallPluginUpdate?.());
+      updActions.appendChild(installBtn);
+
+      if (upd.releaseUrl) {
+        const relLinkBtn = el('button', 'ciyu-mini-btn', '查看发布页');
+        relLinkBtn.type = 'button';
+        relLinkBtn.addEventListener('click', () => window.open(upd.releaseUrl!, '_blank', 'noopener'));
+        updActions.appendChild(relLinkBtn);
+      }
+    } else {
+      const checkBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+      checkBtn.type = 'button';
+      checkBtn.disabled = upd.status === 'checking' || upd.status === 'updating';
+      checkBtn.append(
+        createIcon('refresh-cw', 'sm'),
+        el('span', undefined, upd.status === 'checking' ? '检查中…' : '检查更新')
+      );
+      checkBtn.addEventListener('click', () => callbacks.onCheckPluginUpdate?.());
+      updActions.appendChild(checkBtn);
+    }
+    updateStatusRow.append(updLead, updActions);
+
+    const repoRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+    const repoForm = el('form', 'ciyu-endpoint-row');
+    const repoInput = el('input', 'ciyu-input');
+    repoInput.type = 'text';
+    repoInput.value = upd.repo;
+    repoInput.placeholder = 'GitHub 仓库（如 username/ciyu-study 或完整链接）';
+    repoInput.setAttribute('aria-label', 'GitHub 仓库地址');
+    const repoSaveBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存');
+    repoSaveBtn.type = 'submit';
+    repoForm.append(repoInput, repoSaveBtn);
+    repoForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      callbacks.onGithubRepoChange?.(repoInput.value.trim());
+    });
+    repoRow.append(
+      el('span', 'ciyu-toggle-desc', '绑定 GitHub 仓库后，自动读取最新 Release 并安全覆盖 main.js / styles.css / manifest.json（不改动 data.json）'),
+      repoForm
+    );
+
+    const updateRows: HTMLElement[] = [
+      updateStatusRow,
+      repoRow,
+      createToggleRow({
+        title: '启动时自动检查更新',
+        description: '打开 Obsidian 时在后台静默检查 GitHub 是否有新版本',
+        icon: 'sparkles',
+        tone: 'cyan',
+        checked: upd.autoCheck,
+        onChange: (next) => callbacks.onToggleAutoCheckUpdates?.(next),
+      }),
+    ];
+
+    if ((upd.status === 'available' || upd.status === 'updated') && upd.releaseNotes) {
+      const notesRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+      notesRow.append(
+        el(
+          'span',
+          'ciyu-toggle-title',
+          `${upd.releaseName || `v${upd.latestVersion}`}${upd.publishedAt ? ` · ${upd.publishedAt}` : ''} 更新内容`
+        ),
+        el('pre', 'ciyu-vault-tree', upd.releaseNotes)
+      );
+      updateRows.push(notesRow);
+    }
+
+    aboutPane.appendChild(createAppleGroup('自动更新（GitHub）', updateRows));
+
     const heroRow = el('div', 'ciyu-apple-row ciyu-apple-about-hero');
     const brandIcon = el('span', 'ciyu-apple-about-icon');
     brandIcon.appendChild(createBrandLogo());
@@ -1653,24 +1927,25 @@ export function createSettingsView(
     );
     heroRow.append(brandIcon, brandInfo);
 
-    const githubRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
+    const githubRow = el('button', 'ciyu-apple-row ciyu-apple-row--with-icon ciyu-apple-row--clickable');
+    githubRow.type = 'button';
+    const repoSlug = upd.repo || 'yannie2025/ciyu-study';
     const githubLead = el('div', 'ciyu-apple-row-lead');
     githubLead.append(
       createSquircleIcon('book-open', 'gray'),
       (() => {
         const t = el('div', 'ciyu-toggle-text');
         t.append(
-          el('span', 'ciyu-toggle-title', '开源至 GitHub'),
-          el('span', 'ciyu-toggle-desc', '查看源码、更新日志和正式安装包')
+          el('span', 'ciyu-toggle-title', '开源仓库（GitHub）'),
+          el('span', 'ciyu-toggle-desc', `https://github.com/${repoSlug}`)
         );
         return t;
       })()
     );
-    const githubLink = el('a', 'ciyu-mini-btn', '打开 GitHub');
-    githubLink.href = 'https://github.com/yannie2025/ciyu-study';
-    githubLink.target = '_blank';
-    githubLink.rel = 'noopener noreferrer';
-    githubRow.append(githubLead, githubLink);
+    githubRow.append(githubLead, el('span', 'ciyu-apple-value', '打开 ↗'));
+    githubRow.addEventListener('click', () =>
+      window.open(`https://github.com/${repoSlug}`, '_blank', 'noopener')
+    );
 
     const logToggleRow = el('button', 'ciyu-apple-row ciyu-apple-row--with-icon ciyu-apple-row--clickable');
     logToggleRow.type = 'button';
@@ -1733,7 +2008,7 @@ export function createSettingsView(
       );
     }
 
-    detail.append(appearancePane, dictionariesPane, speechPane, modelPane, vaultPane, aboutPane);
+    detail.append(hotkeysPane, appearancePane, dictionariesPane, speechPane, modelPane, vaultPane, aboutPane);
     layout.append(sideNav, detail);
     root.append(narrowBar, layout);
   }
@@ -1762,6 +2037,7 @@ export function createSettingsView(
           (label !== 'Ollama 服务地址' || old.endpoint === props.endpoint) &&
           (label !== '每日归档目录' || old.archiveFolder === props.archiveFolder) &&
           (label !== '本地模型名称' || old.selectedModelId === props.selectedModelId) &&
+          (label !== 'GitHub 仓库地址' || old.pluginUpdate?.repo === props.pluginUpdate?.repo) &&
           label !== '玻璃不透明度'
         ) {
           const editedInput = edited.find((item) => item[0] === label);
@@ -1776,6 +2052,7 @@ export function createSettingsView(
       }
     },
     destroy() {
+      stopHotkeyRecording();
       unsubProMotion();
       root.remove();
     },

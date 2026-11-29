@@ -666,6 +666,416 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
   };
 }
 
+function formatClockMs(sec) {
+  const safe = Math.max(0, Number.isFinite(sec) ? sec : 0);
+  const m = Math.floor(safe / 60);
+  const s = Math.floor(safe % 60);
+  const tenths = Math.floor((safe - Math.floor(safe)) * 10);
+  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${tenths}`;
+}
+
+function splitEnglishSentences(text) {
+  const raw = String(text || '').replace(/\s+/gu, ' ').trim();
+  if (!raw) return [];
+  const protectedText = raw
+    .replace(/\b(Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|No|vs|etc|Fig|Inc|Ltd|Jan|Feb|Mar|Apr|Aug|Sept|Oct|Nov|Dec)\./gu, '$1\u0001')
+    .replace(/\b([A-Za-z])\.(?=[A-Za-z]\.)/gu, '$1\u0001')
+    .replace(/\b(e\.g|i\.e|a\.m|p\.m|U\.S|U\.K)\./giu, m => m.replace(/\./g, '\u0001'))
+    .replace(/(\d)\.(\d)/gu, '$1\u0001$2');
+  const parts = protectedText
+    .split(/(?<=[.!?]["”’）)]?)\s+(?=[A-Z0-9"“‘(\[])/u)
+    .map(s => s.replace(/\u0001/g, '.').trim())
+    .filter(Boolean);
+  return parts.length ? parts : [raw];
+}
+
+function splitChineseSentences(text) {
+  const raw = String(text || '').replace(/\s+/gu, ' ').trim();
+  if (!raw) return [];
+  const parts = raw
+    .split(/(?<=[。！？]["”’）)]?)\s*/u)
+    .map(s => s.trim())
+    .filter(Boolean);
+  return parts.length ? parts : [raw];
+}
+
+function pairEnZhSentences(enList, zhText) {
+  if (!enList.length) return [];
+  const zhRaw = String(zhText || '').trim();
+  if (!zhRaw) return enList.map(en => ({ en, zh: undefined }));
+  if (enList.length === 1) return [{ en: enList[0], zh: zhRaw }];
+
+  let zhList = splitChineseSentences(zhRaw);
+  if (zhList.length === enList.length) {
+    return enList.map((en, idx) => ({ en, zh: zhList[idx] }));
+  }
+
+  // 中文句数少于英文句数时，尝试按分号/逗号在较长中文句内细分，尽量保证每句英文都有对应中文
+  if (zhList.length < enList.length) {
+    const expanded = [];
+    for (const z of zhList) {
+      if (expanded.length + (zhList.length - expanded.length) < enList.length && z.length >= 16) {
+        const sub = z.split(/(?<=[；;，,])\s*/u).map(s => s.trim()).filter(Boolean);
+        if (sub.length > 1) {
+          expanded.push(...sub);
+          continue;
+        }
+      }
+      expanded.push(z);
+    }
+    if (expanded.length >= zhList.length) zhList = expanded;
+  }
+
+  const totalEn = enList.reduce((acc, s) => acc + Math.max(1, s.length), 0) || 1;
+  const totalZh = zhList.reduce((acc, s) => acc + Math.max(1, s.length), 0) || 1;
+  const buckets = Array.from({ length: enList.length }, () => []);
+  let zhCum = 0;
+  for (const z of zhList) {
+    const midRatio = (zhCum + z.length * 0.5) / totalZh;
+    zhCum += z.length;
+    let enCum = 0;
+    let targetIdx = enList.length - 1;
+    for (let i = 0; i < enList.length; i++) {
+      enCum += Math.max(1, enList[i].length);
+      if (enCum / totalEn >= midRatio) {
+        targetIdx = i;
+        break;
+      }
+    }
+    buckets[targetIdx].push(z);
+  }
+  return enList.map((en, idx) => ({
+    en,
+    zh: buckets[idx].length ? buckets[idx].join('') : undefined,
+  }));
+}
+
+function estimateSentenceSpeechWeight(text) {
+  const s = String(text || '');
+  const words = s.match(/[A-Za-z0-9']+/g) || [];
+  let syllables = 0;
+  for (const w of words) {
+    const cleanW = w.toLowerCase().replace(/[^a-z]/g, '');
+    if (!cleanW) {
+      syllables += 1.5;
+      continue;
+    }
+    const groups = cleanW.replace(/(?:[^laeiouy]es|ed|[^laeiouy]e)$/u, '').match(/[aeiouy]{1,2}/g);
+    syllables += Math.max(1, groups ? groups.length : 1);
+  }
+  const commas = (s.match(/[,;:—–]/g) || []).length;
+  const ends = (s.match(/[.!?]/g) || []).length;
+  return Math.max(2.5, syllables * 0.45 + commas * 0.9 + ends * 1.4);
+}
+
+function ensureGroupSentenceUnits(grp) {
+  if (!grp || !Array.isArray(grp.segments) || grp.segments.length === 0) return;
+  const groupStart = typeof grp.startSec === 'number' ? grp.startSec : 0;
+  let anySentenceTimed = false;
+  for (const seg of grp.segments) {
+    const enSents = splitEnglishSentences(seg.textEn);
+    const pairs = pairEnZhSentences(enSents, seg.translationZh);
+    const hasSegSpan = typeof seg.startSec === 'number' && typeof seg.endSec === 'number' && seg.endSec > seg.startSec;
+    const weights = pairs.map(p => estimateSentenceSpeechWeight(p.en));
+    const totalW = weights.reduce((a, b) => a + b, 0) || 1;
+    let cum = 0;
+    seg.sentences = pairs.map((pair, idx) => {
+      let startSec;
+      let endSec;
+      if (hasSegSpan) {
+        const span = seg.endSec - seg.startSec;
+        startSec = Math.round((seg.startSec + (cum / totalW) * span) * 1000) / 1000;
+        cum += weights[idx];
+        endSec = idx === pairs.length - 1
+          ? Math.round(seg.endSec * 1000) / 1000
+          : Math.round((seg.startSec + (cum / totalW) * span) * 1000) / 1000;
+        anySentenceTimed = true;
+      }
+      return {
+        id: `${seg.id}-s${idx + 1}`,
+        startSec,
+        endSec,
+        timeLabel: typeof startSec === 'number' ? formatClockMs(startSec - groupStart) : undefined,
+        en: pair.en,
+        zh: pair.zh,
+      };
+    });
+  }
+  if (anySentenceTimed) {
+    grp.timestampLevel = 'sentence';
+    grp.hasTimestamps = true;
+  }
+}
+
+function applyExactSentenceTimingsForGroup(paperId, grp, groupIndex) {
+  if (!grp || !Array.isArray(grp.segments) || !grp.segments.length) return false;
+  if (typeof CET6_SENTENCE_TIMINGS === 'undefined') return false;
+  const paperTimings = CET6_SENTENCE_TIMINGS?.[paperId];
+  const grpTimings = Array.isArray(paperTimings) ? paperTimings[groupIndex] : null;
+  if (!Array.isArray(grpTimings) || !grpTimings.length) return false;
+
+  ensureGroupSentenceUnits(grp);
+  let firstStart = Infinity;
+  let lastEnd = 0;
+  let appliedCount = 0;
+
+  for (let sIdx = 0; sIdx < grp.segments.length && sIdx < grpTimings.length; sIdx++) {
+    const seg = grp.segments[sIdx];
+    const segTimings = grpTimings[sIdx];
+    if (!Array.isArray(seg.sentences) || !Array.isArray(segTimings)) continue;
+    for (let i = 0; i < seg.sentences.length && i < segTimings.length; i++) {
+      const pair = segTimings[i];
+      if (!Array.isArray(pair) || pair.length < 2) continue;
+      const startSec = Math.round(Number(pair[0])) / 1000;
+      const endSec = Math.round(Number(pair[1])) / 1000;
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec) continue;
+      seg.sentences[i].startSec = startSec;
+      seg.sentences[i].endSec = endSec;
+      if (startSec < firstStart) firstStart = startSec;
+      if (endSec > lastEnd) lastEnd = endSec;
+      appliedCount++;
+    }
+    if (seg.sentences.length && typeof seg.sentences[0].startSec === 'number') {
+      seg.startSec = seg.sentences[0].startSec;
+      seg.endSec = seg.sentences[seg.sentences.length - 1].endSec;
+    }
+  }
+
+  if (appliedCount === 0 || !Number.isFinite(firstStart)) return false;
+
+  // 若题组默认切片范围未覆盖真实语音频段（例如含 2 分钟试音/导语），自动修正题组播放窗口
+  grp.speechStartSec = firstStart;
+  grp.speechEndSec = lastEnd;
+  if (typeof grp.startSec !== 'number' || grp.startSec > firstStart - 0.5 || firstStart - grp.startSec > 45) {
+    grp.startSec = Math.max(0, Math.round((firstStart - 2.0) * 10) / 10);
+  }
+  if (typeof grp.endSec !== 'number' || grp.endSec < lastEnd + 1) {
+    grp.endSec = Math.round((lastEnd + 12.0) * 10) / 10;
+  }
+  const grpStart = grp.startSec;
+  for (const seg of grp.segments) {
+    if (typeof seg.startSec === 'number') seg.timeLabel = formatClockMs(seg.startSec - grpStart);
+    for (const sent of seg.sentences || []) {
+      if (typeof sent.startSec === 'number') sent.timeLabel = formatClockMs(sent.startSec - grpStart);
+    }
+  }
+  grp.timestampLevel = 'sentence';
+  grp.hasTimestamps = true;
+  grp._whisperAligned = true;
+  return true;
+}
+
+function alignGroupSentencesWithPcm(grp, samples, sampleRate, audioDuration) {
+  if (!grp || !Array.isArray(grp.segments) || !grp.segments.length) return false;
+  if (!samples || !samples.length || !sampleRate) return false;
+  ensureGroupSentenceUnits(grp);
+
+  const flat = [];
+  grp.segments.forEach((seg, segIdx) => {
+    const sents = Array.isArray(seg.sentences) ? seg.sentences : [];
+    sents.forEach((sent, sentIdx) => {
+      flat.push({
+        seg,
+        sent,
+        weight: estimateSentenceSpeechWeight(sent.en),
+        isTurnEnd: sentIdx === sents.length - 1 && segIdx < grp.segments.length - 1,
+      });
+    });
+  });
+  const K = flat.length;
+  if (K === 0) return false;
+
+  const grpStart = typeof grp.startSec === 'number' ? grp.startSec : 0;
+  const grpEnd = typeof grp.endSec === 'number' ? grp.endSec : audioDuration;
+  const rawStart = Math.max(0, typeof grp.speechStartSec === 'number' ? grp.speechStartSec : grpStart);
+  const rawEnd = Math.min(audioDuration, typeof grp.speechEndSec === 'number' ? grp.speechEndSec : grpEnd);
+  if (rawEnd - rawStart < 3) return false;
+
+  const padStart = Math.max(0, rawStart - 1.2);
+  const padEnd = Math.min(audioDuration, rawEnd + 1.2);
+  const frameSec = 0.005; // 5ms 帧分辨率
+  const frameSamples = Math.max(1, Math.floor(sampleRate * frameSec));
+  const startSample = Math.floor(padStart * sampleRate);
+  const endSample = Math.min(samples.length, Math.floor(padEnd * sampleRate));
+  const frameCount = Math.floor((endSample - startSample) / frameSamples);
+  if (frameCount < 40) return false;
+
+  const rms = new Float32Array(frameCount);
+  for (let f = 0; f < frameCount; f++) {
+    let sumSq = 0;
+    const base = startSample + f * frameSamples;
+    for (let j = 0; j < frameSamples; j++) {
+      const v = samples[base + j];
+      sumSq += v * v;
+    }
+    rms[f] = Math.sqrt(sumSq / frameSamples);
+  }
+
+  // 自适应底噪阈值（取第 15 百分位能量 + 轻微余量）
+  const sorted = Float32Array.from(rms).sort();
+  const p15 = sorted[Math.floor(sorted.length * 0.15)] || 0.001;
+  const p85 = sorted[Math.floor(sorted.length * 0.85)] || 0.05;
+  const speechThresh = Math.min(p85 * 0.35, Math.max(0.0035, p15 * 2.1 + 0.0025));
+
+  // 找到本组正文真实的首词起音毫秒与尾词收音毫秒
+  let firstVoiced = 0;
+  while (firstVoiced < frameCount - 3) {
+    if (rms[firstVoiced] > speechThresh && rms[firstVoiced + 1] > speechThresh) break;
+    firstVoiced++;
+  }
+  let lastVoiced = frameCount - 1;
+  while (lastVoiced > firstVoiced + 3) {
+    if (rms[lastVoiced] > speechThresh && rms[lastVoiced - 1] > speechThresh) break;
+    lastVoiced--;
+  }
+
+  const actualStartSec = padStart + firstVoiced * frameSec;
+  const actualEndSec = padStart + (lastVoiced + 1) * frameSec;
+  const activeSpan = actualEndSec - actualStartSec;
+  if (activeSpan < 2) return false;
+
+  // 提取所有声学静音谷底（>= 70ms），精确记录前句收尾与后句起音毫秒
+  const pauses = [];
+  let inQuiet = false;
+  let quietStart = firstVoiced;
+  for (let f = firstVoiced; f <= lastVoiced; f++) {
+    const quiet = rms[f] <= speechThresh;
+    if (quiet && !inQuiet) {
+      inQuiet = true;
+      quietStart = f;
+    } else if (!quiet && inQuiet) {
+      inQuiet = false;
+      const durFrames = f - quietStart;
+      if (durFrames >= 14) { // >= 70ms
+        const durSec = durFrames * frameSec;
+        const prevOffsetSec = padStart + quietStart * frameSec;
+        const nextOnsetSec = padStart + f * frameSec;
+        pauses.push({
+          midSec: (prevOffsetSec + nextOnsetSec) * 0.5,
+          prevOffsetSec,
+          nextOnsetSec,
+          durSec,
+          score: Math.min(1.8, Math.log1p(durSec * 6) * 0.9),
+        });
+      }
+    }
+  }
+
+  // 构建累计语速权重目标时刻
+  const totalWeight = flat.reduce((acc, item) => acc + item.weight + (item.isTurnEnd ? 1.2 : 0), 0) || 1;
+  const cumRatios = [];
+  let cum = 0;
+  for (let i = 0; i < K - 1; i++) {
+    cum += flat[i].weight + (flat[i].isTurnEnd ? 1.2 : 0);
+    cumRatios.push(cum / totalWeight);
+  }
+
+  // 为每个句边界准备候选点（附近声学停顿 + 均匀兜底点），用动态规划求全局最优单调对齐
+  const boundaryCandidates = [];
+  for (let i = 0; i < K - 1; i++) {
+    const targetSec = actualStartSec + cumRatios[i] * activeSpan;
+    const windowSec = Math.max(2.2, activeSpan * 0.14);
+    const local = pauses.filter(p => Math.abs(p.midSec - targetSec) <= windowSec);
+    // 始终加入一个低分理论兜底点，避免极端连读无停顿时 DP 断链
+    local.push({
+      midSec: targetSec,
+      prevOffsetSec: targetSec,
+      nextOnsetSec: targetSec,
+      durSec: 0,
+      score: 0,
+    });
+    local.sort((a, b) => a.midSec - b.midSec);
+    boundaryCandidates.push(local);
+  }
+
+  const chosenBoundaries = [];
+  if (K > 1) {
+    const dp = boundaryCandidates.map(c => new Float64Array(c.length).fill(1e12));
+    const prevIdx = boundaryCandidates.map(c => new Int32Array(c.length).fill(-1));
+    const expectedDurs = flat.map(item => ((item.weight + (item.isTurnEnd ? 1.2 : 0)) / totalWeight) * activeSpan);
+
+    for (let c = 0; c < boundaryCandidates[0].length; c++) {
+      const cand = boundaryCandidates[0][c];
+      const dur = cand.midSec - actualStartSec;
+      if (dur < 0.25) continue;
+      const ratioErr = (dur - expectedDurs[0]) / Math.max(0.8, expectedDurs[0]);
+      const bonus = cand.score * (flat[0].isTurnEnd ? 0.65 : 0.42);
+      dp[0][c] = ratioErr * ratioErr - bonus;
+    }
+
+    for (let i = 1; i < K - 1; i++) {
+      const targetSec = actualStartSec + cumRatios[i] * activeSpan;
+      const expDur = expectedDurs[i];
+      const cands = boundaryCandidates[i];
+      const prevCands = boundaryCandidates[i - 1];
+      for (let c = 0; c < cands.length; c++) {
+        const cand = cands[c];
+        const drift = (cand.midSec - targetSec) / Math.max(2.5, activeSpan * 0.08);
+        const bonus = cand.score * (flat[i].isTurnEnd ? 0.65 : 0.42);
+        let bestCost = 1e12;
+        let bestP = -1;
+        for (let p = 0; p < prevCands.length; p++) {
+          if (dp[i - 1][p] >= 1e11) continue;
+          const dur = cand.midSec - prevCands[p].midSec;
+          if (dur < 0.25) continue;
+          const ratioErr = (dur - expDur) / Math.max(0.8, expDur);
+          const cost = dp[i - 1][p] + ratioErr * ratioErr * 0.85 + drift * drift * 0.35 - bonus;
+          if (cost < bestCost) {
+            bestCost = cost;
+            bestP = p;
+          }
+        }
+        dp[i][c] = bestCost;
+        prevIdx[i][c] = bestP;
+      }
+    }
+
+    let bestLast = 0;
+    let bestTotal = 1e12;
+    const lastIdx = K - 2;
+    const lastExpDur = expectedDurs[K - 1];
+    for (let c = 0; c < boundaryCandidates[lastIdx].length; c++) {
+      if (dp[lastIdx][c] >= 1e11) continue;
+      const rem = actualEndSec - boundaryCandidates[lastIdx][c].midSec;
+      if (rem < 0.25) continue;
+      const ratioErr = (rem - lastExpDur) / Math.max(0.8, lastExpDur);
+      const total = dp[lastIdx][c] + ratioErr * ratioErr * 0.85;
+      if (total < bestTotal) {
+        bestTotal = total;
+        bestLast = c;
+      }
+    }
+
+    let cur = bestLast;
+    for (let i = lastIdx; i >= 0; i--) {
+      chosenBoundaries[i] = boundaryCandidates[i][cur] || boundaryCandidates[i][0];
+      cur = prevIdx[i][cur] >= 0 ? prevIdx[i][cur] : 0;
+    }
+  }
+
+  // 写入毫秒级精准句时间戳，并同步更新每段起止时间
+  for (let i = 0; i < K; i++) {
+    const startSec = i === 0 ? actualStartSec : chosenBoundaries[i - 1].nextOnsetSec;
+    const endSec = i === K - 1 ? actualEndSec : chosenBoundaries[i].prevOffsetSec;
+    const safeStart = Math.round(Math.max(grpStart, startSec) * 1000) / 1000;
+    const safeEnd = Math.round(Math.max(safeStart + 0.15, endSec) * 1000) / 1000;
+    flat[i].sent.startSec = safeStart;
+    flat[i].sent.endSec = safeEnd;
+    flat[i].sent.timeLabel = formatClockMs(safeStart - grpStart);
+  }
+
+  for (const seg of grp.segments) {
+    if (seg.sentences && seg.sentences.length) {
+      seg.startSec = seg.sentences[0].startSec;
+      seg.endSec = seg.sentences[seg.sentences.length - 1].endSec;
+      seg.timeLabel = formatClockMs(seg.startSec - grpStart);
+    }
+  }
+  grp.timestampLevel = 'sentence';
+  grp.hasTimestamps = true;
+  return true;
+}
+
 function estimateSegmentTimingsForGroup(grp, groupIndex = -1) {
   if (!grp || !Array.isArray(grp.segments) || grp.segments.length === 0) return;
   if (typeof grp.startSec !== 'number' || typeof grp.endSec !== 'number' || grp.endSec <= grp.startSec) return;
@@ -718,6 +1128,7 @@ function estimateSegmentTimingsForGroup(grp, groupIndex = -1) {
   for (let i = 0; i < count; i++) {
     grp.segments[i].endSec = i < count - 1 ? grp.segments[i + 1].startSec : speechEnd;
   }
+  ensureGroupSentenceUnits(grp);
 }
 
 function cet6IndexBody(plugin, files) {
@@ -816,6 +1227,7 @@ class Cet6StudyController {
     this.userAnswersByPaper = new Map();
     this.gradedPapers = new Set();
     this.selfCheckByPaper = new Map();
+    this.questionTranslations = new Map();
 
     this.activePaperId = '202606-1';
     this.activePaperSection = 'writing';
@@ -825,6 +1237,7 @@ class Cet6StudyController {
     this.listeningGroupId = '';
     this.transcriptMode = 'blind';
     this.hideChineseInBilingual = false;
+    this.followHighlight = true;
     this.narrowPane = 'questions';
     this.listeningAnswersExpanded = false;
     this.loadingListeningPaper = false;
@@ -847,6 +1260,8 @@ class Cet6StudyController {
     this._lastTimeNotify = -1;
     this._audioPlaySeq = 0;
     this._seekGraceUntil = 0;
+    this._rafHighlightId = null;
+    this.audioAlignmentState = new Map();
 
     this.highlightedQuestionBlockId = null;
     this.highlightedMistakeBlockId = null;
@@ -1079,7 +1494,11 @@ class Cet6StudyController {
               const matchedSegs = parsed.groupedSegments.get(idx) || [];
               grp.segments = matchedSegs;
               estimateSegmentTimingsForGroup(grp, idx);
-              grp.timestampLevel = parsed.timestampLevel !== 'none'
+              ensureGroupSentenceUnits(grp);
+              applyExactSentenceTimingsForGroup(paper.id, grp, idx);
+              grp.timestampLevel = grp.timestampLevel === 'sentence'
+                ? 'sentence'
+                : parsed.timestampLevel !== 'none'
                 ? parsed.timestampLevel
                 : (grp.timeRangeLabel ? 'paragraph' : 'none');
               grp.hasTimestamps = grp.timestampLevel !== 'none' || Boolean(grp.timeRangeLabel);
@@ -1090,7 +1509,11 @@ class Cet6StudyController {
               const slice = parsed.segments.slice(idx * perGroup, (idx + 1) * perGroup);
               grp.segments = slice.length ? slice : idx === 0 ? parsed.segments : [];
               estimateSegmentTimingsForGroup(grp, idx);
-              grp.timestampLevel = parsed.timestampLevel !== 'none'
+              ensureGroupSentenceUnits(grp);
+              applyExactSentenceTimingsForGroup(paper.id, grp, idx);
+              grp.timestampLevel = grp.timestampLevel === 'sentence'
+                ? 'sentence'
+                : parsed.timestampLevel !== 'none'
                 ? parsed.timestampLevel
                 : (grp.timeRangeLabel ? 'paragraph' : 'none');
               grp.hasTimestamps = grp.timestampLevel !== 'none' || Boolean(grp.timeRangeLabel);
@@ -1270,6 +1693,9 @@ class Cet6StudyController {
         }
       }
       this.audioCurrentTime = audio.currentTime;
+      if (this.followHighlight) {
+        this.syncActiveSegmentToTime(audio.currentTime);
+      }
       if (Math.abs(audio.currentTime - this._lastTimeNotify) >= 0.25) {
         this._lastTimeNotify = audio.currentTime;
         this.notify();
@@ -1279,27 +1705,126 @@ class Cet6StudyController {
       if (this.audio !== audio) return;
       this.audioError = '';
       this.audioPlaying = true;
+      if (this.followHighlight) {
+        this.syncActiveSegmentToTime(audio.currentTime);
+        this.startHighlightRaf();
+      }
       this.notify();
     });
     audio.addEventListener('pause', () => {
       if (this.audio !== audio) return;
       this.audioPlaying = false;
+      this.stopHighlightRaf();
       this.notify();
     });
     audio.addEventListener('ended', () => {
       if (this.audio !== audio) return;
       this.audioPlaying = false;
+      this.stopHighlightRaf();
       this.notify();
     });
     audio.addEventListener('error', () => {
       if (this.audio !== audio) return;
       this.audioPlaying = false;
+      this.stopHighlightRaf();
       this.audioError = '在线听力音频暂无法加载，请点击重试或下载离线音频后播放。';
       this.notify();
     });
+
+    // 后台自动执行 5ms 声学波形句级对齐（一次解码缓存，之后全程零算力毫秒高亮）
+    void this.alignPaperAudioWaveform(paper, doc);
+  }
+
+  startHighlightRaf() {
+    if (this._rafHighlightId != null) return;
+    if (typeof requestAnimationFrame !== 'function') return;
+    const tick = () => {
+      this._rafHighlightId = null;
+      if (!this.audio || this.audio.paused || !this.audioPlaying || !this.followHighlight) return;
+      const t = this.audio.currentTime;
+      if (Number.isFinite(t)) {
+        this.audioCurrentTime = t;
+        if (this.syncActiveSegmentToTime(t)) {
+          this.notify();
+        }
+      }
+      this._rafHighlightId = requestAnimationFrame(tick);
+    };
+    this._rafHighlightId = requestAnimationFrame(tick);
+  }
+
+  stopHighlightRaf() {
+    if (this._rafHighlightId != null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._rafHighlightId);
+    }
+    this._rafHighlightId = null;
+  }
+
+  async alignPaperAudioWaveform(paper, doc) {
+    if (!paper?.id || !doc?.listening?.groups?.length) return;
+    const segGroups = doc.listening.groups.filter(g => Array.isArray(g.segments) && g.segments.length > 0);
+    if (!segGroups.length) return;
+    if (segGroups.every(g => g._whisperAligned)) {
+      this.audioAlignmentState.set(paper.id, 'aligned');
+      this.notify();
+      return;
+    }
+    const curState = this.audioAlignmentState.get(paper.id);
+    if (curState === 'aligning' || curState === 'aligned') return;
+
+    const AudioCtx = typeof AudioContext !== 'undefined'
+      ? AudioContext
+      : (typeof webkitAudioContext !== 'undefined' ? webkitAudioContext : null);
+    if (!AudioCtx) {
+      this.audioAlignmentState.set(paper.id, 'fallback');
+      return;
+    }
+
+    this.audioAlignmentState.set(paper.id, 'aligning');
+    this.notify();
+
+    let ctx = null;
+    try {
+      let arrayBuffer = null;
+      const offlineFile = this.plugin.app.vault.getAbstractFileByPath(this.audioPathFor(paper));
+      if (offlineFile instanceof TFile && this.plugin.app.vault.readBinary) {
+        arrayBuffer = await this.plugin.app.vault.readBinary(offlineFile);
+      } else if (doc.audioUrl && typeof requestUrl === 'function') {
+        const res = await requestUrl({ url: doc.audioUrl, method: 'GET' });
+        if (res?.arrayBuffer) arrayBuffer = res.arrayBuffer;
+      }
+      if (!arrayBuffer || arrayBuffer.byteLength < 4096) {
+        this.audioAlignmentState.set(paper.id, 'fallback');
+        this.notify();
+        return;
+      }
+
+      ctx = new AudioCtx();
+      const audioBuf = await ctx.decodeAudioData(arrayBuffer.slice(0));
+      const samples = audioBuf.getChannelData(0);
+      const sampleRate = audioBuf.sampleRate;
+      const duration = audioBuf.duration;
+
+      let alignedGroups = 0;
+      for (const grp of doc.listening.groups) {
+        if (alignGroupSentencesWithPcm(grp, samples, sampleRate, duration)) {
+          alignedGroups++;
+        }
+      }
+      this.audioAlignmentState.set(paper.id, alignedGroups > 0 ? 'aligned' : 'fallback');
+      if (this.followHighlight && this.activePaperId === paper.id) {
+        this.syncActiveSegmentToTime(this.audioCurrentTime);
+      }
+    } catch {
+      this.audioAlignmentState.set(paper.id, 'fallback');
+    } finally {
+      try { await ctx?.close?.(); } catch {}
+    }
+    this.notify();
   }
 
   stopAudio() {
+    this.stopHighlightRaf();
     this._audioPlaySeq++;
     const old = this.audio;
     this.audio = null;
@@ -1344,6 +1869,9 @@ class Cet6StudyController {
     this._seekGraceUntil = Date.now() + 900;
     this.audioCurrentTime = clamped;
     this._lastTimeNotify = clamped;
+    if (this.followHighlight) {
+      this.syncActiveSegmentToTime(clamped);
+    }
     if (this.audio) {
       const audio = this.audio;
       if (audio.readyState >= 1) {
@@ -1356,6 +1884,77 @@ class Cet6StudyController {
       }
     }
     this.notify();
+  }
+
+  syncActiveSegmentToTime(timeSec) {
+    const doc = this.docCache.get(this.activePaperId);
+    const groups = doc?.listening?.groups || [];
+    if (!groups.length || !Number.isFinite(timeSec)) return false;
+    const activeGroup = groups.find(g => g.id === this.listeningGroupId)
+      || groups.find(g => g.section === this.listeningSection)
+      || groups[0];
+    const searchGroups = this.clipMode === 'full' ? groups : (activeGroup ? [activeGroup] : []);
+    let matchedSeg = null;
+    let matchedSent = null;
+    const lookahead = 0.28; // 280ms 听觉-视觉提前量（补偿 Whisper 起音偏移与阅读预期）
+    const effectiveTime = timeSec + lookahead;
+
+    for (const grp of searchGroups) {
+      const segs = Array.isArray(grp.segments) ? grp.segments : [];
+      if (!segs.length) continue;
+
+      // 优先精确匹配到毫秒级单句（若相邻句存在微小重叠，优先切到已开始的下一句）
+      for (const seg of segs) {
+        const sents = Array.isArray(seg.sentences) ? seg.sentences : [];
+        for (const s of sents) {
+          if (typeof s.startSec !== 'number') continue;
+          const sEnd = typeof s.endSec === 'number' ? s.endSec : Infinity;
+          if (effectiveTime >= s.startSec && effectiveTime < sEnd) {
+            matchedSeg = seg;
+            matchedSent = s;
+          }
+        }
+      }
+
+      // 句间静音间隙内保持上一句高亮，或回退到段落匹配
+      if (!matchedSent) {
+        let lastStartedSeg = null;
+        let lastStartedSent = null;
+        for (const seg of segs) {
+          const sents = Array.isArray(seg.sentences) ? seg.sentences : [];
+          for (const s of sents) {
+            if (typeof s.startSec === 'number' && effectiveTime >= s.startSec) {
+              lastStartedSeg = seg;
+              lastStartedSent = s;
+            }
+          }
+        }
+        if (lastStartedSent && typeof lastStartedSent.endSec === 'number' && effectiveTime <= lastStartedSent.endSec + 2.5) {
+          matchedSeg = lastStartedSeg;
+          matchedSent = lastStartedSent;
+        }
+      }
+
+      if (!matchedSeg) {
+        for (const seg of segs) {
+          if (typeof seg.startSec !== 'number') continue;
+          const endSec = typeof seg.endSec === 'number' ? seg.endSec : Infinity;
+          if (effectiveTime >= seg.startSec && effectiveTime < endSec) {
+            matchedSeg = seg;
+            break;
+          }
+        }
+      }
+      if (matchedSeg) break;
+    }
+
+    if (!matchedSeg) return false;
+    const nextSegId = matchedSeg.id;
+    const nextSentId = matchedSent ? matchedSent.id : null;
+    const changed = this.activeSegmentId !== nextSegId || this.activeSentenceId !== nextSentId;
+    this.activeSegmentId = nextSegId;
+    this.activeSentenceId = nextSentId;
+    return changed;
   }
 
   selectSegment(segId, autoPlay = false) {
@@ -2370,8 +2969,81 @@ class Cet6StudyController {
       answersExpanded: this.paperAnswersExpanded,
       graded: this.gradedPapers.has(this.activePaperId),
       mistakeByQuestion: this.mistakeMapForPaper(this.activePaperId),
+      questionTranslations: this.questionTranslationMap(),
       highlightedQuestionBlockId: this.highlightedQuestionBlockId,
     };
+  }
+
+  questionTranslationMap() {
+    const out = {};
+    for (const [blockId, entry] of this.questionTranslations.entries()) {
+      out[blockId] = { ...entry, optionsZh: entry.optionsZh ? { ...entry.optionsZh } : undefined };
+    }
+    return out;
+  }
+
+  async toggleQuestionTranslation(question) {
+    if (!question?.blockId) return;
+    const key = question.blockId;
+    const existing = this.questionTranslations.get(key);
+    if (existing?.status === 'loading') return;
+    if (existing?.status === 'ready') {
+      this.questionTranslations.set(key, { ...existing, visible: !existing.visible });
+      this.notify();
+      return;
+    }
+    this.questionTranslations.set(key, { status: 'loading', visible: true });
+    this.notify();
+    try {
+      const translated = await translateQuestionWithModel(this.plugin.settings, question);
+      this.questionTranslations.set(key, {
+        status: 'ready',
+        visible: true,
+        stemZh: translated.stemZh || undefined,
+        optionsZh: translated.optionsZh,
+      });
+    } catch (error) {
+      this.questionTranslations.set(key, {
+        status: 'error',
+        visible: true,
+        error: error?.message || '翻译失败，请确认本地模型服务已开启。',
+      });
+    }
+    this.notify();
+  }
+
+  async toggleGroupTranslations(questions, show) {
+    const list = Array.isArray(questions) ? questions.filter(q => q?.blockId) : [];
+    if (!list.length) return;
+    if (!show) {
+      let changed = false;
+      for (const q of list) {
+        const existing = this.questionTranslations.get(q.blockId);
+        if (existing && existing.visible) {
+          this.questionTranslations.set(q.blockId, { ...existing, visible: false });
+          changed = true;
+        }
+      }
+      if (changed) this.notify();
+      return;
+    }
+    const needFetch = [];
+    let changed = false;
+    for (const q of list) {
+      const existing = this.questionTranslations.get(q.blockId);
+      if (existing?.status === 'ready') {
+        if (!existing.visible) {
+          this.questionTranslations.set(q.blockId, { ...existing, visible: true });
+          changed = true;
+        }
+      } else if (existing?.status !== 'loading') {
+        needFetch.push(q);
+      }
+    }
+    if (changed) this.notify();
+    for (const q of needFetch) {
+      await this.toggleQuestionTranslation(q);
+    }
   }
 
   examWorkspaceCallbacks() {
@@ -2464,6 +3136,7 @@ class Cet6StudyController {
         this.subView = 'mistakes';
         this.notify();
       },
+      onToggleQuestionTranslation: q => void this.toggleQuestionTranslation(q),
       onToggleAnswers: exp => {
         this.paperAnswersExpanded = exp;
         this.notify();
@@ -2522,6 +3195,8 @@ class Cet6StudyController {
       selfCheck: this.selfCheckState(paper.id),
       transcriptMode: this.transcriptMode,
       hideChineseInBilingual: this.hideChineseInBilingual,
+      followHighlight: this.followHighlight,
+      audioAlignmentStatus: this.audioAlignmentState.get(paper.id) || 'idle',
       narrowPane: this.narrowPane,
       audioState: this.audioError
         ? 'audio_error'
@@ -2559,6 +3234,7 @@ class Cet6StudyController {
       activeSentenceId: this.activeSentenceId,
       highlightedQuestionBlockId: this.highlightedQuestionBlockId,
       mistakeByQuestion: this.mistakeMapForPaper(paper.id),
+      questionTranslations: this.questionTranslationMap(),
       answersExpanded: this.listeningAnswersExpanded,
       _inWideLeaf: inWideLeaf,
     };
@@ -2636,6 +3312,16 @@ class Cet6StudyController {
       },
       onToggleHideChinese: hide => {
         this.hideChineseInBilingual = hide;
+        this.notify();
+      },
+      onToggleFollowHighlight: enabled => {
+        this.followHighlight = Boolean(enabled);
+        if (this.followHighlight) {
+          this.syncActiveSegmentToTime(this.audioCurrentTime);
+          if (this.audioPlaying) this.startHighlightRaf();
+        } else {
+          this.stopHighlightRaf();
+        }
         this.notify();
       },
       onChangeNarrowPane: pane => {
@@ -2762,6 +3448,8 @@ class Cet6StudyController {
         });
         new Notice(`第 ${q.number} 题已加入错题本。`);
       }),
+      onToggleQuestionTranslation: q => void this.toggleQuestionTranslation(q),
+      onToggleGroupTranslations: (questions, show) => void this.toggleGroupTranslations(questions, show),
       onViewMistakeRecord: ref => {
         this.highlightedMistakeBlockId = ref.mistakeBlockId;
         this.subView = 'mistakes';
@@ -2847,6 +3535,42 @@ class CiyuCet6WorkspaceView extends ItemView {
   getViewType() { return CET6_WIDE_VIEW; }
   getDisplayText() { return '词屿 · 六级听力自查与真题'; }
   getIcon() { return 'headphones'; }
+
+  getState() {
+    const ctrl = this.plugin?.cet6Controller;
+    return {
+      subView: ctrl?.subView || 'bank',
+      activePaperId: ctrl?.activePaperId || '202606-1',
+      listeningSection: ctrl?.listeningSection || 'A',
+      listeningGroupId: ctrl?.listeningGroupId || '',
+    };
+  }
+
+  async setState(state, result) {
+    const ctrl = this.plugin?.cet6Controller;
+    if (ctrl && state && typeof state === 'object') {
+      if (['bank', 'index', 'paper', 'listening', 'mistakes'].includes(state.subView)) {
+        ctrl.subView = state.subView;
+        if (state.subView === 'index' || state.subView === 'paper') {
+          ctrl.workspaceMode = state.subView;
+        }
+      }
+      if (typeof state.activePaperId === 'string' && CET6_CATALOG.some(p => p.id === state.activePaperId)) {
+        ctrl.activePaperId = state.activePaperId;
+      }
+      if (['A', 'B', 'C'].includes(state.listeningSection)) {
+        ctrl.listeningSection = state.listeningSection;
+      }
+      if (typeof state.listeningGroupId === 'string') {
+        ctrl.listeningGroupId = state.listeningGroupId;
+      }
+      if (ctrl.subView === 'listening' || ctrl.subView === 'paper') {
+        void ctrl.ensurePaperLoaded(ctrl.activePaperId);
+      }
+      ctrl.notify();
+    }
+    if (super.setState) await super.setState(state, result);
+  }
 
   async onOpen() {
     this.contentEl.addClass('ciyu-view-host');

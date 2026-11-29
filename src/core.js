@@ -13,6 +13,8 @@ const DEFAULT_SETTINGS = {
   speechEngine: 'human', speechAccent: 'us',
   colorTheme: 'system',
   customTheme: { accent: '#007aff', canvasBg: '#f4f6fb', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
+  githubRepo: 'yannie2025/ciyu-study',
+  autoCheckUpdates: true,
   useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,
 };
 
@@ -446,6 +448,104 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
     blockId: finalBlockId,
     line: matchIndex,
   };
+}
+
+/**
+ * 从每日归档 Markdown 中删除指定词块（含前置 --- 分隔线与 ^ciyu-* 锚点），
+ * 并自动重排后续所有带序号词块标题（## 1. / ## 2. / ## 3. ...）。
+ */
+function removeMarkdownArchiveBlock(content, term, blockId = '') {
+  const targetKey = normalizeWordHeadingKey(markdownInline(term || ''));
+  const targetBlockId = String(blockId || '').replace(/^\^/u, '').trim();
+  if (!content || (!targetKey && !targetBlockId)) return { removed: false, content };
+
+  const lines = content.split('\n').map(l => l.replace(/\r$/u, ''));
+  const blocks = [];
+  let fence = null;
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const h = /^##\s+(.+)$/u.exec(trimmed);
+    if (h) {
+      blocks.push({ headingLine: i, rawHeading: h[1].trim(), endLine: lines.length - 1, blockId: '' });
+    }
+  }
+
+  for (let b = 0; b < blocks.length; b++) {
+    const start = blocks[b].headingLine;
+    let end = b + 1 < blocks.length ? blocks[b + 1].headingLine - 1 : lines.length - 1;
+    // 若下一个词块前有 --- 分隔线，把当前词块结尾收在 --- 之前
+    let scanFence = null;
+    for (let i = start + 1; i <= end; i++) {
+      const trimmed = lines[i].trim();
+      const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+      if (marker) {
+        if (!scanFence) scanFence = marker[1];
+        else if (marker[1][0] === scanFence[0] && marker[1].length >= scanFence.length && !marker[2].trim()) scanFence = null;
+        continue;
+      }
+      if (scanFence) continue;
+      if (/^#\s+/u.test(trimmed) || /^-{3,}$/u.test(trimmed)) {
+        end = i - 1;
+        break;
+      }
+      const idMatch = /^\^([A-Za-z0-9-]+)$/u.exec(trimmed);
+      if (idMatch) blocks[b].blockId = idMatch[1];
+    }
+    blocks[b].endLine = end;
+  }
+
+  const targetIdx = blocks.findIndex(b => {
+    if (targetBlockId && b.blockId === targetBlockId) return true;
+    return targetKey && normalizeWordHeadingKey(b.rawHeading) === targetKey;
+  });
+  if (targetIdx < 0) return { removed: false, content };
+
+  const victim = blocks[targetIdx];
+  let cutStart = victim.headingLine;
+  // 向上吞掉紧邻的空行与该词块前置的 --- 分隔线
+  let probe = cutStart - 1;
+  while (probe >= 0 && !lines[probe].trim()) probe--;
+  if (probe >= 0 && /^-{3,}$/u.test(lines[probe].trim())) {
+    cutStart = probe;
+    while (cutStart > 0 && !lines[cutStart - 1].trim()) cutStart--;
+  }
+  let cutEnd = victim.endLine;
+  while (cutEnd + 1 < lines.length && !lines[cutEnd + 1].trim()) cutEnd++;
+
+  const remaining = [...lines.slice(0, cutStart), ...lines.slice(cutEnd + 1)];
+
+  // 自动顺序重排剩余带序号的词块标题（## 1. xxx / ## 2. xxx）
+  let seq = 0;
+  let reFence = null;
+  for (let i = 0; i < remaining.length; i++) {
+    const trimmed = remaining[i].trim();
+    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (marker) {
+      if (!reFence) reFence = marker[1];
+      else if (marker[1][0] === reFence[0] && marker[1].length >= reFence.length && !marker[2].trim()) reFence = null;
+      continue;
+    }
+    if (reFence) continue;
+    const h = /^(##\s+)(\d+\.\s+)(.+)$/u.exec(remaining[i]);
+    if (h) {
+      seq += 1;
+      remaining[i] = `${h[1]}${seq}. ${h[3]}`;
+    }
+  }
+
+  const nextContent = remaining
+    .join('\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .trimEnd() + '\n';
+
+  return { removed: true, content: nextContent, remainingCount: seq };
 }
 
 function ankiTsv(cards) {

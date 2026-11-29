@@ -19,6 +19,8 @@ export function createStudyNotesManagerView(
   let draftName = '';
   let createError = '';
   let confirmingPath: string | null = null;
+  let confirmingEmptyTrash = false;
+  let emptyingTrash = false;
 
   const root = el('section', 'ciyu-surface ciyu-inset-group ciyu-notes-manager-card');
   root.setAttribute('aria-label', '管理词屿笔记');
@@ -45,6 +47,55 @@ export function createStudyNotesManagerView(
     undoBtn.append(createIcon('undo-2', 'sm'), el('span', undefined, '撤销'));
     undoBtn.addEventListener('click', () => callbacks.onUndoLastAction?.());
 
+    const trashCount = Math.max(0, props.trashCount ?? 0);
+    if (callbacks.onEmptyTrash) {
+      const emptyTrashBtn = el(
+        'button',
+        confirmingEmptyTrash
+          ? 'ciyu-mini-btn ciyu-mini-btn--danger'
+          : 'ciyu-mini-btn'
+      );
+      emptyTrashBtn.type = 'button';
+      emptyTrashBtn.disabled = trashCount === 0 || emptyingTrash;
+      emptyTrashBtn.title =
+        trashCount > 0
+          ? confirmingEmptyTrash
+            ? '再次点击立即彻底清空词屿回收站'
+            : `一键清空「词屿/回收站」（当前 ${trashCount} 个文件）`
+          : '词屿回收站当前为空';
+      emptyTrashBtn.append(
+        createIcon('trash-2', 'sm'),
+        el(
+          'span',
+          undefined,
+          emptyingTrash
+            ? '清理中…'
+            : trashCount > 0
+              ? `清空回收站 (${trashCount})`
+              : '回收站已空'
+        )
+      );
+      emptyTrashBtn.addEventListener('click', async () => {
+        if (trashCount === 0 || emptyingTrash) return;
+        if (!confirmingEmptyTrash) {
+          confirmingEmptyTrash = true;
+          creating = false;
+          render();
+          return;
+        }
+        emptyingTrash = true;
+        render();
+        try {
+          await callbacks.onEmptyTrash?.();
+        } finally {
+          emptyingTrash = false;
+          confirmingEmptyTrash = false;
+          render();
+        }
+      });
+      tools.appendChild(emptyTrashBtn);
+    }
+
     const newBtn = el(
       'button',
       creating
@@ -59,6 +110,7 @@ export function createStudyNotesManagerView(
     );
     newBtn.addEventListener('click', () => {
       creating = !creating;
+      if (creating) confirmingEmptyTrash = false;
       createError = '';
       render();
     });
@@ -66,6 +118,41 @@ export function createStudyNotesManagerView(
     tools.append(undoBtn, newBtn);
     head.append(titleWrap, tools);
     root.appendChild(head);
+
+    if (confirmingEmptyTrash && trashCount > 0) {
+      const warnBar = el('div', 'ciyu-confirm-bar');
+      warnBar.appendChild(
+        el(
+          'span',
+          'ciyu-confirm-text',
+          `确认彻底清空「词屿/回收站」中的 ${trashCount} 个文件？此操作不可撤销。`
+        )
+      );
+      const barActions = el('div', 'ciyu-toolbar-actions');
+      const cancelBtn = el('button', 'ciyu-mini-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        confirmingEmptyTrash = false;
+        render();
+      });
+      const okBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--danger', '确认清空');
+      okBtn.type = 'button';
+      okBtn.disabled = emptyingTrash;
+      okBtn.addEventListener('click', async () => {
+        emptyingTrash = true;
+        render();
+        try {
+          await callbacks.onEmptyTrash?.();
+        } finally {
+          emptyingTrash = false;
+          confirmingEmptyTrash = false;
+          render();
+        }
+      });
+      barActions.append(cancelBtn, okBtn);
+      warnBar.appendChild(barActions);
+      root.appendChild(warnBar);
+    }
 
     if (creating) {
       const form = el('form', 'ciyu-inline-create-bar');

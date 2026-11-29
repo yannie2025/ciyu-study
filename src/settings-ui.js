@@ -45,6 +45,43 @@ const LIGHT_MODELS = {
   'gemma3:1b': ['约 806 MB', '另一款轻量多语言模型'],
 };
 
+function normalizeGithubRepo(raw) {
+  const text = clean(raw || '', 200).trim();
+  if (!text) return '';
+  const urlMatch = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?(?:\/.*)?$/iu.exec(text);
+  if (urlMatch) return `${urlMatch[1]}/${urlMatch[2]}`;
+  const slugMatch = /^([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)$/u.exec(text.replace(/^\/+|\/+$/gu, ''));
+  if (slugMatch) return `${slugMatch[1]}/${slugMatch[2]}`;
+  throw new Error('请输入有效的 GitHub 仓库，例如 owner/ciyu-study 或完整仓库链接。');
+}
+
+function compareSemver(a, b) {
+  const parse = v => String(v || '').trim().replace(/^v/iu, '').split(/[-+]/u)[0].split('.').map(n => Number.parseInt(n, 10) || 0);
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i++) {
+    const da = pa[i] || 0;
+    const db = pb[i] || 0;
+    if (da > db) return 1;
+    if (da < db) return -1;
+  }
+  return 0;
+}
+
+async function fetchGithubText(url, headers = {}) {
+  if (typeof requestUrl === 'function') {
+    const res = await requestUrl({ url, method: 'GET', headers, throw: false });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`GitHub 返回状态码 ${res.status}`);
+    }
+    return typeof res.text === 'string' ? res.text : JSON.stringify(res.json ?? '');
+  }
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw new Error(`GitHub 返回状态码 ${res.status}`);
+  return res.text();
+}
+
 class ModelSettings {
   constructor(plugin) {
     this.plugin = plugin;
@@ -53,6 +90,18 @@ class ModelSettings {
     this.connectionDetail = '请启动 Ollama 后检测连接。';
     this.download = { status: 'idle', progressPercent: 0 };
     this.translationTest = { status: 'idle', sampleText: 'curiosity' };
+    this.updateState = {
+      status: 'idle',
+      latestVersion: '',
+      latestTag: '',
+      releaseName: '',
+      releaseNotes: '',
+      releaseUrl: '',
+      publishedAt: '',
+      assets: [],
+      message: '',
+      lastCheckedAt: '',
+    };
     this.listeners = new Set();
     this.discovery = { status: 'idle', models: [] };
   }
@@ -80,6 +129,20 @@ class ModelSettings {
       models, selectedModelId: settings.model, download: this.download, deletingModelId: this.deletingModelId,
       discovery: this.discovery, inference: settings.inference,
       translationTest: this.translationTest, preferences: appearance(settings),
+      hotkeys: this.hotkeyItems(),
+      pluginUpdate: {
+        repo: settings.githubRepo || DEFAULT_SETTINGS.githubRepo,
+        autoCheck: settings.autoCheckUpdates !== false,
+        status: this.updateState.status,
+        currentVersion: this.plugin.manifest?.version || CiyuUI?.CIYU_VERSION || '0.8.8',
+        latestVersion: this.updateState.latestVersion || undefined,
+        releaseName: this.updateState.releaseName || undefined,
+        releaseNotes: this.updateState.releaseNotes || undefined,
+        releaseUrl: this.updateState.releaseUrl || undefined,
+        publishedAt: this.updateState.publishedAt || undefined,
+        message: this.updateState.message || undefined,
+        lastCheckedAt: this.updateState.lastCheckedAt || undefined,
+      },
     };
   }
 
@@ -351,11 +414,272 @@ class ModelSettings {
     this.notify();
   }
 
+  hotkeyItems() {
+    const pluginId = this.plugin.manifest?.id || 'ciyu-study';
+    const defs = [
+      { id: 'capture-image-ocr', name: '截图识别图片中的单词', description: '呼出系统框选截图并离线识别图片里的英文单词' },
+      { id: 'lookup', name: '搜词翻译', description: '打开「词屿」查词侧边栏' },
+      { id: 'translate-selection', name: '翻译选中文字', description: '直接查词或翻译当前编辑器选中的词句' },
+      { id: 'quick-add-selection', name: '快速加入生词本', description: '一键将当前选中的单词收入生词本' },
+      { id: 'study', name: '打开生词本', description: '切换到生词本视图' },
+      { id: 'review', name: '开始今日复习', description: '切换到今日间隔重复复习' },
+      { id: 'archive', name: '打开每日归档', description: '切换到每日词汇归档视图' },
+      { id: 'open-cet6-listening', name: '启动六级听力自查', description: '进入侧栏六级分段听力自查' },
+      { id: 'open-cet6-wide-listening', name: '双栏宽屏听力自查', description: '在主阅读区展开左做题右原文的双屏听力' },
+      { id: 'open-cet6-mistakes', name: '打开六级错题本', description: '查看六级错题复盘列表' },
+      { id: 'undo-note', name: '撤销最近的词屿笔记操作', description: '撤销最近一次写入/删除归档或笔记的操作' },
+    ];
+    const mgr = this.plugin.app?.hotkeyManager;
+    return defs.map(d => {
+      const commandId = `${pluginId}:${d.id}`;
+      const custom = mgr?.getHotkeys?.(commandId);
+      const fallback = custom === undefined ? mgr?.getDefaultHotkeys?.(commandId) : null;
+      const list = Array.isArray(custom) ? custom : Array.isArray(fallback) ? fallback : [];
+      return {
+        commandId,
+        name: d.name,
+        description: d.description,
+        hotkeys: list.map(h => ({
+          modifiers: Array.isArray(h?.modifiers) ? h.modifiers : [],
+          key: String(h?.key || ''),
+        })).filter(h => h.key),
+      };
+    });
+  }
+
+  async setHotkey(commandId, binding) {
+    const mgr = this.plugin.app?.hotkeyManager;
+    if (!mgr?.setHotkeys) {
+      throw new Error('当前环境无法直接写入快捷键，请前往 Obsidian「设置 → 快捷键」搜索「词屿」配置。');
+    }
+    const mods = Array.isArray(binding?.modifiers) ? binding.modifiers : [];
+    const key = String(binding?.key || '').trim();
+    if (!key) return;
+    mgr.setHotkeys(commandId, [{ modifiers: mods, key }]);
+    await mgr.save?.();
+    this.notify();
+    new Notice('快捷键已绑定并生效');
+  }
+
+  async clearHotkey(commandId) {
+    const mgr = this.plugin.app?.hotkeyManager;
+    if (!mgr) return;
+    if (mgr.removeHotkeys) {
+      mgr.removeHotkeys(commandId);
+    } else if (mgr.setHotkeys) {
+      mgr.setHotkeys(commandId, []);
+    }
+    await mgr.save?.();
+    this.notify();
+    new Notice('已清除该快捷键');
+  }
+
+  openObsidianHotkeys() {
+    const setting = this.plugin.app?.setting;
+    if (setting?.open && setting?.openTabById) {
+      setting.open();
+      setting.openTabById('hotkeys');
+      setTimeout(() => {
+        const input = document.querySelector('.hotkey-search-container input[type="search"], .setting-tab-content input[type="search"]');
+        if (input instanceof HTMLInputElement) {
+          input.value = 'Ciyu Study';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+      }, 80);
+      return;
+    }
+    new Notice('请打开 Obsidian「设置 → 快捷键」搜索「Ciyu Study」或「词屿」。');
+  }
+
+  async setGithubRepo(raw) {
+    const normalized = normalizeGithubRepo(raw);
+    await this.save('githubRepo', normalized);
+    this.updateState = {
+      ...this.updateState,
+      status: 'idle',
+      message: normalized ? `已保存仓库：${normalized}` : '已清空 GitHub 仓库配置',
+    };
+    this.notify();
+    if (normalized) {
+      new Notice(`已绑定 GitHub 仓库：${normalized}`);
+    }
+  }
+
+  async checkForUpdates({ silent = false } = {}) {
+    const repo = (this.plugin.settings.githubRepo || DEFAULT_SETTINGS.githubRepo || '').trim();
+    if (!repo) {
+      if (!silent) {
+        this.updateState = {
+          ...this.updateState,
+          status: 'error',
+          message: '请先填写 GitHub 仓库地址（格式：owner/repo）后再检查更新。',
+        };
+        this.notify();
+      }
+      return null;
+    }
+    if (this.updateState.status === 'checking' || this.updateState.status === 'updating') return null;
+
+    const currentVersion = this.plugin.manifest?.version || CiyuUI?.CIYU_VERSION || '0.8.8';
+    this.updateState = {
+      ...this.updateState,
+      status: 'checking',
+      message: `正在连接 GitHub 检查 ${repo} 最新版本…`,
+    };
+    this.notify();
+
+    try {
+      const text = await fetchGithubText(`https://api.github.com/repos/${repo}/releases/latest`, {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `ciyu-study/${currentVersion}`,
+      });
+      const data = JSON.parse(text);
+      const rawTag = String(data?.tag_name || '').trim();
+      const latestVersion = rawTag.replace(/^v/iu, '');
+      if (!latestVersion) throw new Error('Release 缺少版本号（tag_name）。');
+
+      const assets = Array.isArray(data.assets)
+        ? data.assets.map(a => ({ name: String(a?.name || ''), url: String(a?.browser_download_url || '') }))
+        : [];
+      const hasNewer = compareSemver(latestVersion, currentVersion) > 0;
+      const nowLabel = new Date().toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' });
+
+      this.updateState = {
+        status: hasNewer ? 'available' : 'up-to-date',
+        latestVersion,
+        latestTag: rawTag,
+        releaseName: String(data?.name || rawTag),
+        releaseNotes: String(data?.body || '').trim().slice(0, 1200),
+        releaseUrl: String(data?.html_url || `https://github.com/${repo}/releases/latest`),
+        publishedAt: data?.published_at ? String(data.published_at).slice(0, 10) : '',
+        assets,
+        message: hasNewer
+          ? `发现新版本 v${latestVersion}（当前 v${currentVersion}）`
+          : `当前已是最新版本（v${currentVersion}）`,
+        lastCheckedAt: nowLabel,
+      };
+      this.notify();
+
+      if (hasNewer) {
+        new Notice(`发现词屿新版本 v${latestVersion}，可在「设置 → 关于词屿」一键更新。`, 6000);
+      } else if (!silent) {
+        new Notice(`词屿已是最新版本（v${currentVersion}）`);
+      }
+      return this.updateState;
+    } catch (error) {
+      const msg = error?.message || '无法连接 GitHub Releases API';
+      this.updateState = {
+        ...this.updateState,
+        status: 'error',
+        message: `检查更新失败：${msg}`,
+      };
+      this.notify();
+      if (!silent) new Notice(`检查更新失败：${msg}`);
+      return null;
+    }
+  }
+
+  async installLatestUpdate() {
+    const repo = (this.plugin.settings.githubRepo || DEFAULT_SETTINGS.githubRepo || '').trim();
+    if (!repo) throw new Error('请先配置 GitHub 仓库地址。');
+    if (this.updateState.status !== 'available' || !this.updateState.latestTag) {
+      await this.checkForUpdates({ silent: false });
+      if (this.updateState.status !== 'available' || !this.updateState.latestTag) return;
+    }
+
+    const targetVer = this.updateState.latestVersion;
+    const tag = this.updateState.latestTag;
+    const assets = this.updateState.assets || [];
+    const assetUrl = name =>
+      assets.find(a => a.name === name && a.url)?.url
+      || `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${name}`;
+
+    this.updateState = {
+      ...this.updateState,
+      status: 'updating',
+      message: `正在下载 v${targetVer} 核心文件（main.js / manifest.json / styles.css）…`,
+    };
+    this.notify();
+
+    try {
+      const [manifestText, mainJsText, stylesText] = await Promise.all([
+        fetchGithubText(assetUrl('manifest.json')),
+        fetchGithubText(assetUrl('main.js')),
+        fetchGithubText(assetUrl('styles.css')),
+      ]);
+
+      let parsedManifest;
+      try {
+        parsedManifest = JSON.parse(manifestText);
+      } catch {
+        throw new Error('下载的 manifest.json 格式无效，已取消更新以保护插件。');
+      }
+      const pluginId = this.plugin.manifest?.id || 'ciyu-study';
+      if (!parsedManifest?.id || parsedManifest.id !== pluginId) {
+        throw new Error(`manifest.json 插件 ID 不匹配（期望 ${pluginId}），已中止更新。`);
+      }
+      if (!mainJsText || mainJsText.length < 1000 || /^\s*<!doctype\s+html/iu.test(mainJsText)) {
+        throw new Error('下载的 main.js 内容异常，已中止更新。');
+      }
+
+      const changelogText = await fetchGithubText(assetUrl('CHANGELOG.md')).catch(() => '');
+
+      const configDir = this.plugin.app?.vault?.configDir || '.obsidian';
+      const pluginDir = normalizePath(`${configDir}/plugins/${pluginId}`);
+      const adapter = this.plugin.app?.vault?.adapter;
+      if (!adapter?.write) throw new Error('当前环境不支持直接写入插件目录。');
+
+      await adapter.write(`${pluginDir}/manifest.json`, manifestText);
+      await adapter.write(`${pluginDir}/main.js`, mainJsText);
+      await adapter.write(`${pluginDir}/styles.css`, stylesText);
+      if (changelogText && !/^\s*<!doctype\s+html/iu.test(changelogText)) {
+        await adapter.write(`${pluginDir}/CHANGELOG.md`, changelogText);
+      }
+
+      this.updateState = {
+        ...this.updateState,
+        status: 'updated',
+        message: `已成功更新至 v${targetVer}（已完整保留生词与设置数据），点击「立即重载生效」即可启用新版！`,
+      };
+      this.notify();
+      new Notice(`词屿已更新至 v${targetVer}，点击「立即重载生效」即可使用新版！`, 7000);
+    } catch (error) {
+      const msg = error?.message || '下载或写入失败';
+      this.updateState = {
+        ...this.updateState,
+        status: 'error',
+        message: `更新失败：${msg}`,
+      };
+      this.notify();
+      throw error;
+    }
+  }
+
+  async reloadPlugin() {
+    const pluginId = this.plugin.manifest?.id || 'ciyu-study';
+    const pluginsMgr = this.plugin.app?.plugins;
+    if (pluginsMgr?.disablePlugin && pluginsMgr?.enablePlugin) {
+      new Notice('正在重载词屿插件…');
+      await pluginsMgr.disablePlugin(pluginId);
+      await pluginsMgr.enablePlugin(pluginId);
+      return;
+    }
+    new Notice('请前往 Obsidian「设置 → 第三方插件」关闭再开启「词屿」以完成重载。', 6000);
+  }
+
   callbacks() {
     const launch = task => (...args) => Promise.resolve().then(() => task(...args)).catch(reportError);
     return {
       onEndpointChange: launch(value => this.setEndpoint(value)),
       onCheckConnection: launch(() => this.check()),
+      onSetHotkey: launch((commandId, binding) => this.setHotkey(commandId, binding)),
+      onClearHotkey: launch(commandId => this.clearHotkey(commandId)),
+      onOpenObsidianHotkeys: () => this.openObsidianHotkeys(),
+      onGithubRepoChange: launch(repo => this.setGithubRepo(repo)),
+      onToggleAutoCheckUpdates: launch(enabled => this.save('autoCheckUpdates', Boolean(enabled))),
+      onCheckPluginUpdate: launch(() => this.checkForUpdates({ silent: false })),
+      onInstallPluginUpdate: launch(() => this.installLatestUpdate()),
+      onReloadPlugin: launch(() => this.reloadPlugin()),
       onCustomModel: launch(value => this.selectOllama(value)),
       onSelectModel: launch(value => this.selectOllama(value)),
       onDiscoverModels: launch(() => this.discover()),

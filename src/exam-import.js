@@ -66,6 +66,100 @@ function readOfficialSample(plugin, bytes) {
   });
 }
 
+const OCR_STOP_WORDS = new Set([
+  'a', 'an', 'the', 'is', 'am', 'are', 'was', 'were', 'be', 'to', 'of', 'in', 'on', 'at', 'by',
+  'for', 'or', 'as', 'it', 'we', 'he', 'me', 'my', 'so', 'no', 'do', 'up', 'if', 'us', 'and',
+  'but', 'not', 'all', 'can', 'has', 'had', 'her', 'his', 'its', 'our', 'out', 'who', 'you',
+]);
+
+function extractOcrEnglishWords(lines) {
+  const text = (lines || []).join(' ').replace(/-\s+/gu, '');
+  const rawMatches = text.match(/[A-Za-z][A-Za-z'-]{1,36}/gu) || [];
+  const all = [];
+  const filtered = [];
+  const seenAll = new Set();
+  const seenFiltered = new Set();
+  for (const raw of rawMatches) {
+    const w = raw.replace(/^['-]+|['-]+$/gu, '');
+    if (!w || w.length < 2) continue;
+    const key = w.toLowerCase();
+    if (!seenAll.has(key)) {
+      seenAll.add(key);
+      all.push(w);
+    }
+    if (!OCR_STOP_WORDS.has(key) && w.length >= 3 && !seenFiltered.has(key)) {
+      seenFiltered.add(key);
+      filtered.push(w);
+    }
+  }
+  return (filtered.length > 0 ? filtered : all).slice(0, 48);
+}
+
+function recognizeImageBytes(plugin, bytes) {
+  const helper = plugin.app.vault.adapter.getFullPath?.(pluginDirectory(plugin) + '/native/exam-ocr');
+  if (process.platform !== 'darwin' || !helper) {
+    throw new Error('图片文字识别需要 macOS 系统原生 Vision 引擎。');
+  }
+  if (!bytes?.byteLength) {
+    throw new Error('图片内容为空，无法识别。');
+  }
+  const { execFile } = require('child_process');
+  return new Promise((resolve, reject) => {
+    const child = execFile(helper, ['--image'],
+      { timeout: 30000, maxBuffer: 2 * 1024 * 1024 }, (error, stdout, stderr) => {
+        if (error) {
+          reject(new Error(stderr.trim() || '图片文字识别失败，请重试。'));
+          return;
+        }
+        try {
+          const lines = JSON.parse(stdout);
+          const cleanLines = Array.isArray(lines) ? lines.map(s => String(s || '').trim()).filter(Boolean) : [];
+          resolve({
+            lines: cleanLines,
+            text: cleanLines.join('\n'),
+            words: extractOcrEnglishWords(cleanLines),
+          });
+        } catch {
+          reject(new Error('无法解析图片文字识别结果。'));
+        }
+      });
+    child.stdin.on('error', () => {});
+    child.stdin.end(Buffer.from(bytes));
+  });
+}
+
+function captureScreenImageBytes() {
+  if (process.platform !== 'darwin') {
+    throw new Error('框选截图识词目前仅支持 macOS。');
+  }
+  const os = require('os');
+  const fs = require('fs');
+  const path = require('path');
+  const { execFile } = require('child_process');
+  const tmpFile = path.join(os.tmpdir(), `ciyu-ocr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.png`);
+  return new Promise((resolve, reject) => {
+    execFile('/usr/sbin/screencapture', ['-i', '-x', tmpFile], { timeout: 120000 }, error => {
+      try {
+        if (!fs.existsSync(tmpFile)) {
+          // 用户按 Esc 取消截图
+          resolve(null);
+          return;
+        }
+        const buf = fs.readFileSync(tmpFile);
+        if (!buf?.byteLength) {
+          resolve(null);
+          return;
+        }
+        resolve(new Uint8Array(buf));
+      } catch (readErr) {
+        reject(error || readErr);
+      } finally {
+        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch {}
+      }
+    });
+  });
+}
+
 async function readPdfExam(bytes, progress) {
   const engine = await loadPdfJs();
   const task = engine.getDocument({ data: bytes, isEvalSupported: false });

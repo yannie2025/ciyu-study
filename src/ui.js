@@ -362,6 +362,8 @@ class LookupSession {
       activeModelName: this.plugin.settings.inference?.model || this.plugin.settings.model,
       targetNotePath: this.target?.file.path || '',
       isSpeaking: this.plugin.spokenTerm === (this.entry?.term || this.query) && Boolean(this.plugin.spokenTerm),
+      ocrBusy: Boolean(this.ocrBusy),
+      ocrResult: this.ocrResult || null,
       result: this.entry && displayWord(this.entry, this.id, this.source, {
         lookupProvider: this.resultProvider,
         ...(this.resultProvider === '本地整句翻译' ? { kind: 'sentence' } : {}),
@@ -410,10 +412,63 @@ class LookupSession {
     }
   }
 
+  async runImageOcr(bytes, sourceLabel = '图片识词') {
+    if (this.ocrBusy) return;
+    this.ocrBusy = true;
+    this.update();
+    try {
+      const res = await recognizeImageBytes(this.plugin, bytes);
+      const text = (res?.text || '').trim();
+      const words = Array.isArray(res?.words) ? res.words : [];
+      if (!text && words.length === 0) {
+        this.ocrResult = null;
+        this.update();
+        new Notice('未在图片中识别到清晰的英文内容，请尝试框选更清晰的区域。');
+        return;
+      }
+      const singleLine = text.replace(/\s+/gu, ' ').trim();
+      if (words.length === 1 && singleLine.length <= 40) {
+        this.ocrResult = null;
+        this.update();
+        await this.search(words[0]);
+        return;
+      }
+      this.ocrResult = { text, words, sourceLabel };
+      this.update();
+      if (words.length > 0) {
+        new Notice(`已从图片识别出 ${words.length} 个英文单词，点击任意词条即可查询。`);
+      } else {
+        new Notice('已识别图片文字，可点击「整段翻译」查看译文。');
+      }
+    } catch (error) {
+      reportError(error);
+    } finally {
+      this.ocrBusy = false;
+      this.update();
+    }
+  }
+
+  async captureImageOcr() {
+    if (this.ocrBusy) return;
+    try {
+      const bytes = await captureScreenImageBytes();
+      if (!bytes) return;
+      await this.runImageOcr(bytes, '截图识词');
+    } catch (error) {
+      reportError(error);
+    }
+  }
+
   callbacks(openSettings) {
     return {
       onQueryChange: query => this.setQuery(query),
       onClearQuery: () => this.setQuery(''),
+      onCaptureImageOcr: process.platform === 'darwin' ? () => void this.captureImageOcr() : undefined,
+      onPasteImageOcr: process.platform === 'darwin' ? bytes => void this.runImageOcr(bytes, '粘贴图片识词') : undefined,
+      onDismissOcrResult: () => {
+        this.ocrResult = null;
+        this.update();
+      },
       onRemoveRecentQuery: query => {
         this.plugin.recentQueries = (this.plugin.recentQueries || []).filter(value => value !== query);
         this.plugin.refresh(['lookup']);
@@ -1541,6 +1596,11 @@ class StudyView extends ItemView {
           this.plugin.openArchiveEntry(notePath, item.term, item.blockId, item.line, item.id)
         ),
         onReturnToOriginNote: () => safeUi(() => this.plugin.returnToArchiveOrigin()),
+        onDeleteEntryBlock: (item, notePath) => safeUi(async () => {
+          await this.plugin.removeArchiveWordBlock(notePath, item.term, item.blockId || '');
+          await this.loadArchive();
+          new Notice(`已删除「${item.term}」词块并同步更新后续序号。`);
+        }),
         onUpdateEntryMeta: (notePath, term, patch) => safeUi(async () => {
           await this.plugin.updateArchiveWordMeta(notePath, term, patch);
           await this.loadArchive();

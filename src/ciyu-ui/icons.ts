@@ -51,7 +51,8 @@ export type IconName =
   | 'languages'
   | 'undo-2'
   | 'check-circle-2'
-  | 'database';
+  | 'database'
+  | 'scan-text';
 
 const ICON_PATHS: Record<IconName, string> = {
   search:
@@ -150,6 +151,8 @@ const ICON_PATHS: Record<IconName, string> = {
     '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
   database:
     '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
+  'scan-text':
+    '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8h8"/><path d="M7 12h10"/><path d="M7 16h6"/>',
 };
 
 /**

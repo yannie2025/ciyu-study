@@ -54,6 +54,8 @@ export function createListeningIntensiveView(
   let playerDurTimeEl: HTMLElement | null = null;
   let playerPlayBtnEl: HTMLButtonElement | null = null;
   let hideZhBtnEl: HTMLButtonElement | null = null;
+  let followHighlightBtnEl: HTMLButtonElement | null = null;
+  let lastAutoScrolledSegmentId: string | null = null;
   let currentClipStart = 0;
   let currentClipDuration = 1;
   let lastStructureSig = '';
@@ -136,12 +138,21 @@ export function createListeningIntensiveView(
       transcriptSavedPath: p.transcriptSavedPath,
       audioDownloadStatus: p.audioDownloadStatus,
       audioDownloadPercent: p.audioDownloadPercent,
+      audioAlignmentStatus: p.audioAlignmentStatus ?? 'idle',
       playbackRate: p.playbackRate,
       loopSegmentId: p.loopSegmentId,
       highlightedQuestionBlockId: p.highlightedQuestionBlockId,
       answersExpanded: p.answersExpanded,
       selfCheck: p.selfCheck,
       mistakeKeys: Object.keys(p.mistakeByQuestion || {}),
+      questionTranslations: Object.entries(p.questionTranslations || {}).map(([k, v]) => [
+        k,
+        v.status,
+        v.visible ? 1 : 0,
+        v.stemZh || '',
+        v.optionsZh ? `${v.optionsZh.A || ''}|${v.optionsZh.B || ''}|${v.optionsZh.C || ''}|${v.optionsZh.D || ''}` : '',
+        v.error || '',
+      ]),
       groupsMeta: p.groups.map((g) => ({
         id: g.id,
         s: g.startSec,
@@ -252,10 +263,21 @@ export function createListeningIntensiveView(
       hideZhBtnEl.setAttribute('aria-pressed', String(props.hideChineseInBilingual));
     }
 
+    const followOn = props.followHighlight !== false;
+    if (followHighlightBtnEl) {
+      followHighlightBtnEl.textContent = followOn ? '跟随高亮：开' : '跟随高亮：关';
+      followHighlightBtnEl.className = followOn
+        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
+        : 'ciyu-mini-btn ciyu-toggle-stable-btn--md';
+      followHighlightBtnEl.setAttribute('aria-pressed', String(followOn));
+    }
+
     // 同步段落与句子高亮而不重建 DOM
-    root.querySelectorAll<HTMLElement>('.ciyu-segment-item').forEach((item) => {
+    let activeSegEl: HTMLElement | null = null;
+    for (const item of Array.from(root.querySelectorAll<HTMLElement>('.ciyu-segment-item'))) {
       const isActive = item.dataset.segmentId === props.activeSegmentId;
       item.dataset.active = String(isActive);
+      if (isActive) activeSegEl = item;
       const selBtn = item.querySelector<HTMLButtonElement>('.ciyu-seg-select-btn');
       if (selBtn) {
         selBtn.textContent = isActive ? '已选本段' : '选定本段';
@@ -263,10 +285,26 @@ export function createListeningIntensiveView(
           ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-seg-select-btn'
           : 'ciyu-mini-btn ciyu-seg-select-btn';
       }
-    });
-    root.querySelectorAll<HTMLElement>('.ciyu-sentence-pair').forEach((pair) => {
-      pair.dataset.active = String(pair.dataset.sentenceId === props.activeSentenceId);
-    });
+    }
+    let activeSentEl: HTMLElement | null = null;
+    for (const pair of Array.from(root.querySelectorAll<HTMLElement>('.ciyu-sentence-pair'))) {
+      const isSentActive = pair.dataset.sentenceId === props.activeSentenceId;
+      pair.dataset.active = String(isSentActive);
+      if (isSentActive) activeSentEl = pair;
+    }
+
+    if (!followOn) {
+      lastAutoScrolledSegmentId = null;
+    } else if (props.activeSegmentId && (props.playing || activeSegEl)) {
+      const scrollKey = `${props.activeSegmentId}::${props.activeSentenceId ?? ''}`;
+      if (props.playing && scrollKey !== lastAutoScrolledSegmentId) {
+        const targetEl = activeSentEl ?? activeSegEl;
+        if (targetEl && targetEl.offsetParent !== null) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+          lastAutoScrolledSegmentId = scrollKey;
+        }
+      }
+    }
   }
 
   function render(): void {
@@ -285,6 +323,8 @@ export function createListeningIntensiveView(
     playerDurTimeEl = null;
     playerPlayBtnEl = null;
     hideZhBtnEl = null;
+    followHighlightBtnEl = null;
+    if (!sameContext) lastAutoScrolledSegmentId = null;
 
     root.innerHTML = '';
     const companionRole = props.companionRole ?? 'full';
@@ -361,7 +401,36 @@ export function createListeningIntensiveView(
         el('span', 'ciyu-section-label', '来源：'),
         el('span', undefined, props.transcriptSourceLabel)
       );
+      if (props.transcriptMode !== 'blind') {
+        if (props.audioAlignmentStatus === 'aligning') {
+          srcInfo.appendChild(el('span', 'ciyu-badge ciyu-badge--neutral', '波形对齐中…'));
+        } else if (props.audioAlignmentStatus === 'aligned') {
+          srcInfo.appendChild(el('span', 'ciyu-badge ciyu-badge--ok', '毫秒句对齐'));
+        }
+      }
       sourceMeta.appendChild(srcInfo);
+
+      const metaTools = el('div', 'ciyu-paper-actions');
+      if (callbacks.onToggleFollowHighlight && props.transcriptMode !== 'blind') {
+        const followOn = props.followHighlight !== false;
+        const followBtn = el(
+          'button',
+          followOn
+            ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
+            : 'ciyu-mini-btn ciyu-toggle-stable-btn--md',
+          followOn ? '跟随高亮：开' : '跟随高亮：关'
+        );
+        followBtn.type = 'button';
+        followBtn.setAttribute('aria-pressed', String(followOn));
+        followBtn.title = followOn
+          ? '播放时自动高亮并滚动到当前段落（点击关闭）'
+          : '已关闭自动跟随高亮（点击开启）';
+        followBtn.addEventListener('click', () =>
+          callbacks.onToggleFollowHighlight?.(!(props.followHighlight !== false))
+        );
+        followHighlightBtnEl = followBtn;
+        metaTools.appendChild(followBtn);
+      }
 
       if (props.transcriptMode === 'bilingual') {
         const hideZhBtn = el(
@@ -377,7 +446,10 @@ export function createListeningIntensiveView(
           callbacks.onToggleHideChinese?.(!props.hideChineseInBilingual)
         );
         hideZhBtnEl = hideZhBtn;
-        sourceMeta.appendChild(hideZhBtn);
+        metaTools.appendChild(hideZhBtn);
+      }
+      if (metaTools.childElementCount > 0) {
+        sourceMeta.appendChild(metaTools);
       }
 
       const stickyHead = el('div', 'ciyu-transcript-sticky-head');
@@ -561,7 +633,17 @@ export function createListeningIntensiveView(
 
               if (effectiveMode === 'bilingual') {
                 if (sent.zh) {
-                  pair.appendChild(el('p', 'ciyu-segment-zh', sent.zh));
+                  const zhLine = el('p', 'ciyu-segment-zh', sent.zh);
+                  if (tsLevel === 'sentence' && typeof sent.startSec === 'number') {
+                    zhLine.classList.add('ciyu-sentence-clickable');
+                    zhLine.title = `点击从该句开始重听 (${sent.timeLabel ?? formatTime(sent.startSec)})`;
+                    zhLine.addEventListener('click', () => {
+                      const sel = root.ownerDocument.getSelection();
+                      if (sel && !sel.isCollapsed) return;
+                      callbacks.onSelectSentence?.(seg.id, sent.id, sent.startSec);
+                    });
+                  }
+                  pair.appendChild(zhLine);
                 } else {
                   pair.appendChild(
                     el('p', 'ciyu-segment-zh ciyu-segment-zh--missing', '（来源暂无该句中文译文）')
@@ -1317,8 +1399,35 @@ export function createListeningIntensiveView(
     const isGroupChecked = fullSubmitted || checkedIds.has(activeGroup.id);
 
     const qHead = el('div', 'ciyu-session-head');
-    qHead.append(
-      el('h4', 'ciyu-session-title', `${activeGroup.title} · ${activeGroup.questionRange}`),
+    const qHeadRight = el('div', 'ciyu-paper-actions');
+    if (callbacks.onToggleGroupTranslations && activeGroup.questions.length > 0) {
+      const qTransMap = props.questionTranslations ?? {};
+      const anyLoading = activeGroup.questions.some(
+        (q) => qTransMap[q.blockId]?.status === 'loading'
+      );
+      const allVisible = activeGroup.questions.every(
+        (q) => qTransMap[q.blockId]?.status === 'ready' && qTransMap[q.blockId]?.visible
+      );
+      const grpTransBtn = el(
+        'button',
+        allVisible
+          ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-toggle-stable-btn'
+          : 'ciyu-translate-chip ciyu-toggle-stable-btn'
+      );
+      grpTransBtn.type = 'button';
+      grpTransBtn.disabled = anyLoading;
+      grpTransBtn.setAttribute('aria-pressed', String(allVisible));
+      grpTransBtn.title = allVisible ? '隐藏本组所有题目译文' : '翻译本组所有题目与选项';
+      grpTransBtn.append(
+        createIcon('languages', 'sm'),
+        el('span', undefined, anyLoading ? '翻译中…' : allVisible ? '隐藏本组译文' : '本组译文')
+      );
+      grpTransBtn.addEventListener('click', () =>
+        callbacks.onToggleGroupTranslations?.(activeGroup.questions, !allVisible)
+      );
+      qHeadRight.appendChild(grpTransBtn);
+    }
+    qHeadRight.appendChild(
       el(
         'span',
         isGroupChecked ? 'ciyu-badge ciyu-badge--ok' : 'ciyu-badge ciyu-badge--accent',
@@ -1326,6 +1435,10 @@ export function createListeningIntensiveView(
           ? '已核对答案'
           : `已答 ${groupAnswered} / ${activeGroup.questions.length}`
       )
+    );
+    qHead.append(
+      el('h4', 'ciyu-session-title', `${activeGroup.title} · ${activeGroup.questionRange}`),
+      qHeadRight
     );
     questionCol.appendChild(qHead);
 
@@ -1475,6 +1588,40 @@ export function createListeningIntensiveView(
         qTools.appendChild(toSegBtn);
       }
 
+      const qTrans = props.questionTranslations?.[q.blockId];
+      const showTrans = Boolean(qTrans?.visible && qTrans?.status === 'ready');
+      const loadingTrans = qTrans?.status === 'loading';
+      const errorTrans = Boolean(qTrans?.visible && qTrans?.status === 'error');
+
+      if (callbacks.onToggleQuestionTranslation) {
+        const transBtn = el(
+          'button',
+          showTrans
+            ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-toggle-stable-btn'
+            : loadingTrans
+              ? 'ciyu-translate-chip ciyu-translate-chip--loading ciyu-toggle-stable-btn'
+              : 'ciyu-translate-chip ciyu-toggle-stable-btn'
+        );
+        transBtn.type = 'button';
+        transBtn.disabled = loadingTrans;
+        transBtn.setAttribute('aria-pressed', String(showTrans));
+        transBtn.title = showTrans
+          ? '隐藏本题中文译文'
+          : errorTrans
+            ? '重新翻译本题与选项'
+            : '显示本题与选项中文翻译';
+        transBtn.append(
+          createIcon('languages', 'sm'),
+          el(
+            'span',
+            undefined,
+            loadingTrans ? '翻译中…' : showTrans ? '隐藏译文' : errorTrans ? '重试翻译' : '题目翻译'
+          )
+        );
+        transBtn.addEventListener('click', () => callbacks.onToggleQuestionTranslation?.(q));
+        qTools.appendChild(transBtn);
+      }
+
       const existingMistake = props.mistakeByQuestion[q.number];
       if (existingMistake) {
         const mBtn = el('button', 'ciyu-mistake-chip ciyu-mistake-chip--saved');
@@ -1515,9 +1662,15 @@ export function createListeningIntensiveView(
         optBtn.setAttribute('role', 'button');
         optBtn.tabIndex = 0;
         optBtn.setAttribute('aria-pressed', String(chosen));
+        const optBody = el('div', 'ciyu-option-body');
+        optBody.appendChild(el('span', 'ciyu-option-en', opt.text));
+        const optZh = showTrans ? qTrans?.optionsZh?.[opt.key] : undefined;
+        if (optZh) {
+          optBody.appendChild(el('span', 'ciyu-option-zh', optZh));
+        }
         optBtn.append(
           el('span', 'ciyu-option-key', `${opt.key})`),
-          el('span', undefined, opt.text)
+          optBody
         );
         optBtn.addEventListener('click', () => {
           const sel = root.ownerDocument.getSelection();
@@ -1533,7 +1686,14 @@ export function createListeningIntensiveView(
         optList.appendChild(optBtn);
       }
 
-      qItem.append(stemTop, optList);
+      qItem.appendChild(stemTop);
+      if (showTrans && q.stem && qTrans?.stemZh) {
+        qItem.appendChild(el('p', 'ciyu-question-stem-zh', qTrans.stemZh));
+      }
+      qItem.appendChild(optList);
+      if (errorTrans && qTrans?.error) {
+        qItem.appendChild(el('p', 'ciyu-question-trans-error', qTrans.error));
+      }
 
       if (isGroupChecked && q.explanation) {
         const expNote = el('div', 'ciyu-inline-explanation ciyu-selectable-prose');

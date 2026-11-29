@@ -52,14 +52,38 @@ export function createLookupView(
   const enterHint = el('kbd', 'ciyu-kbd ciyu-search-kbd', '↵');
   enterHint.setAttribute('aria-hidden', 'true');
 
+  const ocrBtn = el('button', 'ciyu-icon-btn ciyu-ocr-trigger-btn');
+  ocrBtn.type = 'button';
+  ocrBtn.title = '截图识别图片中的单词（也可在输入框直接 ⌘V 粘贴图片）';
+  ocrBtn.setAttribute('aria-label', '截图识词');
+  ocrBtn.appendChild(createIcon('scan-text', 'sm'));
+  ocrBtn.addEventListener('click', () => callbacks.onCaptureImageOcr?.());
+
   const submitBtn = el('button', 'ciyu-search-submit');
   submitBtn.type = 'submit';
   submitBtn.title = '按 Enter 查询';
   submitBtn.appendChild(el('span', undefined, '查词'));
   submitBtn.appendChild(createIcon('corner-down-left', 'sm'));
 
-  capsule.append(searchIcon, input, enterHint, clearBtn, submitBtn);
+  capsule.append(searchIcon, input, enterHint, clearBtn, ocrBtn, submitBtn);
   form.appendChild(capsule);
+
+  input.addEventListener('paste', (e: ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items || !callbacks.onPasteImageOcr) return;
+    for (const item of Array.from(items)) {
+      if (item.type && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          e.preventDefault();
+          void file.arrayBuffer().then((buf) => {
+            callbacks.onPasteImageOcr?.(new Uint8Array(buf));
+          });
+          return;
+        }
+      }
+    }
+  });
 
   input.addEventListener('input', () => {
     const empty = input.value.length === 0;
@@ -89,11 +113,93 @@ export function createLookupView(
     shortcuts.appendChild(sentence);
   }
   nativeLookupButtons(shortcuts, () => input.value.trim(), callbacks.onNativeLookup);
+  const ocrPanel = el('div', 'ciyu-ocr-host');
+  ocrPanel.hidden = true;
+
   const nativeStatus = el('p', 'ciyu-toggle-desc');
   nativeStatus.setAttribute('role', 'status');
-  root.append(form, shortcuts, nativeStatus, stage);
+  root.append(form, shortcuts, ocrPanel, nativeStatus, stage);
+
+  function renderOcrPanel(): void {
+    ocrBtn.hidden = !callbacks.onCaptureImageOcr;
+    ocrBtn.disabled = Boolean(props.ocrBusy);
+    ocrPanel.innerHTML = '';
+
+    if (props.ocrBusy) {
+      ocrPanel.hidden = false;
+      const busyCard = el('div', 'ciyu-surface ciyu-ocr-card ciyu-ocr-card--busy');
+      busyCard.append(
+        el('span', 'ciyu-spinner'),
+        el('span', 'ciyu-toggle-desc', '正在使用本机视觉引擎识别图片中的单词…')
+      );
+      ocrPanel.appendChild(busyCard);
+      return;
+    }
+
+    const ocr = props.ocrResult;
+    if (!ocr || (!ocr.words.length && !ocr.text)) {
+      ocrPanel.hidden = true;
+      return;
+    }
+
+    ocrPanel.hidden = false;
+    const card = el('div', 'ciyu-surface ciyu-ocr-card');
+    const head = el('div', 'ciyu-ocr-head');
+    const titleWrap = el('div', 'ciyu-paper-info');
+    titleWrap.append(
+      createIcon('scan-text', 'sm'),
+      el('strong', 'ciyu-settings-title', ocr.sourceLabel || '图片识词'),
+      el('span', 'ciyu-badge ciyu-badge--accent', `${ocr.words.length} 词`)
+    );
+
+    const headActions = el('div', 'ciyu-toolbar-actions');
+    if (ocr.text && callbacks.onTranslateSentence) {
+      const transBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '整段翻译');
+      transBtn.type = 'button';
+      transBtn.addEventListener('click', () => {
+        const compact = ocr.text.replace(/\s+/g, ' ').trim().slice(0, 900);
+        if (compact) callbacks.onTranslateSentence?.(compact);
+      });
+      headActions.appendChild(transBtn);
+    }
+    const closeBtn = el('button', 'ciyu-icon-btn');
+    closeBtn.type = 'button';
+    closeBtn.title = '收起识词结果';
+    closeBtn.setAttribute('aria-label', '收起识词结果');
+    closeBtn.appendChild(createIcon('x', 'sm'));
+    closeBtn.addEventListener('click', () => callbacks.onDismissOcrResult?.());
+    headActions.appendChild(closeBtn);
+    head.append(titleWrap, headActions);
+    card.appendChild(head);
+
+    if (ocr.words.length > 0) {
+      const chips = el('div', 'ciyu-ocr-words');
+      for (const word of ocr.words) {
+        const chip = el(
+          'button',
+          props.query.trim().toLowerCase() === word.toLowerCase()
+            ? 'ciyu-mini-btn ciyu-mini-btn--accent'
+            : 'ciyu-mini-btn',
+          word
+        );
+        chip.type = 'button';
+        chip.title = `点击查询「${word}」`;
+        chip.addEventListener('click', () => callbacks.onSearch?.(word));
+        chips.appendChild(chip);
+      }
+      card.appendChild(chips);
+    }
+
+    if (ocr.text) {
+      const pre = el('p', 'ciyu-ocr-preview ciyu-selectable-prose', ocr.text);
+      card.appendChild(pre);
+    }
+
+    ocrPanel.appendChild(card);
+  }
 
   function renderStage(): void {
+    renderOcrPanel();
     if (input.value !== props.query) input.value = props.query;
     clearBtn.hidden = input.value.length === 0;
     enterHint.hidden = input.value.length > 0;

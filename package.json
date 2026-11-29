@@ -1,6 +1,6 @@
 {
   "name": "ciyu-study",
-  "version": "0.8.8",
+  "version": "0.9.3",
   "private": true,
   "scripts": {
     "build": "node scripts/build.cjs",

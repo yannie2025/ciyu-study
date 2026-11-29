@@ -163,6 +163,31 @@ export function createCiyuSidebar(
   examSubNav.setAttribute('role', 'navigation');
   examSubNav.setAttribute('aria-label', '六级闭环子页面切换');
 
+  const wideCompanionCard = el('div', 'ciyu-surface ciyu-state-card');
+  wideCompanionCard.hidden = true;
+  const wideCardIcon = el('div', 'ciyu-state-icon');
+  wideCardIcon.appendChild(createIcon('headphones', 'lg'));
+  const wideCardTitle = el('h3', 'ciyu-state-title', '六级题库已在左侧宽屏打开');
+  const wideCardDesc = el(
+    'p',
+    'ciyu-state-desc',
+    '左侧主窗口当前正在显示题库内容，已自动避免左右重复。你可以切到「查词 / 生词 / 复习 / 归档」配合学习，或点击下方直接进入双屏听力自查（左做题 · 右原文）。'
+  );
+  const wideCardActions = el('div', 'ciyu-quick-picks');
+  const enterDualListeningBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '进入双屏听力自查');
+  enterDualListeningBtn.type = 'button';
+  enterDualListeningBtn.addEventListener('click', () => {
+    callbacks.onExamSubViewChange?.('listening');
+  });
+  const returnToSidebarBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '收起左侧宽屏，回到右侧栏');
+  returnToSidebarBtn.type = 'button';
+  returnToSidebarBtn.addEventListener('click', () => {
+    const pid = props.listening?.paperId ?? '202606-1';
+    callbacks.listening?.onOpenInWideWorkspace?.(pid);
+  });
+  wideCardActions.append(enterDualListeningBtn, returnToSidebarBtn);
+  wideCompanionCard.append(wideCardIcon, wideCardTitle, wideCardDesc, wideCardActions);
+
   let examBankHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['examBank']>> | null = null;
   let examWorkspaceHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['examWorkspace']>> | null = null;
   let listeningHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['listening']>> | null = null;
@@ -172,7 +197,7 @@ export function createCiyuSidebar(
   let lastRenderedNotesKey: string | undefined;
   const dirtyPanels = new Set<string>();
 
-  examsPanel.append(examSubNav, legacyExamsCard);
+  examsPanel.append(examSubNav, wideCompanionCard, legacyExamsCard);
   const archivePanel = el('section', 'ciyu-notes-view');
   const notesHost = el('div', 'ciyu-note-manager');
   archivePanel.append(notesHost, archiveHandle.element);
@@ -250,10 +275,17 @@ export function createCiyuSidebar(
       const hasRichExams = Boolean(
         props.examBank || props.examWorkspace || props.listening || props.mistakes
       );
+      const wideOpenNonListening = hasRichExams && Boolean(props.listening?.isWideOpen) && subView !== 'listening';
       legacyExamsCard.hidden = hasRichExams;
-      examSubNav.hidden = !hasRichExams;
+      wideCompanionCard.hidden = !wideOpenNonListening;
+      examSubNav.hidden = !hasRichExams || wideOpenNonListening;
 
-      if (hasRichExams) {
+      if (wideOpenNonListening) {
+        if (examBankHandle) examBankHandle.element.hidden = true;
+        if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = true;
+        if (listeningHandle) listeningHandle.element.hidden = true;
+        if (mistakesHandle) mistakesHandle.element.hidden = true;
+      } else if (hasRichExams) {
         const mistakeTotal = props.mistakes?.items.length ?? props.examBank?.mistakeCount ?? 0;
         const subNavSig = `${subView}::${mistakeTotal}`;
         if (subNavSig !== lastExamSubNavSig) {
@@ -299,62 +331,64 @@ export function createCiyuSidebar(
         }
       }
 
-      if (subView === 'bank' && props.examBank) {
-        if (!examBankHandle) {
-          examBankHandle = createExamBankView(props.examBank, {
-            onOpenBatchDownloadModal:
-              callbacks.examBank?.onOpenBatchDownloadModal ?? callbacks.onDownloadCet6,
-            onOpenCet6Index:
-              callbacks.examBank?.onOpenCet6Index ?? callbacks.onOpenCet6Index,
-            onOpenImportModal:
-              callbacks.examBank?.onOpenImportModal ?? callbacks.onImportExams,
-            onOpenLastImported:
-              callbacks.examBank?.onOpenLastImported ?? callbacks.onOpenLastExam,
-            ...callbacks.examBank,
-          });
-          examsPanel.appendChild(examBankHandle.element);
-        } else {
-          examBankHandle.update(props.examBank);
+      if (!wideOpenNonListening) {
+        if (subView === 'bank' && props.examBank) {
+          if (!examBankHandle) {
+            examBankHandle = createExamBankView(props.examBank, {
+              onOpenBatchDownloadModal:
+                callbacks.examBank?.onOpenBatchDownloadModal ?? callbacks.onDownloadCet6,
+              onOpenCet6Index:
+                callbacks.examBank?.onOpenCet6Index ?? callbacks.onOpenCet6Index,
+              onOpenImportModal:
+                callbacks.examBank?.onOpenImportModal ?? callbacks.onImportExams,
+              onOpenLastImported:
+                callbacks.examBank?.onOpenLastImported ?? callbacks.onOpenLastExam,
+              ...callbacks.examBank,
+            });
+            examsPanel.appendChild(examBankHandle.element);
+          } else {
+            examBankHandle.update(props.examBank);
+          }
         }
-      }
-      if (examBankHandle) examBankHandle.element.hidden = subView !== 'bank';
+        if (examBankHandle) examBankHandle.element.hidden = subView !== 'bank';
 
-      if ((subView === 'index' || subView === 'paper') && props.examWorkspace) {
-        const wsProps = {
-          ...props.examWorkspace,
-          mode: subView === 'paper' ? ('paper' as const) : ('index' as const),
-        };
-        if (!examWorkspaceHandle) {
-          examWorkspaceHandle = createExamWorkspaceView(wsProps, callbacks.examWorkspace);
-          examsPanel.appendChild(examWorkspaceHandle.element);
-        } else {
-          examWorkspaceHandle.update(wsProps);
+        if ((subView === 'index' || subView === 'paper') && props.examWorkspace) {
+          const wsProps = {
+            ...props.examWorkspace,
+            mode: subView === 'paper' ? ('paper' as const) : ('index' as const),
+          };
+          if (!examWorkspaceHandle) {
+            examWorkspaceHandle = createExamWorkspaceView(wsProps, callbacks.examWorkspace);
+            examsPanel.appendChild(examWorkspaceHandle.element);
+          } else {
+            examWorkspaceHandle.update(wsProps);
+          }
         }
-      }
-      if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = subView !== 'index' && subView !== 'paper';
+        if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = subView !== 'index' && subView !== 'paper';
 
-      if (subView === 'listening' && props.listening) {
-        if (!listeningHandle) {
-          listeningHandle = createListeningIntensiveView(
-            props.listening,
-            callbacks.listening
-          );
-          examsPanel.appendChild(listeningHandle.element);
-        } else {
-          listeningHandle.update(props.listening);
+        if (subView === 'listening' && props.listening) {
+          if (!listeningHandle) {
+            listeningHandle = createListeningIntensiveView(
+              props.listening,
+              callbacks.listening
+            );
+            examsPanel.appendChild(listeningHandle.element);
+          } else {
+            listeningHandle.update(props.listening);
+          }
         }
-      }
-      if (listeningHandle) listeningHandle.element.hidden = subView !== 'listening';
+        if (listeningHandle) listeningHandle.element.hidden = subView !== 'listening';
 
-      if (subView === 'mistakes' && props.mistakes) {
-        if (!mistakesHandle) {
-          mistakesHandle = createMistakeBookView(props.mistakes, callbacks.mistakes);
-          examsPanel.appendChild(mistakesHandle.element);
-        } else {
-          mistakesHandle.update(props.mistakes);
+        if (subView === 'mistakes' && props.mistakes) {
+          if (!mistakesHandle) {
+            mistakesHandle = createMistakeBookView(props.mistakes, callbacks.mistakes);
+            examsPanel.appendChild(mistakesHandle.element);
+          } else {
+            mistakesHandle.update(props.mistakes);
+          }
         }
+        if (mistakesHandle) mistakesHandle.element.hidden = subView !== 'mistakes';
       }
-      if (mistakesHandle) mistakesHandle.element.hidden = subView !== 'mistakes';
     }
 
     if (visiblePanelId === 'settings' && lastRenderedDictKey !== props.dictionaryKey) {

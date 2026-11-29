@@ -9,6 +9,7 @@ function manageStudyNotes(root, plugin) {
 
   const buildProps = () => ({
     canUndo: Boolean(plugin.noteUndo?.length),
+    trashCount: plugin.trashFiles ? plugin.trashFiles().length : 0,
     notes: uniqueFiles.map(file => ({
       path: file.path,
       basename: file.basename,
@@ -20,6 +21,7 @@ function manageStudyNotes(root, plugin) {
   const handle = CiyuUI.createStudyNotesManagerView(buildProps(), {
     onCreateNote: name => plugin.createStudyNote(name),
     onUndoLastAction: () => safeUi(() => plugin.undoNote()),
+    onEmptyTrash: () => safeUi(() => plugin.emptyStudyTrash()),
     onOpenNote: path => safeUi(() => plugin.openSource(path)),
     onTrashNote: item => safeUi(async () => {
       const target = plugin.app.vault.getAbstractFileByPath(item.path);

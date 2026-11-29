@@ -99,7 +99,15 @@ async function memoryVault() {
         files.delete(file.path);
         contents.delete(file.path);
       },
-      adapter: { read: async path => readFileSync(path, 'utf8'), write: async (path, value) => { contents.set(path, value); } },
+      adapter: {
+        read: async p => readFileSync(p, 'utf8'),
+        readBinary: async p => {
+          const buf = readFileSync(p);
+          return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+        },
+        write: async (p, value) => { contents.set(p, value); },
+        writeBinary: async (p, value) => { contents.set(p, value); },
+      },
     },
     fileManager: { generateMarkdownLink: file => `[[${file.basename}]]` },
   };
@@ -354,16 +362,16 @@ test('offline word packs use actual ECDICT data, can be enabled and removed, and
   plugin.noteView = () => null;
   plugin.settings.port = 1;
   plugin.dictionaries = new runtime.Dictionaries(plugin);
-  await plugin.dictionaries.change('cet4', 'primary');
-  await plugin.dictionaries.change('cet6', 'add');
+  await plugin.dictionaries.change('cet6', 'primary');
+  await plugin.dictionaries.change('common', 'add');
   const search = new runtime.LookupSession(plugin);
   await search.search('Curiosity!');
   assert.equal(search.props().status, 'success');
   assert.match(search.props().result.senses[0].meaningZh, /好奇/);
-  assert.match(search.props().result.lookupProvider, /四级/);
-  await plugin.dictionaries.change('cet4', 'remove');
-  assert.deepEqual(plugin.settings.dictionaryPacks, ['common', 'cet6']);
-  assert.equal(Object.keys(await plugin.dictionaries.load('cet4')).length, 3846);
+  assert.match(search.props().result.lookupProvider, /六级|常用/);
+  await plugin.dictionaries.change('cet6', 'remove');
+  assert.deepEqual(plugin.settings.dictionaryPacks, ['common']);
+  assert.equal(Object.keys(await plugin.dictionaries.load('common')).length, 27466);
   assert.equal(Object.keys(await plugin.dictionaries.load('cet6')).length, 5406);
 });
 
@@ -990,6 +998,15 @@ test('daily archive isolates each word into a distinct block with roots/derivati
   assert.match(updatedMd, /## 2\. ubiquitous[\s\S]*\^ciyu-ubiquitous/);
   const entries = runtime.archiveEntries(updatedMd, todayPath);
   assert.equal(entries.length, 2);
+
+  // 6. Deleting block #1 ("eloquent") removes its block and renumbers "## 2. ubiquitous" -> "## 1. ubiquitous"
+  await plugin.removeArchiveWordBlock(todayPath, 'eloquent', 'ciyu-eloquent');
+  const afterDelMd = store.contents.get(todayPath);
+  assert.doesNotMatch(afterDelMd, /eloquent/);
+  assert.match(afterDelMd, /## 1\. ubiquitous[\s\S]*\^ciyu-ubiquitous/);
+  const remainingEntries = runtime.archiveEntries(afterDelMd, todayPath);
+  assert.equal(remainingEntries.length, 1);
+  assert.equal(remainingEntries[0].term, 'ubiquitous');
   assert.deepEqual(entries[0].roots, ['e-（出）+ loqu-（说）+ -ent（形容词后缀）']);
   assert.deepEqual(entries[0].derivatives, ['eloquence — 雄辩', 'eloquently — 雄辩地']);
   assert.equal(entries[0].blockId, 'ciyu-eloquent');

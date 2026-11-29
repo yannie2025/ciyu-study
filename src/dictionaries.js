@@ -176,12 +176,55 @@ class Dictionaries {
   load(id) {
     if (this.loaded.has(id)) return this.loaded.get(id);
     const root = pluginDirectory(this.plugin);
-    const loading = this.plugin.app.vault.adapter.read(root + '/dictionaries/' + id + '.json')
-      .then(text => JSON.parse(text))
-      .catch(error => {
-        if (this.loaded.get(id) === loading) this.loaded.delete(id);
-        throw error;
-      });
+    const adapter = this.plugin.app.vault.adapter;
+    const gzPath = root + '/dictionaries/' + id + '.json.gz';
+    const jsonPath = root + '/dictionaries/' + id + '.json';
+
+    const readLocal = async () => {
+      if (typeof adapter.readBinary === 'function') {
+        try {
+          const bin = await adapter.readBinary(gzPath);
+          if (bin && bin.byteLength > 0) {
+            const zlib = require('zlib');
+            const text = zlib.gunzipSync(Buffer.from(bin)).toString('utf8');
+            return JSON.parse(text);
+          }
+        } catch {}
+      }
+      try {
+        const text = await adapter.read(jsonPath);
+        return JSON.parse(text);
+      } catch {}
+
+      // 按需从 GitHub 仓库拉取可选词库并本地 gzip 缓存
+      if (typeof requestUrl !== 'function') {
+        throw new Error(`本地未找到词库 ${id}，且当前环境不支持在线下载。`);
+      }
+      const repo = normalizeGithubRepo(this.plugin.settings?.githubRepo || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
+      const rawUrl = `https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`;
+      const res = await requestUrl({ url: rawUrl, method: 'GET' });
+      const text = typeof res?.text === 'string' ? res.text : '';
+      const parsed = JSON.parse(text);
+      if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length < 100) {
+        throw new Error(`下载的词库 ${id} 内容无效。`);
+      }
+      try {
+        if (typeof adapter.mkdir === 'function') await adapter.mkdir(root + '/dictionaries');
+        if (typeof adapter.writeBinary === 'function') {
+          const zlib = require('zlib');
+          const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
+          await adapter.writeBinary(gzPath, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
+        } else if (typeof adapter.write === 'function') {
+          await adapter.write(jsonPath, text);
+        }
+      } catch {}
+      return parsed;
+    };
+
+    const loading = readLocal().catch(error => {
+      if (this.loaded.get(id) === loading) this.loaded.delete(id);
+      throw error;
+    });
     this.loaded.set(id, loading);
     return loading;
   }

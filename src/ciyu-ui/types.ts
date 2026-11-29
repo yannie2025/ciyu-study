@@ -125,6 +125,12 @@ export interface ResultCardCallbacks {
 
 /* ==================== 1. 查词侧栏 ==================== */
 
+export interface LookupOcrResult {
+  text: string;
+  words: string[];
+  sourceLabel?: string;
+}
+
 export interface LookupViewProps {
   query: string;
   status: LookupStatus;
@@ -139,6 +145,8 @@ export interface LookupViewProps {
   detailsExpanded?: boolean;
   isSpeaking?: boolean;
   activeModelName?: string;
+  ocrBusy?: boolean;
+  ocrResult?: LookupOcrResult | null;
 }
 
 export interface LookupViewCallbacks extends ResultCardCallbacks {
@@ -154,6 +162,9 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
   onSpeakQuery?: (query: string) => void;
   onOpenSettings?: () => void;
   onManualEntry?: () => void;
+  onCaptureImageOcr?: () => void;
+  onPasteImageOcr?: (bytes: Uint8Array) => void;
+  onDismissOcrResult?: () => void;
 }
 
 /* ==================== 2. 划词浮窗 ==================== */
@@ -372,6 +383,7 @@ export interface ArchiveViewCallbacks {
   onSelectEntry?: (term: string, notePath: string, entryId: string) => void;
   onJumpToEntryBlock?: (item: DailyArchiveItem, notePath: string) => void;
   onReturnToOriginNote?: () => void;
+  onDeleteEntryBlock?: (item: DailyArchiveItem, notePath: string) => Promise<void> | void;
   onUpdateEntryMeta?: (
     notePath: string,
     term: string,
@@ -452,12 +464,34 @@ export type SpeechEngineMode = 'human' | 'system';
 export type SpeechAccent = 'us' | 'uk';
 
 export type SettingsCategoryId =
+  | 'hotkeys'
   | 'appearance'
   | 'dictionaries'
   | 'speech'
   | 'model'
   | 'vault'
   | 'about';
+
+export interface HotkeyBindingItem {
+  commandId: string;
+  name: string;
+  description?: string;
+  hotkeys: Array<{ modifiers: string[]; key: string }>;
+}
+
+export interface PluginUpdateState {
+  repo: string;
+  autoCheck: boolean;
+  status: 'idle' | 'checking' | 'up-to-date' | 'available' | 'updating' | 'updated' | 'error';
+  currentVersion: string;
+  latestVersion?: string;
+  releaseName?: string;
+  releaseNotes?: string;
+  releaseUrl?: string;
+  publishedAt?: string;
+  message?: string;
+  lastCheckedAt?: string;
+}
 
 export interface SettingsViewProps {
   nativeDictionaries?: boolean;
@@ -476,6 +510,8 @@ export interface SettingsViewProps {
   deletingModelId?: string;
   translationTest: TranslationTestState;
   preferences: CiyuUiPreferences;
+  hotkeys?: HotkeyBindingItem[];
+  pluginUpdate?: PluginUpdateState;
   requestedCategory?: SettingsCategoryId;
   dictionarySlot?: HTMLElement;
 }
@@ -483,6 +519,14 @@ export interface SettingsViewProps {
 export interface SettingsViewCallbacks {
   onCustomModel?: (name: string) => void;
   onArchiveFolderChange?: (path: string) => void;
+  onSetHotkey?: (commandId: string, binding: { modifiers: string[]; key: string }) => void;
+  onClearHotkey?: (commandId: string) => void;
+  onOpenObsidianHotkeys?: () => void;
+  onGithubRepoChange?: (repo: string) => void;
+  onToggleAutoCheckUpdates?: (enabled: boolean) => void;
+  onCheckPluginUpdate?: () => void;
+  onInstallPluginUpdate?: () => void;
+  onReloadPlugin?: () => void;
   onContextChange?: (enabled: boolean) => void;
   onSpeechEngineChange?: (engine: SpeechEngineMode) => void;
   onSpeechAccentChange?: (accent: SpeechAccent) => void;
@@ -828,6 +872,14 @@ export interface MistakeLinkRef {
   mistakeWikiLink: string;
 }
 
+export interface QuestionTranslationState {
+  status: 'loading' | 'ready' | 'error';
+  visible: boolean;
+  stemZh?: string;
+  optionsZh?: Partial<Record<'A' | 'B' | 'C' | 'D', string>>;
+  error?: string;
+}
+
 export interface ListeningPaperChoice {
   id: string;
   title: string;
@@ -864,6 +916,10 @@ export interface ListeningIntensiveProps {
   transcriptMode: ListeningTranscriptMode;
   /** 中英对照模式下允许单独隐藏中文译文 */
   hideChineseInBilingual: boolean;
+  /** 播放音频时是否实时高亮右侧对应段落并自动滚动 */
+  followHighlight?: boolean;
+  /** 音频波形毫秒级句对齐状态 */
+  audioAlignmentStatus?: 'idle' | 'aligning' | 'aligned' | 'fallback';
   /** 窄侧栏当前页签：题目 / 原文 / 中英 */
   narrowPane: ListeningNarrowPane;
   audioState: ListeningAudioState;
@@ -895,6 +951,8 @@ export interface ListeningIntensiveProps {
   activeSentenceId?: string | null;
   highlightedQuestionBlockId?: string | null;
   mistakeByQuestion: Record<number, MistakeLinkRef>;
+  /** 原题块 ID -> 题目与选项中文翻译状态 */
+  questionTranslations?: Record<string, QuestionTranslationState>;
   answersExpanded: boolean;
 }
 
@@ -909,6 +967,7 @@ export interface ListeningIntensiveCallbacks {
   onSelectGroup?: (groupId: string) => void;
   onChangeTranscriptMode?: (mode: ListeningTranscriptMode) => void;
   onToggleHideChinese?: (hide: boolean) => void;
+  onToggleFollowHighlight?: (enabled: boolean) => void;
   onChangeNarrowPane?: (pane: ListeningNarrowPane) => void;
   onTogglePlay?: () => void;
   onStepSkip?: (deltaSec: number) => void;
@@ -945,6 +1004,8 @@ export interface ListeningIntensiveCallbacks {
   onJumpToSegment?: (segmentId: string) => void;
   onAddMistake?: (question: ExamChoiceQuestion, questionType: MistakeQuestionType) => void;
   onViewMistakeRecord?: (mistakeRef: MistakeLinkRef) => void;
+  onToggleQuestionTranslation?: (question: ExamChoiceQuestion) => void;
+  onToggleGroupTranslations?: (questions: ExamChoiceQuestion[], show: boolean) => void;
   onToggleAnswers?: (expanded: boolean) => void;
   onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect) => void;
 }
@@ -1071,6 +1132,8 @@ export interface ExamWorkspaceProps {
   graded: boolean;
   /** 原题题号 -> 已加入的错题记录引用（用于渲染「查看错题记录」） */
   mistakeByQuestion: Record<number, MistakeLinkRef>;
+  /** 原题块 ID -> 题目与选项中文翻译状态 */
+  questionTranslations?: Record<string, QuestionTranslationState>;
   /** 从错题本点击「回到原题」跳回时高亮定位的原题块 ID */
   highlightedQuestionBlockId?: string | null;
 }
@@ -1105,6 +1168,7 @@ export interface ExamWorkspaceCallbacks {
     correctAnswer: string;
   }) => void;
   onViewMistakeRecord?: (mistakeRef: MistakeLinkRef) => void;
+  onToggleQuestionTranslation?: (question: ExamChoiceQuestion) => void;
   onToggleAnswers?: (expanded: boolean) => void;
   onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect) => void;
 }
@@ -1201,11 +1265,14 @@ export interface StudyNotesManagerProps {
   notes: StudyNoteFileItem[];
   canUndo: boolean;
   undoHint?: string;
+  /** 词屿回收站中的文件数量 */
+  trashCount?: number;
 }
 
 export interface StudyNotesManagerCallbacks {
   onCreateNote?: (title: string) => Promise<void> | void;
   onUndoLastAction?: () => void;
+  onEmptyTrash?: () => Promise<void> | void;
   onOpenNote?: (path: string) => void;
   onTrashNote?: (item: StudyNoteFileItem) => void;
 }

@@ -153,8 +153,41 @@ export function createExamWorkspaceView(
     const headRow = el('div', 'ciyu-question-head-row');
     const stem = el('p', 'ciyu-question-stem ciyu-selectable-prose', `${q.number}. ${q.stem}`);
 
+    const qTrans = props.questionTranslations?.[q.blockId];
+    const showTrans = Boolean(qTrans?.visible && qTrans?.status === 'ready');
+    const loadingTrans = qTrans?.status === 'loading';
+    const errorTrans = Boolean(qTrans?.visible && qTrans?.status === 'error');
+
     const rightMeta = el('div', 'ciyu-paper-actions');
     rightMeta.appendChild(el('code', 'ciyu-block-id-tag', `#^${q.blockId}`));
+    if (callbacks.onToggleQuestionTranslation) {
+      const transBtn = el(
+        'button',
+        showTrans
+          ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-toggle-stable-btn'
+          : loadingTrans
+            ? 'ciyu-translate-chip ciyu-translate-chip--loading ciyu-toggle-stable-btn'
+            : 'ciyu-translate-chip ciyu-toggle-stable-btn'
+      );
+      transBtn.type = 'button';
+      transBtn.disabled = loadingTrans;
+      transBtn.setAttribute('aria-pressed', String(showTrans));
+      transBtn.title = showTrans
+        ? '隐藏本题中文译文'
+        : errorTrans
+          ? '重新翻译本题与选项'
+          : '显示本题与选项中文翻译';
+      transBtn.append(
+        createIcon('languages', 'sm'),
+        el(
+          'span',
+          undefined,
+          loadingTrans ? '翻译中…' : showTrans ? '隐藏译文' : errorTrans ? '重试翻译' : '题目翻译'
+        )
+      );
+      transBtn.addEventListener('click', () => callbacks.onToggleQuestionTranslation?.(q));
+      rightMeta.appendChild(transBtn);
+    }
     rightMeta.appendChild(
       createMistakeActionControl({
         paperId,
@@ -184,9 +217,15 @@ export function createExamWorkspaceView(
       optBtn.setAttribute('role', 'button');
       optBtn.tabIndex = 0;
       optBtn.setAttribute('aria-pressed', String(chosen));
+      const optBody = el('div', 'ciyu-option-body');
+      optBody.appendChild(el('span', 'ciyu-option-en', opt.text));
+      const optZh = showTrans ? qTrans?.optionsZh?.[opt.key] : undefined;
+      if (optZh) {
+        optBody.appendChild(el('span', 'ciyu-option-zh', optZh));
+      }
       optBtn.append(
         el('span', 'ciyu-option-key', `${opt.key})`),
-        el('span', undefined, opt.text)
+        optBody
       );
       optBtn.addEventListener('click', () => {
         const sel = root.ownerDocument.getSelection();
@@ -202,7 +241,14 @@ export function createExamWorkspaceView(
       optGrid.appendChild(optBtn);
     }
 
-    qItem.append(headRow, optGrid);
+    qItem.appendChild(headRow);
+    if (showTrans && q.stem && qTrans?.stemZh) {
+      qItem.appendChild(el('p', 'ciyu-question-stem-zh', qTrans.stemZh));
+    }
+    qItem.appendChild(optGrid);
+    if (errorTrans && qTrans?.error) {
+      qItem.appendChild(el('p', 'ciyu-question-trans-error', qTrans.error));
+    }
     return qItem;
   }
 

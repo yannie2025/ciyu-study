@@ -3139,6 +3139,7 @@
 
 /* 窄屏（< 560px）按顶部胶囊过滤分组；使用严格互补范围语法避免 Retina 小数像素落空 */
 @container ciyu-settings (width < 560px) {
+  .ciyu-ui .ciyu-apple-settings-detail[data-narrow-filter="hotkeys"] > [data-apple-pane]:not([data-apple-pane="hotkeys"]),
   .ciyu-ui .ciyu-apple-settings-detail[data-narrow-filter="appearance"] > [data-apple-pane]:not([data-apple-pane="appearance"]),
   .ciyu-ui .ciyu-apple-settings-detail[data-narrow-filter="dictionaries"] > [data-apple-pane]:not([data-apple-pane="dictionaries"]),
   .ciyu-ui .ciyu-apple-settings-detail[data-narrow-filter="speech"] > [data-apple-pane]:not([data-apple-pane="speech"]),
@@ -3200,6 +3201,7 @@
     display: none;
   }
 
+  .ciyu-ui .ciyu-apple-settings-detail[data-active-cat="hotkeys"] > [data-apple-pane="hotkeys"],
   .ciyu-ui .ciyu-apple-settings-detail[data-active-cat="appearance"] > [data-apple-pane="appearance"],
   .ciyu-ui .ciyu-apple-settings-detail[data-active-cat="dictionaries"] > [data-apple-pane="dictionaries"],
   .ciyu-ui .ciyu-apple-settings-detail[data-active-cat="speech"] > [data-apple-pane="speech"],
@@ -4661,4 +4663,68 @@
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: var(--ciyu-reading-bg-solid);
+}
+
+
+/* 截图 / 笔记图片识词结果面板 */
+.ciyu-ui .ciyu-ocr-host {
+  margin-top: 2px;
+}
+
+.ciyu-ui .ciyu-ocr-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+}
+
+.ciyu-ui .ciyu-ocr-card--busy {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-ocr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-ocr-words {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.ciyu-ui .ciyu-ocr-preview {
+  margin: 0;
+  padding: 7px 9px;
+  border-radius: var(--ciyu-radius-xs);
+  background: var(--ciyu-reading-subtle);
+  border: 1px solid var(--ciyu-border-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ciyu-text-secondary);
+  max-height: 110px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+
+/* 设置首位：快捷键录制与键帽组 */
+.ciyu-ui .ciyu-hotkey-caps {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.ciyu-ui .ciyu-hotkey-recording {
+  animation: ciyu-pulse-soft 1.1s ease-in-out infinite;
+}
+
+@keyframes ciyu-pulse-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.65; }
 }

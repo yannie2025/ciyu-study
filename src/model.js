@@ -198,6 +198,57 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
   };
 }
 
+async function translateSentencePlainWithModel(settings, text, signal) {
+  const source = clean(String(text || ''), 450);
+  if (!source) return '';
+  const messages = [
+    {
+      role: 'system',
+      content: '你是英语六级翻译助手。把用户的英文句子翻译成自然、准确、简明的简体中文。只输出中文译文，不要解释，不要加引号，不要重复英文原文。',
+    },
+    { role: 'user', content: source },
+  ];
+  const timeout = AbortSignal.timeout(20_000);
+  const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const route = settings.inference;
+  const usingCompatible = route?.provider === 'openai';
+  const reply = usingCompatible
+    ? await serviceRequest(route, '/v1/chat/completions', {
+      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 140,
+    }, { signal: combinedSignal })
+    : await serviceRequest(settings, '/api/chat', {
+      model: settings.model, stream: false, keep_alive: '15m',
+      options: { temperature: 0.1, num_ctx: 1024, num_predict: 140 }, messages,
+    }, { signal: combinedSignal });
+  const raw = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+  const cleaned = clean(String(raw || ''), 600)
+    .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/g, '')
+    .replace(/^(?:译文|中文|翻译)\s*[:：]\s*/u, '')
+    .replace(/^[「“"']|[」”"']$/gu, '')
+    .trim();
+  return /[\p{Script=Han}]/u.test(cleaned) ? cleaned : '';
+}
+
+async function translateQuestionWithModel(settings, question, signal) {
+  const stem = clean(String(question?.stem || ''), 400);
+  const options = Array.isArray(question?.options) ? question.options : [];
+  if (!stem && !options.length) {
+    throw new Error('当前题目没有可翻译的内容。');
+  }
+
+  const stemZh = stem ? await translateSentencePlainWithModel(settings, stem, signal) : '';
+  const optionsZh = {};
+  for (const opt of options) {
+    if (!opt?.key || !opt?.text) continue;
+    const zh = await translateSentencePlainWithModel(settings, opt.text, signal);
+    if (zh) optionsZh[opt.key] = zh;
+  }
+  if (!stemZh && Object.keys(optionsZh).length === 0) {
+    throw new Error('模型未返回中文译文，请重试或在设置中切换更大的本地模型。');
+  }
+  return { stemZh, optionsZh };
+}
+
 async function discoverLocalModels(settings, signal) {
   const ports = [...new Set([settings.port, 11434])];
   const endpoints = [

@@ -26,8 +26,23 @@ export function createArchiveView(
   let props = initialProps;
   let editingEntryId: string | null = null;
   let savingEntryId: string | null = null;
+  let confirmingDeleteId: string | null = null;
+  let deletingEntryId: string | null = null;
 
   const root = el('section', 'ciyu-archive-view');
+
+  function disarmAllDeleteConfirm(): void {
+    confirmingDeleteId = null;
+    root.querySelectorAll<HTMLButtonElement>('.ciyu-archive-del-btn.ciyu-icon-btn--armed').forEach((btn) => {
+      btn.classList.remove('ciyu-icon-btn--armed');
+      btn.setAttribute('aria-pressed', 'false');
+      const term = btn.dataset.term || '';
+      btn.title = term ? `删除「${term}」词块（连点两次直接删除）` : '删除词块';
+    });
+    root.querySelectorAll<HTMLElement>('.ciyu-archive-confirm-bar').forEach((bar) => {
+      bar.hidden = true;
+    });
+  }
 
   function render(): void {
     root.innerHTML = '';
@@ -185,8 +200,84 @@ export function createArchiveView(
           }
           actions.appendChild(jumpBtn);
 
+          let confirmBarEl: HTMLDivElement | null = null;
+          if (callbacks.onDeleteEntryBlock) {
+            const isArmed = confirmingDeleteId === entry.id;
+            const isDeleting = deletingEntryId === entry.id;
+            const delBtn = el(
+              'button',
+              isArmed
+                ? 'ciyu-icon-btn ciyu-archive-del-btn ciyu-icon-btn--armed'
+                : 'ciyu-icon-btn ciyu-archive-del-btn'
+            );
+            delBtn.type = 'button';
+            delBtn.disabled = isDeleting;
+            delBtn.dataset.term = entry.term;
+            delBtn.title = isArmed
+              ? `再次点击直接删除「${entry.term}」`
+              : `删除「${entry.term}」词块（连点两次直接删除）`;
+            delBtn.setAttribute('aria-label', `删除 ${entry.term}`);
+            delBtn.setAttribute('aria-pressed', String(isArmed));
+            delBtn.appendChild(createIcon('trash-2', 'sm'));
+
+            const runDelete = async () => {
+              if (deletingEntryId) return;
+              deletingEntryId = entry.id;
+              confirmingDeleteId = null;
+              render();
+              try {
+                await callbacks.onDeleteEntryBlock?.(entry, group.notePath);
+              } finally {
+                deletingEntryId = null;
+                render();
+              }
+            };
+
+            confirmBarEl = el('div', 'ciyu-confirm-bar ciyu-archive-confirm-bar');
+            confirmBarEl.setAttribute('role', 'alertdialog');
+            confirmBarEl.setAttribute('aria-label', `确认删除 ${entry.term}`);
+            confirmBarEl.hidden = !isArmed;
+            confirmBarEl.appendChild(
+              el('span', undefined, `确认删除「${entry.term}」？`)
+            );
+            const confirmActions = el('div', 'ciyu-form-actions');
+            const cancelDelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+            cancelDelBtn.type = 'button';
+            cancelDelBtn.addEventListener('click', () => disarmAllDeleteConfirm());
+            const okDelBtn = el(
+              'button',
+              'ciyu-btn ciyu-btn--danger ciyu-btn--sm',
+              isDeleting ? '删除中…' : '删除'
+            );
+            okDelBtn.type = 'button';
+            okDelBtn.disabled = isDeleting;
+            okDelBtn.addEventListener('click', () => void runDelete());
+            confirmActions.append(cancelDelBtn, okDelBtn);
+            confirmBarEl.appendChild(confirmActions);
+
+            delBtn.addEventListener('click', () => {
+              if (confirmingDeleteId === entry.id) {
+                void runDelete();
+                return;
+              }
+              // 原地展开确认条并标红按钮（不重建 delBtn），确保连续双击垃圾桶稳定直接删除
+              disarmAllDeleteConfirm();
+              confirmingDeleteId = entry.id;
+              delBtn.classList.add('ciyu-icon-btn--armed');
+              delBtn.setAttribute('aria-pressed', 'true');
+              delBtn.title = `再次点击直接删除「${entry.term}」`;
+              if (confirmBarEl) confirmBarEl.hidden = false;
+            });
+
+            actions.appendChild(delBtn);
+          }
+
           topRow.append(titleWrap, actions);
           card.appendChild(topRow);
+
+          if (confirmBarEl) {
+            card.appendChild(confirmBarEl);
+          }
 
           if (entry.meaningZh) {
             card.appendChild(el('p', 'ciyu-archive-block-meaning', entry.meaningZh));
