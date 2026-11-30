@@ -1,6 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
-import { attachLiquidLens } from './LiquidSegmented';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
 import type {
   ExamChoiceQuestion,
@@ -60,6 +60,9 @@ export function createListeningIntensiveView(
   let currentClipStart = 0;
   let currentClipDuration = 1;
   let lastStructureSig = '';
+  let lastShellSig = '';
+  let secTabsEl: HTMLElement | null = null;
+  let secTabsLens: LiquidLensHandle | null = null;
   let lastScrollContext = '';
   let audioBarResizeObs: ResizeObserver | null = null;
   let lastAudioBarHeight = -1;
@@ -129,6 +132,29 @@ export function createListeningIntensiveView(
     const endSec = clipActive ? grp!.endSec! : Math.max(1, p.durationSec || 1);
     const duration = Math.max(1, endSec - startSec);
     return { hasGroupClip, clipActive, startSec, endSec, duration };
+  }
+
+  function shellSignature(p: ListeningIntensiveProps): string {
+    if (p.loadingPaper || p.loadError) return '';
+    return JSON.stringify({
+      paperId: p.paperId,
+      paperTitle: p.paperTitle,
+      isWideOpen: Boolean(p.isWideOpen),
+      companionRole: p.companionRole ?? 'full',
+      scoreCalcOpen,
+      scoreCalcWrongCount: scoreCalcWrongs.size,
+      transcriptDownloadStatus: p.transcriptDownloadStatus,
+      transcriptSavedPath: p.transcriptSavedPath ?? '',
+      sharedPath: p.sharedTranscriptInfo?.notePath ?? '',
+      audioDownloadStatus: p.audioDownloadStatus,
+      audioDownloadPercent: p.audioDownloadPercent ?? 0,
+      secRanges: SECTION_META.map((sec) => {
+        const sg = p.groups.filter((g) => g.section === sec.id);
+        const s = sg.find((g) => typeof g.startSec === 'number')?.startSec;
+        const e = [...sg].reverse().find((g) => typeof g.endSec === 'number')?.endSec;
+        return typeof s === 'number' && typeof e === 'number' ? `${s}-${e}` : sg.length;
+      }),
+    });
   }
 
   function structureSignature(p: ListeningIntensiveProps): string {
@@ -255,6 +281,8 @@ export function createListeningIntensiveView(
       playerPlayBtnEl.setAttribute('aria-label', props.playing ? '暂停' : '播放');
       playerPlayBtnEl.setAttribute('aria-pressed', String(props.playing));
       playerPlayBtnEl.replaceChildren(createIcon(props.playing ? 'pause' : 'play', 'md'));
+      const audioBarRegion = playerPlayBtnEl.closest<HTMLElement>('.ciyu-audio-bar');
+      if (audioBarRegion) audioBarRegion.dataset.playing = String(Boolean(props.playing));
     }
 
     if (playerBarEl && !isScrubbing) {
@@ -341,8 +369,28 @@ export function createListeningIntensiveView(
     followHighlightBtnEl = null;
     if (!sameContext) lastAutoScrolledSegmentId = null;
 
-    root.innerHTML = '';
     const companionRole = props.companionRole ?? 'full';
+    const nextShellSig = companionRole === 'transcript-only' ? '' : shellSignature(props);
+    const reuseShell = Boolean(
+      nextShellSig &&
+      nextShellSig === lastShellSig &&
+      secTabsEl &&
+      secTabsEl.isConnected &&
+      secTabsEl.parentElement === root
+    );
+
+    if (reuseShell && secTabsEl) {
+      while (secTabsEl.nextSibling) {
+        secTabsEl.nextSibling.remove();
+      }
+      const nextSecIdx = Math.max(0, SECTION_META.findIndex((s) => s.id === props.activeSection));
+      secTabsLens?.setActive(nextSecIdx, false);
+    } else {
+      lastShellSig = nextShellSig;
+      secTabsEl = null;
+      secTabsLens = null;
+      root.innerHTML = '';
+    }
     root.dataset.companionRole = companionRole;
     root.dataset.narrowPane = props.narrowPane;
     root.dataset.hideZh = String(Boolean(props.hideChineseInBilingual));
@@ -848,7 +896,8 @@ export function createListeningIntensiveView(
       return;
     }
 
-    // 1. 顶部标题栏 + 套卷快速切换器 + 宽屏自查 / 下载全文 / 下载音频
+    // 1. 顶部标题栏 + 套卷快速切换器 + 宽屏自查 / 下载全文 / 下载音频（切换 Section/题组时原位保留，实现 120fps 无感丝滑滑移）
+    if (!reuseShell) {
     const topbar = el('header', 'ciyu-topbar-nav');
     const leftNav = el('div', 'ciyu-paper-info');
 
@@ -1117,7 +1166,7 @@ export function createListeningIntensiveView(
       secBtns.push(btn);
       secTabs.appendChild(btn);
     });
-    attachLiquidLens({
+    secTabsLens = attachLiquidLens({
       container: secTabs,
       buttons: secBtns,
       activeIndex: activeSecIdx,
@@ -1129,7 +1178,9 @@ export function createListeningIntensiveView(
         }
       },
     });
+    secTabsEl = secTabs;
     root.appendChild(secTabs);
+    }
 
     const sectionGroups = props.groups.filter((g) => g.section === props.activeSection);
     const activeGroup = resolveActiveGroup(props);
@@ -1265,6 +1316,7 @@ export function createListeningIntensiveView(
     } else {
       const player = el('div', 'ciyu-glass ciyu-glass-refract ciyu-audio-bar');
       player.setAttribute('role', 'region');
+      player.dataset.playing = String(Boolean(props.playing));
 
       const mainRow = el('div', 'ciyu-audio-main');
 
@@ -1378,7 +1430,12 @@ export function createListeningIntensiveView(
         : '在线音频流';
 
       const timeRow = el('div', 'ciyu-time-row');
-      timeRow.append(curTimeSpan, el('span', undefined, modeHint), durTimeSpan);
+      const modeHintWrap = el('span', 'ciyu-audio-status-hint');
+      const eqBars = el('span', 'ciyu-eq-bars');
+      eqBars.setAttribute('aria-hidden', 'true');
+      eqBars.append(el('i'), el('i'), el('i'));
+      modeHintWrap.append(eqBars, el('span', undefined, modeHint));
+      timeRow.append(curTimeSpan, modeHintWrap, durTimeSpan);
       scrubWrap.append(bar, timeRow);
       mainRow.append(prevBtn, playBtn, nextBtn, scrubWrap);
 

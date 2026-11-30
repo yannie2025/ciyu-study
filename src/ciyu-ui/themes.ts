@@ -33,10 +33,38 @@ export const DEFAULT_CUSTOM_THEME: CiyuCustomThemeColors = {
 export const CIYU_COLOR_THEMES: ReadonlyArray<CiyuColorThemePreset> = [
   {
     id: 'system',
-    name: '跟随系统（Apple 玻璃）',
-    tag: 'Apple 风格',
+    name: 'Apple 玻璃（跟随系统）',
+    tag: 'Apple 风格 · 自动',
     source: 'Apple System',
     uiStyle: 'apple',
+  },
+  {
+    id: 'apple-light',
+    name: 'Apple 玻璃 · 浅白',
+    tag: 'Apple 浅色',
+    source: 'Apple Light',
+    uiStyle: 'apple',
+    isDark: false,
+    colors: {
+      accent: '#007aff',
+      canvasBg: '#f2f2f7',
+      surfaceBg: '#ffffff',
+      textPrimary: '#1d1d1f',
+    },
+  },
+  {
+    id: 'apple-dark',
+    name: 'Apple 玻璃 · 深黑',
+    tag: 'Apple 深色',
+    source: 'Apple Dark',
+    uiStyle: 'apple',
+    isDark: true,
+    colors: {
+      accent: '#4d8ef7',
+      canvasBg: '#16171a',
+      surfaceBg: '#1f2125',
+      textPrimary: '#e4e6eb',
+    },
   },
   {
     id: 'pure-white',
@@ -339,14 +367,14 @@ export function applyColorTheme(
   const accentHover = isDark ? mixHex(accent, '#ffffff', 0.14) : mixHex(accent, '#000000', 0.12);
   const accentActive = isDark ? mixHex(accent, '#000000', 0.14) : mixHex(accent, '#000000', 0.22);
   const accentText = isDark
-    ? mixHex(accent, '#ffffff', 0.12)
+    ? mixHex(accent, '#ffffff', 0.24)
     : accentLum > 0.45
       ? mixHex(accent, '#000000', 0.28)
       : accent;
 
-  const textSecondary = mixHex(textPrimary, surfaceBg, isDark ? 0.3 : 0.34);
-  const textTertiary = mixHex(textPrimary, surfaceBg, isDark ? 0.52 : 0.54);
-  const readingSubtle = mixHex(surfaceBg, textPrimary, isDark ? 0.08 : 0.05);
+  const textSecondary = mixHex(textPrimary, surfaceBg, isDark ? 0.34 : 0.34);
+  const textTertiary = mixHex(textPrimary, surfaceBg, isDark ? 0.56 : 0.54);
+  const readingSubtle = mixHex(surfaceBg, textPrimary, isDark ? 0.055 : 0.05);
 
   root.setAttribute('data-color-theme', themeId || 'custom');
   root.setAttribute('data-theme', isDark ? 'dark' : 'light');
@@ -355,30 +383,30 @@ export function applyColorTheme(
     '--ciyu-accent': accent,
     '--ciyu-accent-hover': accentHover,
     '--ciyu-accent-active': accentActive,
-    '--ciyu-accent-soft': rgba(accent, isDark ? 0.2 : 0.12),
-    '--ciyu-accent-soft-strong': rgba(accent, isDark ? 0.3 : 0.2),
-    '--ciyu-accent-border': rgba(accent, isDark ? 0.42 : 0.3),
+    '--ciyu-accent-soft': rgba(accent, isDark ? 0.13 : 0.12),
+    '--ciyu-accent-soft-strong': rgba(accent, isDark ? 0.2 : 0.2),
+    '--ciyu-accent-border': rgba(accent, isDark ? 0.28 : 0.3),
     '--ciyu-accent-text': accentText,
     '--ciyu-on-accent': onAccent,
     '--ciyu-canvas-bg': canvasBg,
-    '--ciyu-reading-bg': rgba(surfaceBg, isDark ? 0.88 : 0.86),
+    '--ciyu-reading-bg': rgba(surfaceBg, isDark ? 0.92 : 0.86),
     '--ciyu-reading-bg-solid': surfaceBg,
     '--ciyu-reading-subtle': readingSubtle,
-    '--ciyu-input-bg': rgba(surfaceBg, isDark ? 0.72 : 0.78),
-    '--ciyu-glass-bg': rgba(surfaceBg, isDark ? 0.68 : 0.64),
-    '--ciyu-glass-bg-elevated': rgba(surfaceBg, isDark ? 0.82 : 0.78),
-    '--ciyu-glass-bg-popover': rgba(surfaceBg, isDark ? 0.94 : 0.94),
-    '--ciyu-glass-thumb-bg': isDark ? mixHex(surfaceBg, '#ffffff', 0.12) : surfaceBg,
-    '--ciyu-glass-pill-bg': rgba(textPrimary, isDark ? 0.1 : 0.07),
-    '--ciyu-glass-pill-hover': rgba(textPrimary, isDark ? 0.16 : 0.12),
-    '--ciyu-sticky-bg': rgba(surfaceBg, 0.94),
+    '--ciyu-input-bg': rgba(surfaceBg, isDark ? 0.78 : 0.78),
+    '--ciyu-glass-bg': rgba(surfaceBg, isDark ? 0.72 : 0.64),
+    '--ciyu-glass-bg-elevated': rgba(surfaceBg, isDark ? 0.86 : 0.78),
+    '--ciyu-glass-bg-popover': rgba(surfaceBg, isDark ? 0.96 : 0.94),
+    '--ciyu-glass-thumb-bg': isDark ? mixHex(surfaceBg, '#ffffff', 0.09) : surfaceBg,
+    '--ciyu-glass-pill-bg': rgba(textPrimary, isDark ? 0.07 : 0.07),
+    '--ciyu-glass-pill-hover': rgba(textPrimary, isDark ? 0.12 : 0.12),
+    '--ciyu-sticky-bg': rgba(surfaceBg, 0.96),
     '--ciyu-text-primary': textPrimary,
     '--ciyu-text-secondary': textSecondary,
     '--ciyu-text-tertiary': textTertiary,
-    '--ciyu-border-subtle': rgba(textPrimary, isDark ? 0.14 : 0.12),
-    '--ciyu-border-outer': rgba(textPrimary, isDark ? 0.2 : 0.15),
-    '--ciyu-border-glass': rgba(isDark ? '#ffffff' : '#ffffff', isDark ? 0.14 : 0.78),
-    '--ciyu-focus-ring': `0 0 0 2px ${rgba(surfaceBg, 0.92)}, 0 0 0 4px ${rgba(accent, 0.5)}`,
+    '--ciyu-border-subtle': isDark ? 'rgba(255, 255, 255, 0.07)' : rgba(textPrimary, 0.12),
+    '--ciyu-border-outer': isDark ? 'rgba(255, 255, 255, 0.1)' : rgba(textPrimary, 0.15),
+    '--ciyu-border-glass': isDark ? 'rgba(255, 255, 255, 0.09)' : rgba('#ffffff', 0.78),
+    '--ciyu-focus-ring': `0 0 0 2px ${rgba(surfaceBg, 0.92)}, 0 0 0 4px ${rgba(accent, 0.46)}`,
   };
 
   for (const [k, v] of Object.entries(vars)) {

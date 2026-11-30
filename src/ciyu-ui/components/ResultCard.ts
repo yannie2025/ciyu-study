@@ -207,12 +207,23 @@ export function createResultCard(
       reading.appendChild(form);
     } else {
       // 中文释义列表
+      const classifyPos = (rawPos: string): string => {
+        const p = rawPos.trim().toLowerCase().replace(/\.$/, '');
+        if (p === 'n' || p === 'noun' || p.startsWith('n/')) return 'noun';
+        if (p === 'v' || p === 'vt' || p === 'vi' || p === 'verb' || p.startsWith('v/')) return 'verb';
+        if (p === 'adj' || p === 'a' || p === 'adjective') return 'adj';
+        if (p === 'adv' || p === 'adverb') return 'adv';
+        if (p === 'prep' || p === 'conj' || p === 'pron' || p === 'art' || p === 'int' || p === 'num') return 'func';
+        return 'other';
+      };
       const senseList = el('ul', 'ciyu-sense-list');
       senseList.setAttribute('aria-label', entry.kind === 'sentence' ? '中文译文' : '中文释义');
       for (const sense of entry.senses) {
         const li = el('li', 'ciyu-sense-item');
         if (sense.partOfSpeech) {
-          li.appendChild(el('span', 'ciyu-sense-pos', sense.partOfSpeech));
+          const posEl = el('span', 'ciyu-sense-pos', sense.partOfSpeech);
+          posEl.dataset.pos = classifyPos(sense.partOfSpeech);
+          li.appendChild(posEl);
         }
         li.appendChild(el('span', undefined, sense.meaningZh));
         senseList.appendChild(li);

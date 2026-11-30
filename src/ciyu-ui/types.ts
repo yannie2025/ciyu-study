@@ -422,6 +422,8 @@ export interface TranslationTestState {
 
 export type CiyuColorThemeId =
   | 'system'
+  | 'apple-light'
+  | 'apple-dark'
   | 'pure-white'
   | 'pure-black'
   | 'oyaishi-silk'

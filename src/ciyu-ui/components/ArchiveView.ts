@@ -13,6 +13,54 @@ function splitMetaInput(raw: string): string[] {
     .filter(Boolean);
 }
 
+function localIsoDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function buildHeatmapDays(groups: ArchiveViewProps['groups']): {
+  days: Array<{ date: string; count: number; level: number; isToday: boolean }>;
+  streak: number;
+  total28: number;
+} {
+  const countByDate = new Map<string, number>();
+  for (const g of groups) {
+    if (g.date) countByDate.set(g.date, (countByDate.get(g.date) ?? 0) + g.entries.length);
+  }
+  const now = new Date();
+  now.setHours(12, 0, 0, 0);
+  const todayStr = localIsoDate(now);
+  const days: Array<{ date: string; count: number; level: number; isToday: boolean }> = [];
+  let total28 = 0;
+
+  for (let i = 27; i >= 0; i--) {
+    const dt = new Date(now.getTime() - i * 86_400_000);
+    const iso = localIsoDate(dt);
+    const count = countByDate.get(iso) ?? 0;
+    total28 += count;
+    const level = count === 0 ? 0 : count <= 2 ? 1 : count <= 5 ? 2 : count <= 10 ? 3 : 4;
+    days.push({ date: iso, count, level, isToday: iso === todayStr });
+  }
+
+  let streak = 0;
+  for (let offset = 0; offset < 365; offset++) {
+    const dt = new Date(now.getTime() - offset * 86_400_000);
+    const iso = localIsoDate(dt);
+    if ((countByDate.get(iso) ?? 0) > 0) {
+      streak++;
+    } else if (offset === 0) {
+      // 今天尚未查词时，允许从昨天起算连续天数
+      continue;
+    } else {
+      break;
+    }
+  }
+
+  return { days, streak, total28 };
+}
+
 /**
  * 视图 5：「每日归档」
  * - 按日期分组，每个单词独立成块清晰区分；
@@ -79,10 +127,58 @@ export function createArchiveView(
       root.appendChild(retBar);
     }
 
+    const { days, streak, total28 } = buildHeatmapDays(props.groups);
+    const heatCard = el('div', 'ciyu-surface ciyu-heatmap-card');
+    const heatHead = el('div', 'ciyu-heatmap-head');
+    const heatTitleWrap = el('div', 'ciyu-heatmap-title-wrap');
+    heatTitleWrap.append(
+      createIcon('sparkles', 'sm'),
+      el('span', 'ciyu-heatmap-title', '近 28 天学习热力图')
+    );
+    const heatBadges = el('div', 'ciyu-heatmap-badges');
+    if (streak > 0) {
+      heatBadges.appendChild(
+        el('span', 'ciyu-badge ciyu-badge--accent ciyu-streak-badge', `连续 ${streak} 天`)
+      );
+    }
+    heatBadges.appendChild(el('span', 'ciyu-count-pill', `${total28} 词`));
+    heatHead.append(heatTitleWrap, heatBadges);
+
+    const heatGrid = el('div', 'ciyu-heatmap-grid');
+    heatGrid.setAttribute('role', 'list');
+    heatGrid.setAttribute('aria-label', '最近 28 天每日查词热力图');
+    for (const cell of days) {
+      const btn = el('button', 'ciyu-heatmap-cell');
+      btn.type = 'button';
+      btn.dataset.level = String(cell.level);
+      if (cell.isToday) btn.dataset.today = 'true';
+      btn.title = `${cell.date} · ${cell.count > 0 ? `归档 ${cell.count} 词` : '暂无记录'}`;
+      btn.setAttribute('aria-label', btn.title);
+      if (cell.count === 0) {
+        btn.disabled = true;
+      } else {
+        btn.addEventListener('click', () => {
+          const target = root.querySelector<HTMLElement>(
+            `.ciyu-archive-group[data-archive-date="${cell.date}"]`
+          );
+          if (target) {
+            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            target.classList.remove('ciyu-archive-group--pulse');
+            void target.offsetWidth;
+            target.classList.add('ciyu-archive-group--pulse');
+          }
+        });
+      }
+      heatGrid.appendChild(btn);
+    }
+    heatCard.append(heatHead, heatGrid);
+    root.appendChild(heatCard);
+
     const list = el('ul', 'ciyu-archive-list');
 
     for (const group of props.groups) {
       const item = el('li', 'ciyu-surface ciyu-archive-group');
+      item.dataset.archiveDate = group.date;
 
       const headerBtn = el('button', 'ciyu-archive-header');
       headerBtn.type = 'button';

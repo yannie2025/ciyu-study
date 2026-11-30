@@ -12,16 +12,20 @@ export interface AttachLiquidLensOptions {
   onSelect: (index: number) => void;
 }
 
+export interface LiquidLensHandle {
+  setActive: (index: number, instant?: boolean) => void;
+}
+
 /**
  * 为任意横向分段栏挂载 iOS 27 悬浮液态玻璃透镜（纯白银亮高光边、零重排 rAF 合帧、全局 window 防丢追踪）
  */
-export function attachLiquidLens(options: AttachLiquidLensOptions): void {
+export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHandle {
   const { container, buttons, activeIndex, cacheKey, onSelect } = options;
-  if (buttons.length === 0) return;
+  if (buttons.length === 0) return { setActive: () => {} };
 
-  const safeActive = Math.max(0, Math.min(buttons.length - 1, activeIndex));
+  let currentActive = Math.max(0, Math.min(buttons.length - 1, activeIndex));
   const prevIdx = prevLensIndexMap.get(cacheKey);
-  prevLensIndexMap.set(cacheKey, safeActive);
+  prevLensIndexMap.set(cacheKey, currentActive);
 
   container.classList.add('ciyu-liquid-seg-host');
   const lens = el('div', 'ciyu-liquid-lens');
@@ -34,8 +38,8 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
   let startX = 0;
   let startY = 0;
   let lastX = 0;
-  let hoveredIdx = safeActive;
-  let downIdx = safeActive;
+  let hoveredIdx = currentActive;
+  let downIdx = currentActive;
   let holdTimer: number | null = null;
   let glideTimer: number | null = null;
   let dragRaf: number | null = null;
@@ -188,10 +192,14 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
     isDragging = false;
     delete container.dataset.dragging;
     buttons.forEach((b) => delete b.dataset.dragHover);
-    const targetIdx = wasDrag ? indexFromClientX(lastX) : safeActive;
+    const targetIdx = wasDrag ? indexFromClientX(lastX) : currentActive;
     cachedRect = null;
     positionLens(targetIdx, false);
-    if (targetIdx !== safeActive) onSelect(targetIdx);
+    if (targetIdx !== currentActive) {
+      currentActive = targetIdx;
+      prevLensIndexMap.set(cacheKey, targetIdx);
+      onSelect(targetIdx);
+    }
   };
 
   function attachWin(): void {
@@ -234,18 +242,30 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
     delete container.dataset.dragging;
     buttons.forEach((b) => delete b.dataset.dragHover);
 
-    const targetIdx = commit ? (wasDrag ? indexFromClientX(e.clientX) : downIdx) : safeActive;
+    const targetIdx = commit ? (wasDrag ? indexFromClientX(e.clientX) : downIdx) : currentActive;
     cachedRect = null;
-    if (!wasDrag && targetIdx !== safeActive) {
-      container.dataset.gliding = 'true';
-      if (glideTimer) window.clearTimeout(glideTimer);
-      glideTimer = window.setTimeout(() => {
-        delete container.dataset.gliding;
-      }, 360);
+    const changed = commit && targetIdx !== currentActive;
+    if (changed) {
+      currentActive = targetIdx;
+      prevLensIndexMap.set(cacheKey, targetIdx);
+      buttons.forEach((b, i) => {
+        if (b.hasAttribute('aria-selected')) b.setAttribute('aria-selected', String(i === targetIdx));
+      });
+      if (!wasDrag) {
+        container.dataset.gliding = 'true';
+        if (glideTimer) window.clearTimeout(glideTimer);
+        glideTimer = window.setTimeout(() => {
+          delete container.dataset.gliding;
+        }, 170);
+      }
     }
     positionLens(targetIdx, false);
-    if (commit && targetIdx !== safeActive) {
-      onSelect(targetIdx);
+    if (changed) {
+      if (typeof requestAnimationFrame === 'function') {
+        requestAnimationFrame(() => onSelect(targetIdx));
+      } else {
+        onSelect(targetIdx);
+      }
     }
   }
 
@@ -273,7 +293,12 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
   // 键盘无障碍直触 click
   buttons.forEach((btn, idx) => {
     btn.addEventListener('click', (e) => {
-      if (e.detail === 0 && idx !== safeActive) onSelect(idx);
+      if (e.detail === 0 && idx !== currentActive) {
+        currentActive = idx;
+        prevLensIndexMap.set(cacheKey, idx);
+        positionLens(idx, false);
+        onSelect(idx);
+      }
     });
   });
 
@@ -281,10 +306,10 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
   const cachedList = cachedGeometryMap.get(cacheKey);
   const hasCachedMatch = Boolean(cachedList && cachedList.length === buttons.length);
   const shouldGlide =
-    prevIdx !== undefined && prevIdx !== safeActive && Boolean(buttons[prevIdx]);
+    prevIdx !== undefined && prevIdx !== currentActive && Boolean(buttons[prevIdx]);
 
   if (hasCachedMatch && cachedList) {
-    const initialIdx = shouldGlide ? (prevIdx as number) : safeActive;
+    const initialIdx = shouldGlide ? (prevIdx as number) : currentActive;
     const initGeom = cachedList[initialIdx];
     if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
   }
@@ -297,20 +322,20 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
         requestAnimationFrame(() => {
           if (!container.isConnected) return;
           container.dataset.gliding = 'true';
-          positionLens(safeActive, false);
+          positionLens(currentActive, false);
           glideTimer = window.setTimeout(() => {
             delete container.dataset.gliding;
           }, 170);
         });
       } else {
         container.dataset.gliding = 'true';
-        positionLens(safeActive, false);
+        positionLens(currentActive, false);
         glideTimer = window.setTimeout(() => {
           delete container.dataset.gliding;
-        }, 240);
+        }, 170);
       }
     } else {
-      positionLens(safeActive, true);
+      positionLens(currentActive, true);
     }
   });
 
@@ -326,9 +351,29 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): void {
         return;
       }
       if (!isDragging && !container.dataset.gliding) {
-        positionLens(safeActive, true);
+        positionLens(currentActive, true);
       }
     });
     ro.observe(container);
   }
+
+  return {
+    setActive(nextIndex: number, instant = false) {
+      const clamped = Math.max(0, Math.min(buttons.length - 1, nextIndex));
+      const changed = clamped !== currentActive;
+      currentActive = clamped;
+      prevLensIndexMap.set(cacheKey, clamped);
+      buttons.forEach((b, i) => {
+        if (b.hasAttribute('aria-selected')) b.setAttribute('aria-selected', String(i === clamped));
+      });
+      if (changed && !instant) {
+        container.dataset.gliding = 'true';
+        if (glideTimer) window.clearTimeout(glideTimer);
+        glideTimer = window.setTimeout(() => {
+          delete container.dataset.gliding;
+        }, 170);
+      }
+      positionLens(clamped, instant);
+    },
+  };
 }

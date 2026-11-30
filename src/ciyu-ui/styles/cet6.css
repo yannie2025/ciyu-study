@@ -964,8 +964,10 @@
 }
 
 .theme-dark .ciyu-ui .ciyu-listening-view > .ciyu-audio-bar,
-.theme-dark .ciyu-ui .ciyu-listening-view > .ciyu-glass.ciyu-audio-bar {
-  background-color: var(--ciyu-sticky-bg, rgba(34, 34, 38, 0.96));
+.theme-dark .ciyu-ui .ciyu-listening-view > .ciyu-glass.ciyu-audio-bar,
+.ciyu-ui[data-theme="dark"] .ciyu-listening-view > .ciyu-audio-bar,
+.ciyu-ui[data-theme="dark"] .ciyu-listening-view > .ciyu-glass.ciyu-audio-bar {
+  background-color: var(--ciyu-sticky-bg, rgba(31, 33, 37, 0.96));
   box-shadow:
     var(--ciyu-specular-top),
     0 10px 26px rgba(0, 0, 0, 0.36),
@@ -1123,8 +1125,9 @@
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.04);
 }
 
-.theme-dark .ciyu-ui .ciyu-transcript-sticky-head {
-  background-color: var(--ciyu-sticky-bg, rgba(34, 34, 38, 0.97));
+.theme-dark .ciyu-ui .ciyu-transcript-sticky-head,
+.ciyu-ui[data-theme="dark"] .ciyu-transcript-sticky-head {
+  background-color: var(--ciyu-sticky-bg, rgba(31, 33, 37, 0.97));
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
 }
 
@@ -2585,4 +2588,91 @@
 .ciyu-ui .ciyu-vocab-candidate-input {
   padding: 5px 8px;
   font-size: 12.5px;
+}
+
+/* 5. 听力播放器：Apple Music 风格实时音柱 + 播放态滑块光晕（纯 GPU transform，零 CPU 占用） */
+.ciyu-ui .ciyu-audio-status-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.ciyu-ui .ciyu-audio-status-hint > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ciyu-ui .ciyu-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1.5px;
+  height: 10px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-eq-bars i {
+  display: block;
+  width: 2px;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--ciyu-text-tertiary);
+  transform-origin: bottom center;
+  transform: scaleY(0.28);
+  transition: background-color 160ms ease, transform 180ms ease;
+}
+
+@keyframes ciyuEqBounceA {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+
+@keyframes ciyuEqBounceB {
+  0%, 100% { transform: scaleY(0.95); }
+  45% { transform: scaleY(0.26); }
+}
+
+@keyframes ciyuEqBounceC {
+  0%, 100% { transform: scaleY(0.42); }
+  60% { transform: scaleY(0.88); }
+}
+
+.ciyu-ui .ciyu-audio-bar[data-playing="true"] .ciyu-eq-bars i {
+  background: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-audio-bar[data-playing="true"] .ciyu-eq-bars i:nth-child(1) {
+  animation: ciyuEqBounceA 0.72s ease-in-out infinite;
+}
+
+.ciyu-ui .ciyu-audio-bar[data-playing="true"] .ciyu-eq-bars i:nth-child(2) {
+  animation: ciyuEqBounceB 0.62s ease-in-out infinite;
+}
+
+.ciyu-ui .ciyu-audio-bar[data-playing="true"] .ciyu-eq-bars i:nth-child(3) {
+  animation: ciyuEqBounceC 0.84s ease-in-out infinite;
+}
+
+.ciyu-ui .ciyu-audio-bar[data-playing="true"] .ciyu-scrubber-thumb {
+  box-shadow:
+    0 0 0 3.5px color-mix(in srgb, var(--ciyu-accent) 24%, transparent),
+    0 1.5px 6px rgba(0, 0, 0, 0.24);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-audio-bar[data-playing="true"] .ciyu-eq-bars i {
+    animation: none !important;
+    transform: scaleY(0.75);
+  }
+}
+
+/* 6. 深色模式「核对本组答案」提示条降噪：中性深炭底 + 左侧细主题色竖线 */
+.theme-dark .ciyu-ui .ciyu-selfcheck-bar:not(.ciyu-selfcheck-bar--graded),
+.ciyu-ui[data-theme="dark"] .ciyu-selfcheck-bar:not(.ciyu-selfcheck-bar--graded) {
+  background: var(--ciyu-reading-subtle);
+  border-color: var(--ciyu-border-subtle);
+  border-left: 2.5px solid var(--ciyu-accent);
 }

@@ -366,15 +366,28 @@ export function createSettingsView(
     hotkeyCaptureCleanup = null;
   }
 
+  const isMacPlatform =
+    typeof navigator !== 'undefined' &&
+    /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+
   function formatHotkeyDisplay(h: { modifiers: string[]; key: string }): string[] {
-    const modSymbols: Record<string, string> = {
-      Mod: '⌘',
-      Meta: '⌘',
-      Ctrl: '⌃',
-      Control: '⌃',
-      Alt: '⌥',
-      Shift: '⇧',
-    };
+    const modSymbols: Record<string, string> = isMacPlatform
+      ? {
+          Mod: '⌘',
+          Meta: '⌘',
+          Ctrl: '⌃',
+          Control: '⌃',
+          Alt: '⌥',
+          Shift: '⇧',
+        }
+      : {
+          Mod: 'Ctrl',
+          Meta: 'Win',
+          Ctrl: 'Ctrl',
+          Control: 'Ctrl',
+          Alt: 'Alt',
+          Shift: 'Shift',
+        };
     const parts = (h.modifiers || []).map((m) => modSymbols[m] ?? m);
     const keyLabel = h.key === ' ' ? 'Space' : h.key.length === 1 ? h.key.toUpperCase() : h.key;
     parts.push(keyLabel);
@@ -396,12 +409,22 @@ export function createSettingsView(
       }
       if (['Meta', 'Control', 'Alt', 'Shift', 'CapsLock'].includes(e.key)) return;
       const modifiers: string[] = [];
-      if (e.metaKey) modifiers.push('Mod');
-      if (e.ctrlKey) modifiers.push('Ctrl');
+      if (isMacPlatform) {
+        if (e.metaKey) modifiers.push('Mod');
+        if (e.ctrlKey) modifiers.push('Ctrl');
+      } else {
+        if (e.ctrlKey) modifiers.push('Mod');
+        if (e.metaKey) modifiers.push('Meta');
+      }
       if (e.altKey) modifiers.push('Alt');
       if (e.shiftKey) modifiers.push('Shift');
       if (modifiers.length === 0 && !/^F\d{1,2}$/u.test(e.key)) {
-        showCiyuToast('请配合 ⌘ / ⌃ / ⌥ / ⇧ 修饰键组合绑定快捷键', { tone: 'warning' });
+        showCiyuToast(
+          isMacPlatform
+            ? '请配合 ⌘ / ⌃ / ⌥ / ⇧ 修饰键组合绑定快捷键'
+            : '请配合 Ctrl / Alt / Shift 修饰键组合绑定快捷键',
+          { tone: 'warning' }
+        );
         return;
       }
       let key = e.key;
@@ -695,7 +718,12 @@ export function createSettingsView(
       hkRows.push(emptyHk);
     }
     hotkeysPane.appendChild(
-      createAppleGroup('全局快捷命令（点击「绑定」后直接按下组合键，如 ⌘⇧O）', hkRows)
+      createAppleGroup(
+        isMacPlatform
+          ? '全局快捷命令（点击「绑定」后直接按下组合键，如 ⌘⇧O）'
+          : '全局快捷命令（点击「绑定」后直接按下组合键，如 Ctrl+Shift+O）',
+        hkRows
+      )
     );
 
     // ==================== 分类 A：外观与配色 ====================
@@ -712,7 +740,119 @@ export function createSettingsView(
     // 迷你 macOS 窗口色板行
     const paletteRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
     const themeGrid = el('div', 'ciyu-theme-grid ciyu-apple-theme-grid');
+
+    // 首位：Apple 黑白玻璃专属交互卡（鼠标悬停自动浮出「浅白 / 深黑 / 自动」切换）
+    const isAppleActive =
+      activeThemeId === 'system' ||
+      activeThemeId === 'apple-light' ||
+      activeThemeId === 'apple-dark';
+    const appleCard = el(
+      'div',
+      isAppleActive
+        ? 'ciyu-apple-theme-card ciyu-apple-theme-card--split ciyu-apple-theme-card--active'
+        : 'ciyu-apple-theme-card ciyu-apple-theme-card--split'
+    );
+    appleCard.setAttribute('role', 'group');
+    appleCard.setAttribute('aria-label', 'Apple 玻璃黑白模式');
+    appleCard.dataset.cardStyle = 'apple';
+
+    const appleWin = el('div', 'ciyu-mini-win');
+    const appleWinBody = el('div', 'ciyu-mini-win-body');
+    const appleWinCard = el('div', 'ciyu-mini-win-card');
+    const appleWinBar = el('span', 'ciyu-mini-win-accent');
+    const appleWinLine = el('span', 'ciyu-mini-win-line');
+    appleWinCard.append(appleWinBar, appleWinLine);
+    appleWinBody.appendChild(appleWinCard);
+
+    const applyApplePreview = (mode: 'system' | 'apple-light' | 'apple-dark') => {
+      if (mode === 'apple-dark') {
+        appleWin.style.background = '#1c1c1e';
+        appleWinCard.style.background = '#2c2c2e';
+        appleWinBar.style.background = '#0a84ff';
+        appleWinLine.style.background = '#f5f5f7';
+      } else if (mode === 'apple-light') {
+        appleWin.style.background = '#f2f2f7';
+        appleWinCard.style.background = '#ffffff';
+        appleWinBar.style.background = '#007aff';
+        appleWinLine.style.background = '#1d1d1f';
+      } else {
+        appleWin.style.background = 'linear-gradient(135deg, #f2f2f7 50%, #1c1c1e 50%)';
+        appleWinCard.style.background = '#ffffff';
+        appleWinBar.style.background = '#007aff';
+        appleWinLine.style.background = '#1d1d1f';
+      }
+    };
+    const currentAppleMode: 'system' | 'apple-light' | 'apple-dark' =
+      activeThemeId === 'apple-dark'
+        ? 'apple-dark'
+        : activeThemeId === 'apple-light'
+          ? 'apple-light'
+          : 'system';
+    applyApplePreview(currentAppleMode);
+
+    const splitPicker = el('div', 'ciyu-apple-split-picker');
+    const appleChoices: Array<{
+      id: 'apple-light' | 'apple-dark' | 'system';
+      label: string;
+      tip: string;
+    }> = [
+      { id: 'apple-light', label: '浅白', tip: 'Apple 玻璃 · 固定浅白模式' },
+      { id: 'apple-dark', label: '深黑', tip: 'Apple 玻璃 · 固定深黑模式' },
+      { id: 'system', label: '自动', tip: 'Apple 玻璃 · 跟随 Obsidian 浅/深色' },
+    ];
+    for (const ch of appleChoices) {
+      const chBtn = el(
+        'button',
+        activeThemeId === ch.id
+          ? 'ciyu-apple-split-pill ciyu-apple-split-pill--active'
+          : 'ciyu-apple-split-pill',
+        ch.label
+      );
+      chBtn.type = 'button';
+      chBtn.dataset.mode = ch.id;
+      chBtn.title = ch.tip;
+      chBtn.setAttribute('aria-pressed', String(activeThemeId === ch.id));
+      chBtn.addEventListener('pointerenter', () => applyApplePreview(ch.id));
+      chBtn.addEventListener('focus', () => applyApplePreview(ch.id));
+      chBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callbacks.onSelectColorTheme?.(ch.id);
+      });
+      splitPicker.appendChild(chBtn);
+    }
+    appleCard.addEventListener('pointerleave', () => applyApplePreview(currentAppleMode));
+
+    appleWin.append(appleWinBody, splitPicker);
+
+    const appleMeta = el('div', 'ciyu-theme-meta');
+    const appleModeTag =
+      activeThemeId === 'apple-light'
+        ? '浅白模式 · 悬停切换'
+        : activeThemeId === 'apple-dark'
+          ? '深黑模式 · 悬停切换'
+          : activeThemeId === 'system'
+            ? '跟随系统 · 悬停选黑白'
+            : 'Apple 风格 · 悬停选黑白';
+    appleMeta.append(
+      el('span', 'ciyu-theme-name', 'Apple 黑白玻璃'),
+      el('span', 'ciyu-theme-tag', appleModeTag)
+    );
+    appleCard.append(appleWin, appleMeta);
+    appleCard.addEventListener('click', () => {
+      const next =
+        activeThemeId === 'apple-light'
+          ? 'apple-dark'
+          : activeThemeId === 'apple-dark'
+            ? 'apple-light'
+            : 'system';
+      callbacks.onSelectColorTheme?.(next);
+    });
+    themeGrid.appendChild(appleCard);
+
     for (const preset of CIYU_COLOR_THEMES) {
+      if (preset.id === 'system' || preset.id === 'apple-light' || preset.id === 'apple-dark') {
+        continue;
+      }
       const isSelected = activeThemeId === preset.id;
       const swatchBtn = el(
         'button',
@@ -723,33 +863,17 @@ export function createSettingsView(
       swatchBtn.setAttribute('aria-pressed', String(isSelected));
       swatchBtn.title = preset.source ? `${preset.name}（${preset.source}）` : preset.name;
 
-      const isSys = preset.id === 'system';
-      const canvasHex = isSys
-        ? '#f2f2f7'
-        : preset.id === 'custom'
-          ? currentCustom.canvasBg
-          : preset.colors!.canvasBg;
-      const surfHex = isSys
-        ? '#ffffff'
-        : preset.id === 'custom'
-          ? currentCustom.surfaceBg
-          : preset.colors!.surfaceBg;
-      const accentHex = isSys
-        ? '#007aff'
-        : preset.id === 'custom'
-          ? currentCustom.accent
-          : preset.colors!.accent;
-
-      const textHex = isSys
-        ? '#1d1d1f'
-        : preset.id === 'custom'
-          ? currentCustom.textPrimary
-          : preset.colors!.textPrimary;
+      const canvasHex =
+        preset.id === 'custom' ? currentCustom.canvasBg : preset.colors!.canvasBg;
+      const surfHex =
+        preset.id === 'custom' ? currentCustom.surfaceBg : preset.colors!.surfaceBg;
+      const accentHex =
+        preset.id === 'custom' ? currentCustom.accent : preset.colors!.accent;
+      const textHex =
+        preset.id === 'custom' ? currentCustom.textPrimary : preset.colors!.textPrimary;
 
       const winPreview = el('div', 'ciyu-mini-win');
-      winPreview.style.background = isSys
-        ? 'linear-gradient(135deg, #f2f2f7 50%, #1c1c1e 50%)'
-        : canvasHex;
+      winPreview.style.background = canvasHex;
       const winBody = el('div', 'ciyu-mini-win-body');
       const winCard = el('div', 'ciyu-mini-win-card');
       winCard.style.background = surfHex;

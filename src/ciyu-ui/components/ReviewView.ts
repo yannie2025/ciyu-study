@@ -68,8 +68,8 @@ export function createReviewView(
 
     // 2. 复习完成状态
     if (props.status === 'completed') {
-      const card = el('div', 'ciyu-surface ciyu-state-card');
-      const icon = el('div', 'ciyu-state-icon ciyu-state-icon--success');
+      const card = el('div', 'ciyu-surface ciyu-state-card ciyu-review-celebrate');
+      const icon = el('div', 'ciyu-state-icon ciyu-state-icon--success ciyu-state-icon--celebrate');
       icon.appendChild(createIcon('sparkles', 'lg'));
 
       const summary = props.summary ?? {
@@ -92,13 +92,14 @@ export function createReviewView(
 
       const stats = el('div', 'ciyu-review-stats');
       const items = [
-        { label: '忘记', count: summary.againCount },
-        { label: '模糊', count: summary.hardCount },
-        { label: '记得', count: summary.goodCount },
-        { label: '轻松', count: summary.easyCount },
+        { key: 'again', label: '忘记', count: summary.againCount },
+        { key: 'hard', label: '模糊', count: summary.hardCount },
+        { key: 'good', label: '记得', count: summary.goodCount },
+        { key: 'easy', label: '轻松', count: summary.easyCount },
       ];
       for (const item of items) {
         const box = el('div', 'ciyu-stat-box');
+        box.dataset.grade = item.key;
         box.append(
           el('span', 'ciyu-stat-num', String(item.count)),
           el('span', 'ciyu-stat-name', item.label)
@@ -106,6 +107,21 @@ export function createReviewView(
         stats.appendChild(box);
       }
       card.appendChild(stats);
+
+      const distTotal = items.reduce((sum, it) => sum + it.count, 0);
+      if (distTotal > 0) {
+        const distBar = el('div', 'ciyu-rating-dist-bar');
+        distBar.setAttribute('aria-label', '本次复习评分分布');
+        for (const item of items) {
+          if (item.count <= 0) continue;
+          const seg = el('span', 'ciyu-rating-dist-seg');
+          seg.dataset.grade = item.key;
+          seg.style.flexGrow = String(item.count);
+          seg.title = `${item.label}：${item.count} 张（${Math.round((item.count / distTotal) * 100)}%）`;
+          distBar.appendChild(seg);
+        }
+        card.appendChild(distBar);
+      }
 
       const actions = el('div', 'ciyu-quick-picks');
       const restartBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');

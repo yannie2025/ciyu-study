@@ -704,7 +704,8 @@ class ModelSettings {
       await pluginsMgr.enablePlugin(pluginId);
       return;
     }
-    new Notice('请按 ⌘P 执行「重新加载应用」以启用新版词屿。', 6000);
+    const cmdPaletteKey = process.platform === 'darwin' ? '⌘P' : 'Ctrl+P';
+    new Notice(`请按 ${cmdPaletteKey} 执行「重新加载应用」以启用新版词屿。`, 6000);
   }
 
   callbacks() {
@@ -738,7 +739,18 @@ class ModelSettings {
         const clamped = Math.max(20, Math.min(100, Math.round(Number(pct) || 68)));
         return this.save('glassOpacity', clamped);
       }),
-      onSelectColorTheme: launch(themeId => this.save('colorTheme', themeId || 'system')),
+      onSelectColorTheme: launch(async themeId => {
+        const nextId = themeId || 'system';
+        await this.save('colorTheme', nextId);
+        if (nextId === 'apple-dark' || nextId === 'apple-light') {
+          const obsidianScheme = nextId === 'apple-dark' ? 'obsidian' : 'moonstone';
+          try {
+            this.plugin.app?.vault?.setConfig?.('theme', obsidianScheme);
+            this.plugin.app?.setTheme?.(obsidianScheme);
+            this.plugin.app?.workspace?.trigger?.('css-change');
+          } catch {}
+        }
+      }),
       onCustomThemeChange: launch(colors =>
         this.plugin.commit(draft => {
           draft.settings.colorTheme = 'custom';
