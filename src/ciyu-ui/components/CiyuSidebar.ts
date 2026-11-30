@@ -32,7 +32,90 @@ export function createCiyuSidebar(
 ): UIComponentHandle<CiyuSidebarProps> {
   let props: CiyuSidebarProps = { ...initialProps };
 
-  const root = el('aside', 'ciyu-ui ciyu-sidebar');
+  const root = el('aside', 'ciyu-ui ciyu-sidebar ciyu-sidebar-shell');
+  // 阻断右侧栏内触摸事件向外冒泡到 Obsidian 工作区，防止在词屿内滑动时误触发 Obsidian 本地右滑手势
+  // 使用 passive: true 保证原生纵滚 100% 流畅，子控件仍先于 root 正常响应
+  const stopSidebarTouchBubble = (e: TouchEvent) => {
+    e.stopPropagation();
+  };
+  root.addEventListener('touchstart', stopSidebarTouchBubble, { passive: true });
+  root.addEventListener('touchmove', stopSidebarTouchBubble, { passive: true });
+  root.addEventListener('touchend', stopSidebarTouchBubble, { passive: true });
+  root.addEventListener('touchcancel', stopSidebarTouchBubble, { passive: true });
+
+  // 防止在 iPad 上用 Apple Pencil / 手写笔滑动右侧栏时误触输入框聚焦或随手写弹出键盘
+  // 轻点输入框仍可正常打字，只要手写笔移动超过 6px（判定为滑动）立刻屏蔽聚焦并收起键盘
+  let sidebarPenDownY = 0;
+  let sidebarPenDownX = 0;
+  let sidebarPenScrolling = false;
+  let sidebarPenTargetInput: HTMLInputElement | HTMLTextAreaElement | null = null;
+  let sidebarPenPrevInputMode: string | null = null;
+  let sidebarPenPrevReadOnly = false;
+
+  const restorePenInput = () => {
+    if (sidebarPenTargetInput) {
+      if (sidebarPenPrevInputMode === null) {
+        sidebarPenTargetInput.removeAttribute('inputmode');
+      } else {
+        sidebarPenTargetInput.setAttribute('inputmode', sidebarPenPrevInputMode);
+      }
+      sidebarPenTargetInput.readOnly = sidebarPenPrevReadOnly;
+      sidebarPenTargetInput = null;
+    }
+    sidebarPenScrolling = false;
+  };
+
+  root.addEventListener('pointerdown', (e: PointerEvent) => {
+    if (e.pointerType !== 'pen' && e.pointerType !== 'touch') return;
+    restorePenInput();
+    sidebarPenDownX = e.clientX;
+    sidebarPenDownY = e.clientY;
+    sidebarPenScrolling = false;
+    const t = e.target;
+    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) {
+      sidebarPenTargetInput = t;
+      sidebarPenPrevInputMode = t.getAttribute('inputmode');
+      sidebarPenPrevReadOnly = t.readOnly;
+      // 手写笔刚落到输入框时先暂锁 inputmode，若只是轻点未滑动则在 pointerup 立刻放开聚焦
+      if (e.pointerType === 'pen') {
+        t.setAttribute('inputmode', 'none');
+        t.readOnly = true;
+      }
+    }
+  }, true);
+
+  root.addEventListener('pointermove', (e: PointerEvent) => {
+    if (e.pointerType !== 'pen' && e.pointerType !== 'touch') return;
+    if (!sidebarPenScrolling && Math.hypot(e.clientX - sidebarPenDownX, e.clientY - sidebarPenDownY) > 6) {
+      sidebarPenScrolling = true;
+      if (sidebarPenTargetInput) {
+        sidebarPenTargetInput.setAttribute('inputmode', 'none');
+        sidebarPenTargetInput.readOnly = true;
+        try { sidebarPenTargetInput.blur(); } catch {}
+      }
+      const ae = document.activeElement;
+      if (ae instanceof HTMLElement && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+        try { ae.blur(); } catch {}
+      }
+    }
+  }, { capture: true, passive: true });
+
+  root.addEventListener('pointerup', (e: PointerEvent) => {
+    if (e.pointerType !== 'pen' && e.pointerType !== 'touch') return;
+    const input = sidebarPenTargetInput;
+    const wasScrolling = sidebarPenScrolling;
+    restorePenInput();
+    if (wasScrolling) {
+      if (input) {
+        try { input.blur(); } catch {}
+      }
+    } else if (e.pointerType === 'pen' && input) {
+      // 确认为手写笔轻点输入框（非滑动），主动聚焦以正常打字/随手写
+      try { input.focus(); } catch {}
+    }
+  }, true);
+
+  root.addEventListener('pointercancel', () => restorePenInput(), true);
   const detachProMotion = attachAdaptiveProMotion(root, () => {
     applyGlassPreferences(root, props.preferences);
   });
@@ -75,10 +158,22 @@ export function createCiyuSidebar(
     callbacks.onToggleLiquidGlass?.(nextOn);
   });
 
-  const metaPill = el('div', 'ciyu-brand-meta');
+  const metaPill = el('button', 'ciyu-brand-meta ciyu-brand-meta--btn');
+  metaPill.type = 'button';
   const statusDot = el('span', 'ciyu-status-dot');
   const modelText = el('span');
   metaPill.append(statusDot, modelText);
+  metaPill.addEventListener('click', () => {
+    const isDisconnected =
+      props.connectionStatus !== 'connected'
+      && props.connectionStatus !== 'checking'
+      && !props.settings.inference;
+    if (isDisconnected && !props.settings.isMobile && callbacks.settings.onInstallOllama) {
+      callbacks.settings.onInstallOllama();
+    } else {
+      callbacks.onOpenModelSettings?.();
+    }
+  });
 
   const versionBadge = el('span', 'ciyu-version-pill');
   versionBadge.title = `当前版本 v${props.appVersion || CIYU_VERSION}（完整更新日志请见「设置 → 关于词屿」）`;
@@ -98,7 +193,40 @@ export function createCiyuSidebar(
     callbacks.onTabChange?.(inSettings ? lastStudyTab : 'settings');
   });
 
-  rightTools.append(glassToggleBtn, metaPill, versionBadge, settingsTopBtn);
+  const readingLockBtn = el('button', 'ciyu-glass-quick-toggle ciyu-reading-lock-btn');
+  readingLockBtn.type = 'button';
+  const formatReadingLockLabel = (locked: boolean) => (locked ? '精读' : '编辑');
+  const formatReadingLockTitle = (locked: boolean) =>
+    locked
+      ? '当前为精读态：单点查词不弹键盘，双击正文立刻切入编辑（点此手动切编辑）'
+      : '当前为编辑态：可自由修改笔记（点此一键锁回精读防弹键盘）';
+  const readingLockIconWrap = el('span', 'ciyu-top-pill-icon');
+  const setReadingLockIcon = (locked: boolean) => {
+    readingLockIconWrap.replaceChildren(createIcon(locked ? 'book-open' : 'pencil', 'sm'));
+  };
+  setReadingLockIcon(Boolean(props.readingLock));
+  readingLockBtn.title = formatReadingLockTitle(Boolean(props.readingLock));
+  const readingLockText = el('span', undefined, formatReadingLockLabel(Boolean(props.readingLock)));
+  readingLockBtn.append(readingLockIconWrap, readingLockText);
+  readingLockBtn.setAttribute('aria-pressed', String(Boolean(props.readingLock)));
+  readingLockBtn.addEventListener('click', () => {
+    const next = !props.readingLock;
+    props = { ...props, readingLock: next };
+    readingLockBtn.setAttribute('aria-pressed', String(next));
+    readingLockBtn.title = formatReadingLockTitle(next);
+    setReadingLockIcon(next);
+    readingLockText.textContent = formatReadingLockLabel(next);
+    callbacks.onToggleReadingLock?.(next);
+  });
+
+  const reloadTopBtn = el('button', 'ciyu-settings-top-btn ciyu-reload-top-btn');
+  reloadTopBtn.type = 'button';
+  reloadTopBtn.title = '一键重载 Obsidian（方便 iPad 调试与刷新插件）';
+  reloadTopBtn.setAttribute('aria-label', '一键重载');
+  reloadTopBtn.appendChild(createIcon('refresh-cw', 'sm'));
+  reloadTopBtn.addEventListener('click', () => callbacks.onReloadApp?.());
+
+  rightTools.append(readingLockBtn, glassToggleBtn, metaPill, versionBadge, reloadTopBtn, settingsTopBtn);
   brandRow.append(brand, rightTools);
 
   const navHandle = createSegmentedNav(
@@ -216,7 +344,195 @@ export function createCiyuSidebar(
     body.appendChild(panel);
   });
 
-  root.append(header, body);
+  // iPadOS / 触屏右侧栏左边缘触控拖宽把手
+  // 禁用 Obsidian 原生紫色细线，实时流畅调整右侧栏宽度（拖拽期关毛玻璃 + rAF/节流防主线程积压 + window 捕获层防左滑目录冲突）
+  const touchResizer = el('div', 'ciyu-touch-resizer');
+  touchResizer.setAttribute('role', 'separator');
+  touchResizer.setAttribute('aria-orientation', 'vertical');
+  touchResizer.setAttribute('aria-label', '左右拖动调整词屿侧边栏宽度');
+  touchResizer.appendChild(el('span', 'ciyu-touch-resizer-pill'));
+  let resizing = false;
+  let activePointerId: number | null = null;
+  let resizeStartX = 0;
+  let resizeStartW = 0;
+  let latestDragW = 0;
+  let lastApplyTime = 0;
+  let cachedHostSplit: HTMLElement | null = null;
+  let cachedPrevTransition = '';
+  let cachedPrevTouchAction = '';
+  let resizeRaf: number | null = null;
+  let pendingClientX = 0;
+  let swallowTouchUntil = 0;
+
+  const MIN_SIDEBAR_W = 240;
+
+  const findHostSplit = (): HTMLElement | null =>
+    (root.closest('.workspace-split.mod-right-split, .workspace-drawer.mod-right') as HTMLElement | null);
+
+  const isResizerTarget = (target: EventTarget | null): boolean =>
+    target instanceof Node && (target === touchResizer || touchResizer.contains(target));
+
+  const applyHostWidth = (widthPx: number) => {
+    if (!cachedHostSplit) return;
+    cachedHostSplit.style.width = `${widthPx}px`;
+    cachedHostSplit.style.flexBasis = `${widthPx}px`;
+  };
+
+  const flushResize = (force = false) => {
+    resizeRaf = null;
+    if (!resizing || !cachedHostSplit) return;
+    const now = performance.now();
+    if (!force && now - lastApplyTime < 20) {
+      resizeRaf = requestAnimationFrame(() => flushResize(false));
+      return;
+    }
+    const dx = resizeStartX - pendingClientX;
+    const maxW = Math.max(320, Math.round((window.innerWidth || 1024) * 0.65));
+    const nextW = Math.max(MIN_SIDEBAR_W, Math.min(maxW, Math.round(resizeStartW + dx)));
+    if (!force && Math.abs(nextW - latestDragW) < 2) return;
+    if (nextW === latestDragW) return;
+    latestDragW = nextW;
+    lastApplyTime = now;
+    applyHostWidth(nextW);
+  };
+
+  const beginResize = (clientX: number, pointerId: number | null) => {
+    if (resizing) {
+      if (pointerId !== null && activePointerId === null) activePointerId = pointerId;
+      return;
+    }
+    cachedHostSplit = findHostSplit();
+    if (!cachedHostSplit) return;
+    const rect = cachedHostSplit.getBoundingClientRect();
+    resizing = true;
+    activePointerId = pointerId;
+    resizeStartX = clientX;
+    pendingClientX = clientX;
+    resizeStartW = Math.round(rect.width || 360);
+    latestDragW = resizeStartW;
+    lastApplyTime = 0;
+    cachedPrevTransition = cachedHostSplit.style.transition;
+    cachedPrevTouchAction = cachedHostSplit.style.touchAction;
+    cachedHostSplit.style.transition = 'none';
+    cachedHostSplit.style.touchAction = 'none';
+    touchResizer.dataset.dragging = 'true';
+    root.dataset.resizing = 'true';
+    if (pointerId !== null) {
+      try {
+        touchResizer.setPointerCapture(pointerId);
+      } catch {}
+    }
+  };
+
+  const scheduleResizeTo = (clientX: number) => {
+    pendingClientX = clientX;
+    if (resizeRaf === null) {
+      resizeRaf = requestAnimationFrame(() => flushResize(false));
+    }
+  };
+
+  const finishResize = (pointerId: number | null) => {
+    if (!resizing) return;
+    if (resizeRaf !== null) {
+      cancelAnimationFrame(resizeRaf);
+      resizeRaf = null;
+    }
+    flushResize(true);
+    resizing = false;
+    swallowTouchUntil = Date.now() + 180;
+    const releaseId = pointerId ?? activePointerId;
+    activePointerId = null;
+    delete touchResizer.dataset.dragging;
+    delete root.dataset.resizing;
+    if (cachedHostSplit) {
+      cachedHostSplit.style.transition = cachedPrevTransition;
+      cachedHostSplit.style.touchAction = cachedPrevTouchAction;
+      cachedHostSplit = null;
+    }
+    if (releaseId !== null) {
+      try {
+        if (touchResizer.hasPointerCapture?.(releaseId)) {
+          touchResizer.releasePointerCapture(releaseId);
+        }
+      } catch {}
+    }
+    if (latestDragW >= MIN_SIDEBAR_W) callbacks.onResizeSidebarWidth?.(latestDragW);
+  };
+
+  const onWindowPointerDown = (e: PointerEvent) => {
+    if (!isResizerTarget(e.target)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    e.preventDefault();
+    beginResize(e.clientX, e.pointerId);
+  };
+
+  const onWindowPointerMove = (e: PointerEvent) => {
+    if (!resizing) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    e.preventDefault();
+    scheduleResizeTo(e.clientX);
+  };
+
+  const onWindowPointerEnd = (e: PointerEvent) => {
+    if (!resizing) return;
+    if (activePointerId !== null && e.pointerId !== activePointerId) return;
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    finishResize(e.pointerId);
+  };
+
+  const onWindowTouchStart = (e: TouchEvent) => {
+    if (!resizing && !isResizerTarget(e.target)) return;
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+    const t = e.touches[0];
+    if (t) beginResize(t.clientX, null);
+  };
+
+  const onWindowTouchMove = (e: TouchEvent) => {
+    if (!resizing && !isResizerTarget(e.target)) return;
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (e.cancelable) e.preventDefault();
+    const t = e.touches[0];
+    if (t) scheduleResizeTo(t.clientX);
+  };
+
+  const onWindowTouchEnd = (e: TouchEvent) => {
+    const shouldSwallow = resizing || isResizerTarget(e.target) || Date.now() < swallowTouchUntil;
+    if (!shouldSwallow) return;
+    e.stopImmediatePropagation();
+    e.stopPropagation();
+    if (resizing) finishResize(null);
+  };
+
+  const captureNonPassive: AddEventListenerOptions = { capture: true, passive: false };
+  window.addEventListener('pointerdown', onWindowPointerDown, captureNonPassive);
+  window.addEventListener('pointermove', onWindowPointerMove, captureNonPassive);
+  window.addEventListener('pointerup', onWindowPointerEnd, captureNonPassive);
+  window.addEventListener('pointercancel', onWindowPointerEnd, captureNonPassive);
+  window.addEventListener('touchstart', onWindowTouchStart, captureNonPassive);
+  window.addEventListener('touchmove', onWindowTouchMove, captureNonPassive);
+  window.addEventListener('touchend', onWindowTouchEnd, captureNonPassive);
+  window.addEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
+
+  const detachResizerShield = () => {
+    window.removeEventListener('pointerdown', onWindowPointerDown, captureNonPassive);
+    window.removeEventListener('pointermove', onWindowPointerMove, captureNonPassive);
+    window.removeEventListener('pointerup', onWindowPointerEnd, captureNonPassive);
+    window.removeEventListener('pointercancel', onWindowPointerEnd, captureNonPassive);
+    window.removeEventListener('touchstart', onWindowTouchStart, captureNonPassive);
+    window.removeEventListener('touchmove', onWindowTouchMove, captureNonPassive);
+    window.removeEventListener('touchend', onWindowTouchEnd, captureNonPassive);
+    window.removeEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
+  };
+
+  root.append(touchResizer, header, body);
 
   function sync(previous?: CiyuSidebarProps): void {
     applyGlassPreferences(root, props.preferences);
@@ -229,21 +545,53 @@ export function createCiyuSidebar(
       glassOn ? '关闭 Liquid Glass 效果' : '开启 Liquid Glass 效果'
     );
     glassToggleText.textContent = glassOn ? '玻璃开' : '玻璃关';
+    const lockOn = Boolean(props.readingLock);
+    readingLockBtn.setAttribute('aria-pressed', String(lockOn));
+    readingLockBtn.title = formatReadingLockTitle(lockOn);
+    setReadingLockIcon(lockOn);
+    readingLockText.textContent = formatReadingLockLabel(lockOn);
     versionLabel.textContent = `v${props.appVersion || CIYU_VERSION}`;
 
+    const cloudActive = Boolean(
+      props.settings.cloudApi?.enabled
+      && props.settings.cloudApi.apiKey
+      && props.settings.cloudApi.model
+    );
+    const isDisconnected =
+      !cloudActive
+      && props.connectionStatus !== 'connected'
+      && props.connectionStatus !== 'checking'
+      && !props.settings.inference;
+
     statusDot.className =
-      props.connectionStatus === 'connected'
+      cloudActive || props.connectionStatus === 'connected'
         ? 'ciyu-status-dot ciyu-status-dot--ok'
         : props.connectionStatus === 'checking'
         ? 'ciyu-status-dot ciyu-status-dot--warn'
         : 'ciyu-status-dot ciyu-status-dot--error';
 
-    modelText.textContent =
-      props.connectionStatus === 'connected' || props.settings.inference
-        ? props.activeModelName
-        : props.connectionStatus === 'checking'
-        ? '连接检测中…'
-        : 'Ollama 未连接';
+    metaPill.dataset.disconnected = String(isDisconnected);
+    if (cloudActive) {
+      metaPill.title = `当前已启用云端 API：${props.settings.cloudApi?.model}（点此管理模型）`;
+    } else if (isDisconnected) {
+      metaPill.title = !props.settings.isMobile
+        ? '点击打开傻瓜式一键安装 / 启动 Ollama 向导'
+        : '点击配置免 Ollama 云端 API 或局域网 Ollama';
+    } else {
+      metaPill.title = '点击打开模型设置';
+    }
+
+    const rawCloudName = String(props.settings.cloudApi?.model || '').split('/').pop() || '云端模型';
+    const shortCloudName = rawCloudName.replace(/-(?:Instruct|Chat|Preview|Latest)$/iu, '');
+    modelText.textContent = cloudActive
+      ? `云端·${shortCloudName}`
+      : props.connectionStatus === 'connected' || props.settings.inference
+      ? props.activeModelName
+      : props.connectionStatus === 'checking'
+      ? '检测中…'
+      : !props.settings.isMobile
+      ? '安装 Ollama'
+      : '配置 AI';
 
     const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
     if (!inSettings) lastStudyTab = props.activeTab;
@@ -446,7 +794,10 @@ export function createCiyuSidebar(
         settingsHandle.update({
           ...props.settings,
           dictionarySlot: dictionaryPanel,
-          requestedCategory: props.activeTab === 'dictionaries' ? 'dictionaries' : undefined,
+          requestedCategory:
+            props.activeTab === 'dictionaries'
+              ? 'dictionaries'
+              : props.settings.requestedCategory,
         });
       }
     } else if (previous.settings !== props.settings) {
@@ -464,6 +815,7 @@ export function createCiyuSidebar(
       sync(previous);
     },
     destroy() {
+      detachResizerShield();
       detachProMotion();
       navHandle.destroy();
       lookupHandle.destroy();

@@ -1378,9 +1378,21 @@ export function createListeningIntensiveView(
       };
 
       let activePointerId: number | null = null;
+      // 拦截 touchstart / touchmove 冒泡，防止在 iPadOS 上拖动听力进度条时误触发 Obsidian 右滑调出侧边目录
+      bar.addEventListener('touchstart', (e: TouchEvent) => {
+        e.stopPropagation();
+      }, { passive: true });
+      bar.addEventListener('touchmove', (e: TouchEvent) => {
+        e.stopPropagation();
+        e.preventDefault();
+      }, { passive: false });
+      bar.addEventListener('touchend', (e: TouchEvent) => {
+        e.stopPropagation();
+      }, { passive: true });
       bar.addEventListener('pointerdown', (e: PointerEvent) => {
         if (e.button !== 0) return;
         e.preventDefault();
+        e.stopPropagation();
         activePointerId = e.pointerId;
         isScrubbing = true;
         bar.dataset.dragging = 'true';
@@ -1390,6 +1402,7 @@ export function createListeningIntensiveView(
       });
       bar.addEventListener('pointermove', (e: PointerEvent) => {
         if (!isScrubbing || activePointerId !== e.pointerId) return;
+        e.stopPropagation();
         scrubPreviewRelSec = relFromClientX(e.clientX);
         applyScrubVisual(scrubPreviewRelSec, currentClipDuration);
       });

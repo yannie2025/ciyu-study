@@ -207,6 +207,15 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     });
     this.registerInterval(window.setInterval(() => this.refresh(['vocabulary', 'review', 'lookup']), 30_000));
+    if (typeof IpadPencilController === 'function') {
+      this.ipadPencil = new IpadPencilController(this);
+      this.ipadPencil.mount();
+      this.addCommand({
+        id: 'toggle-reading-lock',
+        name: '切换词屿笔尖精读锁（防误触编辑与弹键盘）',
+        callback: () => void this.ipadPencil?.setReadingLock(!this.ipadPencil.readingLock),
+      });
+    }
     void this.modelUi?.check?.();
     if (this.settings.autoCheckUpdates !== false && (this.settings.githubRepo || DEFAULT_SETTINGS.githubRepo)) {
       this.updateCheckTimer = window.setTimeout(() => {
@@ -227,6 +236,8 @@ module.exports = class CiyuPlugin extends Plugin {
     this.modelUi?.destroy();
     this.cet6Controller?.destroy();
     this.vocabImporter?.destroy();
+    this.ipadPencil?.destroy();
+    this.ipadPencil = null;
     for (const modal of this.entryModals || []) modal.close();
     if (typeof CiyuUI !== 'undefined') CiyuUI?.destroyCiyuToasts?.();
     document.getElementById('ciyu-liquid-glass-defs')?.remove();
@@ -312,11 +323,20 @@ module.exports = class CiyuPlugin extends Plugin {
     }
     await this.app.workspace.revealLeaf(leaf);
     if (leaf.loadIfDeferred) await leaf.loadIfDeferred();
+    if (typeof pinRightSidebarOnIpad === 'function') pinRightSidebarOnIpad(this);
     leaf.view.show?.(panel, session);
-    if (panel === 'lookup' && (!session || session.status === 'empty')) {
+    if (!detectPlatform().isMobile && panel === 'lookup' && (!session || session.status === 'empty')) {
       leaf.view.handle?.element.querySelector('.ciyu-search-input')?.focus();
     }
     return leaf.view;
+  }
+
+  async lookupFromSelection(term, sentence = '') {
+    const cleanTerm = clean(term, MAX_SELECTION);
+    if (!cleanTerm) return;
+    const session = new LookupSession(this, cleanTerm, clean(sentence, 420));
+    await this.showStudy('lookup', session);
+    await session.search(cleanTerm, false, false, isSentenceQuery(cleanTerm));
   }
 
   async captureImageOcr() {

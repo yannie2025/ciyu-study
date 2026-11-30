@@ -281,6 +281,16 @@ export function createSegmentedNav(
     window.removeEventListener('blur', onWinBlur);
   }
 
+  nav.addEventListener('touchstart', (e: TouchEvent) => {
+    e.stopPropagation();
+  }, { passive: true });
+  nav.addEventListener('touchmove', (e: TouchEvent) => {
+    e.stopPropagation();
+    if (isDragging || pointerDown) {
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
+
   nav.addEventListener('pointerdown', (e: PointerEvent) => {
     if (e.button !== 0) return;
     cacheNavGeometry();

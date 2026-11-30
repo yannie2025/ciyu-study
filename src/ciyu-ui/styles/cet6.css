@@ -2706,3 +2706,33 @@
     padding: 5px 12px;
   }
 }
+
+/* 彻底防止 Section A/B/C、时间轴与双列选项在 iPadOS 窄屏/分屏下相邻单元格文字重叠 */
+.ciyu-ui .ciyu-section-tab {
+  min-width: 0;
+  overflow: hidden;
+}
+
+.ciyu-ui .ciyu-section-tab span,
+.ciyu-ui .ciyu-section-tab small {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
+
+.ciyu-ui .ciyu-time-row {
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-time-row > span:first-child,
+.ciyu-ui .ciyu-time-row > span:last-child {
+  flex-shrink: 0;
+}
+
+@container (width < 520px) {
+  .ciyu-ui .ciyu-option-list--2col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

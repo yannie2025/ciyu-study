@@ -503,7 +503,13 @@ export function createSettingsView(
       icon: IconName;
       tone: SquircleTone;
     }> = [
-      { id: 'hotkeys', label: '快捷键绑定', shortLabel: '快捷键', icon: 'scan-text', tone: 'purple' },
+      {
+        id: 'hotkeys',
+        label: props.isMobile ? '触控与笔尖' : '快捷键绑定',
+        shortLabel: props.isMobile ? '触控' : '快捷键',
+        icon: props.isMobile ? 'sparkles' : 'scan-text',
+        tone: 'purple',
+      },
       { id: 'appearance', label: '外观与配色', shortLabel: '外观', icon: 'sparkles', tone: 'blue' },
       { id: 'dictionaries', label: '离线词库', shortLabel: '词库', icon: 'book-open', tone: 'green' },
       { id: 'speech', label: '朗读与发音', shortLabel: '发音', icon: 'volume-2', tone: 'pink' },
@@ -559,11 +565,9 @@ export function createSettingsView(
     function positionNavLens(index: number, instant = false): void {
       const targetBtn = navButtons[index];
       if (!targetBtn) return;
-      const navRect = sideNav.getBoundingClientRect();
-      const btnRect = targetBtn.getBoundingClientRect();
-      const height = btnRect.height || targetBtn.offsetHeight;
+      const height = targetBtn.offsetHeight || targetBtn.getBoundingClientRect().height;
       if (height <= 0) return;
-      const top = navRect.height > 0 ? btnRect.top - navRect.top : targetBtn.offsetTop;
+      const top = targetBtn.offsetTop;
       if (instant) {
         navLens.style.transition = 'none';
       } else {
@@ -616,9 +620,216 @@ export function createSettingsView(
       sideNav.appendChild(itemBtn);
     }
 
-    // 左侧分类栏点击即刻弹簧滑移切换（不使用 pointerCapture 拖拽锁，彻底杜绝弹窗内透镜卡住或遮挡文字）
+    // 左侧分类栏：支持单击弹簧滑移 + 全平台（macOS / Windows / iPadOS）上下滑动液态玻璃透镜实时切换
+    // 使用 window 级监听（不锁死 pointerCapture），绝不卡死弹窗且透镜恒在文字下方保持清晰可读
+    let suppressNextClick = false;
+    let dragActive = false;
+    let dragStarted = false;
+    let dragPointerId: number | null = null;
+    let dragStartY = 0;
+    let dragLastY = 0;
+    let dragLastTime = 0;
+    let dragVelocityY = 0;
+    let dragGrabOffsetY = 0;
+    let dragHoverIdx = -1;
+    let dragHoldTimer: number | null = null;
+    let dragRaf: number | null = null;
+    let dragPendingY = 0;
+    let dragSlots: Array<{ top: number; height: number; center: number }> = [];
+    let dragNavRectTop = 0;
+    let dragNavHeight = 0;
+
+    const cleanupNavDragListeners = () => {
+      if (dragHoldTimer !== null) {
+        window.clearTimeout(dragHoldTimer);
+        dragHoldTimer = null;
+      }
+      if (dragRaf !== null) {
+        cancelAnimationFrame(dragRaf);
+        dragRaf = null;
+      }
+      window.removeEventListener('pointermove', onNavPointerMove, true);
+      window.removeEventListener('pointerup', onNavPointerEnd, true);
+      window.removeEventListener('pointercancel', onNavPointerEnd, true);
+      window.removeEventListener('mouseup', onNavPointerEnd, true);
+      window.removeEventListener('blur', onNavPointerEnd, true);
+    };
+
+    const setDragHoverIndex = (idx: number) => {
+      if (idx === dragHoverIdx || idx < 0 || idx >= categories.length) return;
+      dragHoverIdx = idx;
+      const catId = categories[idx].id;
+      activeCategory = catId;
+      detail.dataset.activeCat = catId;
+      navButtons.forEach((btn, i) => {
+        const hit = i === idx;
+        btn.classList.toggle('ciyu-apple-nav-item--active', hit);
+        btn.setAttribute('aria-current', String(hit));
+        if (hit) btn.dataset.dragHover = 'true';
+        else delete btn.dataset.dragHover;
+      });
+    };
+
+    const enterDragMode = () => {
+      if (dragStarted || !dragActive) return;
+      dragStarted = true;
+      sideNav.dataset.dragging = 'true';
+      delete sideNav.dataset.gliding;
+      // 进入拖拽态立刻微弹起透镜
+      const curIdx = categories.findIndex((c) => c.id === activeCategory);
+      if (curIdx >= 0 && dragSlots[curIdx]) {
+        const s = dragSlots[curIdx];
+        navLens.style.height = `${s.height}px`;
+        navLens.style.transform = `translate3d(0, ${s.top.toFixed(1)}px, 0) scale(1.015, 1.02)`;
+      }
+    };
+
+    const flushNavDrag = () => {
+      dragRaf = null;
+      if (!dragActive || !dragStarted || dragSlots.length === 0) return;
+
+      // 若左侧栏可纵滚且指针靠近上下 26px 边缘，轻柔自动滚动
+      if (sideNav.scrollHeight > sideNav.clientHeight + 2) {
+        const relViewY = dragPendingY - dragNavRectTop;
+        if (relViewY < 26) {
+          sideNav.scrollTop = Math.max(0, sideNav.scrollTop - 6);
+        } else if (relViewY > dragNavHeight - 26) {
+          sideNav.scrollTop = Math.min(sideNav.scrollHeight - sideNav.clientHeight, sideNav.scrollTop + 6);
+        }
+      }
+
+      const contentY = dragPendingY - dragNavRectTop + sideNav.scrollTop;
+      const first = dragSlots[0];
+      const last = dragSlots[dragSlots.length - 1];
+      const rawTop = contentY - dragGrabOffsetY;
+      // 顶部与底部柔和橡皮筋阻尼（最多弹性超出 10px）
+      let visualTop = rawTop;
+      if (rawTop < first.top) {
+        const over = first.top - rawTop;
+        visualTop = first.top - Math.min(10, over * 0.28);
+      } else if (rawTop > last.top) {
+        const over = rawTop - last.top;
+        visualTop = last.top + Math.min(10, over * 0.28);
+      }
+
+      // 速度驱动的液态形变（快速上下滑时纵向微拉伸、横向微收束）
+      const speed = Math.min(1.6, Math.abs(dragVelocityY));
+      const scaleY = 1.02 + speed * 0.04;
+      const scaleX = 1.015 - speed * 0.03;
+
+      // 找到离透镜中心最近的分类并实时高亮 + 预览右侧内容
+      const lensCenter = visualTop + (first.height * 0.5);
+      let nearestIdx = 0;
+      let nearestDist = Infinity;
+      for (let i = 0; i < dragSlots.length; i++) {
+        const dist = Math.abs(dragSlots[i].center - lensCenter);
+        if (dist < nearestDist) {
+          nearestDist = dist;
+          nearestIdx = i;
+        }
+      }
+      setDragHoverIndex(nearestIdx);
+
+      const targetH = dragSlots[nearestIdx]?.height || first.height;
+      navLens.style.height = `${targetH}px`;
+      navLens.style.transform = `translate3d(0, ${visualTop.toFixed(1)}px, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
+    };
+
+    const onNavPointerMove = (e: PointerEvent) => {
+      if (!dragActive) return;
+      if (dragPointerId !== null && e.pointerId !== dragPointerId) return;
+      const now = performance.now();
+      const dt = Math.max(8, now - dragLastTime);
+      dragVelocityY = (e.clientY - dragLastY) / dt;
+      dragLastY = e.clientY;
+      dragLastTime = now;
+      dragPendingY = e.clientY;
+
+      if (!dragStarted && Math.abs(e.clientY - dragStartY) >= 5) {
+        if (dragHoldTimer !== null) {
+          window.clearTimeout(dragHoldTimer);
+          dragHoldTimer = null;
+        }
+        enterDragMode();
+      }
+      if (dragStarted) {
+        if (e.cancelable) e.preventDefault();
+        if (dragRaf === null) {
+          dragRaf = requestAnimationFrame(flushNavDrag);
+        }
+      }
+    };
+
+    const onNavPointerEnd = () => {
+      if (!dragActive) return;
+      const wasDragging = dragStarted;
+      dragActive = false;
+      dragStarted = false;
+      dragPointerId = null;
+      cleanupNavDragListeners();
+      delete sideNav.dataset.dragging;
+      navButtons.forEach((btn) => delete btn.dataset.dragHover);
+
+      if (wasDragging) {
+        suppressNextClick = true;
+        window.setTimeout(() => {
+          suppressNextClick = false;
+        }, 120);
+        const finalIdx = dragHoverIdx >= 0
+          ? dragHoverIdx
+          : Math.max(0, categories.findIndex((c) => c.id === activeCategory));
+        dragHoverIdx = -1;
+        selectCategory(categories[finalIdx].id, true);
+      }
+    };
+
+    sideNav.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      const rect = sideNav.getBoundingClientRect();
+      if (rect.height <= 0 || navButtons.length === 0) return;
+      dragSlots = navButtons.map((btn) => {
+        const top = btn.offsetTop;
+        const height = btn.offsetHeight || 38;
+        return { top, height, center: top + height * 0.5 };
+      });
+      dragNavRectTop = rect.top;
+      dragNavHeight = rect.height;
+      dragActive = true;
+      dragStarted = false;
+      dragPointerId = e.pointerId;
+      dragStartY = e.clientY;
+      dragLastY = e.clientY;
+      dragPendingY = e.clientY;
+      dragLastTime = performance.now();
+      dragVelocityY = 0;
+
+      const curIdx = Math.max(0, categories.findIndex((c) => c.id === activeCategory));
+      dragHoverIdx = curIdx;
+      const contentY = e.clientY - rect.top + sideNav.scrollTop;
+      const clickedSlot = dragSlots.find((s) => contentY >= s.top && contentY <= s.top + s.height);
+      dragGrabOffsetY = clickedSlot
+        ? Math.max(8, Math.min(clickedSlot.height - 8, contentY - clickedSlot.top))
+        : (dragSlots[curIdx]?.height || 38) * 0.5;
+
+      // 长按 110ms 即可起拖，或纵向移动超过 5px 立即起拖
+      dragHoldTimer = window.setTimeout(() => {
+        dragHoldTimer = null;
+        if (dragActive && !dragStarted) {
+          enterDragMode();
+          flushNavDrag();
+        }
+      }, 110);
+
+      window.addEventListener('pointermove', onNavPointerMove, true);
+      window.addEventListener('pointerup', onNavPointerEnd, true);
+      window.addEventListener('pointercancel', onNavPointerEnd, true);
+      window.addEventListener('mouseup', onNavPointerEnd, true);
+      window.addEventListener('blur', onNavPointerEnd, true);
+    });
+
     navButtons.forEach((btn, idx) => {
       btn.addEventListener('click', () => {
+        if (suppressNextClick) return;
         selectCategory(categories[idx].id, true);
       });
     });
@@ -645,12 +856,12 @@ export function createSettingsView(
       ro.observe(sideNav);
     }
 
-    // ==================== 分类 0：快捷键绑定（置顶首位） ====================
+    // ==================== 分类 0：快捷键绑定 / iPadOS 触控与笔尖（置顶首位） ====================
     const hotkeysPane = el('div', 'ciyu-apple-pane');
     hotkeysPane.dataset.applePane = 'hotkeys';
     const hkHeadRow = el('div', 'ciyu-session-head');
-    hkHeadRow.appendChild(el('h3', 'ciyu-apple-pane-title', '快捷键绑定'));
-    if (callbacks.onOpenObsidianHotkeys) {
+    hkHeadRow.appendChild(el('h3', 'ciyu-apple-pane-title', props.isMobile ? '触控与笔尖快捷' : '快捷键绑定'));
+    if (!props.isMobile && callbacks.onOpenObsidianHotkeys) {
       const openObsHkBtn = el('button', 'ciyu-mini-btn', 'Obsidian 快捷键 ↗');
       openObsHkBtn.type = 'button';
       openObsHkBtn.title = '打开 Obsidian 原生快捷键设置并筛选词屿命令';
@@ -658,6 +869,45 @@ export function createSettingsView(
       hkHeadRow.appendChild(openObsHkBtn);
     }
     hotkeysPane.appendChild(hkHeadRow);
+
+    if (props.isMobile) {
+      hotkeysPane.appendChild(
+        createAppleGroup('iPadOS 精读与笔尖开关', [
+          createToggleRow({
+            title: '精读防弹键盘锁',
+            description: '单点查词绝不弹键盘，双击正文立刻切入编辑模式',
+            icon: 'book-open',
+            tone: 'blue',
+            checked: Boolean(props.ipadReadingLock),
+            onChange: (next) => callbacks.onToggleReadingLock?.(next),
+          }),
+          createToggleRow({
+            title: '手指点直接编辑（仅锁笔尖）',
+            description: 'Apple Pencil 悬停/点词只查词，手指点正文直接弹键盘编辑',
+            icon: 'sparkles',
+            tone: 'purple',
+            checked: Boolean(props.ipadPenOnlyLock),
+            onChange: (next) => callbacks.onTogglePenOnlyLock?.(next),
+          }),
+        ])
+      );
+
+      const gestureSpecs: Array<[string, string, string]> = [
+        ['Apple Pencil Pro 悬停高亮 + 速览', '笔尖移到英文单词上方 0ms 实时高亮，停顿 0.3 秒浮出离线释义微卡', '悬停'],
+        ['手指 / 笔尖横向划过一句话', '像荧光笔一样实时选中整句，松手直接浮出「翻译整句」（竖划仍正常滚屏）', '横划'],
+        ['普通手写笔 / 手指：轻点单词', '没有悬停硬件也能点一下 0ms 直出同款离线速览微卡（音标/释义/朗读/收生词）', '单点'],
+        ['精读态双击正文', '瞬间解锁切入编辑模式并弹出键盘，改完点顶栏「编辑」锁回', '双击'],
+      ];
+      const gestureRows = gestureSpecs.map(([title, desc, badge]) => {
+        const row = el('div', 'ciyu-apple-row');
+        const tw = el('div', 'ciyu-toggle-text');
+        tw.append(el('span', 'ciyu-toggle-title', title), el('span', 'ciyu-toggle-desc', desc));
+        const b = el('span', 'ciyu-kbd', badge);
+        row.append(tw, b);
+        return row;
+      });
+      hotkeysPane.appendChild(createAppleGroup('iPad 专属手势与快捷入口', gestureRows));
+    }
 
     const hkItems = props.hotkeys ?? [];
     const hkRows: HTMLElement[] = [];
@@ -717,14 +967,23 @@ export function createSettingsView(
       emptyHk.appendChild(el('span', 'ciyu-toggle-desc', '在 Obsidian 桌面端打开设置即可直接录制并绑定全局快捷键。'));
       hkRows.push(emptyHk);
     }
-    hotkeysPane.appendChild(
-      createAppleGroup(
-        isMacPlatform
-          ? '全局快捷命令（点击「绑定」后直接按下组合键，如 ⌘⇧O）'
-          : '全局快捷命令（点击「绑定」后直接按下组合键，如 Ctrl+Shift+O）',
-        hkRows
-      )
-    );
+    if (props.isMobile) {
+      const kbdDetails = el('details', 'ciyu-apple-group');
+      const kbdSummary = el('summary', 'ciyu-apple-group-title', '外接妙控键盘精简快捷键（可选 · 点击展开）');
+      kbdSummary.style.cursor = 'pointer';
+      kbdDetails.appendChild(kbdSummary);
+      kbdDetails.appendChild(createAppleGroup('', hkRows));
+      hotkeysPane.appendChild(kbdDetails);
+    } else {
+      hotkeysPane.appendChild(
+        createAppleGroup(
+          isMacPlatform
+            ? '全局快捷命令（点击「绑定」后直接按下组合键，如 ⌘⇧O）'
+            : '全局快捷命令（点击「绑定」后直接按下组合键，如 Ctrl+Shift+O）',
+          hkRows
+        )
+      );
+    }
 
     // ==================== 分类 A：外观与配色 ====================
     const appearancePane = el('div', 'ciyu-apple-pane');
@@ -1355,10 +1614,143 @@ export function createSettingsView(
       speechPane.appendChild(createAppleGroup('桌面词典', [dictRow]));
     }
 
-    // ==================== 分类 C：本地模型 ====================
+    // ==================== 分类 C：AI 与本地模型 ====================
     const modelPane = el('div', 'ciyu-apple-pane');
     modelPane.dataset.applePane = 'model';
-    modelPane.appendChild(el('h3', 'ciyu-apple-pane-title', '本地模型'));
+    modelPane.appendChild(el('h3', 'ciyu-apple-pane-title', props.isMobile ? 'AI 模型（免 Ollama）' : 'AI 与本地模型'));
+
+    // 云端 API 模型（免 Ollama · 全端通用，iPad 推荐）
+    if (callbacks.onCloudApiChange) {
+      const cloud = props.cloudApi ?? {
+        enabled: false,
+        preset: 'siliconflow' as const,
+        baseUrl: 'https://api.siliconflow.cn/v1',
+        model: 'Qwen/Qwen2.5-7B-Instruct',
+        apiKey: '',
+      };
+      const CLOUD_PRESETS: Array<{
+        id: 'siliconflow' | 'zhipu' | 'deepseek' | 'custom';
+        label: string;
+        baseUrl: string;
+        model: string;
+        keyUrl?: string;
+      }> = [
+        { id: 'siliconflow', label: '硅基流动(免费)', baseUrl: 'https://api.siliconflow.cn/v1', model: 'Qwen/Qwen2.5-7B-Instruct', keyUrl: 'https://cloud.siliconflow.cn/account/ak' },
+        { id: 'zhipu', label: '智谱(免费·极速)', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4-flash', keyUrl: 'https://open.bigmodel.cn/usercenter/apikeys' },
+        { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', keyUrl: 'https://platform.deepseek.com/api_keys' },
+        { id: 'custom', label: '自定义', baseUrl: cloud.baseUrl || '', model: cloud.model || '' },
+      ];
+      const activePreset = CLOUD_PRESETS.find((p) => p.id === cloud.preset) ?? CLOUD_PRESETS[0];
+
+      const cloudToggleRow = createToggleRow({
+        title: '启用云端 API（免装 Ollama）',
+        description: 'iPad 与桌面通用：填一个 API Key 即可随时 AI 翻译与拆词根，彻底不用装 Ollama',
+        icon: 'sparkles',
+        tone: 'blue',
+        checked: Boolean(cloud.enabled),
+        onChange: (next) => callbacks.onCloudApiChange?.({ enabled: next }),
+      });
+
+      const presetRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+      const presetPills = el('div', 'ciyu-toolbar-actions');
+      for (const p of CLOUD_PRESETS) {
+        const pBtn = el(
+          'button',
+          cloud.preset === p.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+          p.label
+        );
+        pBtn.type = 'button';
+        pBtn.addEventListener('click', () => {
+          callbacks.onCloudApiChange?.(
+            p.id === 'custom'
+              ? { preset: 'custom' }
+              : { preset: p.id, baseUrl: p.baseUrl, model: p.model }
+          );
+        });
+        presetPills.appendChild(pBtn);
+      }
+      presetRow.appendChild(presetPills);
+
+      const cloudFormRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+      const keyInput = el('input', 'ciyu-input');
+      keyInput.type = 'password';
+      keyInput.defaultValue = cloud.apiKey || '';
+      keyInput.placeholder = '粘贴 API Key（如 sk-...）';
+      keyInput.setAttribute('aria-label', '云端 API Key');
+
+      const modelInput = el('input', 'ciyu-input');
+      modelInput.type = 'text';
+      modelInput.defaultValue = cloud.model || '';
+      modelInput.placeholder = '模型名（如 Qwen/Qwen2.5-7B-Instruct）';
+      modelInput.setAttribute('aria-label', '云端模型名');
+
+      const urlInput = el('input', 'ciyu-input');
+      urlInput.type = 'url';
+      urlInput.defaultValue = cloud.baseUrl || '';
+      urlInput.placeholder = '接口地址（如 https://api.siliconflow.cn/v1）';
+      urlInput.setAttribute('aria-label', '云端接口地址');
+
+      const cloudBtnRow = el('div', 'ciyu-toolbar-actions');
+      if (activePreset.keyUrl) {
+        const getKeyLink = el('a', 'ciyu-mini-btn', '免费领 Key ↗');
+        getKeyLink.href = activePreset.keyUrl;
+        getKeyLink.target = '_blank';
+        getKeyLink.rel = 'noopener noreferrer';
+        cloudBtnRow.appendChild(getKeyLink);
+      }
+
+      const pasteKeyBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '剪贴板一键填入并启用');
+      pasteKeyBtn.type = 'button';
+      pasteKeyBtn.addEventListener('click', async () => {
+        try {
+          const clip = (await navigator.clipboard.readText()).trim();
+          if (!clip || clip.length < 10 || /\s/.test(clip)) {
+            pasteKeyBtn.textContent = '剪贴板无有效 Key';
+            window.setTimeout(() => { pasteKeyBtn.textContent = '剪贴板一键填入并启用'; }, 2000);
+            return;
+          }
+          keyInput.value = clip;
+          callbacks.onCloudApiChange?.({
+            enabled: true,
+            apiKey: clip,
+            model: modelInput.value.trim() || activePreset.model,
+            baseUrl: urlInput.value.trim() || activePreset.baseUrl,
+          });
+          window.setTimeout(() => callbacks.onTestCloudApi?.(), 150);
+        } catch {
+          pasteKeyBtn.textContent = '请手动粘贴到上方输入框';
+          window.setTimeout(() => { pasteKeyBtn.textContent = '剪贴板一键填入并启用'; }, 2200);
+        }
+      });
+
+      const saveCloudBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存配置');
+      saveCloudBtn.type = 'button';
+      saveCloudBtn.addEventListener('click', () => {
+        callbacks.onCloudApiChange?.({
+          apiKey: keyInput.value.trim(),
+          model: modelInput.value.trim(),
+          baseUrl: urlInput.value.trim(),
+        });
+      });
+
+      const testCloudBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '保存并测试连接');
+      testCloudBtn.type = 'button';
+      testCloudBtn.addEventListener('click', async () => {
+        callbacks.onCloudApiChange?.({
+          enabled: true,
+          apiKey: keyInput.value.trim(),
+          model: modelInput.value.trim(),
+          baseUrl: urlInput.value.trim(),
+        });
+        window.setTimeout(() => callbacks.onTestCloudApi?.(), 120);
+      });
+      cloudBtnRow.append(pasteKeyBtn, saveCloudBtn, testCloudBtn);
+      cloudFormRow.append(keyInput, modelInput, urlInput, cloudBtnRow);
+
+      modelPane.appendChild(
+        createAppleGroup('云端 API 模型（免 Ollama · 支持免费额度）', [cloudToggleRow, presetRow, cloudFormRow])
+      );
+    }
 
     // Ollama 连接状态分组
     const connStatusRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
@@ -1398,13 +1790,27 @@ export function createSettingsView(
     epRowWrap.appendChild(epRow);
 
     const connFooterRow = el('div', 'ciyu-apple-row');
-    const ollamaLink = el('a', 'ciyu-mini-btn', '下载 Ollama');
-    ollamaLink.href = 'https://ollama.com/download';
-    ollamaLink.target = '_blank';
-    ollamaLink.rel = 'noopener noreferrer';
+    const ollamaBtn = el(
+      'button',
+      props.connectionStatus === 'connected' ? 'ciyu-mini-btn' : 'ciyu-mini-btn ciyu-mini-btn--accent',
+      props.isMobile
+        ? 'iPad 局域网接入向导'
+        : props.connectionStatus === 'connected'
+        ? '启动 / 更新 Ollama'
+        : '傻瓜式一键安装 Ollama'
+    );
+    ollamaBtn.type = 'button';
+    ollamaBtn.title = props.isMobile
+      ? '查看 iPad 通过同 Wi-Fi 连接电脑 Ollama 的 3 步向导'
+      : '已安装直接启动 Ollama；未安装打开傻瓜式一键安装向导';
+    ollamaBtn.addEventListener('click', () => callbacks.onInstallOllama?.());
     connFooterRow.append(
-      el('span', 'ciyu-toggle-desc', props.connectionDetail || '仅连接本机回环地址 127.0.0.1'),
-      ollamaLink
+      el(
+        'span',
+        'ciyu-toggle-desc',
+        props.connectionDetail || (props.isMobile ? '离线查词免装模型；需 AI 翻译时可连电脑 Ollama' : '仅连接本机回环地址 127.0.0.1')
+      ),
+      ollamaBtn
     );
 
     modelPane.appendChild(createAppleGroup('服务连接', [connStatusRow, epRowWrap, connFooterRow]));
@@ -1751,6 +2157,29 @@ export function createSettingsView(
           }),
         ])
       );
+
+      if (!props.isMobile) {
+        vaultPane.appendChild(
+          createAppleGroup('iPadOS 精读与笔尖交互', [
+            createToggleRow({
+              title: '精读防弹键盘锁',
+              description: 'iPad 默认开启：单点查词绝不弹键盘，双击正文立刻切入编辑模式',
+              icon: 'book-open',
+              tone: 'blue',
+              checked: Boolean(props.ipadReadingLock),
+              onChange: (next) => callbacks.onToggleReadingLock?.(next),
+            }),
+            createToggleRow({
+              title: '手指点直接编辑（仅锁笔尖）',
+              description: '开启后 Apple Pencil 悬停/点词只查词不弹键盘，手指点击正文直接弹出键盘编辑',
+              icon: 'sparkles',
+              tone: 'purple',
+              checked: Boolean(props.ipadPenOnlyLock),
+              onChange: (next) => callbacks.onTogglePenOnlyLock?.(next),
+            }),
+          ])
+        );
+      }
     } else {
       const emptyVaultRow = el('div', 'ciyu-apple-row');
       emptyVaultRow.appendChild(el('span', 'ciyu-toggle-desc', '在 Obsidian 仓库内打开设置即可配置每日归档目录。'));

@@ -269,8 +269,15 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     }
   }
 
+  container.addEventListener('touchstart', (e) => {
+    e.stopPropagation();
+  }, { passive: true });
+  container.addEventListener('touchmove', (e) => {
+    e.stopPropagation();
+  }, { passive: true });
   container.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
+    e.stopPropagation();
     cacheGeometry();
     pointerDown = true;
     isDragging = false;

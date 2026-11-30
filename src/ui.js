@@ -132,13 +132,41 @@ class LookupSession {
         }
         const settings = this.plugin.settings;
         const sentenceOnly = sentence && !detailed;
-        const key = JSON.stringify([settings.port, settings.model, settings.inference, term, context, detailed, sentenceOnly]);
+        const cloudActive = Boolean(resolveCloudRoute(settings));
+        const key = JSON.stringify([settings.port, settings.model, settings.inference, settings.cloudApi?.enabled ? settings.cloudApi.model : '', term, context, detailed, sentenceOnly]);
         const cache = this.plugin.modelCache;
-        const entry = cache?.get(key) || await translateWithModel(settings, term, context, request.signal, detailed, sentenceOnly);
+        let entry = cache?.get(key);
+        let usedKeylessFallback = false;
+        if (!entry) {
+          try {
+            entry = await translateWithModel(settings, term, context, request.signal, detailed, sentenceOnly);
+          } catch (modelErr) {
+            if (
+              !request.signal.aborted
+              && !cloudActive
+              && !detailed
+              && typeof window !== 'undefined'
+              && typeof freeKeylessTranslateEnToZh === 'function'
+            ) {
+              try {
+                entry = await freeKeylessTranslateEnToZh(term, context);
+                usedKeylessFallback = true;
+              } catch {
+                throw modelErr;
+              }
+            } else {
+              throw modelErr;
+            }
+          }
+        }
         if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
         cache?.set(key, entry);
         if (cache?.size > 64) cache.delete(cache.keys().next().value);
-        this.resultProvider = detailed ? '本地 AI' : sentenceOnly ? '本地整句翻译' : '本地快速翻译';
+        this.resultProvider = usedKeylessFallback
+          ? '免 Key 在线整句翻译'
+          : cloudActive
+          ? (detailed ? '云端 AI' : sentenceOnly ? '云端整句翻译' : '云端快速翻译')
+          : (detailed ? '本地 AI' : sentenceOnly ? '本地整句翻译' : '本地快速翻译');
         this.setEntry(previous ? { ...entry, forms: previous.forms, pronunciation: previous.pronunciation || entry.pronunciation } : entry);
       }
       this.plugin.recentQueries = [term, ...(this.plugin.recentQueries || []).filter(value => value !== term)].slice(0, 10);
@@ -1325,6 +1353,9 @@ class StudyView extends ItemView {
     this.contentEl.addClass('ciyu-view-host');
     this.handle = CiyuUI.createCiyuSidebar(this.props(), this.callbacks());
     this.contentEl.appendChild(this.handle.element);
+    if (typeof pinRightSidebarOnIpad === 'function') {
+      requestAnimationFrame(() => pinRightSidebarOnIpad(this.plugin));
+    }
     if (this.plugin.modelUi.connectionStatus === 'disconnected') void this.plugin.modelUi.check();
     void this.plugin.cet6Controller?.syncVaultFiles().catch(() => {});
   }
@@ -1440,6 +1471,7 @@ class StudyView extends ItemView {
     return {
       activeTab: this.tab,
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
+      readingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? this.plugin.settings.ipadReadingLock),
       dueTodayCount: due.length, connectionStatus: settings.connectionStatus,
       activeModelName: this.plugin.settings.inference?.model || settings.selectedModelId, preferences: settings.preferences,
       lookup: this.lookupSession.props(),
@@ -1467,7 +1499,10 @@ class StudyView extends ItemView {
       examsAvailable: this.app.vault.getAbstractFileByPath(CET6_EXAM_BANK) instanceof TFile,
       notesKey: JSON.stringify([
         this.plugin.studyFiles().map(file => file.path), this.groups.map(group => group.notePath), this.plugin.noteUndo?.length,
-      ]), settings,
+      ]),
+      settings: this.requestedSettingsCategory
+        ? { ...settings, requestedCategory: this.requestedSettingsCategory }
+        : settings,
       ...(this.plugin.cet6Controller ? {
         examSubView: this.plugin.cet6Controller.subView,
         examBank: this.plugin.cet6Controller.examBankProps(),
@@ -1494,13 +1529,20 @@ class StudyView extends ItemView {
 
   callbacks() {
     const openSource = path => safeUi(() => this.plugin.openSource(path));
+    const openModelSettings = () => {
+      this.requestedSettingsCategory = 'model';
+      this.show('settings');
+    };
     const lookup = {};
-    for (const [event, original] of Object.entries(this.lookupSession.callbacks())) {
+    for (const [event, original] of Object.entries(this.lookupSession.callbacks(openModelSettings))) {
       if (!original) continue;
-      lookup[event] = (...args) => this.lookupSession.callbacks(() => this.show('settings'))[event](...args);
+      lookup[event] = (...args) => this.lookupSession.callbacks(openModelSettings)[event](...args);
     }
     return {
-      onTabChange: tab => this.show(tab),
+      onTabChange: tab => {
+        if (tab !== 'settings') this.requestedSettingsCategory = null;
+        this.show(tab);
+      },
       renderDictionaries: root => manageWordPacks(root, this.plugin),
       renderNotes: root => manageStudyNotes(root, this.plugin),
       onOpenExamBank: () => openSource(CET6_EXAM_BANK),
@@ -1509,6 +1551,17 @@ class StudyView extends ItemView {
       onImportExams: () => this.plugin.cet6Controller?.openExamModal('import_exam'),
       onOpenLastExam: () => openSource(this.plugin.settings.lastExamNote),
       onToggleLiquidGlass: enabled => safeUi(() => this.plugin.modelUi.setGlass(enabled)),
+      onToggleReadingLock: enabled => safeUi(() => this.plugin.ipadPencil?.setReadingLock(enabled, { switchToSource: !enabled })),
+      onOpenModelSettings: openModelSettings,
+      onResizeSidebarWidth: widthPx => safeUi(async () => {
+        if (typeof applySavedRightSidebarWidth === 'function') {
+          applySavedRightSidebarWidth(this.app, widthPx);
+        }
+        await this.plugin.commit(draft => {
+          draft.settings.sidebarWidthPx = Math.round(widthPx);
+        }, []);
+      }),
+      onReloadApp: () => safeUi(() => this.plugin.modelUi?.reloadPlugin?.()),
       ...(this.plugin.cet6Controller ? {
         onExamSubViewChange: subView => {
           const ctrl = this.plugin.cet6Controller;

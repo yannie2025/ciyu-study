@@ -24,6 +24,23 @@ function combineAbortSignals(a, b) {
   return ctrl.signal;
 }
 
+function resolveCloudRoute(settings) {
+  const c = settings?.cloudApi;
+  if (!c?.enabled) return null;
+  const baseUrl = clean(c.baseUrl || '', 300).replace(/\/+$/u, '');
+  const model = clean(c.model || '', 160);
+  const apiKey = clean(c.apiKey || '', 300);
+  if (!baseUrl || !model || !apiKey || !/^https?:\/\/[^/\s]+/iu.test(baseUrl)) return null;
+  return { provider: 'cloud', baseUrl, model, apiKey, preset: c.preset || 'custom' };
+}
+
+function resolveOpenAiChatPath(baseUrl) {
+  const cleanBase = String(baseUrl || '').replace(/\/+$/u, '');
+  if (/\/chat\/completions$/iu.test(cleanBase)) return '';
+  if (/\/(?:v\d+(?:beta\d*)?|openai)$/iu.test(cleanBase)) return '/chat/completions';
+  return '/v1/chat/completions';
+}
+
 function resolveServiceBaseUrl(settings) {
   const raw = clean(settings?.baseUrl || settings?.endpoint || '', 300).replace(/\/+$/u, '');
   if (raw && /^https?:\/\/[^/\s]+/iu.test(raw)) return raw;
@@ -152,8 +169,10 @@ async function modelInventory(settings, signal) {
 }
 
 async function pullModel(settings, onStatus, signal) {
-  const reply = await serviceRequest(settings, '/api/pull', { model: settings.model, stream: true }, {
-    onStatus, signal,
+  const canStream = detectPlatform().supportsNodeHttp;
+  const reply = await serviceRequest(settings, '/api/pull', { model: settings.model, stream: canStream }, {
+    onStatus: canStream ? onStatus : undefined,
+    signal,
   });
   if (reply?.status !== 'success') throw new Error('模型下载中断，请重试。');
 }
@@ -173,17 +192,50 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     ])),
   };
   const instruction = sentence && !detailed
-    ? '把用户 JSON 中的 term 完整翻译成自然、准确的简体中文，只返回含 translation 的 JSON 对象。context 仅用于理解语境。'
+    ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
     : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
       '。translation=简明中文释义，pronunciation=IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。句子仅需译文；用户 JSON 是待查文本。';
   const messages = [
     { role: 'system', content: instruction },
     { role: 'user', content: JSON.stringify({ term, context: context.slice(0, 600) }) },
   ];
-  const maxTokens = detailed ? 750 : Math.min(650, Math.max(180, term.length));
-  const route = settings.inference;
-  const usingCompatible = route?.provider === 'openai';
-  const reply = usingCompatible
+  const maxTokens = detailed
+    ? 750
+    : sentence
+    ? Math.min(1200, Math.max(260, Math.round(term.length * 1.8)))
+    : Math.min(650, Math.max(180, term.length));
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+
+  // 云端整句翻译走极简纯文本直译通道（省去重复 context 与 JSON 约束开销，速度提升 2-3 倍）
+  if (usingCloud && sentence && !detailed) {
+    const fastMaxTokens = Math.min(900, Math.max(120, Math.round(term.length * 1.4)));
+    const fastReply = await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model,
+      messages: [
+        { role: 'system', content: '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文，只输出译文，不要解释或加引号。' },
+        { role: 'user', content: term },
+      ],
+      stream: false,
+      temperature: 0,
+      max_tokens: fastMaxTokens,
+    }, { signal });
+    const rawZh = clean(String(fastReply?.choices?.[0]?.message?.content || ''), 2000)
+      .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/g, '')
+      .replace(/^(?:译文|中文|翻译)\s*[:：]\s*/u, '')
+      .trim();
+    if (!rawZh) throw new Error('云端模型未返回中文译文，请重试。');
+    return entryFields({ term, translation: rawZh, context });
+  }
+
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: maxTokens,
+      response_format: { type: 'json_object' },
+    }, { signal })
+    : usingCompatible
     ? await serviceRequest(route, '/v1/chat/completions', {
       model: route.model, messages, stream: false, temperature: 0.1, max_tokens: maxTokens,
       response_format: { type: 'json_schema', json_schema: { name: 'dictionary_entry', strict: true, schema: format } },
@@ -234,9 +286,16 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
   ];
   const timeout = createTimeoutSignal(18_000);
   const combinedSignal = combineAbortSignals(signal, timeout);
-  const route = settings.inference;
-  const usingCompatible = route?.provider === 'openai';
-  const reply = usingCompatible
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 260,
+      response_format: { type: 'json_object' },
+    }, { signal: combinedSignal })
+    : usingCompatible
     ? await serviceRequest(route, '/v1/chat/completions', {
       model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 260,
       response_format: { type: 'json_schema', json_schema: { name: 'word_morphemes', strict: true, schema: format } },
@@ -290,9 +349,15 @@ async function translateSentencePlainWithModel(settings, text, signal) {
   ];
   const timeout = createTimeoutSignal(20_000);
   const combinedSignal = combineAbortSignals(signal, timeout);
-  const route = settings.inference;
-  const usingCompatible = route?.provider === 'openai';
-  const reply = usingCompatible
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 140,
+    }, { signal: combinedSignal })
+    : usingCompatible
     ? await serviceRequest(route, '/v1/chat/completions', {
       model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 140,
     }, { signal: combinedSignal })
@@ -327,6 +392,50 @@ async function translateQuestionWithModel(settings, question, signal) {
     throw new Error('模型未返回中文译文，请重试或在设置中切换更大的本地模型。');
   }
   return { stemZh, optionsZh };
+}
+
+async function freeKeylessTranslateEnToZh(term, context = '') {
+  if (typeof requestUrl !== 'function') {
+    throw new Error('当前环境不支持在线翻译请求。');
+  }
+  const source = clean(term, 500).replace(/\s+/gu, ' ').trim();
+  if (!source) throw new Error('待翻译内容为空。');
+
+  // 1. 优先 MyMemory 免费免 Key 公开接口（国内与 iPadOS 均直连稳定）
+  try {
+    const res = await requestUrl({
+      url: `https://api.mymemory.translated.net/get?q=${encodeURIComponent(source)}&langpair=en|zh-CN`,
+      method: 'GET',
+      throw: false,
+    });
+    if (res?.status === 200) {
+      const data = res.json || (res.text ? JSON.parse(res.text) : null);
+      const text = clean(String(data?.responseData?.translatedText || ''), 800).trim();
+      if (text && /[\p{Script=Han}]/u.test(text) && !/MYMEMORY WARNING/iu.test(text)) {
+        return entryFields({ term: source, translation: text, context });
+      }
+    }
+  } catch {}
+
+  // 2. 备用公开翻译接口
+  try {
+    const res = await requestUrl({
+      url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(source)}`,
+      method: 'GET',
+      throw: false,
+    });
+    if (res?.status === 200) {
+      const data = res.json || (res.text ? JSON.parse(res.text) : null);
+      const joined = Array.isArray(data?.[0])
+        ? data[0].map(seg => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('').trim()
+        : '';
+      if (joined && /[\p{Script=Han}]/u.test(joined)) {
+        return entryFields({ term: source, translation: joined, context });
+      }
+    }
+  } catch {}
+
+  throw new Error('免 Key 在线翻译暂不可用，请检查网络或配置云端 API / Ollama。');
 }
 
 async function discoverLocalModels(settings, signal) {

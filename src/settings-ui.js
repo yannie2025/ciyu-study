@@ -120,11 +120,18 @@ class ModelSettings {
       };
     });
     return {
+      isMobile: detectPlatform().isMobile,
       nativeDictionaries: detectPlatform().isMacDesktop,
+      cloudApi: {
+        ...DEFAULT_SETTINGS.cloudApi,
+        ...(settings.cloudApi || {}),
+      },
       endpoint: (detectPlatform().isMobile && settings.baseUrl)
         ? settings.baseUrl
         : 'http://127.0.0.1:' + settings.port,
       archiveFolder: settings.archiveFolder, useContext: settings.useContext,
+      ipadReadingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? settings.ipadReadingLock),
+      ipadPenOnlyLock: Boolean(this.plugin.ipadPencil?.penOnlyLock ?? settings.ipadPenOnlyLock),
       speechEngine: settings.speechEngine || 'human',
       speechAccent: settings.speechAccent || 'us',
       connectionStatus: this.connectionStatus, connectionDetail: this.connectionDetail,
@@ -320,6 +327,12 @@ class ModelSettings {
   async downloadModel(value) {
     if (this.download.status === 'downloading' || this.deletingModelId) return;
     const model = modelName(value);
+    if (detectPlatform().isMobile && !clean(this.plugin.settings?.baseUrl || '', 300)) {
+      const tip = 'iPad 无法在本机运行 Ollama，因此无法直接下载本机模型。离线查词与六级精听无需模型即可使用；如需 AI 翻译，请在电脑开启 Ollama（OLLAMA_HOST=0.0.0.0）并在上方填入电脑局域网地址（如 http://192.168.x.x:11434）后再拉取。';
+      this.download = { status: 'error', modelId: model, progressPercent: 0, errorMessage: tip };
+      this.notify();
+      return;
+    }
     const request = new AbortController();
     this.downloadRequest = request;
     const settings = { ...this.plugin.settings, model };
@@ -481,21 +494,29 @@ class ModelSettings {
 
   hotkeyItems() {
     const pluginId = this.plugin.manifest?.id || 'ciyu-study';
-    const defs = [
-      ...(detectPlatform().isMacDesktop
-        ? [{ id: 'capture-image-ocr', name: '截图识别图片中的单词', description: '呼出系统框选截图并离线识别图片里的英文单词' }]
-        : []),
-      { id: 'lookup', name: '搜词翻译', description: '打开「词屿」查词侧边栏' },
-      { id: 'translate-selection', name: '翻译选中文字', description: '直接查词或翻译当前编辑器选中的词句' },
-      { id: 'quick-add-selection', name: '快速加入生词本', description: '一键将当前选中的单词收入生词本' },
-      { id: 'study', name: '打开生词本', description: '切换到生词本视图' },
-      { id: 'review', name: '开始今日复习', description: '切换到今日间隔重复复习' },
-      { id: 'archive', name: '打开每日归档', description: '切换到每日词汇归档视图' },
-      { id: 'open-cet6-listening', name: '启动六级听力自查', description: '进入侧栏六级分段听力自查' },
-      { id: 'open-cet6-wide-listening', name: '双栏宽屏听力自查', description: '在主阅读区展开左做题右原文的双屏听力' },
-      { id: 'open-cet6-mistakes', name: '打开六级错题本', description: '查看六级错题复盘列表' },
-      { id: 'undo-note', name: '撤销最近的词屿笔记操作', description: '撤销最近一次写入/删除归档或笔记的操作' },
-    ];
+    const isMobile = detectPlatform().isMobile;
+    const defs = isMobile
+      ? [
+          { id: 'toggle-ipad-reading-lock', name: '切换精读 / 编辑模式', description: '在防弹键盘精读态与自由编辑态之间一键切换（可固定到 Obsidian 移动工具栏）' },
+          { id: 'lookup', name: '打开词屿查词', description: '打开或聚焦右侧「词屿」查词侧边栏' },
+          { id: 'translate-selection', name: '翻译选中文字', description: '外接妙控键盘时快速查词或翻译选中词句' },
+          { id: 'quick-add-selection', name: '快速加入生词本', description: '一键将当前选中的单词收入生词本' },
+        ]
+      : [
+          ...(detectPlatform().isMacDesktop
+            ? [{ id: 'capture-image-ocr', name: '截图识别图片中的单词', description: '呼出系统框选截图并离线识别图片里的英文单词' }]
+            : []),
+          { id: 'lookup', name: '搜词翻译', description: '打开「词屿」查词侧边栏' },
+          { id: 'translate-selection', name: '翻译选中文字', description: '直接查词或翻译当前编辑器选中的词句' },
+          { id: 'quick-add-selection', name: '快速加入生词本', description: '一键将当前选中的单词收入生词本' },
+          { id: 'study', name: '打开生词本', description: '切换到生词本视图' },
+          { id: 'review', name: '开始今日复习', description: '切换到今日间隔重复复习' },
+          { id: 'archive', name: '打开每日归档', description: '切换到每日词汇归档视图' },
+          { id: 'open-cet6-listening', name: '启动六级听力自查', description: '进入侧栏六级分段听力自查' },
+          { id: 'open-cet6-wide-listening', name: '双栏宽屏听力自查', description: '在主阅读区展开左做题右原文的双屏听力' },
+          { id: 'open-cet6-mistakes', name: '打开六级错题本', description: '查看六级错题复盘列表' },
+          { id: 'undo-note', name: '撤销最近的词屿笔记操作', description: '撤销最近一次写入/删除归档或笔记的操作' },
+        ];
     const mgr = this.plugin.app?.hotkeyManager;
     return defs.map(d => {
       const commandId = `${pluginId}:${d.id}`;
@@ -744,10 +765,69 @@ class ModelSettings {
     new Notice(`请按 ${cmdPaletteKey} 执行「重新加载应用」以启用新版词屿。`, 6000);
   }
 
+  async saveCloudApi(patch) {
+    await this.plugin.commit(draft => {
+      draft.settings.cloudApi = {
+        ...DEFAULT_SETTINGS.cloudApi,
+        ...(draft.settings.cloudApi || {}),
+        ...(patch || {}),
+      };
+    }, ['lookup', 'settings']);
+    this.notify();
+  }
+
+  async testCloudApi() {
+    const cloud = this.plugin.settings?.cloudApi;
+    if (!cloud?.baseUrl || !cloud?.model || !cloud?.apiKey) {
+      throw new Error('请先填写接口地址、模型名和 API Key。');
+    }
+    const testSettings = {
+      ...this.plugin.settings,
+      cloudApi: { ...cloud, enabled: true },
+    };
+    new Notice(`正在测试云端模型 ${cloud.model}…`, 2500);
+    const entry = await translateWithModel(testSettings, 'resilience', '', undefined, false, false);
+    if (!cloud.enabled) {
+      await this.saveCloudApi({ enabled: true });
+    }
+    new Notice(`云端模型连接成功！resilience → ${entry.translation}`, 4200);
+  }
+
+  async installOllamaOnMac() {
+    const plat = detectPlatform();
+    if (plat.isMacDesktop) {
+      const fs = require('fs');
+      const os = require('os');
+      const path = require('path');
+      const { execFile } = require('child_process');
+      const appCandidates = [
+        '/Applications/Ollama.app',
+        path.join(os.homedir(), 'Applications', 'Ollama.app'),
+      ];
+      const installedApp = appCandidates.find(p => {
+        try { return fs.existsSync(p); } catch { return false; }
+      });
+      if (installedApp) {
+        execFile('/usr/bin/open', ['-a', installedApp], () => {});
+        new Notice('已为你启动 Ollama.app，正在自动连接本机模型服务…', 4500);
+        for (const delay of [1500, 3500, 6000]) {
+          setTimeout(() => {
+            if (this.connectionStatus !== 'connected') void this.check();
+          }, delay);
+        }
+        return;
+      }
+    }
+    new OllamaInstallModal(this.plugin.app, this, plat).open();
+  }
+
   callbacks() {
     const launch = task => (...args) => Promise.resolve().then(() => task(...args)).catch(reportError);
     return {
       onEndpointChange: launch(value => this.setEndpoint(value)),
+      onInstallOllama: launch(() => this.installOllamaOnMac()),
+      onCloudApiChange: launch(patch => this.saveCloudApi(patch)),
+      onTestCloudApi: launch(() => this.testCloudApi()),
       onCheckConnection: launch(() => this.check()),
       onSetHotkey: launch((commandId, binding) => this.setHotkey(commandId, binding)),
       onClearHotkey: launch(commandId => this.clearHotkey(commandId)),
@@ -798,6 +878,8 @@ class ModelSettings {
         }, []).then(() => this.notify())
       ),
       onContextChange: launch(enabled => this.save('useContext', enabled)),
+      onToggleReadingLock: launch(enabled => this.plugin.ipadPencil?.setReadingLock(enabled, { switchToSource: !enabled })),
+      onTogglePenOnlyLock: launch(enabled => this.plugin.ipadPencil?.setPenOnlyLock(enabled)),
       onSpeechEngineChange: launch(engine => this.save('speechEngine', engine === 'system' ? 'system' : 'human')),
       onSpeechAccentChange: launch(accent => this.save('speechAccent', accent === 'uk' ? 'uk' : 'us')),
       onPreviewSpeech: launch(sample => this.plugin.speak(sample, { force: true })),
@@ -867,5 +949,290 @@ class CiyuSettings extends PluginSettingTab {
     this.plugin.modelUi.listeners.delete(this.listener);
     this.handle?.destroy();
     this.handle = null;
+  }
+}
+
+
+class OllamaInstallModal extends CiyuModal {
+  constructor(app, modelUi, platform) {
+    super(app);
+    this.modelUi = modelUi;
+    this.platform = platform || detectPlatform();
+    this.activeChild = null;
+    this.installing = false;
+  }
+
+  onOpen() {
+    const isMobile = this.platform.isMobile;
+    const isMac = this.platform.isMacDesktop;
+    const isWin = this.platform.platform === 'win32';
+    this.titleEl.setText(isMobile ? 'iPad 如何连接电脑上的 Ollama' : '傻瓜式一键安装本地模型引擎（Ollama）');
+    const root = this.contentEl;
+    root.empty();
+    root.classList.add('ciyu-ui');
+
+    if (isMobile) {
+      const intro = root.createEl('p', {
+        text: 'iPad 本身无法安装 Ollama，但你平时查词、背单词和六级精听都已经内置离线可用。如果希望在 iPad 上也用 AI 整句翻译和深度词根拆解，只要连上同一 Wi-Fi 下电脑里的 Ollama 即可：',
+      });
+      intro.style.cssText = 'margin-top:0;color:var(--text-muted);font-size:13px;line-height:1.65;';
+
+      const stepsBox = root.createDiv();
+      stepsBox.style.cssText = 'padding:12px 14px;border-radius:12px;background:var(--background-secondary);margin:10px 0 14px;font-size:13px;line-height:1.8;';
+      for (const line of [
+        '第 1 步（在 Mac / Windows 电脑上）：打开词屿，点右上角「安装 Ollama」一键装好并运行',
+        '第 2 步（让电脑允许同 Wi-Fi 访问）：Mac 终端执行一次 launchctl setenv OLLAMA_HOST "0.0.0.0" 后重启 Ollama（Windows 环境变量设 OLLAMA_HOST=0.0.0.0）',
+        '第 3 步（回到 iPad）：在下方填入电脑的局域网地址（例如 http://192.168.1.8:11434），点「保存并连接」即可',
+      ]) {
+        stepsBox.createDiv({ text: line });
+      }
+
+      const inputRow = root.createDiv();
+      inputRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:10px;';
+      const urlInput = inputRow.createEl('input', {
+        type: 'url',
+        placeholder: 'http://192.168.1.8:11434',
+        value: this.modelUi.plugin.settings.baseUrl || '',
+      });
+      urlInput.style.cssText = 'flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--background-modifier-border);background:var(--background-primary);';
+
+      const statusEl = root.createDiv();
+      statusEl.style.cssText = 'font-size:12px;color:var(--text-accent);min-height:20px;margin-bottom:8px;';
+
+      const saveBtn = inputRow.createEl('button', {
+        cls: 'ciyu-btn ciyu-btn--primary',
+        text: '保存并连接',
+      });
+      saveBtn.type = 'button';
+      saveBtn.addEventListener('click', async () => {
+        const val = urlInput.value.trim();
+        if (!val) {
+          statusEl.setText('请先输入电脑的局域网地址，例如 http://192.168.1.8:11434');
+          return;
+        }
+        statusEl.setText('正在保存地址并尝试连接电脑上的 Ollama…');
+        try {
+          await this.modelUi.setEndpoint(val);
+          if (this.modelUi.connectionStatus === 'connected') {
+            new Notice('已成功连上电脑的 Ollama！', 3200);
+            this.close();
+          } else {
+            statusEl.setText('暂未连上：请确认电脑与 iPad 在同一 Wi-Fi，且电脑已重启 Ollama 并放行 11434 端口。');
+          }
+        } catch (err) {
+          statusEl.setText(err?.message || '连接失败，请检查地址格式。');
+        }
+      });
+      return;
+    }
+
+    const intro = root.createEl('p', {
+      text: '离线查词不需要装 Ollama；装上 Ollama 后即可免费本地运行整句翻译、六级题目翻译与 AI 词根拆解（全程本机运行，不上传数据）。',
+    });
+    intro.style.marginTop = '0';
+    intro.style.color = 'var(--text-muted)';
+    intro.style.fontSize = '13px';
+    intro.style.lineHeight = '1.6';
+
+    const stepsBox = root.createDiv();
+    stepsBox.style.cssText = 'padding:12px 14px;border-radius:12px;background:var(--background-secondary);margin:10px 0 14px;font-size:13px;line-height:1.75;';
+    const stepLines = isMac
+      ? [
+          '第 1 步：点下方「全自动下载并安装」（自动装进 ~/Applications，无需输密码）',
+          '第 2 步：装完会自动启动菜单栏小羊驼图标并自动连上词屿',
+          '第 3 步：在「设置 → 本地模型」选 qwen2.5:1.5b 点下载即可用',
+        ]
+      : isWin
+      ? [
+          '第 1 步：点下方按钮下载官方 OllamaSetup.exe',
+          '第 2 步：双击安装包，一路点「Install」装完即可',
+          '第 3 步：右下角托盘出现小羊驼图标后，点下方「立即检测连接」',
+        ]
+      : [
+          '第 1 步：复制下方官方一行安装命令到终端执行',
+          '第 2 步：安装完成后点下方「立即检测连接」即可自动连上',
+        ];
+    for (const line of stepLines) {
+      const p = stepsBox.createDiv({ text: line });
+      p.style.margin = '2px 0';
+    }
+
+    const statusEl = root.createDiv();
+    statusEl.style.cssText = 'font-size:12px;color:var(--text-accent);min-height:20px;margin-bottom:10px;';
+
+    const actions = root.createDiv();
+    actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+
+    if (isMac) {
+      const autoBtn = actions.createEl('button', {
+        cls: 'ciyu-btn ciyu-btn--primary',
+        text: '全自动下载并安装（推荐）',
+      });
+      autoBtn.type = 'button';
+      autoBtn.addEventListener('click', () => {
+        if (this.installing) return;
+        this.runMacAutoInstall(autoBtn, statusEl);
+      });
+
+      const browserBtn = actions.createEl('button', {
+        cls: 'ciyu-btn ciyu-btn--glass',
+        text: '浏览器下载安装包',
+      });
+      browserBtn.type = 'button';
+      browserBtn.addEventListener('click', () => {
+        const { execFile } = require('child_process');
+        execFile('/usr/bin/open', ['https://ollama.com/download/Ollama-darwin.zip'], () => {});
+        statusEl.setText('已拉起浏览器下载 Ollama-darwin.zip，解压拖进「应用程序」打开后再点检测。');
+      });
+    } else if (isWin) {
+      const winBtn = actions.createEl('button', {
+        cls: 'ciyu-btn ciyu-btn--primary',
+        text: '一键下载 Windows 安装包（OllamaSetup.exe）',
+      });
+      winBtn.type = 'button';
+      winBtn.addEventListener('click', () => {
+        window.open('https://ollama.com/download/OllamaSetup.exe', '_blank', 'noopener');
+        statusEl.setText('已开始下载 OllamaSetup.exe，双击安装完成后点右侧「立即检测连接」。');
+      });
+    } else {
+      const cmdBtn = actions.createEl('button', {
+        cls: 'ciyu-btn ciyu-btn--primary',
+        text: '复制官方一键安装命令',
+      });
+      cmdBtn.type = 'button';
+      cmdBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText('curl -fsSL https://ollama.com/install.sh | sh');
+          statusEl.setText('已复制：curl -fsSL https://ollama.com/install.sh | sh');
+        } catch {}
+      });
+    }
+
+    const checkBtn = actions.createEl('button', {
+      cls: 'ciyu-btn ciyu-btn--glass',
+      text: '我已装好，立即检测连接',
+    });
+    checkBtn.type = 'button';
+    checkBtn.addEventListener('click', async () => {
+      statusEl.setText('正在检测本地 Ollama 服务…');
+      await this.modelUi.check();
+      if (this.modelUi.connectionStatus === 'connected') {
+        new Notice('Ollama 已成功连接！', 3000);
+        this.close();
+      } else {
+        statusEl.setText('暂未检测到运行中的 Ollama，请确认已打开 Ollama 应用后再试。');
+      }
+    });
+  }
+
+  runMacAutoInstall(autoBtn, statusEl) {
+    const fs = require('fs');
+    const os = require('os');
+    const path = require('path');
+    const { spawn, execFile } = require('child_process');
+    this.installing = true;
+    autoBtn.disabled = true;
+    autoBtn.setText('正在下载 Ollama…');
+    statusEl.setText('正在从官方下载 Ollama-darwin.zip（约 180 MB），请稍候…');
+
+    const tmpZip = path.join(os.tmpdir(), 'ciyu-ollama-darwin.zip');
+    const tmpDir = path.join(os.tmpdir(), 'ciyu-ollama-extract');
+    const targetDir = path.join(os.homedir(), 'Applications');
+    const targetApp = path.join(targetDir, 'Ollama.app');
+
+    try { fs.rmSync(tmpZip, { force: true }); } catch {}
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch {}
+
+    const child = spawn('/usr/bin/curl', [
+      '-fL',
+      '--connect-timeout', '20',
+      '-o', tmpZip,
+      'https://ollama.com/download/Ollama-darwin.zip',
+    ]);
+    this.activeChild = child;
+
+    const progressTimer = setInterval(() => {
+      try {
+        if (fs.existsSync(tmpZip)) {
+          const mb = (fs.statSync(tmpZip).size / (1024 * 1024)).toFixed(1);
+          statusEl.setText(`正在下载官方 Ollama-darwin.zip：已下载 ${mb} MB…`);
+        }
+      } catch {}
+    }, 600);
+
+    child.on('close', code => {
+      clearInterval(progressTimer);
+      this.activeChild = null;
+      if (code !== 0) {
+        this.installing = false;
+        autoBtn.disabled = false;
+        autoBtn.setText('重试自动安装');
+        statusEl.setText('自动下载受阻（可能是网络超时），可点旁边「浏览器下载安装包」手动下载。');
+        return;
+      }
+
+      autoBtn.setText('正在解压安装…');
+      statusEl.setText('下载完成，正在自动解压并安装到 ~/Applications/Ollama.app…');
+      try { fs.mkdirSync(targetDir, { recursive: true }); } catch {}
+
+      execFile('/usr/bin/ditto', ['-xk', tmpZip, tmpDir], err => {
+        try { fs.rmSync(tmpZip, { force: true }); } catch {}
+        if (err) {
+          this.installing = false;
+          autoBtn.disabled = false;
+          autoBtn.setText('重试自动安装');
+          statusEl.setText(`解压失败：${err.message}`);
+          return;
+        }
+        const extractedApp = path.join(tmpDir, 'Ollama.app');
+        if (!fs.existsSync(extractedApp)) {
+          this.installing = false;
+          autoBtn.disabled = false;
+          autoBtn.setText('重试自动安装');
+          statusEl.setText('未在压缩包中找到 Ollama.app，请改用浏览器下载。');
+          return;
+        }
+        try {
+          fs.rmSync(targetApp, { recursive: true, force: true });
+          fs.renameSync(extractedApp, targetApp);
+          fs.rmSync(tmpDir, { recursive: true, force: true });
+        } catch (moveErr) {
+          this.installing = false;
+          autoBtn.disabled = false;
+          autoBtn.setText('重试自动安装');
+          statusEl.setText(`移动应用失败：${moveErr.message}`);
+          return;
+        }
+
+        statusEl.setText('安装完成！正在启动 Ollama 并自动连接词屿…');
+        execFile('/usr/bin/open', ['-a', targetApp], () => {});
+        const poll = async attempt => {
+          await this.modelUi.check();
+          if (this.modelUi.connectionStatus === 'connected') {
+            this.installing = false;
+            new Notice('Ollama 已自动装好并连接成功！', 4000);
+            this.close();
+            return;
+          }
+          if (attempt < 6) {
+            setTimeout(() => void poll(attempt + 1), 2000);
+          } else {
+            this.installing = false;
+            autoBtn.disabled = false;
+            autoBtn.setText('已完成安装');
+            statusEl.setText('Ollama 已启动，若系统弹出安全提示请点「打开」，随后点右侧「立即检测连接」。');
+          }
+        };
+        setTimeout(() => void poll(1), 2200);
+      });
+    });
+  }
+
+  onClose() {
+    if (this.activeChild) {
+      try { this.activeChild.kill(); } catch {}
+      this.activeChild = null;
+    }
+    this.installing = false;
   }
 }

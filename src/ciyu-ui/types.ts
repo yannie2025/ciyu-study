@@ -518,13 +518,27 @@ export interface PluginUpdateState {
   lastCheckedAt?: string;
 }
 
+export type CloudApiPresetId = 'siliconflow' | 'zhipu' | 'deepseek' | 'custom';
+
+export interface CloudApiConfig {
+  enabled: boolean;
+  preset: CloudApiPresetId;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+}
+
 export interface SettingsViewProps {
+  isMobile?: boolean;
   nativeDictionaries?: boolean;
+  cloudApi?: CloudApiConfig;
   discovery?: { status: 'idle' | 'finding' | 'ready'; models: DiscoveredModel[] };
   inference?: Pick<DiscoveredModel, 'provider' | 'port' | 'model'> | null;
   endpoint: string;
   archiveFolder?: string;
   useContext?: boolean;
+  ipadReadingLock?: boolean;
+  ipadPenOnlyLock?: boolean;
   speechEngine?: SpeechEngineMode;
   speechAccent?: SpeechAccent;
   connectionStatus: OllamaConnectionStatus;
@@ -557,6 +571,9 @@ export interface SettingsViewCallbacks {
   onSpeechAccentChange?: (accent: SpeechAccent) => void;
   onPreviewSpeech?: (sample: string) => void;
   onEndpointChange?: (endpoint: string) => void;
+  onInstallOllama?: () => void;
+  onCloudApiChange?: (patch: Partial<CloudApiConfig>) => void;
+  onTestCloudApi?: () => void;
   onCheckConnection?: () => void;
   onSelectModel?: (modelId: string) => void;
   onStartDownload?: (modelId: string) => void;
@@ -568,6 +585,11 @@ export interface SettingsViewCallbacks {
   onRunTranslationTest?: () => void;
   onRetryTranslationTest?: () => void;
   onToggleLiquidGlass?: (enabled: boolean) => void;
+  onToggleReadingLock?: (enabled: boolean) => void;
+  onTogglePenOnlyLock?: (enabled: boolean) => void;
+  onOpenModelSettings?: () => void;
+  onResizeSidebarWidth?: (widthPx: number) => void;
+  onReloadApp?: () => void;
   onToggleReducedTransparency?: (enabled: boolean) => void;
   onToggleReducedMotion?: (enabled: boolean) => void;
   onToggleEdgeRefraction?: (enabled: boolean) => void;
@@ -1353,6 +1375,7 @@ export interface ChangelogEntry {
 export interface CiyuSidebarProps {
   activeTab: CiyuTabId;
   appVersion?: string;
+  readingLock?: boolean;
   changelog?: ReadonlyArray<ChangelogEntry>;
   notesKey?: string;
   examsAvailable?: boolean;
@@ -1386,6 +1409,11 @@ export interface CiyuSidebarCallbacks {
   onImportExams?: () => void;
   onOpenLastExam?: () => void;
   onToggleLiquidGlass?: (enabled: boolean) => void;
+  onToggleReadingLock?: (enabled: boolean) => void;
+  onTogglePenOnlyLock?: (enabled: boolean) => void;
+  onOpenModelSettings?: () => void;
+  onResizeSidebarWidth?: (widthPx: number) => void;
+  onReloadApp?: () => void;
   lookup: LookupViewCallbacks;
   vocabulary: VocabularyViewCallbacks;
   review: ReviewViewCallbacks;
