@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.2.9';
+export const CIYU_VERSION = '1.2.10';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,14 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.2.10',
+    date: '2026-12-01',
+    title: '插件清单规范化与社区商店上架适配',
+    highlights: [
+      '按 Obsidian 官方社区插件审核规范更新 manifest.json（规范描述句尾标点与作者主页链接 authorUrl），同步完善版本映射',
+    ],
+  },
   {
     version: '1.2.9',
     date: '2026-12-01',
