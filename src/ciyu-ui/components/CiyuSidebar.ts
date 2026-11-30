@@ -133,12 +133,11 @@ export function createCiyuSidebar(
 
   const rightTools = el('div', 'ciyu-brand-tools');
 
-  const glassToggleBtn = el('button', 'ciyu-glass-quick-toggle');
+  const glassToggleBtn = el('button', 'ciyu-settings-top-btn ciyu-glass-quick-toggle');
   glassToggleBtn.type = 'button';
-  glassToggleBtn.title = '一键开关 Liquid Glass 材质';
+  glassToggleBtn.title = '一键开关 Liquid Glass 液态玻璃材质';
+  glassToggleBtn.setAttribute('aria-label', '开关 Liquid Glass 材质');
   glassToggleBtn.append(createIcon('sparkles', 'sm'));
-  const glassToggleText = el('span', undefined, '玻璃');
-  glassToggleBtn.appendChild(glassToggleText);
   glassToggleBtn.addEventListener('click', () => {
     const currentOn =
       props.preferences.liquidGlass && !props.preferences.reducedTransparency;
@@ -154,7 +153,6 @@ export function createCiyuSidebar(
     };
     applyGlassPreferences(root, props.preferences);
     glassToggleBtn.setAttribute('aria-pressed', String(nextOn));
-    glassToggleText.textContent = nextOn ? '玻璃开' : '玻璃关';
     callbacks.onToggleLiquidGlass?.(nextOn);
   });
 
@@ -226,7 +224,8 @@ export function createCiyuSidebar(
   reloadTopBtn.appendChild(createIcon('refresh-cw', 'sm'));
   reloadTopBtn.addEventListener('click', () => callbacks.onReloadApp?.());
 
-  rightTools.append(readingLockBtn, glassToggleBtn, metaPill, versionBadge, reloadTopBtn, settingsTopBtn);
+  // 极简顶栏：只保留「精读/编辑」「模型状态」「玻璃」「重载」「设置」（版本号收纳于设置→关于词屿，留白更清爽）
+  rightTools.append(readingLockBtn, metaPill, glassToggleBtn, reloadTopBtn, settingsTopBtn);
   brandRow.append(brand, rightTools);
 
   const navHandle = createSegmentedNav(
@@ -544,7 +543,7 @@ export function createCiyuSidebar(
       'aria-label',
       glassOn ? '关闭 Liquid Glass 效果' : '开启 Liquid Glass 效果'
     );
-    glassToggleText.textContent = glassOn ? '玻璃开' : '玻璃关';
+    glassToggleBtn.title = glassOn ? 'Liquid Glass：已开启（点击关闭）' : 'Liquid Glass：已关闭（点击开启）';
     const lockOn = Boolean(props.readingLock);
     readingLockBtn.setAttribute('aria-pressed', String(lockOn));
     readingLockBtn.title = formatReadingLockTitle(lockOn);

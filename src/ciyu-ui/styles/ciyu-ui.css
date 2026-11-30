@@ -6087,3 +6087,367 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   width: 12px;
   height: 12px;
 }
+
+/* ==========================================================================
+   Apple Liquid Glass 2.0 + Quiet Canvas 视觉统一层
+   1. 60-30-10 单主色秩序（消灭 Obsidian 默认紫复选框与多色胶囊打架）
+   2. 悬浮真 Liquid Glass 顶栏/分段器/微卡（内容在玻璃下方真实折射虚化）
+   3. 静态内容卡片回归极净哑光画布（拉开“活玻璃”与“静画布”对比并大幅减负 GPU）
+   ========================================================================== */
+
+/* 1. 统一复选框与主强调色：彻底消除 Obsidian 默认紫色渗透 */
+.ciyu-ui input[type="checkbox"] {
+  accent-color: var(--ciyu-accent) !important;
+  border-color: color-mix(in srgb, var(--ciyu-text-tertiary) 42%, transparent) !important;
+  border-radius: 5px !important;
+}
+
+.ciyu-ui input[type="checkbox"]:checked {
+  background-color: var(--ciyu-accent) !important;
+  border-color: var(--ciyu-accent) !important;
+}
+
+/* 2. 列表状态微标去噪：告别刺眼彩色方框，改为 Apple 克制柔灰/低饱和微标 */
+.ciyu-ui .ciyu-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  padding: 2px 7px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+
+.ciyu-ui .ciyu-badge--ok {
+  background: color-mix(in srgb, #30a46c 10%, transparent) !important;
+  color: color-mix(in srgb, #18794e 88%, var(--ciyu-text-primary)) !important;
+  border: 0.5px solid color-mix(in srgb, #30a46c 22%, transparent) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-badge--ok,
+.ciyu-ui[data-theme="dark"] .ciyu-badge--ok {
+  background: color-mix(in srgb, #3dd68c 12%, transparent) !important;
+  color: #6ee7b7 !important;
+  border-color: color-mix(in srgb, #3dd68c 22%, transparent) !important;
+}
+
+.ciyu-ui .ciyu-badge--neutral {
+  background: color-mix(in srgb, var(--ciyu-text-tertiary) 10%, transparent) !important;
+  color: var(--ciyu-text-tertiary) !important;
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-text-tertiary) 16%, transparent) !important;
+}
+
+/* 3. 真正的悬浮 Liquid Glass 顶栏：滚屏内容从半透明毛玻璃下方穿过并真实折射 */
+.ciyu-ui.ciyu-sidebar .ciyu-sidebar-header {
+  position: sticky;
+  top: 0;
+  z-index: 24;
+  padding: 10px 12px 10px;
+  background: color-mix(in srgb, var(--ciyu-canvas, #f5f6fa) 62%, transparent) !important;
+  backdrop-filter: blur(24px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(190%) !important;
+  border-bottom: 0.5px solid color-mix(in srgb, var(--ciyu-text-primary) 7%, transparent);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.72),
+    0 6px 22px rgba(15, 23, 42, 0.04);
+}
+
+.theme-dark .ciyu-ui.ciyu-sidebar .ciyu-sidebar-header,
+.ciyu-ui[data-theme="dark"].ciyu-sidebar .ciyu-sidebar-header {
+  background: color-mix(in srgb, var(--ciyu-canvas, #16171a) 66%, transparent) !important;
+  border-bottom-color: rgba(255, 255, 255, 0.07);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.ciyu-ui.ciyu-reduced-transparency .ciyu-sidebar-header,
+.ciyu-ui[data-reduced-transparency="true"] .ciyu-sidebar-header {
+  background: var(--ciyu-canvas) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* 4. 顶部分段器双层物理高光折射槽（去生硬灰描边） */
+.ciyu-ui .ciyu-segmented {
+  border: none !important;
+  background: color-mix(in srgb, var(--ciyu-text-primary) 5.5%, transparent) !important;
+  box-shadow:
+    inset 0 1px 2px rgba(15, 23, 42, 0.05),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.75) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-segmented,
+.ciyu-ui[data-theme="dark"] .ciyu-segmented {
+  background: rgba(255, 255, 255, 0.06) !important;
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.35),
+    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.ciyu-ui .ciyu-seg-lens {
+  background: rgba(255, 255, 255, 0.92) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 2px 8px rgba(15, 23, 42, 0.08),
+    0 0.5px 1px rgba(15, 23, 42, 0.06) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-seg-lens,
+.ciyu-ui[data-theme="dark"] .ciyu-seg-lens {
+  background: rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    0 3px 10px rgba(0, 0, 0, 0.32) !important;
+}
+
+/* 5. 静态内容卡片回归极净哑光静画布（零多余模糊合成层，与悬浮玻璃形成鲜明高级对比） */
+.ciyu-ui .ciyu-surface,
+.ciyu-ui .ciyu-card,
+.ciyu-ui .ciyu-exam-hero,
+.ciyu-ui .ciyu-session-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-text-primary) 7%, transparent) !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03), 0 4px 14px rgba(15, 23, 42, 0.025) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-surface,
+.theme-dark .ciyu-ui .ciyu-card,
+.theme-dark .ciyu-ui .ciyu-exam-hero,
+.theme-dark .ciyu-ui .ciyu-session-card,
+.ciyu-ui[data-theme="dark"] .ciyu-surface,
+.ciyu-ui[data-theme="dark"] .ciyu-card,
+.ciyu-ui[data-theme="dark"] .ciyu-exam-hero,
+.ciyu-ui[data-theme="dark"] .ciyu-session-card {
+  border-color: rgba(255, 255, 255, 0.07) !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22) !important;
+}
+
+/* 6. 查词底部操作栏精简为紧致优雅的悬浮玻璃底座 */
+.ciyu-ui .ciyu-action-bar,
+.ciyu-ui .ciyu-result-actions {
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-action-bar .ciyu-btn,
+.ciyu-ui .ciyu-result-actions .ciyu-btn {
+  min-height: 36px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* 7. 速览微卡升级为高通透真 Liquid Glass 悬浮卡 */
+.ciyu-ui.ciyu-pencil-peek {
+  background: rgba(255, 255, 255, 0.72) !important;
+  backdrop-filter: blur(24px) saturate(195%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(195%) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.78) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 14px 36px rgba(15, 23, 42, 0.14),
+    0 2px 6px rgba(15, 23, 42, 0.06) !important;
+}
+
+.ciyu-ui.ciyu-pencil-peek[data-theme="dark"] {
+  background: rgba(30, 32, 38, 0.74) !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 16px 40px rgba(0, 0, 0, 0.45) !important;
+}
+
+/* ==========================================================================
+   双轨光学色散引擎（零内存 · 0 WebGL）
+   - Chromium/Electron 桌面端（data-dispersion="svg"）：真 SVG RGB 亚像素色散折射
+   - iPadOS / WebKit（data-dispersion="prism"）：纯 CSS 微棱镜双侧色散高光边 + 高饱和折射
+   ========================================================================== */
+
+/* Track A：桌面端真物理 SVG RGB 分通道色散（滚过顶栏下方的文字与图标实时产生微妙青红光学色散） */
+.ciyu-ui.ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header {
+  backdrop-filter: url(#ciyu-liquid-dispersion) blur(20px) saturate(210%) brightness(1.02) !important;
+  -webkit-backdrop-filter: url(#ciyu-liquid-dispersion) blur(20px) saturate(210%) brightness(1.02) !important;
+}
+
+/* Track B + 通用微棱镜边缘色散高光（iPadOS 120fps 零内存模拟真实玻璃棱镜泛光） */
+.ciyu-ui.ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header {
+  backdrop-filter: blur(26px) saturate(215%) brightness(1.03) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(215%) brightness(1.03) !important;
+}
+
+.ciyu-ui.ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header,
+.ciyu-ui.ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.88),
+    inset 0.75px 0.75px 0 rgba(105, 205, 255, 0.34),
+    inset -0.75px -0.75px 0 rgba(255, 158, 138, 0.24),
+    0 8px 24px rgba(15, 23, 42, 0.05) !important;
+}
+
+.ciyu-ui.ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header::after,
+.ciyu-ui.ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 0;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(96, 205, 255, 0.42) 22%,
+    rgba(255, 255, 255, 0.85) 50%,
+    rgba(192, 150, 255, 0.36) 72%,
+    rgba(255, 165, 145, 0.34) 88%,
+    transparent 100%
+  );
+  opacity: 0.72;
+}
+
+/* 悬浮分段滑块滑动时的微棱镜色散光边 */
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0.8px 0.6px 0 rgba(96, 205, 255, 0.42),
+    inset -0.8px -0.6px 0 rgba(255, 158, 145, 0.34),
+    0 4px 14px rgba(15, 23, 42, 0.1) !important;
+}
+
+/* 深色模式柔和微棱镜色散（克制不刺眼） */
+.theme-dark .ciyu-ui.ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header,
+.theme-dark .ciyu-ui.ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header,
+.ciyu-ui[data-theme="dark"].ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header,
+.ciyu-ui[data-theme="dark"].ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0.75px 0.75px 0 rgba(105, 205, 255, 0.22),
+    inset -0.75px -0.75px 0 rgba(255, 145, 185, 0.16),
+    0 10px 26px rgba(0, 0, 0, 0.32) !important;
+}
+
+.theme-dark .ciyu-ui.ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header::after,
+.theme-dark .ciyu-ui.ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header::after,
+.ciyu-ui[data-theme="dark"].ciyu-sidebar[data-dispersion="svg"] .ciyu-sidebar-header::after,
+.ciyu-ui[data-theme="dark"].ciyu-sidebar[data-dispersion="prism"] .ciyu-sidebar-header::after {
+  opacity: 0.38;
+}
+
+/* ==========================================================================
+   全站可滑动分段栏 / 设置分类栏 / 听力吸顶栏统一接入双轨光学色散
+   ========================================================================== */
+
+/* 1. 桌面端 Chromium：所有可滑动分段滑块与听力吸顶栏统一复用同一个 550B SVG RGB 色散滤镜 */
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg[data-dragging="true"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg[data-gliding="true"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-audio-bar,
+.ciyu-ui[data-dispersion="svg"] .ciyu-transcript-sticky-head {
+  backdrop-filter: url(#ciyu-liquid-dispersion) blur(16px) saturate(210%) brightness(1.02) !important;
+  -webkit-backdrop-filter: url(#ciyu-liquid-dispersion) blur(16px) saturate(210%) brightness(1.02) !important;
+}
+
+/* 2. 全平台（含 iPadOS WebKit）：所有可滑动栏轨道与滑块统一微棱镜双侧色散高光边 */
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented,
+.ciyu-ui[data-dispersion="prism"] .ciyu-segmented,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg,
+.ciyu-ui[data-dispersion="prism"] .ciyu-liquid-seg,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav,
+.ciyu-ui[data-dispersion="prism"] .ciyu-apple-settings-nav {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.82),
+    inset 0.75px 0.75px 0 rgba(105, 205, 255, 0.28),
+    inset -0.75px -0.75px 0 rgba(255, 158, 138, 0.2),
+    0 2px 10px rgba(15, 23, 42, 0.04) !important;
+}
+
+.ciyu-ui[data-dispersion="svg"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-apple-nav-lens {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    inset 0.75px 0.6px 0 rgba(96, 205, 255, 0.34),
+    inset -0.75px -0.6px 0 rgba(255, 158, 145, 0.26),
+    0 3px 10px rgba(15, 23, 42, 0.08) !important;
+}
+
+/* 滑动/拖拽进行中：棱镜折射边缘微微增强，带来水滴流动的光学层次 */
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg[data-dragging="true"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-liquid-seg[data-dragging="true"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg[data-gliding="true"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-liquid-seg[data-gliding="true"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="prism"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens {
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.98),
+    inset 1px 0.8px 0 rgba(96, 205, 255, 0.5),
+    inset -1px -0.8px 0 rgba(255, 158, 145, 0.38),
+    0 6px 18px rgba(15, 23, 42, 0.12) !important;
+}
+
+/* 听力吸顶播放栏与原文吸顶栏同步微棱镜色散边 */
+.ciyu-ui[data-dispersion="prism"] .ciyu-audio-bar,
+.ciyu-ui[data-dispersion="prism"] .ciyu-transcript-sticky-head {
+  backdrop-filter: blur(22px) saturate(210%) brightness(1.02) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(210%) brightness(1.02) !important;
+}
+
+.ciyu-ui[data-dispersion="svg"] .ciyu-audio-bar,
+.ciyu-ui[data-dispersion="prism"] .ciyu-audio-bar,
+.ciyu-ui[data-dispersion="svg"] .ciyu-transcript-sticky-head,
+.ciyu-ui[data-dispersion="prism"] .ciyu-transcript-sticky-head {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.86),
+    inset 0.75px 0.75px 0 rgba(105, 205, 255, 0.32),
+    inset -0.75px -0.75px 0 rgba(255, 158, 138, 0.22),
+    0 6px 20px rgba(15, 23, 42, 0.06) !important;
+}
+
+/* 深色模式：所有滑动栏同步压柔微棱镜色散，暗底通透不刺眼 */
+.theme-dark .ciyu-ui[data-dispersion="svg"] .ciyu-segmented,
+.theme-dark .ciyu-ui[data-dispersion="prism"] .ciyu-segmented,
+.theme-dark .ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg,
+.theme-dark .ciyu-ui[data-dispersion="prism"] .ciyu-liquid-seg,
+.theme-dark .ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav,
+.theme-dark .ciyu-ui[data-dispersion="prism"] .ciyu-apple-settings-nav,
+.ciyu-ui[data-theme="dark"][data-dispersion="svg"] .ciyu-segmented,
+.ciyu-ui[data-theme="dark"][data-dispersion="prism"] .ciyu-segmented,
+.ciyu-ui[data-theme="dark"][data-dispersion="svg"] .ciyu-liquid-seg,
+.ciyu-ui[data-theme="dark"][data-dispersion="prism"] .ciyu-liquid-seg,
+.ciyu-ui[data-theme="dark"][data-dispersion="svg"] .ciyu-apple-settings-nav,
+.ciyu-ui[data-theme="dark"][data-dispersion="prism"] .ciyu-apple-settings-nav {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0.75px 0.75px 0 rgba(105, 205, 255, 0.2),
+    inset -0.75px -0.75px 0 rgba(255, 145, 185, 0.14),
+    0 4px 16px rgba(0, 0, 0, 0.28) !important;
+}
+
+.theme-dark .ciyu-ui[data-dispersion="svg"] .ciyu-seg-lens,
+.theme-dark .ciyu-ui[data-dispersion="prism"] .ciyu-seg-lens,
+.theme-dark .ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-lens,
+.theme-dark .ciyu-ui[data-dispersion="prism"] .ciyu-liquid-seg-lens,
+.theme-dark .ciyu-ui[data-dispersion="svg"] .ciyu-apple-nav-lens,
+.theme-dark .ciyu-ui[data-dispersion="prism"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-theme="dark"][data-dispersion="svg"] .ciyu-seg-lens,
+.ciyu-ui[data-theme="dark"][data-dispersion="prism"] .ciyu-seg-lens,
+.ciyu-ui[data-theme="dark"][data-dispersion="svg"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-theme="dark"][data-dispersion="prism"] .ciyu-liquid-seg-lens,
+.ciyu-ui[data-theme="dark"][data-dispersion="svg"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-theme="dark"][data-dispersion="prism"] .ciyu-apple-nav-lens {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0.75px 0.6px 0 rgba(96, 205, 255, 0.26),
+    inset -0.75px -0.6px 0 rgba(255, 145, 185, 0.2),
+    0 4px 14px rgba(0, 0, 0, 0.34) !important;
+}

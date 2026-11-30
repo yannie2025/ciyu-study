@@ -71,6 +71,7 @@ export function createExamBankView(
 ): UIComponentHandle<ExamBankViewProps> {
   let props = initialProps;
   let showFolderTree = false;
+  let showMoreTools = false;
   let yearFilter: string = 'all';
 
   const root = el('section', 'ciyu-exam-bank');
@@ -81,79 +82,39 @@ export function createExamBankView(
     const isDownloading = props.overallStatus === 'downloading';
     const selectedSet = new Set(props.selectedPaperIds);
 
-    // 1. 顶部当前库名 + 默认保存位置 + 目录结构折叠预览
+    // 1. 极简顶部 Hero 卡（默认仅展示标题状态 + 2 枚核心按钮，其余路径/批量管理收纳进「管理」抽屉）
     const vaultCard = el('div', 'ciyu-surface ciyu-exam-hero');
-    const vaultRow = el('div', 'ciyu-vault-bar');
-    applyCssProps(vaultRow, { 'padding': '0' });
 
-    const vaultMeta = el('div', 'ciyu-vault-meta');
-    const vaultChip = el('span', 'ciyu-vault-chip');
-    vaultChip.append(createIcon('folder', 'sm'), el('span', undefined, `库：${props.vaultName || '当前库'}`));
-
-    const pathSpan = el(
-      'span',
-      'ciyu-folder-path',
-      `保存至：${props.vaultPaths.rootFolder}/`
-    );
-    pathSpan.title = `真题与错题目录根路径：${props.vaultPaths.rootFolder}/`;
-    vaultMeta.append(vaultChip, pathSpan);
-
-    const folderActions = el('div', 'ciyu-toolbar-actions');
-    const treeBtn = el(
-      'button',
-      showFolderTree
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn'
-        : 'ciyu-mini-btn ciyu-toggle-stable-btn',
-      showFolderTree ? '收起目录' : '目录结构'
-    );
-    treeBtn.type = 'button';
-    treeBtn.setAttribute('aria-expanded', String(showFolderTree));
-    treeBtn.addEventListener('click', () => {
-      showFolderTree = !showFolderTree;
-      render();
-    });
-
-    const changeFolderBtn = el('button', 'ciyu-mini-btn', '更换保存位置');
-    changeFolderBtn.type = 'button';
-    changeFolderBtn.disabled = isDownloading;
-    changeFolderBtn.addEventListener('click', () => callbacks.onPickTargetFolder?.());
-
-    folderActions.append(changeFolderBtn, treeBtn);
-    vaultRow.append(vaultMeta, folderActions);
-    vaultCard.appendChild(vaultRow);
-
-    if (showFolderTree) {
-      const treePre = el('pre', 'ciyu-vault-tree');
-      const r = props.vaultPaths.rootFolder || '词屿';
-      treePre.textContent =
-        `${r}/\n` +
-        `  六级题库/\n` +
-        `    真题索引.md\n` +
-        `    历年真题/\n` +
-        `    听力原文/\n` +
-        `    听力音频/\n` +
-        `  错题本/\n` +
-        `    六级错题索引.md`;
-      vaultCard.appendChild(treePre);
-    }
-
-    // 标题与状态统计
     const heroTop = el('div', 'ciyu-exam-hero-top');
     const titleWrap = el('div');
     titleWrap.append(
-      el('h3', 'ciyu-exam-hero-title', '六级历年真题题库（2024 – 2026）'),
+      el('h3', 'ciyu-exam-hero-title', '六级历年真题（2024 – 2026）'),
       el(
         'p',
         'ciyu-exam-hero-sub',
-        '首次使用自动创建库内「词屿」目录，直接写入排版好的 Markdown 真题并生成可点击索引。'
+        `保存至 ${props.vaultPaths.rootFolder}/ · 支持在线精听与 Markdown 真题导入`
       )
     );
+
+    const heroRight = el('div', 'ciyu-toolbar-actions');
     const statusMeta = overallStatusMeta(
       props.overallStatus,
       props.downloadedCount,
       props.totalCount
     );
-    heroTop.append(titleWrap, el('span', statusMeta.cls, statusMeta.text));
+    const manageBtn = el(
+      'button',
+      showMoreTools ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+      showMoreTools ? '收起管理' : '管理'
+    );
+    manageBtn.type = 'button';
+    manageBtn.setAttribute('aria-expanded', String(showMoreTools));
+    manageBtn.addEventListener('click', () => {
+      showMoreTools = !showMoreTools;
+      render();
+    });
+    heroRight.append(el('span', statusMeta.cls, statusMeta.text), manageBtn);
+    heroTop.append(titleWrap, heroRight);
     vaultCard.appendChild(heroTop);
 
     const allPapers = props.sessions.flatMap((s) => s.papers);
@@ -166,7 +127,7 @@ export function createExamBankView(
       allPapers[0]?.id ||
       '202606-1';
 
-    // 主操作区：下载并导入文字版（主按钮） + 一键下载全部 + 启动听力自查 / 批量删除 / 索引 / 错题本
+    // 主操作区：仅保留最高频两枚按钮（下载所选 + 启动听力自查）
     const ctaGrid = el('div', 'ciyu-exam-cta-grid');
 
     const primaryBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
@@ -180,8 +141,8 @@ export function createExamBankView(
         isDownloading
           ? '正在下载并导入…'
           : selectedSet.size > 0
-          ? `下载并导入文字版（已选 ${selectedSet.size} 套）`
-          : '下载并导入文字版（请先勾选）'
+          ? `下载所选 (${selectedSet.size})`
+          : '勾选套卷后下载'
       )
     );
     primaryBtn.addEventListener('click', () =>
@@ -200,75 +161,92 @@ export function createExamBankView(
     );
 
     ctaGrid.append(primaryBtn, selfCheckBtn);
+    vaultCard.appendChild(ctaGrid);
 
-    const subActions = el('div', 'ciyu-exam-sub-actions');
+    // 折叠管理区：路径切换、目录预览、全部下载、导入样卷、批量删除
+    if (showMoreTools) {
+      const subActions = el('div', 'ciyu-exam-sub-actions');
 
-    const dlAllBtn = el('button', 'ciyu-mini-btn');
-    dlAllBtn.type = 'button';
-    dlAllBtn.disabled = isDownloading;
-    dlAllBtn.append(
-      createIcon('sparkles', 'sm'),
-      el('span', undefined, `全部下载 (${props.totalCount})`)
-    );
-    dlAllBtn.addEventListener('click', () => callbacks.onDownloadAllPapers?.());
+      const dlAllBtn = el('button', 'ciyu-mini-btn');
+      dlAllBtn.type = 'button';
+      dlAllBtn.disabled = isDownloading;
+      dlAllBtn.append(
+        createIcon('sparkles', 'sm'),
+        el('span', undefined, `全部下载 (${props.totalCount})`)
+      );
+      dlAllBtn.addEventListener('click', () => callbacks.onDownloadAllPapers?.());
 
-    const indexBtn = el('button', 'ciyu-mini-btn');
-    indexBtn.type = 'button';
-    indexBtn.append(createIcon('list', 'sm'), el('span', undefined, '真题索引'));
-    indexBtn.addEventListener('click', () => callbacks.onOpenCet6Index?.());
+      const extraImportBtn = el('button', 'ciyu-mini-btn');
+      extraImportBtn.type = 'button';
+      extraImportBtn.disabled = isDownloading;
+      extraImportBtn.append(createIcon('file-plus', 'sm'), el('span', undefined, '导入样卷/本地'));
+      extraImportBtn.addEventListener('click', () => callbacks.onOpenImportModal?.());
 
-    const mistakeBtn = el('button', 'ciyu-mini-btn');
-    mistakeBtn.type = 'button';
-    mistakeBtn.append(
-      createIcon('flag', 'sm'),
-      el(
-        'span',
-        undefined,
-        typeof props.mistakeCount === 'number' && props.mistakeCount > 0
-          ? `错题本 (${props.mistakeCount})`
-          : '错题本'
-      )
-    );
-    mistakeBtn.addEventListener('click', () => callbacks.onOpenMistakeBook?.());
+      const changeFolderBtn = el('button', 'ciyu-mini-btn', '更换目录');
+      changeFolderBtn.type = 'button';
+      changeFolderBtn.disabled = isDownloading;
+      changeFolderBtn.addEventListener('click', () => callbacks.onPickTargetFolder?.());
 
-    const extraImportBtn = el('button', 'ciyu-mini-btn');
-    extraImportBtn.type = 'button';
-    extraImportBtn.disabled = isDownloading;
-    extraImportBtn.append(createIcon('file-plus', 'sm'), el('span', undefined, '导入样卷/本地'));
-    extraImportBtn.addEventListener('click', () => callbacks.onOpenImportModal?.());
-
-    subActions.append(dlAllBtn, indexBtn, mistakeBtn, extraImportBtn);
-
-    if (props.downloadedCount > 0) {
-      const batchDeleteBtn = el(
+      const treeBtn = el(
         'button',
-        selectedImportedIds.length > 0
-          ? 'ciyu-mini-btn ciyu-mini-btn--danger'
-          : 'ciyu-mini-btn'
+        showFolderTree ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        showFolderTree ? '收起目录' : '目录结构'
       );
-      batchDeleteBtn.type = 'button';
-      batchDeleteBtn.disabled = isDownloading;
-      const deleteTargets =
-        selectedImportedIds.length > 0
-          ? selectedImportedIds
-          : allPapers.filter((p) => p.status === 'downloaded').map((p) => p.id);
-      batchDeleteBtn.append(
-        createIcon('trash-2', 'sm'),
-        el(
-          'span',
-          undefined,
+      treeBtn.type = 'button';
+      treeBtn.addEventListener('click', () => {
+        showFolderTree = !showFolderTree;
+        render();
+      });
+
+      subActions.append(dlAllBtn, extraImportBtn, changeFolderBtn, treeBtn);
+
+      if (props.downloadedCount > 0) {
+        const batchDeleteBtn = el(
+          'button',
           selectedImportedIds.length > 0
-            ? `删除所选 (${selectedImportedIds.length})`
-            : `批量删除 (${props.downloadedCount})`
-        )
-      );
-      batchDeleteBtn.addEventListener('click', () =>
-        callbacks.onRequestBatchDeletePapers?.(deleteTargets)
-      );
-      subActions.appendChild(batchDeleteBtn);
+            ? 'ciyu-mini-btn ciyu-mini-btn--danger'
+            : 'ciyu-mini-btn'
+        );
+        batchDeleteBtn.type = 'button';
+        batchDeleteBtn.disabled = isDownloading;
+        const deleteTargets =
+          selectedImportedIds.length > 0
+            ? selectedImportedIds
+            : allPapers.filter((p) => p.status === 'downloaded').map((p) => p.id);
+        batchDeleteBtn.append(
+          createIcon('trash-2', 'sm'),
+          el(
+            'span',
+            undefined,
+            selectedImportedIds.length > 0
+              ? `删除所选 (${selectedImportedIds.length})`
+              : `批量删除 (${props.downloadedCount})`
+          )
+        );
+        batchDeleteBtn.addEventListener('click', () =>
+          callbacks.onRequestBatchDeletePapers?.(deleteTargets)
+        );
+        subActions.appendChild(batchDeleteBtn);
+      }
+
+      vaultCard.appendChild(subActions);
+
+      if (showFolderTree) {
+        const treePre = el('pre', 'ciyu-vault-tree');
+        const r = props.vaultPaths.rootFolder || '词屿';
+        treePre.textContent =
+          `${r}/\n` +
+          `  六级题库/\n` +
+          `    真题索引.md\n` +
+          `    历年真题/\n` +
+          `    听力原文/\n` +
+          `    听力音频/\n` +
+          `  错题本/\n` +
+          `    六级错题索引.md`;
+        vaultCard.appendChild(treePre);
+      }
     }
 
-    vaultCard.append(ctaGrid, subActions);
     root.appendChild(vaultCard);
 
     // 2. 导入成功即时直达横幅（「打开试卷」与「打开索引」）

@@ -11,10 +11,86 @@ import type { CiyuColorThemeId, CiyuCustomThemeColors } from './types';
 
 const FILTER_SVG_ID = 'ciyu-liquid-glass-defs';
 
+function isChromiumEngine(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  return /Chrome\/|Chromium\/|Electron\//i.test(ua);
+}
+
 export function ensureLiquidGlassFilter(doc: Document = document): void {
-  // 清理旧版本残留的 SVG 位移滤镜节点，防止产生坏图
-  const legacy = doc.getElementById(FILTER_SVG_ID);
-  if (legacy) legacy.remove();
+  if (!isChromiumEngine()) {
+    const existing = doc.getElementById(FILTER_SVG_ID);
+    if (existing) existing.remove();
+    return;
+  }
+  if (doc.getElementById(FILTER_SVG_ID)) return;
+  const svgNS = 'http://www.w3.org/2000/svg';
+  const makeSvg = (tag: string, attrs: Record<string, string>) => {
+    const node = doc.createElementNS(svgNS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    return node;
+  };
+  const svg = makeSvg('svg', { id: FILTER_SVG_ID, 'aria-hidden': 'true' });
+  svg.style.position = 'fixed';
+  svg.style.width = '0';
+  svg.style.height = '0';
+  svg.style.overflow = 'hidden';
+  svg.style.pointerEvents = 'none';
+
+  // 纯 DOM 构建 feOffset + feColorMatrix RGB 亚像素色散（零 innerHTML / 零 feImage / 零 WebGL 内存开销）
+  const defs = doc.createElementNS(svgNS, 'defs');
+  const filter = makeSvg('filter', {
+    id: 'ciyu-liquid-dispersion',
+    x: '0%',
+    y: '0%',
+    width: '100%',
+    height: '100%',
+    'color-interpolation-filters': 'sRGB',
+  });
+  filter.append(
+    makeSvg('feOffset', { in: 'SourceGraphic', dx: '-0.85', dy: '-0.35', result: 'offR' }),
+    makeSvg('feColorMatrix', {
+      in: 'offR',
+      type: 'matrix',
+      values: '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0',
+      result: 'R',
+    }),
+    makeSvg('feColorMatrix', {
+      in: 'SourceGraphic',
+      type: 'matrix',
+      values: '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0',
+      result: 'G',
+    }),
+    makeSvg('feOffset', { in: 'SourceGraphic', dx: '0.85', dy: '0.35', result: 'offB' }),
+    makeSvg('feColorMatrix', {
+      in: 'offB',
+      type: 'matrix',
+      values: '0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0',
+      result: 'B',
+    }),
+    makeSvg('feComposite', {
+      in: 'R',
+      in2: 'G',
+      operator: 'arithmetic',
+      k1: '0',
+      k2: '1',
+      k3: '1',
+      k4: '0',
+      result: 'RG',
+    }),
+    makeSvg('feComposite', {
+      in: 'RG',
+      in2: 'B',
+      operator: 'arithmetic',
+      k1: '0',
+      k2: '1',
+      k3: '1',
+      k4: '0',
+    })
+  );
+  defs.appendChild(filter);
+  svg.appendChild(defs);
+  (doc.body || doc.documentElement)?.appendChild(svg);
 }
 
 /**
@@ -62,7 +138,11 @@ export function applyGlassPreferences(
   root.setAttribute('data-reduced-motion', options.reducedMotion ? 'true' : 'false');
 
   root.classList.toggle('ciyu-refraction-enabled', enableRefraction);
-  if (glassEnabled && root.ownerDocument) {
+  root.setAttribute(
+    'data-dispersion',
+    enableRefraction ? (isChromiumEngine() ? 'svg' : 'prism') : 'off'
+  );
+  if (enableRefraction && root.ownerDocument) {
     ensureLiquidGlassFilter(root.ownerDocument);
   }
 
