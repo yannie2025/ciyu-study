@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.0.2';
+export const CIYU_VERSION = '1.0.3';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,14 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.3',
+    date: '2026-11-30',
+    title: '听力播放栏与原文吸顶栏液态毛玻璃恢复',
+    highlights: [
+      '恢复六级听力播放栏与原文吸顶头部的半透明毛玻璃背景与 backdrop-filter 模糊效果，兼顾浅色与深色模式下的通透质感与清晰层级',
+    ],
+  },
   {
     version: '1.0.2',
     date: '2026-11-30',
