@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import type {
   Cet6AudioAvailability,
@@ -84,7 +84,7 @@ export function createExamBankView(
     // 1. 顶部当前库名 + 默认保存位置 + 目录结构折叠预览
     const vaultCard = el('div', 'ciyu-surface ciyu-exam-hero');
     const vaultRow = el('div', 'ciyu-vault-bar');
-    vaultRow.style.padding = '0';
+    applyCssProps(vaultRow, { 'padding': '0' });
 
     const vaultMeta = el('div', 'ciyu-vault-meta');
     const vaultChip = el('span', 'ciyu-vault-chip');
@@ -384,7 +384,7 @@ export function createExamBankView(
       banner.appendChild(main);
       if (typeof props.progressPercent === 'number') {
         const track = el('div', 'ciyu-progress-track');
-        track.style.width = '100%';
+        applyCssProps(track, { 'width': '100%' });
         const fill = el('div', 'ciyu-progress-fill');
         fill.style.width = `${Math.max(6, Math.min(100, props.progressPercent))}%`;
         track.appendChild(fill);
@@ -492,7 +492,7 @@ export function createExamBankView(
 
       const head = el('div', 'ciyu-session-head');
       const sessionLabelWrap = el('label', 'ciyu-check-pill-left');
-      sessionLabelWrap.style.cursor = 'pointer';
+      applyCssProps(sessionLabelWrap, { 'cursor': 'pointer' });
       const sessionCb = el('input');
       sessionCb.type = 'checkbox';
       sessionCb.disabled = isDownloading;
@@ -523,7 +523,7 @@ export function createExamBankView(
         const row = el('li', 'ciyu-paper-row');
 
         const info = el('label', 'ciyu-paper-info');
-        info.style.cursor = 'pointer';
+        applyCssProps(info, { 'cursor': 'pointer' });
         const cb = el('input');
         cb.type = 'checkbox';
         cb.disabled = isDownloading;

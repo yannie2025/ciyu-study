@@ -1,5 +1,5 @@
 import { CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, CIYU_VERSION } from '../changelog';
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createBrandLogo, createIcon, type IconName } from '../icons';
 import { getProMotionState, probeDisplayRefreshRate, subscribeProMotion } from '../promotion';
 import { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, normalizeHexColor } from '../themes';
@@ -367,8 +367,11 @@ export function createSettingsView(
   }
 
   const isMacPlatform =
-    typeof navigator !== 'undefined' &&
-    /mac|iphone|ipad|ipod/i.test(navigator.platform || navigator.userAgent || '');
+    typeof document !== 'undefined' &&
+    Boolean(
+      document.body?.classList.contains('mod-macos') ||
+        document.body?.classList.contains('mod-ios')
+    );
 
   function formatHotkeyDisplay(h: { modifiers: string[]; key: string }): string[] {
     const modSymbols: Record<string, string> = isMacPlatform
@@ -569,15 +572,15 @@ export function createSettingsView(
       if (height <= 0) return;
       const top = targetBtn.offsetTop;
       if (instant) {
-        navLens.style.transition = 'none';
+        applyCssProps(navLens, { 'transition': 'none' });
       } else {
-        navLens.style.transition = '';
+        applyCssProps(navLens, { 'transition': '' });
       }
       navLens.style.height = `${height}px`;
       navLens.style.transform = `translate3d(0, ${top.toFixed(1)}px, 0) scale(1, 1)`;
       if (instant) {
         void navLens.offsetHeight;
-        navLens.style.transition = '';
+        applyCssProps(navLens, { 'transition': '' });
       }
     }
 
@@ -970,7 +973,7 @@ export function createSettingsView(
     if (props.isMobile) {
       const kbdDetails = el('details', 'ciyu-apple-group');
       const kbdSummary = el('summary', 'ciyu-apple-group-title', '外接妙控键盘精简快捷键（可选 · 点击展开）');
-      kbdSummary.style.cursor = 'pointer';
+      applyCssProps(kbdSummary, { 'cursor': 'pointer' });
       kbdDetails.appendChild(kbdSummary);
       kbdDetails.appendChild(createAppleGroup('', hkRows));
       hotkeysPane.appendChild(kbdDetails);
@@ -1025,20 +1028,20 @@ export function createSettingsView(
 
     const applyApplePreview = (mode: 'system' | 'apple-light' | 'apple-dark') => {
       if (mode === 'apple-dark') {
-        appleWin.style.background = '#1c1c1e';
-        appleWinCard.style.background = '#2c2c2e';
-        appleWinBar.style.background = '#0a84ff';
-        appleWinLine.style.background = '#f5f5f7';
+        applyCssProps(appleWin, { 'background': '#1c1c1e' });
+        applyCssProps(appleWinCard, { 'background': '#2c2c2e' });
+        applyCssProps(appleWinBar, { 'background': '#0a84ff' });
+        applyCssProps(appleWinLine, { 'background': '#f5f5f7' });
       } else if (mode === 'apple-light') {
-        appleWin.style.background = '#f2f2f7';
-        appleWinCard.style.background = '#ffffff';
-        appleWinBar.style.background = '#007aff';
-        appleWinLine.style.background = '#1d1d1f';
+        applyCssProps(appleWin, { 'background': '#f2f2f7' });
+        applyCssProps(appleWinCard, { 'background': '#ffffff' });
+        applyCssProps(appleWinBar, { 'background': '#007aff' });
+        applyCssProps(appleWinLine, { 'background': '#1d1d1f' });
       } else {
-        appleWin.style.background = 'linear-gradient(135deg, #f2f2f7 50%, #1c1c1e 50%)';
-        appleWinCard.style.background = '#ffffff';
-        appleWinBar.style.background = '#007aff';
-        appleWinLine.style.background = '#1d1d1f';
+        applyCssProps(appleWin, { 'background': 'linear-gradient(135deg, #f2f2f7 50%, #1c1c1e 50%)' });
+        applyCssProps(appleWinCard, { 'background': '#ffffff' });
+        applyCssProps(appleWinBar, { 'background': '#007aff' });
+        applyCssProps(appleWinLine, { 'background': '#1d1d1f' });
       }
     };
     const currentAppleMode: 'system' | 'apple-light' | 'apple-dark' =
@@ -1248,8 +1251,8 @@ export function createSettingsView(
           navigator.clipboard.writeText(payload).then(done).catch(() => {
             const ta = document.createElement('textarea');
             ta.value = payload;
-            ta.style.position = 'fixed';
-            ta.style.opacity = '0';
+            applyCssProps(ta, { 'position': 'fixed' });
+            applyCssProps(ta, { 'opacity': '0' });
             document.body.appendChild(ta);
             ta.select();
             try { document.execCommand('copy'); } catch {}

@@ -1,4 +1,4 @@
-import { appendClozeSentence, appendHighlightedText, el } from '../dom';
+import { appendClozeSentence, appendHighlightedText, el, applyCssProps } from '../dom';
 import { speechButton } from './LookupTools';
 import { attachLiquidLens } from './LiquidSegmented';
 import { createIcon } from '../icons';
@@ -244,7 +244,7 @@ export function createReviewView(
       const revealWrap = el('div', 'ciyu-quick-picks');
       const revealBtn = el('button', 'ciyu-btn ciyu-btn--primary');
       revealBtn.type = 'button';
-      revealBtn.style.width = '100%';
+      applyCssProps(revealBtn, { 'width': '100%' });
       revealBtn.append(
         createIcon('eye', 'sm'),
         el('span', undefined, '揭晓释义'),
@@ -277,7 +277,7 @@ export function createReviewView(
       if (cardData.sourceNotePath) {
         const noteBtn = el('button', 'ciyu-note-link');
         noteBtn.type = 'button';
-        noteBtn.style.alignSelf = 'flex-start';
+        applyCssProps(noteBtn, { 'align-self': 'flex-start' });
         noteBtn.append(
           createIcon('file-text', 'sm'),
           el('span', undefined, cardData.sourceNoteTitle ?? cardData.sourceNotePath)

@@ -12,6 +12,11 @@
 
 ---
 
+## v1.3.0 · 2026-12-01 · 安全 DOM 规范化与 Obsidian 社区插件商店合规升级
+
+- 全面移除全插件 UI 组件中的 `innerHTML` 拼接，图标与品牌徽标统一改为 `DOMParser` 安全解析 `image/svg+xml` 构建 DOM 节点
+- 新增 `applyCssProps` 工具并统一接入 Obsidian 原生 `setCssProps` 接口替代分散的内联样式写入，全面契合 Obsidian 官方社区插件审核安全规范
+
 ## v1.2.10 · 2026-12-01 · 插件清单规范化与社区商店上架适配
 
 - 按 Obsidian 官方社区插件审核规范更新 `manifest.json`（规范描述句尾标点与作者主页链接 `authorUrl`），同步完善版本映射

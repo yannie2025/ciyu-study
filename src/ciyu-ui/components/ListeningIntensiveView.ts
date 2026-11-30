@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
@@ -75,7 +75,7 @@ export function createListeningIntensiveView(
     if (!barEl) {
       if (lastAudioBarHeight !== 0) {
         lastAudioBarHeight = 0;
-        root.style.setProperty('--ciyu-audio-bar-h', '0px');
+        applyCssProps(root, { '--ciyu-audio-bar-h': '0px' });
       }
       return;
     }

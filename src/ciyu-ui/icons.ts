@@ -162,11 +162,24 @@ const ICON_PATHS: Record<IconName, string> = {
 export const CIYU_BRAND_ICON_INNER =
   '<path d="M4 15.5c2.4-1.2 4.8-1.2 8 0 3.2-1.2 5.6-1.2 8 0"/><path d="M5.5 14.5V9.2c0-.9.7-1.6 1.6-1.7 1.7-.2 3.3.3 4.9 1.3 1.6-1 3.2-1.5 4.9-1.3.9.1 1.6.8 1.6 1.7v5.3"/><path d="M12 8.8v6.5"/><path d="M3.5 18.8c2.2 1.1 4.4 1.1 6.6 0 1.2-.6 2.6-.6 3.8 0 2.2 1.1 4.4 1.1 6.6 0"/><path d="M12 2.6l.65 1.55 1.55.65-1.55.65L12 7l-.65-1.55L9.8 4.8l1.55-.65Z" fill="currentColor" stroke="none"/>';
 
+function appendSvgMarkup(target: HTMLElement, svgMarkup: string): void {
+  if (typeof DOMParser !== 'undefined') {
+    const doc = new DOMParser().parseFromString(svgMarkup, 'image/svg+xml');
+    const svg = doc.documentElement;
+    if (svg && svg.nodeName.toLowerCase() === 'svg') {
+      target.appendChild(document.importNode(svg, true));
+    }
+  }
+}
+
 export function createBrandLogo(): HTMLSpanElement {
   const wrapper = document.createElement('span');
   wrapper.className = 'ciyu-brand-svg';
   wrapper.setAttribute('aria-hidden', 'true');
-  wrapper.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" focusable="false">${CIYU_BRAND_ICON_INNER}</svg>`;
+  appendSvgMarkup(
+    wrapper,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" focusable="false">${CIYU_BRAND_ICON_INNER}</svg>`
+  );
   return wrapper;
 }
 
@@ -175,6 +188,9 @@ export function createIcon(name: IconName, size: 'sm' | 'md' | 'lg' = 'md'): HTM
   wrapper.className =
     size === 'md' ? 'ciyu-icon' : `ciyu-icon ciyu-icon--${size}`;
   wrapper.setAttribute('aria-hidden', 'true');
-  wrapper.innerHTML = `<svg viewBox="0 0 24 24" width="16" height="16">${ICON_PATHS[name]}</svg>`;
+  appendSvgMarkup(
+    wrapper,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="16" height="16">${ICON_PATHS[name]}</svg>`
+  );
   return wrapper;
 }

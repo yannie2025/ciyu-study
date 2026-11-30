@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import type {
   ExamModalCallbacks,
@@ -103,7 +103,7 @@ export function createExamDownloadImportModal(
 
     if (props.folderError) {
       const err = el('span', 'ciyu-toggle-desc', props.folderError);
-      err.style.color = 'var(--ciyu-danger)';
+      applyCssProps(err, { 'color': 'var(--ciyu-danger)' });
       wrap.appendChild(err);
     }
     return wrap;
@@ -235,7 +235,7 @@ export function createExamDownloadImportModal(
 
         const legendRow = el('div', 'ciyu-session-legend-row');
         const sessionToggleLabel = el('label', 'ciyu-check-pill-left');
-        sessionToggleLabel.style.cursor = 'pointer';
+        applyCssProps(sessionToggleLabel, { 'cursor': 'pointer' });
         const sessionBox = el('input');
         sessionBox.type = 'checkbox';
         sessionBox.dataset.focusKey = `session-${session.sessionId}`;
@@ -316,7 +316,7 @@ export function createExamDownloadImportModal(
           const retryFailedBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
           retryFailedBtn.type = 'button';
           retryFailedBtn.disabled = props.busy;
-          retryFailedBtn.style.alignSelf = 'flex-start';
+          applyCssProps(retryFailedBtn, { 'align-self': 'flex-start' });
           retryFailedBtn.append(
             createIcon('refresh-cw', 'sm'),
             el('span', undefined, `重试失败的 ${props.failedPapers.length} 套真题`)
@@ -357,7 +357,7 @@ export function createExamDownloadImportModal(
       );
       const offBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
       offBtn.type = 'button';
-      offBtn.style.alignSelf = 'flex-start';
+      applyCssProps(offBtn, { 'align-self': 'flex-start' });
       offBtn.disabled = props.busy || !props.officialSample.ocrSupported;
       offBtn.append(
         createIcon('download', 'sm'),
@@ -406,7 +406,7 @@ export function createExamDownloadImportModal(
 
       if (props.directUrlError) {
         const err = el('span', 'ciyu-toggle-desc', props.directUrlError);
-        err.style.color = 'var(--ciyu-danger)';
+        applyCssProps(err, { 'color': 'var(--ciyu-danger)' });
         urlBlock.appendChild(err);
       }
 
@@ -469,7 +469,7 @@ export function createExamDownloadImportModal(
         validFiles.length > 0 ? `导入所选 ${validFiles.length} 个文件` : '请先选择本地文件'
       );
       localBtn.type = 'button';
-      localBtn.style.alignSelf = 'flex-start';
+      applyCssProps(localBtn, { 'align-self': 'flex-start' });
       localBtn.disabled = props.busy || validFiles.length === 0;
       localBtn.addEventListener('click', () =>
         callbacks.onImportLocalFiles?.(props.targetFolder.trim())

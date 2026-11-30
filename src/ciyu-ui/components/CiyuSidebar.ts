@@ -1,5 +1,5 @@
 import { CIYU_VERSION } from '../changelog';
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { applyGlassPreferences } from '../glass';
 import { createBrandLogo, createIcon } from '../icons';
 import { attachAdaptiveProMotion } from '../promotion';
@@ -413,8 +413,8 @@ export function createCiyuSidebar(
     lastApplyTime = 0;
     cachedPrevTransition = cachedHostSplit.style.transition;
     cachedPrevTouchAction = cachedHostSplit.style.touchAction;
-    cachedHostSplit.style.transition = 'none';
-    cachedHostSplit.style.touchAction = 'none';
+    applyCssProps(cachedHostSplit, { 'transition': 'none' });
+    applyCssProps(cachedHostSplit, { 'touch-action': 'none' });
     touchResizer.dataset.dragging = 'true';
     root.dataset.resizing = 'true';
     if (pointerId !== null) {

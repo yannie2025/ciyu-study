@@ -13,6 +13,21 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+export function applyCssProps(el: HTMLElement, props: Record<string, string>): void {
+  const maybeObsidianEl = el as HTMLElement & { setCssProps?: (p: Record<string, string>) => void };
+  if (typeof maybeObsidianEl.setCssProps === 'function') {
+    maybeObsidianEl.setCssProps(props);
+    return;
+  }
+  for (const [prop, value] of Object.entries(props)) {
+    if (value === '') {
+      el.style.removeProperty(prop);
+    } else {
+      el.style.setProperty(prop, value);
+    }
+  }
+}
+
 /**
  * 将句子中包含的目标词高亮为 <mark>（纯 DOM 创建，不拼接 HTML 字符串）
  */

@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import type {
   MistakeBookCallbacks,
@@ -77,7 +77,7 @@ export function createMistakeBookView(
     const filterCard = el('div', 'ciyu-surface ciyu-mistake-filters');
 
     const sessionSelect = el('select', 'ciyu-select');
-    sessionSelect.style.width = 'auto';
+    applyCssProps(sessionSelect, { 'width': 'auto' });
     sessionSelect.setAttribute('aria-label', '按考次筛选错题');
     const allSessionOpt = el('option', undefined, '全部考次');
     allSessionOpt.value = 'all';
@@ -178,7 +178,7 @@ export function createMistakeBookView(
         item.status === 'mastered' ? '已掌握（点击设为待复习）' : '待复习（点击标为已掌握）'
       );
       statusBtn.type = 'button';
-      statusBtn.style.cursor = 'pointer';
+      applyCssProps(statusBtn, { 'cursor': 'pointer' });
       statusBtn.addEventListener('click', () =>
         callbacks.onToggleMistakeStatus?.(
           item.id,

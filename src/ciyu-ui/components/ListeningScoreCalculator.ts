@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import { showCiyuToast } from '../toast';
 import { attachLiquidLens } from './LiquidSegmented';
@@ -288,8 +288,8 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
         navigator.clipboard.writeText(text).then(done).catch(() => {
           const ta = document.createElement('textarea');
           ta.value = text;
-          ta.style.position = 'fixed';
-          ta.style.opacity = '0';
+          applyCssProps(ta, { 'position': 'fixed' });
+          applyCssProps(ta, { 'opacity': '0' });
           document.body.appendChild(ta);
           ta.select();
           try { document.execCommand('copy'); } catch {}

@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon, type IconName } from '../icons';
 import { normalizeDragVelocity } from '../promotion';
 import type { CiyuTabId, UIComponentHandle } from '../types';
@@ -83,12 +83,12 @@ export function createSegmentedNav(
 
   function positionLensToIndex(index: number, instant = false): void {
     if (index < 0) {
-      lens.style.opacity = '0';
+      applyCssProps(lens, { 'opacity': '0' });
       return;
     }
     const targetBtn = buttons[index];
     if (!targetBtn) return;
-    lens.style.opacity = '';
+    applyCssProps(lens, { 'opacity': '' });
     const navRect = nav.getBoundingClientRect();
     const btnRect = targetBtn.getBoundingClientRect();
     if (navRect.width <= 0 || btnRect.width <= 0) {
@@ -163,7 +163,7 @@ export function createSegmentedNav(
   function enterDragMode(clientX: number): void {
     if (isDragging) return;
     isDragging = true;
-    lens.style.opacity = '';
+    applyCssProps(lens, { 'opacity': '' });
     nav.dataset.dragging = 'true';
     delete nav.dataset.gliding;
     updateDragLens(clientX, 0);

@@ -1,3 +1,4 @@
+import { applyCssProps } from './dom';
 /**
  * 自适应 ProMotion 刷新率引擎（60Hz / 90Hz / 120Hz+）
  * - 通过轻量 rAF 中位数帧间隔探测当前显示器真实刷新率，探测完即停，空闲 0% CPU/GPU 占用；
@@ -154,20 +155,20 @@ export function applyProMotionToRoot(root: HTMLElement, state: ProMotionState = 
   root.dataset.refreshHz = String(state.hz);
 
   if (state.tier === 'promotion') {
-    root.style.setProperty('--ciyu-dur-fast', '110ms');
-    root.style.setProperty('--ciyu-dur-base', '180ms');
-    root.style.setProperty('--ciyu-dur-spring', '165ms');
-    root.style.setProperty('--ciyu-drag-follow', '0ms');
+    applyCssProps(root, { '--ciyu-dur-fast': '110ms' });
+    applyCssProps(root, { '--ciyu-dur-base': '180ms' });
+    applyCssProps(root, { '--ciyu-dur-spring': '165ms' });
+    applyCssProps(root, { '--ciyu-drag-follow': '0ms' });
   } else if (state.tier === 'high') {
-    root.style.setProperty('--ciyu-dur-fast', '120ms');
-    root.style.setProperty('--ciyu-dur-base', '190ms');
-    root.style.setProperty('--ciyu-dur-spring', '175ms');
-    root.style.setProperty('--ciyu-drag-follow', '0ms');
+    applyCssProps(root, { '--ciyu-dur-fast': '120ms' });
+    applyCssProps(root, { '--ciyu-dur-base': '190ms' });
+    applyCssProps(root, { '--ciyu-dur-spring': '175ms' });
+    applyCssProps(root, { '--ciyu-drag-follow': '0ms' });
   } else {
-    root.style.setProperty('--ciyu-dur-fast', '130ms');
-    root.style.setProperty('--ciyu-dur-base', '205ms');
-    root.style.setProperty('--ciyu-dur-spring', '185ms');
-    root.style.setProperty('--ciyu-drag-follow', '0ms');
+    applyCssProps(root, { '--ciyu-dur-fast': '130ms' });
+    applyCssProps(root, { '--ciyu-dur-base': '205ms' });
+    applyCssProps(root, { '--ciyu-dur-spring': '185ms' });
+    applyCssProps(root, { '--ciyu-drag-follow': '0ms' });
   }
 }
 

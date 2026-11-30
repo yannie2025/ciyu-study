@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.2.10';
+export const CIYU_VERSION = '1.3.0';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.3.0',
+    date: '2026-12-01',
+    title: '安全 DOM 规范化与 Obsidian 社区插件商店合规升级',
+    highlights: [
+      '全面移除全插件 UI 组件中的 innerHTML 拼接，图标与品牌徽标统一改为 DOMParser 安全解析 image/svg+xml 构建 DOM 节点',
+      '新增 applyCssProps 工具并统一接入 Obsidian 原生 setCssProps 接口替代分散的内联样式写入，全面契合 Obsidian 官方社区插件审核安全规范',
+    ],
+  },
   {
     version: '1.2.10',
     date: '2026-12-01',

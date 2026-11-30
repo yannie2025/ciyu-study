@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
 import {
@@ -243,7 +243,7 @@ export function createVocabularyView(
 
     const metaGrid = el('div', 'ciyu-endpoint-row');
     const posField = el('div', 'ciyu-field');
-    posField.style.flex = '1';
+    applyCssProps(posField, { 'flex': '1' });
     posField.appendChild(el('label', undefined, '词性'));
     const posInput = el('input', 'ciyu-input');
     posInput.placeholder = 'n. / adj.';
@@ -251,7 +251,7 @@ export function createVocabularyView(
     posField.appendChild(posInput);
 
     const phoneticField = el('div', 'ciyu-field');
-    phoneticField.style.flex = '1.4';
+    applyCssProps(phoneticField, { 'flex': '1.4' });
     phoneticField.appendChild(el('label', undefined, '音标'));
     const phoneticInput = el('input', 'ciyu-input');
     phoneticInput.placeholder = '/ˌserənˈdɪpəti/';
@@ -406,7 +406,7 @@ export function createVocabularyView(
 
       const wordBtn = el('button', 'ciyu-vocab-word', item.word);
       wordBtn.type = 'button';
-      wordBtn.style.textAlign = 'left';
+      applyCssProps(wordBtn, { 'text-align': 'left' });
       wordBtn.title = '在查词面板查看详情';
       wordBtn.addEventListener('click', () => callbacks.onInspectWord?.(item.word, item.id));
       titleArea.appendChild(wordBtn);

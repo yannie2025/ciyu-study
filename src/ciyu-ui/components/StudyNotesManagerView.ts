@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import type {
   StudyNotesManagerCallbacks,
@@ -201,7 +201,7 @@ export function createStudyNotesManagerView(
 
       if (createError) {
         const errEl = el('span', 'ciyu-toggle-desc', createError);
-        errEl.style.color = 'var(--ciyu-danger)';
+        applyCssProps(errEl, { 'color': 'var(--ciyu-danger)' });
         root.appendChild(errEl);
       }
 

@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import { attachLiquidLens } from './LiquidSegmented';
 import type {
@@ -77,7 +77,7 @@ export function createExamWorkspaceView(
   const root = el('section', 'ciyu-exam-workspace');
 
   const searchCapsule = el('div', 'ciyu-glass ciyu-search-capsule');
-  searchCapsule.style.minHeight = '36px';
+  applyCssProps(searchCapsule, { 'min-height': '36px' });
   const sIcon = createIcon('search', 'sm');
   sIcon.classList.add('ciyu-search-icon');
   const searchInput = el('input', 'ciyu-search-input');
@@ -708,8 +708,8 @@ export function createExamWorkspaceView(
       leftWrap.appendChild(el('strong', undefined, `空 〔${bq.number}〕 选择词库字母：`));
 
       const select = el('select', 'ciyu-select');
-      select.style.width = 'auto';
-      select.style.padding = '3px 8px';
+      applyCssProps(select, { 'width': 'auto' });
+      applyCssProps(select, { 'padding': '3px 8px' });
       select.appendChild(el('option', undefined, '未选'));
       for (const wb of paper.bankedCloze.wordBank) {
         const opt = el('option', undefined, `${wb.key}) ${wb.word}`);
@@ -772,8 +772,8 @@ export function createExamWorkspaceView(
 
       const rightWrap = el('div', 'ciyu-paper-actions');
       const select = el('select', 'ciyu-select');
-      select.style.width = 'auto';
-      select.style.padding = '3px 8px';
+      applyCssProps(select, { 'width': 'auto' });
+      applyCssProps(select, { 'padding': '3px 8px' });
       select.setAttribute('aria-label', `第 ${mq.number} 题匹配段落`);
       const emptyOpt = el('option', undefined, '段落');
       emptyOpt.value = '';
