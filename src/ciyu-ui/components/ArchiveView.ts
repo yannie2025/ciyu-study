@@ -1,5 +1,11 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import {
+  applyStudyTypographyVars,
+  buildDocExchangePanel,
+  buildTypographyPanel,
+  resolveUiTypography,
+} from './StudyToolsBar';
 import type {
   ArchiveViewCallbacks,
   ArchiveViewProps,
@@ -76,6 +82,7 @@ export function createArchiveView(
   let savingEntryId: string | null = null;
   let confirmingDeleteId: string | null = null;
   let deletingEntryId: string | null = null;
+  let activeToolDrawer: null | 'typo' | 'doc' = null;
 
   const root = el('section', 'ciyu-archive-view');
 
@@ -93,7 +100,67 @@ export function createArchiveView(
   }
 
   function render(): void {
+    applyStudyTypographyVars(root, props.typography);
     root.innerHTML = '';
+
+    // 顶部工具条：一键导入/导出（PDF/Word/PPT转图）+ 排版预设与字号自由调整
+    const topStrip = el('div', 'ciyu-glass ciyu-summary-strip ciyu-archive-toolbar');
+    const totalCount = props.groups.reduce((sum, g) => sum + g.entries.length, 0);
+    const leftInfo = el('div', 'ciyu-paper-info');
+    leftInfo.append(
+      el('span', 'ciyu-badge ciyu-badge--neutral', `${props.groups.length} 天 · ${totalCount} 词`)
+    );
+    const rightTools = el('div', 'ciyu-toolbar-actions');
+    const docBtn = el(
+      'button',
+      activeToolDrawer === 'doc'
+        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
+    );
+    docBtn.type = 'button';
+    docBtn.title = '一键导出 / 导入 PDF、Word (.docx)、PPT 照片与 PPTX';
+    docBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'doc'));
+    docBtn.append(createIcon('file-text', 'sm'), el('span', undefined, '导入/导出'));
+    docBtn.addEventListener('click', () => {
+      activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+      render();
+    });
+
+    const typoBtn = el(
+      'button',
+      activeToolDrawer === 'typo'
+        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
+      '排版 Aa'
+    );
+    typoBtn.type = 'button';
+    typoBtn.title = '切换归档字体预设或自由调整字号与行距（导出同步生效）';
+    typoBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'typo'));
+    typoBtn.addEventListener('click', () => {
+      activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
+      render();
+    });
+
+    rightTools.append(docBtn, typoBtn);
+    topStrip.append(leftInfo, rightTools);
+    root.appendChild(topStrip);
+
+    if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
+      root.appendChild(
+        buildTypographyPanel(resolveUiTypography(props.typography), (next) =>
+          callbacks.onChangeTypography?.(next)
+        )
+      );
+    } else if (activeToolDrawer === 'doc') {
+      root.appendChild(
+        buildDocExchangePanel({
+          scopeLabel: '每日归档',
+          hasRecords: totalCount > 0,
+          onExport: callbacks.onExportDocument,
+          onImport: callbacks.onImportDocument,
+        })
+      );
+    }
 
     if (props.groups.length === 0) {
       const empty = el('div', 'ciyu-surface ciyu-state-card');

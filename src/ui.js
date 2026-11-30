@@ -463,8 +463,8 @@ class LookupSession {
     return {
       onQueryChange: query => this.setQuery(query),
       onClearQuery: () => this.setQuery(''),
-      onCaptureImageOcr: process.platform === 'darwin' ? () => void this.captureImageOcr() : undefined,
-      onPasteImageOcr: process.platform === 'darwin' ? bytes => void this.runImageOcr(bytes, '粘贴图片识词') : undefined,
+      onCaptureImageOcr: detectPlatform().isMacDesktop ? () => void this.captureImageOcr() : undefined,
+      onPasteImageOcr: detectPlatform().isMacDesktop ? bytes => void this.runImageOcr(bytes, '粘贴图片识词') : undefined,
       onDismissOcrResult: () => {
         this.ocrResult = null;
         this.update();
@@ -490,7 +490,7 @@ class LookupSession {
         const context = this.query === this.initialTerm && this.plugin.settings.useContext ? this.context : '';
         this.plugin.editEntry(entryFields({ term: this.query, context }), entry => this.setEntry(entry));
       },
-      onNativeLookup: process.platform === 'darwin'
+      onNativeLookup: detectPlatform().isMacDesktop
         ? (term, provider) => this.openNative(term, provider) : undefined,
       onSpeakQuery: term => safeUi(() => this.plugin.speak(term)),
       onEnrich: displayed => {
@@ -1442,10 +1442,17 @@ class StudyView extends ItemView {
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
       dueTodayCount: due.length, connectionStatus: settings.connectionStatus,
       activeModelName: this.plugin.settings.inference?.model || settings.selectedModelId, preferences: settings.preferences,
-      lookup: this.lookupSession.props(), vocabulary: { items, searchQuery: this.vocabularyQuery, dueTodayCount: due.length },
+      lookup: this.lookupSession.props(),
+      vocabulary: {
+        items,
+        searchQuery: this.vocabularyQuery,
+        dueTodayCount: due.length,
+        typography: normalizeStudyTypography(this.plugin.settings.studyTypography),
+      },
       review: this.reviewProps(due),
       archive: {
         groups: this.groups,
+        typography: normalizeStudyTypography(this.plugin.settings.studyTypography),
         returnTarget: this.plugin.archiveReturnTarget
           ? {
               path: this.plugin.archiveReturnTarget.path,
@@ -1550,6 +1557,26 @@ class StudyView extends ItemView {
         onOpenSourceNote: openSource,
         onStartReview: () => this.show('review'),
         onExportAnki: () => safeUi(async () => new Notice('已导出：' + await this.plugin.exportAnki(), 9000)),
+        onChangeTypography: next => safeUi(async () => {
+          const cleanTypo = normalizeStudyTypography(next);
+          await this.plugin.commit(draft => {
+            draft.settings.studyTypography = cleanTypo;
+          }, ['vocabulary', 'archive']);
+        }),
+        onExportDocument: format => safeUi(async () => {
+          const res = await exportStudyDocument(this.plugin, { scope: 'vocabulary', format });
+          const msg = res.photoCount
+            ? `已导出生词本（${res.count} 词，${res.photoCount} 张 PPT 照片）：${res.path}`
+            : `已导出生词本（${res.count} 词）：${res.path}`;
+          new Notice(msg, 9000);
+          if (res.path.endsWith('.md')) await openSource(res.path);
+        }),
+        onImportDocument: (fileName, bytes) => safeUi(async () => {
+          const res = await importStudyDocument(this.plugin, { scope: 'vocabulary', fileName, bytes });
+          const photoTip = res.photoCount ? `，同时已将 ${res.photoCount} 张 PPT 图片存至 ${res.photoFolder}` : '';
+          new Notice(`生词本导入完成：新增 ${res.imported} 词，跳过 ${res.skipped} 条重复${photoTip}`, 9000);
+          this.refresh(['vocabulary', 'review']);
+        }),
         onInspectWord: (word, id) => safeUi(() => {
           const card = id ? this.cardById(id) : this.plugin.cards.find(item => item.term === word);
           if (card) this.showSaved(card, card.source);
@@ -1617,6 +1644,26 @@ class StudyView extends ItemView {
           await this.plugin.updateArchiveWordMeta(notePath, term, patch);
           await this.loadArchive();
           new Notice(`已更新「${term}」的词根词缀与派生词。`);
+        }),
+        onChangeTypography: next => safeUi(async () => {
+          const cleanTypo = normalizeStudyTypography(next);
+          await this.plugin.commit(draft => {
+            draft.settings.studyTypography = cleanTypo;
+          }, ['vocabulary', 'archive']);
+        }),
+        onExportDocument: format => safeUi(async () => {
+          const res = await exportStudyDocument(this.plugin, { scope: 'archive', format });
+          const msg = res.photoCount
+            ? `已导出每日归档（${res.count} 条，${res.photoCount} 张 PPT 照片）：${res.path}`
+            : `已导出每日归档（${res.count} 条）：${res.path}`;
+          new Notice(msg, 9000);
+          if (res.path.endsWith('.md')) await openSource(res.path);
+        }),
+        onImportDocument: (fileName, bytes) => safeUi(async () => {
+          const res = await importStudyDocument(this.plugin, { scope: 'archive', fileName, bytes });
+          await this.loadArchive();
+          const photoTip = res.photoCount ? `，同时已将 ${res.photoCount} 张 PPT 图片存至 ${res.photoFolder}` : '';
+          new Notice(`每日归档导入完成：写入 ${res.imported} 条词块${photoTip}`, 9000);
         }),
       },
       settings: this.plugin.modelUi.callbacks(),

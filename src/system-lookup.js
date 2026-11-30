@@ -5,7 +5,7 @@ function pluginDirectory(plugin) {
 function nativeQuery(term, provider, plugin) {
   const query = clean(term, MAX_SELECTION);
   if (!query) throw new Error('请先输入或选中要查询的词句。');
-  if (process.platform !== 'darwin') throw new Error('此入口需要 macOS。');
+  if (!detectPlatform().isMacDesktop) throw new Error('此入口需要 macOS 桌面端。');
 
   const { execFile } = require('child_process');
   const encoded = encodeURIComponent(query);

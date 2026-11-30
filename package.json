@@ -1,6 +1,6 @@
 {
   "name": "ciyu-study",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "private": true,
   "scripts": {
     "build": "node scripts/build.cjs",
@@ -15,6 +15,5 @@
   "devDependencies": {
     "esbuild": "0.25.12",
     "typescript": "5.9.3"
-  },
-  "license": "MIT"
+  }
 }

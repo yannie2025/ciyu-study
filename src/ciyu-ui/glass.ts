@@ -68,14 +68,18 @@ export function applyGlassPreferences(
 
   applyColorTheme(root, options.colorTheme, options.customTheme);
 
-  // iOS 27 高通透 Liquid Glass + 自适应 ProMotion 模糊预算（120Hz 全效 / 60Hz 轻载节能）
+  // iOS 27 高通透 Liquid Glass + 自适应 ProMotion 模糊预算（120Hz 全效 / 60Hz 轻载节能 / iPad 触屏控内存）
   if (glassEnabled) {
+    const isCoarseTouch =
+      typeof window !== 'undefined' &&
+      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
     const glassPct = Math.max(10, Math.min(96, Math.round(rawOpacity * 0.62)));
     const elevatedPct = Math.max(16, Math.min(96, Math.round(rawOpacity * 0.78)));
     const readingPct = Math.max(14, Math.min(96, Math.round(rawOpacity * 0.74)));
     const stickyPct = Math.min(94, Math.max(46, Math.round(rawOpacity * 0.86)));
-    const blurPx = Math.max(4, Math.round((6 + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale));
-    const blurHeavyPx = Math.max(6, Math.round((8 + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale));
+    const maxBlur = isCoarseTouch ? 8 : 14;
+    const blurPx = Math.min(maxBlur, Math.max(4, Math.round((6 + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale)));
+    const blurHeavyPx = Math.min(maxBlur + 2, Math.max(6, Math.round((8 + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale)));
     root.style.setProperty('--ciyu-glass-bg', `color-mix(in srgb, var(--ciyu-reading-bg-solid) ${glassPct}%, transparent)`);
     root.style.setProperty('--ciyu-glass-bg-elevated', `color-mix(in srgb, var(--ciyu-reading-bg-solid) ${elevatedPct}%, transparent)`);
     root.style.setProperty('--ciyu-reading-bg', `color-mix(in srgb, var(--ciyu-reading-bg-solid) ${readingPct}%, transparent)`);

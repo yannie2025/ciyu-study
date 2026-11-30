@@ -1,78 +1,104 @@
 # 词屿 · Ciyu Study
 
-用于 Obsidian 桌面端的划词翻译、主动搜词、词汇归档与间隔复习插件。包含可调节透明度的 Liquid Glass 界面、离线词族分析、六级真题导入和听力精听。
+> **免费开源 · ~1.5 MB 轻量 · 离线开箱即用 · 全平台支持（macOS / Windows / Linux / iPadOS）**
+
+用于 Obsidian 的划词翻译、词根词族拆解、每日词汇归档、间隔复习与六级真题听力精听插件。提供 Apple 黑白液态玻璃（Liquid Glass）界面、28 天学习热力图，以及一键导出高清 PDF / Word / PPT 幻灯片照片。
+
+---
+
+## 核心界面预览
+
+| 划词查词与词根词族拆解 | 六级宽屏精听与音柱波形 | 学习笔记与多格式导出 |
+| :---: | :---: | :---: |
+| ![划词查词与词根拆解](docs/screenshots/v06-redrawn-dict-notes-light.png) | ![六级宽屏精听与音柱](docs/screenshots/cet6-listening-light.png) | ![学习笔记与卡片排版](docs/screenshots/v06-redrawn-notes-light.png) |
+
+---
 
 ## 安装
 
-未安装 Obsidian 时，请先从 [Obsidian 官网](https://obsidian.md/download) 下载并安装桌面版，然后打开或创建一个笔记库。
+> [!IMPORTANT]
+> **安装须知：Obsidian 插件按笔记库（Vault）独立存放与启用**
+> - 词屿插件及其生词本、复习记录与设置（`data.json`）均保存在**当前笔记库**的 `.obsidian/plugins/ciyu-study/` 下，**不同笔记库之间相互独立**。
+> - **跨设备共享（Mac / Windows / iPad）**：只要多端通过 iCloud Drive 或 Obsidian Sync 打开**同一个笔记库**，插件与生词本就会自动同步共享。
+> - **切换/新建其他笔记库**：需要在该笔记库中单独安装并启用一次 **Ciyu Study**。
 
-### 让 AI 助手安装
+### 方式一：通过 BRAT 抢先安装（推荐，审核排队期间零门槛试用）
 
-把下面的提示词粘贴到本机运行的 AI 助手里。助手需要能在本机下载、解压文件，并获得目标笔记库的写入权限。可以通过终端或桌面操作完成。
+在插件正式上架 Obsidian 官方市场前，可使用 [Obsidian42 - BRAT](https://github.com/TfTHacker/obsidian42-brat) 一键安装并接收后续更新：
 
-| AI 助手 | 从哪里开始 |
-| --- | --- |
-| [OpenAI Codex](https://learn.chatgpt.com/docs/codex/cli) | 在 Codex 桌面端选择本地工作区，或在终端运行 `codex`，然后粘贴提示词。 |
-| [Claude Code](https://code.claude.com/docs/en/quickstart) | 在本机终端运行 `claude`，粘贴提示词，按提示批准需要的下载或文件写入。 |
-| [Google Antigravity](https://antigravity.google/docs/cli-features) | 在本机 Antigravity IDE 的 Agent 面板粘贴提示词，或在本机终端运行 `agy`。在面板中选用本地会话。 |
-| [DeepSeek Harness](https://www.deepseek.com/harness/) | 在桌面端打开本地工作区，粘贴提示词。允许终端下载、解压，并写入指定的 Obsidian 库。 |
-| [豆包工作](https://www.doubao.com/work) | 在电脑版新建「工作任务」，把运行环境选为「本地电脑」，再粘贴提示词。确认它能把文件写入目标库。 |
+1. 在 Obsidian「设置 → 第三方插件 → 社区插件市场」搜索并安装 **BRAT**，然后启用它。
+2. 打开 BRAT 设置，点击 **Add Beta plugin**。
+3. 输入仓库地址：`yannie2025/ciyu-study`（版本选择 `Latest`）。
+4. 回到「设置 → 第三方插件」，启用 **Ciyu Study** 即可开箱使用离线词库。
 
-只有聊天功能的网页对话可以用这段提示词生成操作指导。要让助手完成安装，请选能访问本机文件的会话。安装流程已用 GitHub 发布的 ZIP 在 macOS 临时库核对过，包括解压、更新时保留 `data.json` 和离线查词。豆包工作和 DeepSeek Harness 的能力已按文档核对，实际安装流程由 Codex 验证。若助手无权操作 Obsidian 界面，可以在文件安装后手动启用插件。
+### 方式二：让本机 AI 助手自动安装
+
+把下面的提示词粘贴到本机运行的 AI 助手里（如 Codex、Claude Code、Antigravity、DeepSeek Harness、豆包工作等，需具备下载、解压及写入目标笔记库的权限）：
 
 ```text
-请帮我在当前电脑的 Obsidian 桌面端安装或更新「词屿」（Ciyu Study），请实际操作并核对结果。 默认安装或更新到 GitHub 最新正式版。
+请帮我在当前电脑的 Obsidian 桌面端安装或更新「词屿」（Ciyu Study），请实际操作并核对结果。默认安装或更新到 GitHub 最新正式版。
 
-1. 检查操作系统和 Obsidian 是否已安装。如果已安装且满足插件的最低版本要求，就继续使用现有版本。否则先从 https://obsidian.md/download 下载对应系统的官方桌面安装包，完成安装或更新后打开 Obsidian。遇到系统必须由我确认的界面时，给我具体操作提示。
-2. 每次执行时打开 https://github.com/yannie2025/ciyu-study/releases/latest，读取当前正式版的发布标签。通过 https://github.com/yannie2025/ciyu-study/releases/latest/download/ciyu-study-plugin.zip 下载完整安装包。如果直链失败，就从该发布页的 Assets 下载同名 ZIP。解压到临时目录，确认插件 ID 为 ciyu-study，manifest.json 的版本与发布标签一致（比较时忽略标签开头的 v），并检查 main.js、styles.css 和 dictionaries/ 是否齐全。若最新发布没有完整 ZIP，请说明情况，不要自行改装旧版。
-3. 确定目标笔记库。使用 Obsidian 当前打开的库。若无法确认目标、同时打开多个库或需要新建库，请先让我指定目录。目标库使用自定义配置目录时，以实际配置目录为准。
-4. 将完整的 ciyu-study 目录放进目标库配置目录的 plugins/ 下，默认位置是 .obsidian/plugins/ciyu-study/。若已安装同版本，直接检查启用状态。若是更新，先备份旧插件目录再覆盖发布文件，保留 data.json。检测到已安装版本高于发布版本时保留较新版本。
-5. 在 Obsidian「设置 → 第三方插件」里刷新列表并启用 Ciyu Study。如果 Obsidian 弹出受限模式或信任提示，交给我确认。启用后打开词屿并用一个普通英文词验证离线查词。
-6. 告诉我安装版本、目标库、安装路径和启用结果。Ollama 只在我想使用 AI 翻译时再配置。遇到无法自动完成的步骤，请说明具体卡点和我需要做的操作。
+1. 检查操作系统和 Obsidian 是否已安装。如果已安装且满足插件的最低版本要求，就继续使用现有版本。否则先从 https://obsidian.md/download 下载对应系统的官方桌面安装包，完成安装或更新后打开 Obsidian。
+2. 每次执行时打开 https://github.com/yannie2025/ciyu-study/releases/latest，读取当前正式版的发布标签。通过 https://github.com/yannie2025/ciyu-study/releases/latest/download/ciyu-study-plugin.zip 下载完整安装包。解压到临时目录，确认插件 ID 为 ciyu-study，manifest.json 的版本与发布标签一致（比较时忽略标签开头的 v），并检查 main.js、styles.css 和 dictionaries/ 是否齐全。
+3. 确定目标笔记库。使用 Obsidian 当前打开的库（目标库使用自定义配置目录时，以实际配置目录为准）。
+4. 将完整的 ciyu-study 目录放进目标库配置目录的 plugins/ 下，默认位置是 .obsidian/plugins/ciyu-study/。若是更新，先备份旧插件目录再覆盖发布文件，保留 data.json。
+5. 在 Obsidian「设置 → 第三方插件」里刷新列表并启用 Ciyu Study。启用后打开词屿并用一个普通英文词验证离线查词。
+6. 告诉我安装版本、目标库、安装路径和启用结果。Ollama 只在我想使用 AI 翻译时再配置。
 ```
 
-### 手动安装
+### 方式三：手动安装（GitHub Releases）
 
-1. 从 [GitHub Releases](https://github.com/yannie2025/ciyu-study/releases/latest) 下载 `ciyu-study-plugin.zip`。解压安装包，把其中的 `ciyu-study` 文件夹放进当前库的 `.obsidian/plugins/`。如果库使用自定义配置目录，把它放进该目录的 `plugins/`。
-2. 在 Obsidian 中打开「设置 → 第三方插件」。开启第三方插件，刷新列表后启用 **Ciyu Study**。
-3. 如需 AI 翻译，从 [Ollama 官方下载页](https://ollama.com/download) 安装并启动 Ollama。在「设置 → Ciyu Study」执行「检测」，在推荐模型旁点「下载」，最后点「运行测试」。默认模型是 [Qwen2.5 1.5B](https://ollama.com/library/qwen2.5:1.5b)，下载约 986 MB。已有本地模型可从列表切换，或者填写模型名称后下载。
-4. 点左侧工具栏的翻译图标，或从命令面板打开「Ciyu Study: 搜词翻译」。
+1. 从 [GitHub Releases](https://github.com/yannie2025/ciyu-study/releases/latest) 下载 `ciyu-study-plugin.zip`（或分别下载 `main.js`、`manifest.json`、`styles.css`）。
+2. 解压后将 `ciyu-study` 文件夹放入当前库的 `.obsidian/plugins/`（如使用自定义配置目录，放入对应 `plugins/` 目录）。
+3. 在 Obsidian 打开「设置 → 第三方插件」，开启第三方插件，刷新列表后启用 **Ciyu Study**。
+4. 更新插件时，请保留插件目录下的 `data.json`（存储生词本与复习记录）。插件设置中也提供**手动触发**的「检查更新 / 一键更新」按钮。
 
-使用源码时，进入项目目录运行 `npm ci` 和 `npm run build`。安装所需文件位于 `dist/ciyu-study/`。构建需要 Node.js 20 或更新版本，运行插件时无需 npm。macOS 源码构建还需要 Xcode Command Line Tools 来编译有道系统服务和 PDF 文字识别组件。发布 ZIP 包含离线词库和 macOS 辅助程序。
+### 方式四：iPad / iPadOS 同步使用
 
-已安装旧版时，先禁用插件，将安装包内文件覆盖到原 `ciyu-study` 目录，保留里面的 `data.json`，再启用插件。归档笔记仍保存在原目录。
+- 在 iPadOS App Store 下载官方 Obsidian 后，登录同一 Apple ID 并通过 iCloud Drive 打开同一笔记库，即可直接同步笔记、生词本（`data.json`）、每日归档与词屿插件。
+- 已支持离线查词、词根拆解、生词本、间隔复习、28 天热力图、排版预设与字号调整、六级真题精听及纯前端文档导出。
 
-## 新功能
+---
 
-- 日常查词先查本地词库，直接显示英汉释义、音标与已有词形。有需要时点「AI 补充解析」。未收录的单词立即显示选项。英文整句在回车或划选查询时直接调用本地模型，只生成译文。较短句子可用「翻译句子」明确进入整句模式。
-- 安装包内置常用英汉和 CET-6 词库。CET-4、高考、考研、雅思、托福和 GRE 可在「设置 → 离线词库」首次启用时从 GitHub 下载，之后可离线使用。常用英汉词库默认启用，其他词库可按需启用、设为首选或移除。
-- macOS 下可选择「有道桌面」「Easydict」或「系统词典」。有道走 macOS 的“查询选中内容”系统服务。Easydict 使用官方 URL scheme，需先安装该客户端。查词结果在相应 App 中显示。[Easydict 官方发布](https://github.com/tisfeng/Easydict/releases)
-- 「设置 → 搜索本机模型」会检测 Ollama、默认端口的 LM Studio 和常见本机 OpenAI 兼容服务。点击「接入」即可切换。本机 Ollama 中已安装的模型可以在设置中删除，确认后会真正从 Ollama 移除，其他使用同一个 Ollama 的应用也会受影响。模型可以重新下载。
-- 「归档 → 管理笔记」可在「词屿/笔记」新建 Markdown，管理该目录及每日归档。「删除」移到「词屿/回收站」。「撤销最近操作」或同名命令可撤销本次插件运行期间的写入、创建和删除。若笔记随后被编辑，撤销会停止以保留后续内容。
+## 核心功能
 
-## 用法
+- **离线优先查词与词根词族拆解**：内置常用英汉与 CET-6 离线词库（~1.5 MB），查词秒出音标、释义与词族关联（词根/词缀/派生词）；支持在「设置 → 离线词库」按需下载 CET-4、考研、雅思、托福、GRE 词库。
+- **本机 AI 增强（可选）**：支持接入本机 Ollama、LM Studio 或兼容 OpenAI 接口的本地模型，用于整句翻译、语境例句与 AI 补充解析；不依赖任何云端商业 API Key。
+- **macOS 原生联动**：macOS 桌面端支持调用「有道桌面」「Easydict」或系统词典，以及本地 Vision OCR 识别 PDF 试卷文字。
+- **每日词汇归档与笔记插入**：支持编辑模式右键/划词浮窗、阅读模式划词、主动搜词；同词多次插入自动合并释义，支持写入 `词屿/每日词汇/YYYY-MM-DD.md` 并一键撤销。
+- **独立生词本与间隔复习**：支持原句挖空、忘记 10 分钟重练、按天间隔调度、28 天学习热力图与错题本。
+- **六级真题题库与宽屏精听**：支持批量导入历年六级真题，提供带音柱波形的听力精听视图、原文/译文切换与自测评分。
+- **多格式导入导出**：支持一键导出高清 A4 PDF、Word（`.docx`）、PPT 幻灯片照片集（16:9 `.png`）与 `.pptx`（纯 JS `Uint8Array` 构建，桌面与 iPadOS 均可运行），以及 Anki UTF-8 TSV 导出。
 
-- **六级题库**。在词屿的「题库」里点「导入样卷或其他试卷」，可在当前 Obsidian 库中选择文件夹或输入新目录。默认保存到 `词屿/六级题库/文字版`。导入完成后会自动打开笔记，之后也可以点「打开上次导入的文字版」。
-- **批量下载历年真题**。进入「题库 → 批量下载历年真题」，勾选 2024 年 6 月至 2026 年 6 月的试卷并选目标文件夹。词屿从南京大学公开自测页下载内容，将试题、参考答案和解析转换为 Markdown，可按目录跳转，答案默认折叠。目标文件夹会生成「六级真题下载索引」；已导入的套卷可以离线阅读，听力音频使用来源链接。
-- **试卷导入**。macOS 可一键下载并识别官方六级笔试样卷，包含试题、听力文字稿和参考答案。也可导入 HTTPS 直链或批量选择本地 PDF、TXT、Markdown，单个文件上限为 32 MB。其他 PDF 需要有可选中的文字。历年试卷网页入口保存在题库索引。
+---
 
-- **划词**。编辑模式和阅读模式都可在选中文字后点浮出的「翻译选中内容」。编辑模式也可以右键选择「词屿：翻译选中文字」。命令面板中的「翻译选中文字」也可以设置快捷键。浮窗可固定到侧栏。
-- **搜词**。在右侧栏或命令面板打开查词面板，输入词语或句子，按 Enter。查询成功后可以先编辑再保存。模型不可用时，错误区提供「手动填写」。
-- **插入笔记**。确认结果下方显示的目标文件。编辑中的笔记在查询开始时记录的光标或选区末尾插入，原文保留。阅读模式或未打开的笔记追加到末尾。如提示文档已变化，用插入目标文件链接重新选择目标。
-- **液态玻璃**。跟随 Obsidian 浅色和深色主题，并支持窄侧栏渐进布局。可从侧栏顶栏切换玻璃，或在「设置」调整透明度、边缘折射和动态效果。
-- **每日归档**。「保存到今日」写入 `词屿/每日词汇/YYYY-MM-DD.md`，目录可改。右侧栏「归档」按日期列出笔记，在笔记里可直接新增、修改或删除 Markdown 词条。
-- **收藏与复习**。生词本支持手动添加、搜索、编辑、删除和来源笔记跳转。同一原词可以保留不同释义。新卡立即可复习，点击「揭晓释义」后选择评分，系统更新到期时间。「原句挖空」优先使用来源句，有完全匹配的例句时也可用来挖空。忘记后 10 分钟重练，按天安排的卡片从到期日零点起可复习。
-- **朗读**。查词、划词、生词本和复习均显示「朗读」。重复点击停止。macOS 调用系统 `say`，按文本选择英语或普通话语音，缺失时使用系统默认。其他桌面平台依赖 Obsidian 环境的 Web Speech 及系统语音。
-- **Anki**。在生词本点「导出 Anki」，到库的 `词屿/导出/` 取 TSV 文件。使用 Anki 的「导入」，把 Front 和 Back 对应到正面和反面。同词多义时可选择把重复词条作为新笔记导入。[Anki 文本导入指南](https://docs.ankiweb.net/importing/text-files.html)
+## 隐私与网络请求说明
 
-AI 翻译请求发送到本机 `127.0.0.1` 的 Ollama 端口，发送内容为所查词句和已启用的局部上下文。点击桌面词典按钮只会把当前查询交给选中的 App。第三方 App 是否联网取决于它的设置。笔记和导出文件在库中，生词与复习记录保存在插件目录的 `data.json`。备份或更新插件时保留该文件。
+词屿坚持**离线优先、零遥测、零账号体系**：
+
+- **无任何统计或追踪**：插件不收集、不上传任何用户笔记、生词记录或使用行为数据。所有生词与复习记录均保存在本地插件目录的 `data.json` 中，归档与题库笔记保存在用户的 Obsidian 库内。
+- **仅在明确功能触发时的网络请求**：
+  1. **本机模型推理（默认仅回环地址）**：当用户启用并调用本机 AI 翻译时，请求仅发送至本机 `127.0.0.1`（Ollama / LM Studio / 本地 OpenAI 兼容端口）。
+  2. **可选离线词库下载 & 手动检查更新**：仅当用户在设置中手动点击下载扩展词库（CET-4 / 考研 / 雅思 / 托福 / GRE）或检查插件更新时，向 `github.com` / `api.github.com` / `raw.githubusercontent.com` 发起只读请求。
+  3. **六级真题与真人发音（按需触发）**：仅当用户在「题库」中主动点击下载六级真题时访问公开真题来源页；仅当用户主动点击单词发音且选择在线真人音频时请求有道公开音频接口（其余情况使用系统本地语音 `say` 或 Web Speech）。
+
+---
+
+## 源码构建与验证
+
+```sh
+npm ci
+npm run typecheck
+npm run preview:build
+npm test
+```
+
+构建产物输出至 `dist/ciyu-study/`。
+
+---
 
 ## 许可证与题库来源
 
-项目源码采用 [MIT 许可证](LICENSE)。第三方组件、词库与配色声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。试卷、听力原文与音频来自对应来源，版权归相关权利人。本仓库与发布 ZIP 仅提供插件及其词库，题库内容在安装后按需获取或从自己的 Obsidian 库导入。
-
-## 验证
-
-`npm test` 覆盖写入竞争、失败后重试、归档、保留原选区、间隔调度、原句挖空、导出、模拟 Ollama HTTP 协议、搜词后插入、划词后收藏、旧数据兼容与外观设置。另用 Chromium 在 300px 侧栏下验证浅色、深色及主要界面操作，使用模拟 Obsidian Vault 和 Ollama。测试需要在本机临时绑定一个环回端口。
-
-Obsidian 桌面端验收时，先在独立库安装插件。分别执行编辑模式右键划词、阅读模式划词、主动搜词之后插入、保存到今日、添加和删除生词、复习评分、打开导出文件，并重开 Obsidian 核对数据。连接真实 Ollama 测试模型输出，停止 Ollama 后查看手动录入和复习是否仍可用。
+- 项目源码采用 [MIT 许可证](LICENSE)。
+- 第三方组件、词库与配色声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
+- 试卷、听力原文与音频来自对应公开来源，版权归相关权利人；本仓库与发布包仅提供插件程序与词库。

@@ -47,7 +47,7 @@ async function downloadExam(rawUrl) {
 
 function readOfficialSample(plugin, bytes) {
   const helper = plugin.app.vault.adapter.getFullPath?.(pluginDirectory(plugin) + '/native/exam-ocr');
-  if (process.platform !== 'darwin' || !helper) {
+  if (!detectPlatform().isMacDesktop || !helper) {
     throw new Error('官方样卷的排版需要 macOS 文字识别。可在本机导入其他带文字层的 PDF、TXT 或 Markdown。');
   }
   const { execFile } = require('child_process');
@@ -97,7 +97,7 @@ function extractOcrEnglishWords(lines) {
 
 function recognizeImageBytes(plugin, bytes) {
   const helper = plugin.app.vault.adapter.getFullPath?.(pluginDirectory(plugin) + '/native/exam-ocr');
-  if (process.platform !== 'darwin' || !helper) {
+  if (!detectPlatform().isMacDesktop || !helper) {
     throw new Error('图片文字识别需要 macOS 系统原生 Vision 引擎。');
   }
   if (!bytes?.byteLength) {
@@ -129,7 +129,7 @@ function recognizeImageBytes(plugin, bytes) {
 }
 
 function captureScreenImageBytes() {
-  if (process.platform !== 'darwin') {
+  if (!detectPlatform().isMacDesktop) {
     throw new Error('框选截图识词目前仅支持 macOS。');
   }
   const os = require('os');

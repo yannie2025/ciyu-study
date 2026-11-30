@@ -37,7 +37,7 @@ function loadPlugin(nativeOpen, platform = process.platform, options = {}) {
   const module = { exports: {} };
   return new Function('require', 'module', 'process', source + `
     return { Plugin: module.exports, entryFields, localDay, scheduleReview, clozeSentence,
-      markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments };
+      markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments, normalizeStudyTypography, buildStudyDocx, extractTextFromDocxBytes, extractTextFromDocxBytesAsync, buildPptxFromSlidePngs, extractFromPptxBytes, extractFromPptxBytesAsync, buildPdfFromJpegPages, parseImportedStudyLines, exportStudyDocument, importStudyDocument };
   `)(requireMock, module, { platform });
 }
 
@@ -1347,4 +1347,80 @@ test('offline ECDICT word-family analyzer finds curious/curiously for curiosity 
   assert.equal(assist.status, 'ready');
   assert.ok(assist.items.some(i => i.kind === 'derivative' && i.label === 'curious'));
   assert.ok(assist.items.some(i => i.kind === 'derivative' && i.label === 'curiously'));
+});
+
+test('study typography presets and DOCX/PPTX/PDF document import-export round-trip cleanly', async () => {
+  const typo = runtime.normalizeStudyTypography({ preset: 'book-serif', termSize: 30, bodySize: 8, lineHeight: 1.72 });
+  assert.equal(typo.preset, 'book-serif');
+  assert.equal(typo.termSize, 22);
+  assert.equal(typo.bodySize, 12);
+  assert.equal(typo.lineHeight, 1.72);
+
+  const sampleRecords = [
+    {
+      term: 'resilient',
+      phonetic: '/rɪˈzɪliənt/',
+      partOfSpeech: 'adj.',
+      meaningZh: '有韧性的；能迅速恢复的',
+      roots: ['re- + sil- (跳回)'],
+      derivatives: ['resilience — 韧性'],
+      sourceSentence: 'Resilient teams adapt quickly.',
+      date: '2026-11-30',
+    },
+    {
+      term: 'pragmatic',
+      phonetic: '/præɡˈmætɪk/',
+      partOfSpeech: 'adj.',
+      meaningZh: '务实的；实用的',
+      roots: [],
+      derivatives: [],
+      sourceSentence: '',
+      date: '2026-11-30',
+    },
+  ];
+
+  // 1. Word (.docx) 生成与回读解析（含同步 Node zlib 与异步 Web Streams 解压路径）
+  const docxBuf = runtime.buildStudyDocx(sampleRecords, { title: '词屿生词本', typography: typo });
+  assert.equal(docxBuf.readUInt32LE(0), 0x04034b50, 'DOCX must be a valid ZIP');
+  const extractedDocx = runtime.extractTextFromDocxBytes(docxBuf);
+  const extractedDocxAsync = await runtime.extractTextFromDocxBytesAsync(docxBuf);
+  assert.equal(extractedDocxAsync.text, extractedDocx.text);
+  const parsed = runtime.parseImportedStudyLines(extractedDocx.text);
+  assert.ok(parsed.some(p => p.term === 'resilient' && p.meaningZh.includes('韧性')));
+  assert.ok(parsed.some(p => p.term === 'pragmatic' && p.meaningZh.includes('务实')));
+
+  // 2. PPTX 打包与内嵌照片提取
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d]);
+  const pptxBuf = runtime.buildPptxFromSlidePngs([fakePng, fakePng]);
+  assert.equal(pptxBuf.readUInt32LE(0), 0x04034b50, 'PPTX must be a valid ZIP');
+  const extractedPptx = runtime.extractFromPptxBytes(pptxBuf);
+  assert.equal(extractedPptx.slideCount, 2);
+  assert.equal(extractedPptx.images.length, 2);
+
+  // 3. PDF 1.4 封装验证
+  const fakeJpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0xff, 0xd9]);
+  const pdfBuf = runtime.buildPdfFromJpegPages([{ jpeg: fakeJpeg, widthPx: 1240, heightPx: 1754 }]);
+  const pdfStr = pdfBuf.toString('latin1');
+  assert.ok(pdfStr.startsWith('%PDF-1.4'));
+  assert.ok(pdfStr.includes('%%EOF'));
+
+  // 4. 导入到生词本端到端验证（含去重）
+  const store = await memoryVault();
+  const plugin = store.instance();
+  const firstImport = await runtime.importStudyDocument(plugin, {
+    scope: 'vocabulary',
+    fileName: 'cet6-words.docx',
+    bytes: docxBuf,
+  });
+  assert.equal(firstImport.imported, 2);
+  assert.equal(firstImport.skipped, 0);
+  assert.equal(plugin.cards.length, 2);
+
+  const secondImport = await runtime.importStudyDocument(plugin, {
+    scope: 'vocabulary',
+    fileName: 'cet6-words.docx',
+    bytes: docxBuf,
+  });
+  assert.equal(secondImport.imported, 0);
+  assert.equal(secondImport.skipped, 2);
 });

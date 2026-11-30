@@ -120,8 +120,10 @@ class ModelSettings {
       };
     });
     return {
-      nativeDictionaries: process.platform === 'darwin',
-      endpoint: 'http://127.0.0.1:' + settings.port,
+      nativeDictionaries: detectPlatform().isMacDesktop,
+      endpoint: (detectPlatform().isMobile && settings.baseUrl)
+        ? settings.baseUrl
+        : 'http://127.0.0.1:' + settings.port,
       archiveFolder: settings.archiveFolder, useContext: settings.useContext,
       speechEngine: settings.speechEngine || 'human',
       speechAccent: settings.speechAccent || 'us',
@@ -208,6 +210,33 @@ class ModelSettings {
 
   async setEndpoint(value) {
     if (this.deletingModelId) throw new Error('请先等待模型删除完成。');
+    if (detectPlatform().isMobile) {
+      const trimmed = clean(String(value || ''), 300).replace(/\/+$/u, '');
+      if (!trimmed) {
+        this.installed = [];
+        this.connectionStatus = 'disconnected';
+        this.connectionDetail = '已清空模型地址，将仅使用离线词典。';
+        await this.save('baseUrl', '');
+        return;
+      }
+      if (!/^https?:\/\/[^/\s]+/iu.test(trimmed)) {
+        this.connectionDetail = '请填写完整地址，如 http://192.168.1.10:11434 或 https://...';
+        this.notify();
+        return;
+      }
+      if (this.plugin.settings.baseUrl !== trimmed) {
+        this.checkRequest?.abort();
+        this.downloadRequest?.abort();
+        this.testRequest?.abort();
+        this.installed = [];
+        this.connectionStatus = 'disconnected';
+        this.download = { status: 'idle', progressPercent: 0 };
+        this.translationTest = { status: 'idle', sampleText: this.translationTest.sampleText };
+        await this.save('baseUrl', trimmed);
+      }
+      await this.check();
+      return;
+    }
     let port;
     try {
       port = localPort(value);
@@ -231,6 +260,13 @@ class ModelSettings {
 
   async check() {
     this.checkRequest?.abort();
+    if (detectPlatform().isMobile && !clean(this.plugin.settings?.baseUrl || '', 300)) {
+      this.installed = [];
+      this.connectionStatus = 'disconnected';
+      this.connectionDetail = '移动端默认纯离线查词；如需 AI 词根/译文，可填写局域网 Ollama 地址（如 http://192.168.x.x:11434）。';
+      this.notify();
+      return;
+    }
     const request = new AbortController();
     this.checkRequest = request;
     this.connectionStatus = 'checking';
@@ -446,7 +482,7 @@ class ModelSettings {
   hotkeyItems() {
     const pluginId = this.plugin.manifest?.id || 'ciyu-study';
     const defs = [
-      ...(process.platform === 'darwin'
+      ...(detectPlatform().isMacDesktop
         ? [{ id: 'capture-image-ocr', name: '截图识别图片中的单词', description: '呼出系统框选截图并离线识别图片里的英文单词' }]
         : []),
       { id: 'lookup', name: '搜词翻译', description: '打开「词屿」查词侧边栏' },
@@ -704,7 +740,7 @@ class ModelSettings {
       await pluginsMgr.enablePlugin(pluginId);
       return;
     }
-    const cmdPaletteKey = process.platform === 'darwin' ? '⌘P' : 'Ctrl+P';
+    const cmdPaletteKey = detectPlatform().isAppleKeyboard ? '⌘P' : 'Ctrl+P';
     new Notice(`请按 ${cmdPaletteKey} 执行「重新加载应用」以启用新版词屿。`, 6000);
   }
 

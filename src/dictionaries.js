@@ -18,6 +18,40 @@ function dictionaryKey(value) {
     .replace(/[‘’]/gu, "'").replace(/^[("'“]+|[.!?,;:)"'”]+$/gu, '').replace(/\s+/gu, ' ');
 }
 
+async function gunzipBytesToUtf8(bin) {
+  const bytes = bin instanceof Uint8Array ? bin : new Uint8Array(bin);
+  if (typeof require === 'function' && typeof Buffer !== 'undefined') {
+    try {
+      const zlib = require('zlib');
+      if (typeof zlib?.gunzipSync === 'function') {
+        return zlib.gunzipSync(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)).toString('utf8');
+      }
+    } catch {}
+  }
+  if (typeof DecompressionStream === 'function' && typeof Response === 'function' && typeof Blob === 'function') {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    return await new Response(stream).text();
+  }
+  throw new Error('当前环境不支持 gzip 解压（iPadOS 需升级至 16.4 及以上版本）。');
+}
+
+async function gzipUtf8ToArrayBuffer(text) {
+  if (typeof require === 'function' && typeof Buffer !== 'undefined') {
+    try {
+      const zlib = require('zlib');
+      if (typeof zlib?.gzipSync === 'function') {
+        const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
+        return compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength);
+      }
+    } catch {}
+  }
+  if (typeof CompressionStream === 'function' && typeof Response === 'function' && typeof Blob === 'function') {
+    const stream = new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(new CompressionStream('gzip'));
+    return await new Response(stream).arrayBuffer();
+  }
+  return null;
+}
+
 const WORD_PREFIX_RULES = [
   ['counter', 'counter-（前缀：反、对抗）'],
   ['inter', 'inter-（前缀：在……之间、相互）'],
@@ -186,8 +220,7 @@ class Dictionaries {
         try {
           const bin = await adapter.readBinary(gzPath);
           if (bin && bin.byteLength > 0) {
-            const zlib = require('zlib');
-            const text = zlib.gunzipSync(Buffer.from(bin)).toString('utf8');
+            const text = await gunzipBytesToUtf8(bin);
             return JSON.parse(text);
           }
         } catch {}
@@ -232,11 +265,15 @@ class Dictionaries {
         }
         try {
           if (typeof adapter.mkdir === 'function') await adapter.mkdir(root + '/dictionaries');
+          let savedGz = false;
           if (typeof adapter.writeBinary === 'function') {
-            const zlib = require('zlib');
-            const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
-            await adapter.writeBinary(gzPath, compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength));
-          } else if (typeof adapter.write === 'function') {
+            const compressedBuf = await gzipUtf8ToArrayBuffer(text);
+            if (compressedBuf) {
+              await adapter.writeBinary(gzPath, compressedBuf);
+              savedGz = true;
+            }
+          }
+          if (!savedGz && typeof adapter.write === 'function') {
             await adapter.write(jsonPath, text);
           }
         } catch {}

@@ -550,6 +550,12 @@ class Cet6StudyController {
           this.notify();
           return;
         }
+        if (err?.name === 'NotAllowedError') {
+          this.audioPlaying = false;
+          this.notify();
+          new Notice('请再轻点一次播放按钮以启动音频。', 3500);
+          return;
+        }
         // 在线流直连失败时自动回退到 requestUrl 本地 Blob 播放
         if (paper && doc?.audioUrl && !this.audioBlobUrls.has(paper.id) && typeof requestUrl === 'function') {
           void this.fallbackAudioToBlob(paper, doc, true);
@@ -619,7 +625,9 @@ class Cet6StudyController {
 
     this.stopAudio();
     const audio = new Audio(src);
-    audio.preload = 'auto';
+    audio.preload = detectPlatform().isMobile ? 'metadata' : 'auto';
+    audio.playsInline = true;
+    audio.setAttribute?.('playsinline', '');
     audio.playbackRate = this.audioRate;
     this.audio = audio;
     this.audioPaperId = paper.id;
@@ -1667,7 +1675,7 @@ class Cet6StudyController {
       failedPapers: s.failedPapers || [],
       officialSample: {
         installed: this.plugin.app.vault.getAbstractFileByPath(officialPath) instanceof TFile,
-        ocrSupported: process.platform === 'darwin',
+        ocrSupported: detectPlatform().isMacDesktop,
       },
       directUrl: s.directUrl || '',
       directUrlError: s.directUrlError,

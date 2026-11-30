@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.0.3';
+export const CIYU_VERSION = '1.0.4';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.0.4',
+    date: '2026-11-30',
+    title: 'iPadOS 完整适配、一键多格式导入导出（PDF/Word/PPT转照片）与记忆排版自由调节',
+    highlights: [
+      '生词本与每日归档新增「一键导出 / 导入」：零外部依赖支持高清 A4 PDF、Word (.docx)、16:9 PPT 记忆卡片照片集 (.png + 相册索引) 与 .pptx；导入支持 PDF / Word / PPT（内嵌图片自动转照片保存）并自动调用离线词库补全缺失释义',
+      '生词本与每日归档新增「排版 Aa」面板：默认采用高可读「记忆黄金」预设，内置 4 套排版预设并支持词头/释义字号与行距自由微调，导出文档所见即所得',
+      'iPadOS 全面深度适配：接入 Safari 16.4+ 原生 DecompressionStream 零 Node 解压 Word/PPT、触控屏下 Apple 黑白玻璃切换条常显、放大手指与 Apple Pencil 触控热区、适配横竖屏分屏与底部安全区，并在 README 醒目标注按库独立安装与跨端 iCloud 同步说明',
+    ],
+  },
   {
     version: '1.0.3',
     date: '2026-11-30',
@@ -30,6 +40,7 @@ export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
       '深色模式全面去刺眼护眼精修 + 6 项苹果级微细节：压柔深色玻璃高光与描边、升级为深炭灰 #16171a 与低饱和柔蓝 #4d8ef7；新增等宽防抖数字、按钮微按压触感、主题色划选高亮、6px 悬浮细滚动条、浅色色板柔光与深色「核对本组答案」提示条降噪',
       '六级听力 Section A / B / C 切换升级为原位局部增量更新：顶栏与 Section 分段栏全程常驻不销毁，毛玻璃滑块第 0 帧直启 GPU 合成滑移、下一帧静默替换下方题目与原文，真正无感丝滑',
       '完善 Windows / Linux 快捷键跨平台适配：设置页快捷键展示与录键提示按系统自动切换 ⌘/⌥/⇧ 与 Ctrl/Alt/Shift，Windows 录键按下 Ctrl 自动映射为 Obsidian 标准 Mod 修饰键',
+      '听力吸顶播放器与原文吸顶栏启用高通透毛玻璃（blur(18px) saturate(180%) + 浅/深双模式半透明底色），下方滚动文字柔和虚化不遮挡时间戳',
     ],
   },
   {
@@ -388,6 +399,8 @@ export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
       '实测校准 2026 年 6 月全 3 套音频题组切片并精准剔除片头 Directions 与片尾读题停顿，补全每组原声提问音频与「跳到提问音频」快捷入口，修复库内 15 套原文目录自动解析',
       '「单独隐藏中文」与「英文/中英对照」切换采用对话条像素级锚定，保持当前阅读位置不跳顶；精简套卷下拉框为对齐排版的「六级」年月 · 卷一/二/三',
       '修复了一些已知的问题',
+      '11/26 下午：Antigravity 额度重置了，那天还有 Codex 送重置卡，开心开心 🎉',
+      '11/27 晚上：额度用完了，难受 😣',
     ],
   },
   {

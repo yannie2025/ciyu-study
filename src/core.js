@@ -3,16 +3,61 @@ const FIELD_LABELS = {
   otherMeanings: '其他常用义', derivatives: '派生词', phrases: '常用搭配',
   roots: '词根词缀', examples: '双语例句', forms: '词形变化', context: '来源句', note: '个人备注',
 };
+
+function detectPlatform() {
+  const obsidianPlatform = typeof Platform !== 'undefined' && Platform ? Platform : null;
+  const nodePlatform = typeof process !== 'undefined' && process && typeof process.platform === 'string'
+    ? process.platform : '';
+  const ua = typeof navigator !== 'undefined' ? (navigator.userAgent || '') : '';
+  const navPlatform = typeof navigator !== 'undefined' ? (navigator.platform || '') : '';
+  const maxTouch = typeof navigator !== 'undefined' ? (navigator.maxTouchPoints || 0) : 0;
+
+  const isIosApp = Boolean(obsidianPlatform?.isIosApp)
+    || (!nodePlatform && (/iPad|iPhone|iPod/i.test(ua) || (/Mac/i.test(navPlatform) && maxTouch > 1)));
+  const isAndroidApp = Boolean(obsidianPlatform?.isAndroidApp) || (!nodePlatform && /Android/i.test(ua));
+  const isMobile = Boolean(obsidianPlatform?.isMobile) || isIosApp || isAndroidApp;
+  const isMacDesktop = !isMobile && (nodePlatform === 'darwin' || Boolean(obsidianPlatform?.isMacOS && obsidianPlatform?.isDesktopApp));
+  const isAppleKeyboard = isMacDesktop || isIosApp || /Mac|iPad|iPhone/i.test(navPlatform || ua);
+
+  return {
+    isMobile,
+    isIosApp,
+    isAndroidApp,
+    isDesktop: !isMobile,
+    isMacDesktop,
+    isAppleKeyboard,
+    supportsNativeMacTools: isMacDesktop,
+    supportsNodeHttp: !isMobile && typeof require === 'function',
+  };
+}
+
+function createUuid() {
+  if (typeof globalThis !== 'undefined' && globalThis.crypto && typeof globalThis.crypto.randomUUID === 'function') {
+    return globalThis.crypto.randomUUID();
+  }
+  try {
+    if (typeof require === 'function') {
+      const { randomUUID: nodeUuid } = require('crypto');
+      if (typeof nodeUuid === 'function') return nodeUuid();
+    }
+  } catch {}
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
+    const r = (Math.random() * 16) | 0;
+    const v = ch === 'x' ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
+}
 const LIST_FIELDS = new Set(['otherMeanings', 'derivatives', 'phrases', 'roots', 'examples', 'forms']);
 const REVIEW_DAYS = [1, 2, 4, 7, 15, 30, 60, 120];
 const DEFAULT_SETTINGS = {
   dictionaryPacks: ['common'], inference: null,
-  model: 'qwen2.5:1.5b', port: 11434, archiveFolder: '词屿/每日词汇',
+  model: 'qwen2.5:1.5b', port: 11434, baseUrl: '', archiveFolder: '词屿/每日词汇',
   examImportFolder: '词屿/六级题库/文字版', lastExamNote: '',
   cet6CatalogFolder: '词屿/六级题库/文字版/历年真题', lastCet6Index: '',
   speechEngine: 'human', speechAccent: 'us',
   colorTheme: 'system',
   customTheme: { accent: '#007aff', canvasBg: '#f4f6fb', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
+  studyTypography: { preset: 'memory-editorial', termSize: 16, bodySize: 14, lineHeight: 1.65 },
   githubRepo: 'yannie2025/ciyu-study',
   autoCheckUpdates: true,
   useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,

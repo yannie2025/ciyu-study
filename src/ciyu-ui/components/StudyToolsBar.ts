@@ -1,0 +1,265 @@
+import { el } from '../dom';
+import { createIcon } from '../icons';
+import type {
+  StudyDocFormat,
+  StudyTypographyPresetId,
+  StudyTypographySettings,
+} from '../types';
+
+export interface StudyTypographyPresetMeta {
+  id: StudyTypographyPresetId;
+  label: string;
+  hint: string;
+  termFont: string;
+  bodyFont: string;
+  termSize: number;
+  bodySize: number;
+  lineHeight: number;
+}
+
+export const UI_STUDY_TYPOGRAPHY_PRESETS: ReadonlyArray<StudyTypographyPresetMeta> = [
+  {
+    id: 'memory-editorial',
+    label: '记忆黄金',
+    hint: '推荐 · 词头醒目、中文舒适行距',
+    termFont: '"SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+    bodyFont: '"SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
+    termSize: 16,
+    bodySize: 14,
+    lineHeight: 1.65,
+  },
+  {
+    id: 'apple-clean',
+    label: '极简现代',
+    hint: '紧凑高效无衬线',
+    termFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+    bodyFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
+    termSize: 15,
+    bodySize: 13.5,
+    lineHeight: 1.55,
+  },
+  {
+    id: 'book-serif',
+    label: '纸质词典',
+    hint: '书刊衬线护眼阅读',
+    termFont: 'Georgia, "Times New Roman", "Songti SC", "SimSun", serif',
+    bodyFont: '"Songti SC", "Noto Serif CJK SC", Georgia, "SimSun", serif',
+    termSize: 16.5,
+    bodySize: 14,
+    lineHeight: 1.72,
+  },
+  {
+    id: 'mono-focus',
+    label: '等宽拼写',
+    hint: '等宽词头防看混字母',
+    termFont: '"SF Mono", ui-monospace, Menlo, Consolas, monospace',
+    bodyFont: '"SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif',
+    termSize: 15.5,
+    bodySize: 13.5,
+    lineHeight: 1.62,
+  },
+];
+
+export const DEFAULT_UI_TYPOGRAPHY: StudyTypographySettings = {
+  preset: 'memory-editorial',
+  termSize: 16,
+  bodySize: 14,
+  lineHeight: 1.65,
+};
+
+export function resolveUiTypography(raw?: StudyTypographySettings): StudyTypographySettings {
+  const preset =
+    UI_STUDY_TYPOGRAPHY_PRESETS.find((p) => p.id === raw?.preset) ??
+    UI_STUDY_TYPOGRAPHY_PRESETS[0];
+  return {
+    preset: preset.id,
+    termSize:
+      typeof raw?.termSize === 'number' && Number.isFinite(raw.termSize)
+        ? Math.max(13, Math.min(22, raw.termSize))
+        : preset.termSize,
+    bodySize:
+      typeof raw?.bodySize === 'number' && Number.isFinite(raw.bodySize)
+        ? Math.max(12, Math.min(18, raw.bodySize))
+        : preset.bodySize,
+    lineHeight:
+      typeof raw?.lineHeight === 'number' && Number.isFinite(raw.lineHeight)
+        ? Math.max(1.35, Math.min(2.0, raw.lineHeight))
+        : preset.lineHeight,
+  };
+}
+
+export function applyStudyTypographyVars(
+  target: HTMLElement,
+  raw?: StudyTypographySettings
+): void {
+  const t = resolveUiTypography(raw);
+  const preset =
+    UI_STUDY_TYPOGRAPHY_PRESETS.find((p) => p.id === t.preset) ??
+    UI_STUDY_TYPOGRAPHY_PRESETS[0];
+  target.style.setProperty('--ciyu-study-term-font', preset.termFont);
+  target.style.setProperty('--ciyu-study-body-font', preset.bodyFont);
+  target.style.setProperty('--ciyu-study-term-size', `${t.termSize}px`);
+  target.style.setProperty('--ciyu-study-body-size', `${t.bodySize}px`);
+  target.style.setProperty('--ciyu-study-line-height', String(t.lineHeight));
+}
+
+export function buildTypographyPanel(
+  current: StudyTypographySettings,
+  onChange: (next: StudyTypographySettings) => void
+): HTMLElement {
+  const panel = el('div', 'ciyu-surface ciyu-study-tool-drawer');
+
+  const presetRow = el('div', 'ciyu-study-tool-row');
+  presetRow.appendChild(el('span', 'ciyu-study-tool-label', '排版预设'));
+  const presetBtns = el('div', 'ciyu-study-tool-pills');
+  for (const p of UI_STUDY_TYPOGRAPHY_PRESETS) {
+    const btn = el(
+      'button',
+      current.preset === p.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+      p.label
+    );
+    btn.type = 'button';
+    btn.title = p.hint;
+    btn.setAttribute('aria-pressed', String(current.preset === p.id));
+    btn.addEventListener('click', () => {
+      onChange({
+        preset: p.id,
+        termSize: p.termSize,
+        bodySize: p.bodySize,
+        lineHeight: p.lineHeight,
+      });
+    });
+    presetBtns.appendChild(btn);
+  }
+  presetRow.appendChild(presetBtns);
+
+  const sizeRow = el('div', 'ciyu-study-tool-row');
+  sizeRow.appendChild(el('span', 'ciyu-study-tool-label', '字号微调'));
+  const steppers = el('div', 'ciyu-study-tool-pills');
+
+  const makeStepper = (
+    label: string,
+    val: number,
+    min: number,
+    max: number,
+    step: number,
+    apply: (v: number) => void
+  ) => {
+    const wrap = el('span', 'ciyu-study-stepper');
+    const minus = el('button', 'ciyu-mini-btn', '−');
+    minus.type = 'button';
+    minus.disabled = val <= min;
+    minus.addEventListener('click', () => apply(Math.max(min, Math.round((val - step) * 2) / 2)));
+
+    const read = el('span', 'ciyu-study-stepper-val', `${label} ${val}px`);
+
+    const plus = el('button', 'ciyu-mini-btn', '+');
+    plus.type = 'button';
+    plus.disabled = val >= max;
+    plus.addEventListener('click', () => apply(Math.min(max, Math.round((val + step) * 2) / 2)));
+
+    wrap.append(minus, read, plus);
+    return wrap;
+  };
+
+  steppers.append(
+    makeStepper('词头', current.termSize, 13, 22, 0.5, (v) =>
+      onChange({ ...current, termSize: v })
+    ),
+    makeStepper('释义', current.bodySize, 12, 18, 0.5, (v) =>
+      onChange({ ...current, bodySize: v })
+    )
+  );
+  sizeRow.appendChild(steppers);
+
+  const lhRow = el('div', 'ciyu-study-tool-row');
+  lhRow.appendChild(el('span', 'ciyu-study-tool-label', '行距密度'));
+  const lhPills = el('div', 'ciyu-study-tool-pills');
+  for (const opt of [
+    { label: '紧凑', value: 1.45 },
+    { label: '舒适（推荐）', value: 1.65 },
+    { label: '宽松', value: 1.85 },
+  ]) {
+    const active = Math.abs(current.lineHeight - opt.value) < 0.08;
+    const btn = el(
+      'button',
+      active ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+      opt.label
+    );
+    btn.type = 'button';
+    btn.addEventListener('click', () => onChange({ ...current, lineHeight: opt.value }));
+    lhPills.appendChild(btn);
+  }
+  const resetBtn = el('button', 'ciyu-mini-btn', '恢复默认');
+  resetBtn.type = 'button';
+  resetBtn.addEventListener('click', () => onChange({ ...DEFAULT_UI_TYPOGRAPHY }));
+  lhPills.appendChild(resetBtn);
+  lhRow.appendChild(lhPills);
+
+  panel.append(presetRow, sizeRow, lhRow);
+  return panel;
+}
+
+export function buildDocExchangePanel(options: {
+  scopeLabel: string;
+  hasRecords: boolean;
+  onExport?: (format: StudyDocFormat) => void | Promise<void>;
+  onImport?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
+}): HTMLElement {
+  const panel = el('div', 'ciyu-surface ciyu-study-tool-drawer');
+
+  const exportRow = el('div', 'ciyu-study-tool-row');
+  exportRow.appendChild(el('span', 'ciyu-study-tool-label', `一键导出${options.scopeLabel}`));
+  const exportPills = el('div', 'ciyu-study-tool-pills');
+  const formats: Array<{ id: StudyDocFormat; label: string; tip: string }> = [
+    { id: 'pdf', label: 'PDF 文档', tip: '按当前字体排版生成高清 A4 PDF（存入 词屿/导出/）' },
+    { id: 'docx', label: 'Word (.docx)', tip: '导出标准 Word 文档，可直接编辑打印' },
+    { id: 'ppt-images', label: 'PPT 照片集', tip: '生成 16:9 高清卡片照片（.png）+ 相册索引' },
+    { id: 'pptx', label: 'PPTX 演示稿', tip: '同时导出标准 .pptx 与 16:9 照片集' },
+  ];
+  for (const f of formats) {
+    const btn = el('button', 'ciyu-mini-btn', f.label);
+    btn.type = 'button';
+    btn.title = f.tip;
+    btn.disabled = !options.hasRecords;
+    btn.addEventListener('click', () => void options.onExport?.(f.id));
+    exportPills.appendChild(btn);
+  }
+  exportRow.appendChild(exportPills);
+
+  const importRow = el('div', 'ciyu-study-tool-row');
+  importRow.appendChild(el('span', 'ciyu-study-tool-label', `一键导入${options.scopeLabel}`));
+  const importPills = el('div', 'ciyu-study-tool-pills');
+
+  const fileInput = el('input');
+  fileInput.type = 'file';
+  fileInput.accept = '.pdf,.docx,.pptx,.txt,.md,.csv,.tsv';
+  fileInput.hidden = true;
+  fileInput.addEventListener('change', async () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = '';
+    if (!file) return;
+    const buf = await file.arrayBuffer();
+    await options.onImport?.(file.name, new Uint8Array(buf));
+  });
+
+  const importBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent');
+  importBtn.type = 'button';
+  importBtn.title = '支持 PDF / Word (.docx) / PPT (.pptx，含内嵌图片转照片) / TXT / MD';
+  importBtn.append(
+    createIcon('upload', 'sm'),
+    el('span', undefined, '选择 PDF / Word / PPT 导入')
+  );
+  importBtn.addEventListener('click', () => fileInput.click());
+
+  const hint = el(
+    'span',
+    'ciyu-toggle-desc',
+    '支持 PDF、Word(.docx)、PPT(.pptx 自动转照片提取)；缺失释义自动离线补全。'
+  );
+  importPills.append(importBtn, fileInput);
+  importRow.append(importPills);
+
+  panel.append(exportRow, importRow, hint);
+  return panel;
+}

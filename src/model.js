@@ -1,12 +1,92 @@
-const http = require('http');
+function createTimeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  if (typeof AbortController === 'undefined') return undefined;
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(new Error('请求超时')), ms);
+  return ctrl.signal;
+}
+
+function combineAbortSignals(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function') {
+    return AbortSignal.any([a, b]);
+  }
+  if (typeof AbortController === 'undefined') return a;
+  const ctrl = new AbortController();
+  const onAbort = src => { if (!ctrl.signal.aborted) ctrl.abort(src.reason); };
+  if (a.aborted) { ctrl.abort(a.reason); return ctrl.signal; }
+  if (b.aborted) { ctrl.abort(b.reason); return ctrl.signal; }
+  a.addEventListener('abort', () => onAbort(a), { once: true });
+  b.addEventListener('abort', () => onAbort(b), { once: true });
+  return ctrl.signal;
+}
+
+function resolveServiceBaseUrl(settings) {
+  const raw = clean(settings?.baseUrl || settings?.endpoint || '', 300).replace(/\/+$/u, '');
+  if (raw && /^https?:\/\/[^/\s]+/iu.test(raw)) return raw;
+  return `http://127.0.0.1:${settings?.port || 11434}`;
+}
+
+async function serviceRequestViaObsidian(settings, path, payload, { method = payload ? 'POST' : 'GET' } = {}) {
+  if (typeof requestUrl !== 'function') {
+    throw new Error('当前环境不支持网络请求。');
+  }
+  const baseUrl = resolveServiceBaseUrl(settings);
+  const url = `${baseUrl}${path}`;
+  const body = payload ? JSON.stringify(payload) : undefined;
+  const headers = {};
+  if (body) headers['Content-Type'] = 'application/json';
+  const apiKey = clean(settings?.apiKey || '', 300);
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  let response;
+  try {
+    response = await requestUrl({ url, method, headers, body, throw: false });
+  } catch (error) {
+    throw new Error(`无法连接模型服务（${baseUrl}）。请确认服务已启动且设备在同一网络。`);
+  }
+  const status = Number(response?.status) || 0;
+  let data = response?.json;
+  if (data === undefined && typeof response?.text === 'string' && response.text.trim()) {
+    try { data = JSON.parse(response.text.trim()); } catch {}
+  }
+  if (status === 404) {
+    throw new Error(method === 'DELETE'
+      ? '该模型已不在服务中，请重新检测模型列表。'
+      : '指定模型未安装，请在词屿设置中切换模型。');
+  }
+  if ((status !== 200 && !(method === 'DELETE' && status === 204)) || data?.error) {
+    const errMsg = typeof data?.error === 'string' ? data.error : data?.error?.message;
+    throw new Error(errMsg || `模型服务请求失败（HTTP ${status || '网络错误'}）。`);
+  }
+  return data;
+}
 
 function serviceRequest(settings, path, payload, { signal, onStatus, method = payload ? 'POST' : 'GET' } = {}) {
+  const baseUrl = resolveServiceBaseUrl(settings);
+  const isLoopbackHttp = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/iu.test(baseUrl);
+  let nodeHttp = null;
+  if (detectPlatform().supportsNodeHttp && isLoopbackHttp) {
+    try { nodeHttp = require('http'); } catch {}
+  }
+  if (!nodeHttp) {
+    return serviceRequestViaObsidian(settings, path, payload, { signal, onStatus, method });
+  }
+
   const body = payload ? JSON.stringify(payload) : undefined;
+  const apiKey = clean(settings?.apiKey || '', 300);
+  const headers = body
+    ? { 'Content-Type': 'application/json', 'Content-Length': new TextEncoder().encode(body).byteLength }
+    : {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
   return new Promise((resolve, reject) => {
-    const request = http.request({
+    const request = nodeHttp.request({
       hostname: '127.0.0.1', port: settings.port, path,
-      method, signal,
-      headers: body ? { 'Content-Type': 'application/json', 'Content-Length': new TextEncoder().encode(body).byteLength } : {},
+      method, signal, headers,
     }, response => {
       response.setEncoding('utf8');
       let buffer = '';
@@ -152,8 +232,8 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
     { role: 'system', content: instruction },
     { role: 'user', content: JSON.stringify({ word: cleanWord }) },
   ];
-  const timeout = AbortSignal.timeout(18_000);
-  const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const timeout = createTimeoutSignal(18_000);
+  const combinedSignal = combineAbortSignals(signal, timeout);
   const route = settings.inference;
   const usingCompatible = route?.provider === 'openai';
   const reply = usingCompatible
@@ -208,8 +288,8 @@ async function translateSentencePlainWithModel(settings, text, signal) {
     },
     { role: 'user', content: source },
   ];
-  const timeout = AbortSignal.timeout(20_000);
-  const combinedSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const timeout = createTimeoutSignal(20_000);
+  const combinedSignal = combineAbortSignals(signal, timeout);
   const route = settings.inference;
   const usingCompatible = route?.provider === 'openai';
   const reply = usingCompatible
@@ -250,6 +330,25 @@ async function translateQuestionWithModel(settings, question, signal) {
 }
 
 async function discoverLocalModels(settings, signal) {
+  const plat = detectPlatform();
+  if (plat.isMobile) {
+    const remoteBase = clean(settings?.baseUrl || settings?.endpoint || '', 300).replace(/\/+$/u, '');
+    if (!remoteBase || !/^https?:\/\/[^/\s]+/iu.test(remoteBase)) return [];
+    const endpoints = [
+      { provider: 'ollama', baseUrl: remoteBase, apiKey: settings?.apiKey || '', label: '局域网 Ollama' },
+      { provider: 'openai', baseUrl: remoteBase, apiKey: settings?.apiKey || '', label: '远程 OpenAI 兼容服务' },
+    ];
+    const result = await Promise.allSettled(endpoints.map(async endpoint => {
+      const timeout = createTimeoutSignal(2500);
+      const requestSignal = combineAbortSignals(timeout, signal);
+      const models = endpoint.provider === 'ollama'
+        ? (await modelInventory(endpoint, requestSignal)).map(item => item.id)
+        : (await serviceRequest(endpoint, '/v1/models', null, { signal: requestSignal }))?.data?.map(item => item.id);
+      return (models || []).filter(id => typeof id === 'string' && id.length < 240
+        && !/(?:embed|rerank|[-:]cloud)/iu.test(id)).map(model => ({ ...endpoint, model }));
+    }));
+    return result.flatMap(item => item.status === 'fulfilled' ? item.value : []);
+  }
   const ports = [...new Set([settings.port, 11434])];
   const endpoints = [
     ...ports.map(port => ({ provider: 'ollama', port, label: 'Ollama' })),
@@ -257,8 +356,8 @@ async function discoverLocalModels(settings, signal) {
     { provider: 'openai', port: 8080, label: '本机 OpenAI 兼容服务' },
   ];
   const result = await Promise.allSettled(endpoints.map(async endpoint => {
-    const timeout = AbortSignal.timeout(1800);
-    const requestSignal = signal ? AbortSignal.any([timeout, signal]) : timeout;
+    const timeout = createTimeoutSignal(1800);
+    const requestSignal = combineAbortSignals(timeout, signal);
     const models = endpoint.provider === 'ollama'
       ? (await modelInventory(endpoint, requestSignal)).map(item => item.id)
       : (await serviceRequest(endpoint, '/v1/models', null, { signal: requestSignal }))?.data?.map(item => item.id);

@@ -1,6 +1,12 @@
 import { el } from '../dom';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
+import {
+  applyStudyTypographyVars,
+  buildDocExchangePanel,
+  buildTypographyPanel,
+  resolveUiTypography,
+} from './StudyToolsBar';
 import type {
   UIComponentHandle,
   VocabularyDraft,
@@ -19,6 +25,7 @@ export function createVocabularyView(
 ): UIComponentHandle<VocabularyViewProps> {
   let props = initialProps;
   let editorMode: null | { type: 'add' } | { type: 'edit'; item: VocabularyItem } = null;
+  let activeToolDrawer: null | 'typo' | 'doc' = null;
   let confirmingDeleteId: string | null = null;
   let confirmDeleteTimer: number | null = null;
 
@@ -129,12 +136,59 @@ export function createVocabularyView(
     const exportBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
     exportBtn.type = 'button';
     exportBtn.title = '导出为 Anki 牌组 (.tsv)';
-    exportBtn.append(createIcon('upload', 'sm'), el('span', undefined, '导出'));
+    exportBtn.append(createIcon('upload', 'sm'), el('span', undefined, 'Anki'));
     exportBtn.addEventListener('click', () => callbacks.onExportAnki?.());
 
-    actions.append(addBtn, exportBtn);
+    const docBtn = el(
+      'button',
+      activeToolDrawer === 'doc'
+        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
+    );
+    docBtn.type = 'button';
+    docBtn.title = '一键导出 / 导入 PDF、Word (.docx)、PPT 照片与 PPTX';
+    docBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'doc'));
+    docBtn.append(createIcon('file-text', 'sm'), el('span', undefined, '导入/导出'));
+    docBtn.addEventListener('click', () => {
+      activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+      renderSummary();
+    });
+
+    const typoBtn = el(
+      'button',
+      activeToolDrawer === 'typo'
+        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
+      '排版 Aa'
+    );
+    typoBtn.type = 'button';
+    typoBtn.title = '切换生词本字体预设或自由调整字号与行距（导出同步生效）';
+    typoBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'typo'));
+    typoBtn.addEventListener('click', () => {
+      activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
+      renderSummary();
+    });
+
+    actions.append(addBtn, docBtn, typoBtn, exportBtn);
     strip.append(statGroup, actions);
     summaryHost.appendChild(strip);
+
+    if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
+      summaryHost.appendChild(
+        buildTypographyPanel(resolveUiTypography(props.typography), (next) =>
+          callbacks.onChangeTypography?.(next)
+        )
+      );
+    } else if (activeToolDrawer === 'doc') {
+      summaryHost.appendChild(
+        buildDocExchangePanel({
+          scopeLabel: '生词本',
+          hasRecords: props.items.length > 0,
+          onExport: callbacks.onExportDocument,
+          onImport: callbacks.onImportDocument,
+        })
+      );
+    }
   }
 
   function renderEditor(): void {
@@ -445,6 +499,7 @@ export function createVocabularyView(
   }
 
   function renderAll(): void {
+    applyStudyTypographyVars(root, props.typography);
     if (document.activeElement !== searchInput && searchInput.value !== props.searchQuery) {
       searchInput.value = props.searchQuery;
       clearBtn.hidden = searchInput.value.length === 0;

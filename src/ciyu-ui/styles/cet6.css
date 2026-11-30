@@ -2680,3 +2680,29 @@
   border-color: var(--ciyu-border-subtle);
   border-left: 2.5px solid var(--ciyu-accent);
 }
+
+/* iPadOS / 触控设备：听力播放器进度条与播放圆钮加大热区，适配手指/Apple Pencil 精准拖动 */
+@media (hover: none), (pointer: coarse) {
+  .ciyu-ui .ciyu-play-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .ciyu-ui .ciyu-scrubber-bar {
+    height: 34px;
+  }
+
+  .ciyu-ui .ciyu-scrubber-track {
+    height: 6px;
+  }
+
+  .ciyu-ui .ciyu-scrubber-thumb {
+    width: 20px;
+    height: 20px;
+  }
+
+  .ciyu-ui .ciyu-group-pill {
+    min-height: 34px;
+    padding: 5px 12px;
+  }
+}

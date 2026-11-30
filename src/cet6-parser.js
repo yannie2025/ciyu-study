@@ -51,6 +51,9 @@ function cet6Callout(title, markdown) {
 }
 
 function parseCet6HtmlDom(html) {
+  if (typeof DOMParser !== 'undefined') {
+    return new DOMParser().parseFromString(String(html || ''), 'text/html');
+  }
   if (typeof document !== 'undefined' && document.createElement) {
     const template = document.createElement('template');
     template.innerHTML = html;

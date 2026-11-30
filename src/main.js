@@ -1,8 +1,8 @@
 const {
   Plugin, ItemView, Modal, Notice: ObsidianNotice, PluginSettingTab, Setting, FuzzySuggestModal,
-  MarkdownView, TFile, TFolder, normalizePath, loadPdfJs, requestUrl, addIcon,
+  MarkdownView, TFile, TFolder, normalizePath, loadPdfJs, requestUrl, addIcon, Platform,
 } = require('obsidian');
-const { randomUUID } = require('crypto');
+const randomUUID = createUuid;
 
 class Notice {
   constructor(message, duration) {
@@ -153,7 +153,7 @@ module.exports = class CiyuPlugin extends Plugin {
       this.cet6Controller.notify();
     } });
     this.addCommand({ id: 'open-dictionaries', name: '打开词库', callback: () => this.showStudy('dictionaries').catch(reportError) });
-    if (process.platform === 'darwin') {
+    if (detectPlatform().isMacDesktop) {
       this.addCommand({
         id: 'capture-image-ocr',
         name: '截图识别图片中的单词',
@@ -165,7 +165,7 @@ module.exports = class CiyuPlugin extends Plugin {
       const target = event.target;
       if (!(target instanceof HTMLImageElement)) return;
       if (!target.closest('.markdown-preview-view, .markdown-source-view')) return;
-      if (process.platform !== 'darwin' || typeof Menu === 'undefined') return;
+      if (!detectPlatform().isMacDesktop || typeof Menu === 'undefined') return;
       const menu = new Menu();
       menu.addItem(item => {
         item
@@ -1347,6 +1347,8 @@ module.exports = class CiyuPlugin extends Plugin {
     }
 
     const audio = new Audio(objectUrl);
+    audio.playsInline = true;
+    audio.setAttribute?.('playsinline', '');
     this.speechAudio = audio;
     const finish = () => {
       if (this.speechAudio !== audio) return;
@@ -1407,7 +1409,7 @@ module.exports = class CiyuPlugin extends Plugin {
 
   speakSystem(term, accent = 'us', seq = this.speechSeq) {
     if (this.speechSeq !== seq) return;
-    if (process.platform === 'darwin') {
+    if (detectPlatform().isMacDesktop) {
       const voice = this.pickMacVoice(term, accent);
       this.speakOnMac(term, voice);
       return;

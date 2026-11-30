@@ -6,7 +6,7 @@ const { buildSync, transformSync } = require('esbuild');
 
 const project = join(__dirname, '..');
 const output = process.argv[2] || join(project, 'dist', 'ciyu-study');
-const runtime = ['core.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-parser.js', 'cet6-alignment.js', 'ui.js', 'settings-ui.js'];
+const runtime = ['core.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'doc-exchange.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-parser.js', 'cet6-alignment.js', 'ui.js', 'settings-ui.js'];
 const code = runtime.map(file =>
   '// src/' + file + '\n' + readFileSync(join(project, 'src', file), 'utf8'),
 ).join('\n');
@@ -20,17 +20,17 @@ const bundle = buildSync({
   legalComments: 'none',
   format: 'iife',
   globalName: 'CiyuUI',
-  target: 'chrome116',
+  target: ['chrome116', 'safari16.4'],
 }).outputFiles;
 const bundled = extension => bundle.find(file => extname(file.path) === extension).text;
 mkdirSync(output, { recursive: true });
 const rawJs = "'use strict';\n" + bundled('.js') + '\n' + code;
-const minJs = transformSync(rawJs, { loader: 'js', minify: true, legalComments: 'none', target: 'chrome116' }).code;
+const minJs = transformSync(rawJs, { loader: 'js', minify: true, legalComments: 'none', target: ['chrome116', 'safari16.4'] }).code;
 const rawCss = bundled('.css') + '\n' + readFileSync(join(project, 'styles.css'), 'utf8');
-const minCss = transformSync(rawCss, { loader: 'css', minify: true, legalComments: 'none', target: 'chrome116' }).code;
+const minCss = transformSync(rawCss, { loader: 'css', minify: true, legalComments: 'none', target: ['chrome116', 'safari16.4'] }).code;
 writeFileSync(join(output, 'main.js'), minJs);
 writeFileSync(join(output, 'styles.css'), minCss);
-for (const file of ['manifest.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(project, file), join(output, file));
+for (const file of ['manifest.json', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(project, file), join(output, file));
 
 // 仅内置核心离线词库（common + cet6）并 gzip 预压缩；其余考试词库支持在设置内按需下载并本地缓存
 const dictOut = join(output, 'dictionaries');

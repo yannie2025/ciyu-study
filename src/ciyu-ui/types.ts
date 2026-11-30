@@ -207,10 +207,26 @@ export interface VocabularyDraft {
   sourceSentence: string;
 }
 
+export type StudyTypographyPresetId =
+  | 'memory-editorial'
+  | 'apple-clean'
+  | 'book-serif'
+  | 'mono-focus';
+
+export interface StudyTypographySettings {
+  preset: StudyTypographyPresetId;
+  termSize: number;
+  bodySize: number;
+  lineHeight: number;
+}
+
+export type StudyDocFormat = 'pdf' | 'docx' | 'ppt-images' | 'pptx';
+
 export interface VocabularyViewProps {
   items: VocabularyItem[];
   searchQuery: string;
   dueTodayCount: number;
+  typography?: StudyTypographySettings;
 }
 
 export interface VocabularyViewCallbacks {
@@ -226,6 +242,9 @@ export interface VocabularyViewCallbacks {
   onStartReview?: () => void;
   onExportAnki?: () => void;
   onInspectWord?: (word: string, id: string) => void;
+  onChangeTypography?: (next: StudyTypographySettings) => void;
+  onExportDocument?: (format: StudyDocFormat) => void | Promise<void>;
+  onImportDocument?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
 }
 
 /* ---------- 生词本三合一快捷批量导入弹窗 ---------- */
@@ -370,6 +389,7 @@ export interface DailyArchiveGroup {
 
 export interface ArchiveViewProps {
   groups: DailyArchiveGroup[];
+  typography?: StudyTypographySettings;
   /** 点完「定位词块」后记录的跳转前原笔记，支持一键返回 */
   returnTarget?: {
     path: string;
@@ -389,6 +409,9 @@ export interface ArchiveViewCallbacks {
     term: string,
     patch: { roots: string[]; derivatives: string[] }
   ) => Promise<void> | void;
+  onChangeTypography?: (next: StudyTypographySettings) => void;
+  onExportDocument?: (format: StudyDocFormat) => void | Promise<void>;
+  onImportDocument?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
 }
 
 /* ==================== 6. 模型设置 ==================== */
