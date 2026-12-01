@@ -630,12 +630,12 @@
   will-change: transform;
 }
 
-/* 桌面端 Chromium 开启边缘色散时，在水滴透镜上叠加真实 RGB 像素色散折射滤镜 */
+/* 桌面端不叠加易出黑底的 feImage 滤镜，统一采用纯 CSS 零伪影清透玻璃水滴 */
 .ciyu-ui[data-liquid-refract="on"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
 .ciyu-ui[data-liquid-refract="on"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
 .ciyu-ui[data-liquid-refract="on"] .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
 .ciyu-ui[data-liquid-refract="on"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
-  backdrop-filter: url(#ciyu-liquid-droplet) blur(0.35px) saturate(215%) contrast(1.08) brightness(1.03);
+  backdrop-filter: blur(0.6px) saturate(185%) contrast(1.04) brightness(1.02);
 }
 
 .theme-dark .ciyu-ui .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
@@ -3350,14 +3350,12 @@
     scrollbar-width: thin;
     padding: 8px;
     border-radius: 22px;
-    background-color: var(--ciyu-glass-bg);
-    background-image: var(--ciyu-glass-sheen);
-    border: 1px solid var(--ciyu-border-glass);
+    background-color: rgba(255, 255, 255, 0.82);
+    background-image: none;
+    border: 0.5px solid rgba(15, 23, 42, 0.06);
     box-shadow:
-      var(--ciyu-specular-top),
-      var(--ciyu-specular-rim),
-      var(--ciyu-specular-bottom),
-      0 10px 28px rgba(0, 0, 0, 0.06);
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      0 6px 20px rgba(15, 23, 42, 0.04);
     backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(var(--ciyu-glass-saturate))
       brightness(var(--ciyu-glass-brightness, 1));
     -webkit-backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(var(--ciyu-glass-saturate))
@@ -3419,18 +3417,25 @@
   left: 8px;
   right: 8px;
   z-index: 1;
-  border-radius: 14px;
+  border-radius: 999px;
   pointer-events: none;
-  background: var(--ciyu-glass-thumb-bg);
+  background: rgba(0, 122, 255, 0.085);
   box-shadow:
-    var(--ciyu-specular-top),
-    0 3px 12px rgba(24, 46, 74, 0.1),
-    0 0 0 0.5px var(--ciyu-border-outer);
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 4px rgba(0, 122, 255, 0.06);
   transition:
     transform 185ms cubic-bezier(0.22, 1, 0.36, 1),
     height 150ms cubic-bezier(0.22, 1, 0.36, 1),
     background 120ms ease,
     box-shadow 120ms ease;
+}
+
+.theme-dark .ciyu-ui .ciyu-apple-nav-lens,
+.ciyu-ui[data-theme="dark"] .ciyu-apple-nav-lens {
+  background: rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 2px 8px rgba(0, 0, 0, 0.24);
 }
 
 /* 左侧精致 3px 强调色微指示条（拖拽或激活时更显 Apple 级精密层级） */
@@ -3543,9 +3548,11 @@
 
 .ciyu-ui .ciyu-apple-nav-item--active .ciyu-squircle,
 .ciyu-ui .ciyu-apple-nav-item[data-drag-hover="true"] .ciyu-squircle {
-  transform: scale(1.08);
-  transition: transform 200ms cubic-bezier(0.34, 1.56, 0.64, 1), box-shadow 180ms ease;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16), inset 0 0.5px 0 rgba(255, 255, 255, 0.45);
+  transform: scale(1.06);
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 160ms ease, color 160ms ease;
+  background: rgba(0, 122, 255, 0.14);
+  color: var(--ciyu-accent, #007aff);
+  box-shadow: none;
 }
 
 .ciyu-ui .ciyu-apple-nav-label {
@@ -3675,19 +3682,18 @@
 }
 
 /* Apple iOS 27 Layered App Icon 风格 Squircle 图标底板（多层玻璃高光 + 微斜切底边） */
+/* 低饱和柔和磨砂圆角图标（克制护眼，不再使用高饱和霓虹色块） */
 .ciyu-ui .ciyu-squircle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 26px;
   height: 26px;
-  border-radius: 7.5px;
+  border-radius: 8px;
   flex-shrink: 0;
-  color: #ffffff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.48),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.14),
-    0 1.5px 4px rgba(0, 0, 0, 0.12);
+  background: rgba(120, 120, 128, 0.1);
+  color: var(--ciyu-text-secondary);
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.6);
 }
 
 .ciyu-ui .ciyu-squircle svg {
@@ -3696,35 +3702,96 @@
 }
 
 .ciyu-ui .ciyu-squircle--blue {
-  background: linear-gradient(180deg, #3294ff 0%, #007aff 100%);
+  background: rgba(59, 130, 246, 0.11);
+  color: #2f6db8;
 }
 
 .ciyu-ui .ciyu-squircle--cyan {
-  background: linear-gradient(180deg, #5ac8fa 0%, #32ade6 100%);
+  background: rgba(14, 165, 233, 0.11);
+  color: #247ba0;
 }
 
 .ciyu-ui .ciyu-squircle--pink {
-  background: linear-gradient(180deg, #ff5c77 0%, #ff2d55 100%);
+  background: rgba(225, 91, 118, 0.11);
+  color: #b44b62;
 }
 
 .ciyu-ui .ciyu-squircle--indigo {
-  background: linear-gradient(180deg, #7472ea 0%, #5856d6 100%);
+  background: rgba(99, 102, 241, 0.11);
+  color: #4f52b0;
 }
 
 .ciyu-ui .ciyu-squircle--purple {
-  background: linear-gradient(180deg, #c66de8 0%, #af52de 100%);
+  background: rgba(139, 92, 246, 0.11);
+  color: #6d4ea8;
 }
 
 .ciyu-ui .ciyu-squircle--orange {
-  background: linear-gradient(180deg, #ffad33 0%, #ff9500 100%);
+  background: rgba(217, 138, 43, 0.12);
+  color: #a66a22;
 }
 
 .ciyu-ui .ciyu-squircle--green {
-  background: linear-gradient(180deg, #4cd964 0%, #34c759 100%);
+  background: rgba(52, 168, 99, 0.11);
+  color: #2e8453;
 }
 
 .ciyu-ui .ciyu-squircle--gray {
-  background: linear-gradient(180deg, #9c9ca3 0%, #7c7c84 100%);
+  background: rgba(120, 120, 128, 0.11);
+  color: #63666f;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle {
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--blue,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--blue {
+  background: rgba(96, 165, 250, 0.16);
+  color: #8ab9f8;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--cyan,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--cyan {
+  background: rgba(56, 189, 248, 0.16);
+  color: #7ccbe8;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--pink,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--pink {
+  background: rgba(244, 114, 150, 0.16);
+  color: #e892a8;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--indigo,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--indigo {
+  background: rgba(129, 140, 248, 0.16);
+  color: #a3a8f2;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--purple,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--purple {
+  background: rgba(167, 139, 250, 0.16);
+  color: #bca5f5;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--orange,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--orange {
+  background: rgba(245, 176, 86, 0.16);
+  color: #e6b877;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--green,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--green {
+  background: rgba(74, 222, 128, 0.15);
+  color: #7cd49c;
+}
+
+.theme-dark .ciyu-ui .ciyu-squircle--gray,
+.ciyu-ui[data-theme="dark"] .ciyu-squircle--gray {
+  background: rgba(161, 161, 170, 0.16);
+  color: #b4b4bd;
 }
 
 /* iOS 27 悬浮液态玻璃分段控件（Segmented Control） */
@@ -6361,29 +6428,29 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   -webkit-backdrop-filter: none !important;
 }
 
-/* 4. 顶部分段器双层物理高光折射槽（去生硬灰描边） */
+/* 4. 顶部分段器纯白通透悬浮胶囊（去除内部灰底凹槽，拖动水滴时内部纯净无灰） */
 .ciyu-ui .ciyu-segmented {
-  border: none !important;
-  background: color-mix(in srgb, var(--ciyu-text-primary) 5.5%, transparent) !important;
+  border: 0.5px solid rgba(15, 23, 42, 0.06) !important;
+  background: rgba(255, 255, 255, 0.94) !important;
   box-shadow:
-    inset 0 1px 2px rgba(15, 23, 42, 0.05),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.75) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.98),
+    0 2px 10px rgba(15, 23, 42, 0.04) !important;
 }
 
 .theme-dark .ciyu-ui .ciyu-segmented,
 .ciyu-ui[data-theme="dark"] .ciyu-segmented {
-  background: rgba(255, 255, 255, 0.06) !important;
+  border: 0.5px solid rgba(255, 255, 255, 0.09) !important;
+  background: rgba(34, 36, 42, 0.88) !important;
   box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.35),
-    inset 0 -0.5px 0 rgba(255, 255, 255, 0.08) !important;
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 14px rgba(0, 0, 0, 0.28) !important;
 }
 
 .ciyu-ui .ciyu-segmented:not([data-dragging="true"]):not([data-gliding="true"]) .ciyu-seg-lens {
-  background: rgba(255, 255, 255, 0.78);
+  background: rgba(0, 122, 255, 0.085);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 2px 8px rgba(15, 23, 42, 0.07),
-    0 0.5px 1px rgba(15, 23, 42, 0.05);
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 4px rgba(0, 122, 255, 0.08);
 }
 
 .theme-dark .ciyu-ui .ciyu-segmented:not([data-dragging="true"]):not([data-gliding="true"]) .ciyu-seg-lens,
@@ -6503,9 +6570,9 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 .ciyu-ui .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
 .ciyu-ui .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
 .ciyu-ui .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
-.ciyu-ui .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
-  top: -3px !important;
-  bottom: -3px !important;
+.ciyu-ui .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens,
+.ciyu-ui .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
+.ciyu-ui .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens {
   z-index: 4 !important;
   background:
     radial-gradient(75% 26% at 50% 4%, rgba(255, 255, 255, 0.78) 0%, transparent 100%),
@@ -6521,12 +6588,22 @@ body.ciyu-reading-lock-active .markdown-reading-view {
     0 1px 4px rgba(15, 28, 56, 0.06) !important;
 }
 
+.ciyu-ui .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
+.ciyu-ui .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
+.ciyu-ui .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
+  top: -3px !important;
+  bottom: -3px !important;
+}
+
 .ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
 .ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
 .ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
-.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
-  backdrop-filter: url(#ciyu-liquid-droplet) saturate(165%) contrast(1.04) !important;
-  -webkit-backdrop-filter: url(#ciyu-liquid-droplet) saturate(165%) contrast(1.04) !important;
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens {
+  backdrop-filter: blur(0.6px) saturate(185%) contrast(1.04) brightness(1.02) !important;
+  -webkit-backdrop-filter: blur(0.6px) saturate(185%) contrast(1.04) brightness(1.02) !important;
 }
 
 /* 深色模式柔和微棱镜色散（克制不刺眼） */

@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.4.1';
+export const CIYU_VERSION = '1.4.2';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.4.2',
+    date: '2026-12-01',
+    title: '顶部与设置侧栏清透纯白玻璃水滴及低饱和护眼图标精修',
+    highlights: [
+      '去除顶部导航栏内部灰底凹槽与设置侧栏黑底伪影，全平台统一为纯 CSS 零伪影清透纯白玻璃水滴',
+      '设置左侧导航图标全面降饱和为柔和半透明磨砂底 + 沉静彩色线条图标（浅色/深色自适应），并同步全圆角水滴透镜交互',
+    ],
+  },
   {
     version: '1.4.1',
     date: '2026-12-01',
