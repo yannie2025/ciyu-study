@@ -10,7 +10,7 @@
 
 | 划词查词与词根词族拆解 | 六级宽屏精听与音柱波形 | 学习笔记与多格式导出 |
 | :---: | :---: | :---: |
-| ![划词查词与词根拆解](docs/screenshots/v06-redrawn-dict-notes-light.png) | ![六级宽屏精听与音柱](docs/screenshots/cet6-listening-light.png) | ![学习笔记与卡片排版](docs/screenshots/v06-redrawn-notes-light.png) |
+| ![划词查词与词根拆解](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v06-redrawn-dict-notes-light.png) | ![六级宽屏精听与音柱](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/cet6-listening-light.png) | ![学习笔记与卡片排版](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v06-redrawn-notes-light.png) |
 
 ---
 
