@@ -121,7 +121,15 @@ function parseCet6PaperStructured(paper, html) {
   if (!writingPrompt) throw new Error('来源缺少写作题。');
   if (!sourceZh) throw new Error('来源缺少翻译题。');
 
-  const sectionTitles = { A: '长对话', B: '短文理解', C: '讲座或讲话' };
+  const isCet4 = paper?.examLevel === 'cet4' || String(paper?.id || '').startsWith('cet4-');
+  const sectionTitles = isCet4
+    ? { A: '新闻报道', B: '长对话', C: '短文理解' }
+    : { A: '长对话', B: '短文理解', C: '讲座或讲话' };
+  const inferListeningSection = (firstQNo, fallback = 'A') => {
+    if (!Number.isFinite(firstQNo)) return fallback;
+    if (isCet4) return firstQNo <= 7 ? 'A' : firstQNo <= 15 ? 'B' : 'C';
+    return firstQNo <= 8 ? 'A' : firstQNo <= 15 ? 'B' : 'C';
+  };
   const formatClipClock = sec => {
     if (!Number.isFinite(sec) || sec < 0) return '';
     const total = Math.floor(sec);
@@ -144,11 +152,14 @@ function parseCet6PaperStructured(paper, html) {
       heading.querySelectorAll('button').forEach(btn => btn.remove());
       const rawName = cet6PlainText(heading);
       const secMatch = rawName.match(/^Section ([ABC])\b/u);
-      const sec = secMatch?.[1] || 'A';
+      const explicitSec = secMatch?.[1] || '';
+      const qRangeMatch = rawName.match(/Questions?\s+(\d+)/iu);
+      const sec = explicitSec || inferListeningSection(qRangeMatch ? Number(qRangeMatch[1]) : NaN, 'A');
       const shortTitle = rawName.replace(/^Section [ABC]\s*·\s*[^·]+·\s*/u, '').trim() || rawName;
       currentGroup = {
         id: `${paper.id}-grp-${listeningGroups.length + 1}`,
         section: sec,
+        _explicitSection: Boolean(explicitSec),
         sectionLabel: `Section ${sec} · ${sectionTitles[sec] || '听力'}`,
         title: shortTitle,
         questionRange: '',
@@ -198,7 +209,12 @@ function parseCet6PaperStructured(paper, html) {
       const firstNo = grp.questions[0].number;
       const lastNo = grp.questions[grp.questions.length - 1].number;
       grp.questionRange = `${firstNo}–${lastNo} 题`;
+      if (!grp._explicitSection) {
+        grp.section = inferListeningSection(firstNo, grp.section);
+        grp.sectionLabel = `Section ${grp.section} · ${sectionTitles[grp.section] || '听力'}`;
+      }
     }
+    delete grp._explicitSection;
     if (sectionDirections.has(grp.section) && !listeningGroups.some(g => g.section === grp.section && g.directions)) {
       grp.directions = sectionDirections.get(grp.section);
     }

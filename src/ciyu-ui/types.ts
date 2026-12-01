@@ -654,7 +654,10 @@ export interface Cet6SessionGroup {
   papers: Cet6PaperSummary[];
 }
 
+export type ExamLevel = 'cet6' | 'cet4';
+
 export interface ExamBankViewProps {
+  examLevel?: ExamLevel;
   vaultName: string;
   targetFolder: string;
   vaultPaths: Cet6VaultPaths;
@@ -695,6 +698,7 @@ export interface ExamBankViewProps {
 }
 
 export interface ExamBankViewCallbacks {
+  onSwitchExamLevel?: (level: ExamLevel) => void;
   onTogglePaperSelect?: (paperId: string, selected: boolean) => void;
   onToggleSessionSelect?: (sessionId: string, selected: boolean) => void;
   onSelectAllPapers?: () => void;
@@ -943,6 +947,7 @@ export interface ListeningSelfCheckState {
 }
 
 export interface ListeningIntensiveProps {
+  examLevel?: ExamLevel;
   paperId: string;
   paperTitle: string;
   isWideOpen?: boolean;
@@ -1010,6 +1015,7 @@ export interface ListeningIntensiveProps {
 }
 
 export interface ListeningIntensiveCallbacks {
+  onSwitchExamLevel?: (level: ExamLevel) => void;
   onBackToBank?: () => void;
   onSelectPaper?: (paperId: string) => void;
   onRetryLoadPaper?: (paperId: string) => void;

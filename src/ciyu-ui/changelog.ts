@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.3.3';
+export const CIYU_VERSION = '1.3.4';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.3.4',
+    date: '2026-12-01',
+    title: '接入四级 18 套真题与听力精听、四六级一键切换及点空白防误触修复',
+    highlights: [
+      '新增大学英语四级（CET-4）2023 年 12 月 – 2026 年 6 月共 18 套历年真题与在线/离线听力精听，自动识别四级 8 组听力分段（新闻报道 / 长对话 / 短文理解），并使用独立 词屿/四级题库/ 目录与六级完全隔离',
+      '题库页与听力精听顶栏新增「六级 / 四级」一键切换控件，并新增启动四级听力自查与双栏宽屏四级听力命令',
+      '修复点击或悬停空白处误吸附识别附近单词的问题：基于单词真实可视矩形框（±4px）严格命中校验，点空白不再误查词并自动收起速览微卡',
+    ],
+  },
   {
     version: '1.3.3',
     date: '2026-12-01',

@@ -108,18 +108,40 @@ function wordAndSentenceAtPoint(doc, clientX, clientY) {
   const rawWord = text.slice(start, end).replace(/^['-]+|['-]+$/gu, '');
   if (!rawWord || rawWord.length < 2 || !/[A-Za-z]/u.test(rawWord)) return null;
 
-  // 提取所在句子上下文
-  const para = (node.parentElement?.textContent || text).replace(/\s+/gu, ' ').trim();
-  const sentences = para.split(/(?<=[.!?])\s+/u);
-  const sentence = sentences.find(s => s.toLowerCase().includes(rawWord.toLowerCase())) || para.slice(0, 220);
-
   let rect = null;
+  let hitInside = false;
   try {
     const r = doc.createRange();
     r.setStart(node, start);
     r.setEnd(node, end);
-    rect = r.getBoundingClientRect();
+    const rects = typeof r.getClientRects === 'function' ? [...r.getClientRects()] : [];
+    const fallbackRect = r.getBoundingClientRect();
+    const candidates = rects.length ? rects : (fallbackRect ? [fallbackRect] : []);
+    // 严格校验点击/悬停坐标确实落在该单词可视框内（仅保留 ±4px 自然边缘容差），防止点空白处误吸附到附近单词
+    const padX = 4;
+    const padY = 4;
+    for (const box of candidates) {
+      if (!box || box.width <= 0 || box.height <= 0) continue;
+      if (
+        clientX >= box.left - padX &&
+        clientX <= box.right + padX &&
+        clientY >= box.top - padY &&
+        clientY <= box.bottom + padY
+      ) {
+        hitInside = true;
+        rect = box;
+        break;
+      }
+    }
+    if (!rect) rect = fallbackRect;
   } catch {}
+
+  if (!hitInside) return null;
+
+  // 提取所在句子上下文
+  const para = (node.parentElement?.textContent || text).replace(/\s+/gu, ' ').trim();
+  const sentences = para.split(/(?<=[.!?])\s+/u);
+  const sentence = sentences.find(s => s.toLowerCase().includes(rawWord.toLowerCase())) || para.slice(0, 220);
 
   return { word: rawWord, sentence: sentence.slice(0, 260), rect };
 }
@@ -520,43 +542,147 @@ class IpadPencilController {
     svg.setAttribute('width', String(vw));
     svg.setAttribute('height', String(vh));
 
-    // 多行框选美学对齐：除最后一行精准止步于末词外，前面各行右端严格对齐同一条垂直边线；
-    // 除首行从首词起笔外，后续各行左端也对齐同一条垂直边线，视觉平整高级
-    const aligned = lines.map(l => ({ ...l }));
-    if (aligned.length >= 2) {
-      const unifiedRight = Math.max(...aligned.slice(0, -1).map(l => l.right));
-      const unifiedLeft = Math.min(...aligned.slice(1).map(l => l.left));
-      for (let i = 0; i < aligned.length; i++) {
-        if (i < aligned.length - 1) {
-          aligned[i].right = Math.max(aligned[i].right, unifiedRight);
+    // 多行框选美学对齐：显式提取 DOMRect 坐标（避免 { ...DOMRect } 丢失原型 getter 变成 NaN 导致单点无高亮）；
+    // 除最后一行精准止步于末词外，前面各行右端严格对齐同一条垂直边线，后续各行左端对齐
+    const aligned = lines
+      .map(l => {
+        if (!l) return null;
+        const left = Number(l.left);
+        const top = Number(l.top);
+        const width = Number.isFinite(Number(l.width)) ? Number(l.width) : Number(l.right) - left;
+        const height = Number.isFinite(Number(l.height)) ? Number(l.height) : Number(l.bottom) - top;
+        const right = Number.isFinite(Number(l.right)) ? Number(l.right) : left + width;
+        const bottom = Number.isFinite(Number(l.bottom)) ? Number(l.bottom) : top + height;
+        if (
+          !Number.isFinite(left) ||
+          !Number.isFinite(top) ||
+          !Number.isFinite(width) ||
+          !Number.isFinite(height) ||
+          width <= 0 ||
+          height <= 0
+        ) {
+          return null;
         }
-        if (i > 0) {
-          aligned[i].left = Math.min(aligned[i].left, unifiedLeft);
-        }
-        aligned[i].width = aligned[i].right - aligned[i].left;
-      }
+        return { left, top, right, bottom, width, height };
+      })
+      .filter(Boolean);
+    if (!aligned.length) {
+      this.hideWordHighlight();
+      return;
     }
-
-    for (let i = 0; i < aligned.length; i++) {
-      const cur = aligned[i];
-      const next = aligned[i + 1];
-      const x = Math.max(0, cur.left - padX);
-      const y = Math.max(0, cur.top - padY);
-      const w = Math.max(2, cur.width + padX * 2);
-      // 相邻行无缝衔接，融为一体无断层
-      let bottom = cur.top + cur.height + padY;
-      if (next && next.top - bottom >= -4 && next.top - bottom <= 16) {
-        bottom = next.top + 1;
+    // 2. 用单个 SVG 连续外轮廓 <path> 绘制：
+    //    左右两侧完全平直对齐，绝无逐行圆角拼接造成的锯齿/波浪边；
+    //    仅在外角与首尾缩进转角处做柔和圆角过渡，末行依然精准止步于最后一个词
+    const buildRoundedOrthoPath = (rawPts, radius = 8) => {
+      const pts = [];
+      for (const p of rawPts) {
+        const prev = pts[pts.length - 1];
+        if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y) > 0.5) {
+          pts.push(p);
+        }
       }
-      const h = Math.max(4, bottom - y);
+      if (pts.length > 1 && Math.hypot(pts[0].x - pts[pts.length - 1].x, pts[0].y - pts[pts.length - 1].y) <= 0.5) {
+        pts.pop();
+      }
+      if (pts.length < 3) return '';
+      const n = pts.length;
+      const cmds = [];
+      for (let i = 0; i < n; i++) {
+        const prev = pts[(i - 1 + n) % n];
+        const curr = pts[i];
+        const next = pts[(i + 1) % n];
+        const dx1 = curr.x - prev.x;
+        const dy1 = curr.y - prev.y;
+        const len1 = Math.hypot(dx1, dy1);
+        const dx2 = next.x - curr.x;
+        const dy2 = next.y - curr.y;
+        const len2 = Math.hypot(dx2, dy2);
+        const r = Math.min(radius, len1 * 0.45, len2 * 0.45);
+        const bx = len1 > 0 ? curr.x - (dx1 / len1) * r : curr.x;
+        const by = len1 > 0 ? curr.y - (dy1 / len1) * r : curr.y;
+        const ax = len2 > 0 ? curr.x + (dx2 / len2) * r : curr.x;
+        const ay = len2 > 0 ? curr.y + (dy2 / len2) * r : curr.y;
+        cmds.push(i === 0 ? `M ${bx.toFixed(1)} ${by.toFixed(1)}` : `L ${bx.toFixed(1)} ${by.toFixed(1)}`);
+        cmds.push(`Q ${curr.x.toFixed(1)} ${curr.y.toFixed(1)} ${ax.toFixed(1)} ${ay.toFixed(1)}`);
+      }
+      cmds.push('Z');
+      return cmds.join(' ');
+    };
+
+    const appendPath = d => {
+      if (!d) return;
+      const pathEl = document.createElementNS(svgNS, 'path');
+      pathEl.setAttribute('d', d);
+      svg.appendChild(pathEl);
+    };
+
+    const appendRoundedRect = (rx0, ry0, rx1, ry1, radius = 8) => {
       const rectEl = document.createElementNS(svgNS, 'rect');
-      rectEl.setAttribute('x', x.toFixed(1));
-      rectEl.setAttribute('y', y.toFixed(1));
-      rectEl.setAttribute('width', w.toFixed(1));
-      rectEl.setAttribute('height', h.toFixed(1));
-      rectEl.setAttribute('rx', '8');
-      rectEl.setAttribute('ry', '8');
+      rectEl.setAttribute('x', rx0.toFixed(1));
+      rectEl.setAttribute('y', ry0.toFixed(1));
+      rectEl.setAttribute('width', Math.max(2, rx1 - rx0).toFixed(1));
+      rectEl.setAttribute('height', Math.max(4, ry1 - ry0).toFixed(1));
+      rectEl.setAttribute('rx', String(radius));
+      rectEl.setAttribute('ry', String(radius));
       svg.appendChild(rectEl);
+    };
+
+    const first = aligned[0];
+    const last = aligned[aligned.length - 1];
+    let startHandleX = Math.max(0, first.left - padX);
+    let startHandleY = Math.max(0, first.top - padY);
+    let endHandleX = last.right + padX;
+    let endHandleY = last.bottom + padY;
+
+    if (aligned.length === 1) {
+      appendRoundedRect(startHandleX, startHandleY, endHandleX, endHandleY, 8);
+    } else {
+      // 统一整块框选的左右基准边线（等宽平直外缘）
+      const unifiedLeft = Math.min(...aligned.slice(1).map(l => l.left));
+      const unifiedRight = Math.max(...aligned.slice(0, -1).map(l => l.right));
+      const L = Math.max(0, Math.min(unifiedLeft, first.left) - padX);
+      const R = Math.max(unifiedRight, last.right) + padX;
+
+      // 首行若靠近左基准（误差 <= 10px），直接贴齐左直边；末行若靠近右基准，直接贴齐右直边
+      let xStart = Math.max(0, first.left - padX);
+      if (Math.abs(xStart - L) <= 10) xStart = L;
+      let xEnd = last.right + padX;
+      if (Math.abs(xEnd - R) <= 10) xEnd = R;
+
+      const yTop = Math.max(0, first.top - padY);
+      const yBot = last.bottom + padY;
+      const yRow1Split = (aligned[0].bottom + aligned[1].top) * 0.5;
+      const yLastSplit = (aligned[aligned.length - 2].bottom + aligned[aligned.length - 1].top) * 0.5;
+
+      startHandleX = xStart;
+      startHandleY = yTop;
+      endHandleX = xEnd;
+      endHandleY = yBot;
+
+      if (aligned.length === 2 && xStart >= xEnd - 4) {
+        // 特殊情况：仅两行且首行起点在末行终点右侧（水平无重叠），分别绘两个平整圆角块
+        appendRoundedRect(xStart, yTop, R, aligned[0].bottom + padY, 8);
+        appendRoundedRect(L, aligned[1].top - padY, xEnd, yBot, 8);
+      } else {
+        // 顺时针构造单一闭合正交多边形，左右两侧完全一条直线，彻底消除锯齿
+        const pts = [
+          { x: xStart, y: yTop },
+          { x: R, y: yTop },
+        ];
+        if (xEnd < R - 6 && yLastSplit > yTop + 4 && yLastSplit < yBot - 4) {
+          pts.push({ x: R, y: yLastSplit });
+          pts.push({ x: xEnd, y: yLastSplit });
+          pts.push({ x: xEnd, y: yBot });
+        } else {
+          pts.push({ x: R, y: yBot });
+        }
+        pts.push({ x: L, y: yBot });
+        if (xStart > L + 6 && yRow1Split > yTop + 4 && yRow1Split < yBot - 4) {
+          pts.push({ x: L, y: yRow1Split });
+          pts.push({ x: xStart, y: yRow1Split });
+        }
+        appendPath(buildRoundedOrthoPath(pts, 8));
+      }
     }
 
     const frag = document.createDocumentFragment();
@@ -564,8 +690,6 @@ class IpadPencilController {
 
     // 3. 精细框选起止微调手柄：精确锚定在首词左上角与末词右下角
     if (showHandles && this.activeRangeStartCaret && this.activeRangeEndCaret) {
-      const first = aligned[0];
-      const last = aligned[aligned.length - 1];
       const makeHandle = (which, hx, hy) => {
         const h = document.createElement('div');
         h.className = `ciyu-range-handle ciyu-range-handle--${which}`;
@@ -579,8 +703,8 @@ class IpadPencilController {
         });
         return h;
       };
-      frag.appendChild(makeHandle('start', first.left - padX, first.top - padY));
-      frag.appendChild(makeHandle('end', last.left + last.width + padX, last.top + last.height + padY));
+      frag.appendChild(makeHandle('start', startHandleX, startHandleY));
+      frag.appendChild(makeHandle('end', endHandleX, endHandleY));
     }
 
     this.highlightEl.replaceChildren(frag);
@@ -638,10 +762,10 @@ class IpadPencilController {
       }
       if (this.readingLock && this.shouldBlockPointer(this.tapStart.pointerType) && this.swipeStartCaret) {
         if (!this.swipeActive) {
-          const isPen = this.tapStart.pointerType === 'pen';
-          if (isPen) {
-            // 手写笔按下拖动任意方向（含跨行斜向拖选整句）超过 8px 即刻进入多行荧光框选
-            if (Math.hypot(dx, dy) > 8) {
+          const isPenOrMouse = this.tapStart.pointerType === 'pen' || this.tapStart.pointerType === 'mouse';
+          if (isPenOrMouse) {
+            // 鼠标与手写笔按下拖动任意方向（含跨行斜向拖选整句）超过 6px 即刻进入多行荧光框选
+            if (Math.hypot(dx, dy) > 6) {
               this.swipeActive = true;
               this.clearLongPressTimer();
             }

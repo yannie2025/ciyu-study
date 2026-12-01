@@ -21,7 +21,7 @@ function formatTime(sec: number): string {
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
-const SECTION_META: ReadonlyArray<{
+const SECTION_META_CET6: ReadonlyArray<{
   id: ListeningSectionId;
   title: string;
   subtitle: string;
@@ -30,6 +30,20 @@ const SECTION_META: ReadonlyArray<{
   { id: 'B', title: 'Section B', subtitle: '短文理解' },
   { id: 'C', title: 'Section C', subtitle: '讲座或讲话' },
 ];
+
+const SECTION_META_CET4: ReadonlyArray<{
+  id: ListeningSectionId;
+  title: string;
+  subtitle: string;
+}> = [
+  { id: 'A', title: 'Section A', subtitle: '新闻报道' },
+  { id: 'B', title: 'Section B', subtitle: '长对话' },
+  { id: 'C', title: 'Section C', subtitle: '短文理解' },
+];
+
+function getSectionMeta(level?: 'cet6' | 'cet4') {
+  return level === 'cet4' ? SECTION_META_CET4 : SECTION_META_CET6;
+}
 
 const RATES: ReadonlyArray<ListeningPlaybackRate> = [0.75, 1, 1.25, 1.5];
 
@@ -149,7 +163,7 @@ export function createListeningIntensiveView(
       sharedPath: p.sharedTranscriptInfo?.notePath ?? '',
       audioDownloadStatus: p.audioDownloadStatus,
       audioDownloadPercent: p.audioDownloadPercent ?? 0,
-      secRanges: SECTION_META.map((sec) => {
+      secRanges: getSectionMeta(p.examLevel).map((sec) => {
         const sg = p.groups.filter((g) => g.section === sec.id);
         const s = sg.find((g) => typeof g.startSec === 'number')?.startSec;
         const e = [...sg].reverse().find((g) => typeof g.endSec === 'number')?.endSec;
@@ -384,7 +398,7 @@ export function createListeningIntensiveView(
       while (secTabsEl.nextSibling) {
         secTabsEl.nextSibling.remove();
       }
-      const nextSecIdx = Math.max(0, SECTION_META.findIndex((s) => s.id === props.activeSection));
+      const nextSecIdx = Math.max(0, getSectionMeta(props.examLevel).findIndex((s) => s.id === props.activeSection));
       secTabsLens?.setActive(nextSecIdx, false);
     } else {
       lastShellSig = nextShellSig;
@@ -910,21 +924,38 @@ export function createListeningIntensiveView(
       leftNav.appendChild(backBtn);
     }
 
+    if (callbacks.onSwitchExamLevel) {
+      const currentLevel = props.examLevel === 'cet4' ? 'cet4' : 'cet6';
+      const levelBtn = el(
+        'button',
+        'ciyu-mini-btn ciyu-mini-btn--accent',
+        currentLevel === 'cet4' ? '四级 ⇄' : '六级 ⇄'
+      );
+      levelBtn.type = 'button';
+      levelBtn.title = currentLevel === 'cet4' ? '点击切换到六级真题听力' : '点击切换到四级真题听力';
+      levelBtn.addEventListener('click', () => {
+        callbacks.onSwitchExamLevel?.(currentLevel === 'cet4' ? 'cet6' : 'cet4');
+      });
+      leftNav.appendChild(levelBtn);
+    }
+
     if (props.availablePapers && props.availablePapers.length > 0 && callbacks.onSelectPaper) {
       const select = el('select', 'ciyu-select ciyu-select--compact');
       select.setAttribute('aria-label', '切换听力自查真题套卷');
       const formatShortPaperLabel = (p: { id: string; title: string }): string => {
         const cnNums = ['', '一', '二', '三', '四', '五'];
-        const m = p.id.match(/^(\d{4})(\d{2})-(\d+)$/);
+        const isCet4Paper = p.id.startsWith('cet4-') || props.examLevel === 'cet4';
+        const lvTag = isCet4Paper ? '四级' : '六级';
+        const m = p.id.match(/^(?:cet4-)?(\d{4})(\d{2})-(\d+)$/);
         if (m) {
           const monthNum = Number(m[2]);
           // 使用半角空格 U+2002（macOS 菜单字体实测与「12月」宽度仅差 0.4px），让「月 · 卷一」严格纵向对齐
           const monthTag = monthNum < 10 ? `${monthNum}\u2002月` : `${monthNum}月`;
           const setIdx = Number(m[3]);
           const setTag = cnNums[setIdx] ? `卷${cnNums[setIdx]}` : `卷${m[3]}`;
-          return `「六级」${m[1]}年${monthTag} · ${setTag}`;
+          return `「${lvTag}」${m[1]}年${monthTag} · ${setTag}`;
         }
-        return `「六级」${p.title.replace(/\s+/g, '').replace(/六级真题·第(\d+)套/u, (_, n) => ` · 卷${cnNums[Number(n)] || n}`)}`;
+        return `「${lvTag}」${p.title.replace(/\s+/g, '').replace(/[四六]级真题·第(\d+)套/u, (_, n) => ` · 卷${cnNums[Number(n)] || n}`)}`;
       };
       for (const p of props.availablePapers) {
         const opt = el('option', undefined, formatShortPaperLabel(p));
@@ -1142,7 +1173,8 @@ export function createListeningIntensiveView(
     secTabs.setAttribute('role', 'tablist');
     const secBtns: HTMLButtonElement[] = [];
     let activeSecIdx = 0;
-    SECTION_META.forEach((sec, idx) => {
+    const sectionMeta = getSectionMeta(props.examLevel);
+    sectionMeta.forEach((sec, idx) => {
       const selected = props.activeSection === sec.id;
       if (selected) activeSecIdx = idx;
       const secGroups = props.groups.filter((g) => g.section === sec.id);
@@ -1173,7 +1205,7 @@ export function createListeningIntensiveView(
       activeIndex: activeSecIdx,
       cacheKey: 'cet6-listening-sections',
       onSelect: (idx) => {
-        const picked = SECTION_META[idx];
+        const picked = sectionMeta[idx];
         if (picked && picked.id !== props.activeSection) {
           callbacks.onChangeSection?.(picked.id);
         }

@@ -1,4 +1,5 @@
 const CET6_ORIGIN = 'https://eol.nju.edu.cn/cet6/';
+const CET4_ORIGIN = 'https://eol.nju.edu.cn/cet4/';
 const CET6_WIDE_VIEW = 'ciyu-cet6-workspace';
 const CET6_CATALOG = ['202606', '202512', '202506', '202412', '202406'].flatMap(date =>
   [1, 2, 3].map(set => {
@@ -8,6 +9,7 @@ const CET6_CATALOG = ['202606', '202512', '202506', '202412', '202406'].flatMap(
     const session = year + ' 年 ' + monthNum + ' 月';
     return {
       id,
+      examLevel: 'cet6',
       sessionId: date,
       year,
       month: monthNum + ' 月',
@@ -17,6 +19,40 @@ const CET6_CATALOG = ['202606', '202512', '202506', '202412', '202406'].flatMap(
       url: new URL('papers/' + id + '.html', CET6_ORIGIN).href,
     };
   }));
+const CET4_CATALOG = ['202606', '202512', '202506', '202412', '202406', '202312'].flatMap(date =>
+  [1, 2, 3].map(set => {
+    const slug = date + '-' + set;
+    const id = 'cet4-' + slug;
+    const year = date.slice(0, 4);
+    const monthNum = Number(date.slice(4));
+    const session = year + ' 年 ' + monthNum + ' 月';
+    return {
+      id,
+      examLevel: 'cet4',
+      sessionId: date,
+      year,
+      month: monthNum + ' 月',
+      session,
+      set,
+      title: session + '四级真题 · 第 ' + set + ' 套',
+      url: new URL('papers/' + slug + '.html', CET4_ORIGIN).href,
+    };
+  }));
+const ALL_EXAM_CATALOG = [...CET6_CATALOG, ...CET4_CATALOG];
+function examCatalogFor(level = 'cet6') {
+  return level === 'cet4' ? CET4_CATALOG : CET6_CATALOG;
+}
+function findExamPaper(paperId) {
+  return ALL_EXAM_CATALOG.find(item => item.id === paperId) || null;
+}
+function examLevelOf(paperOrId) {
+  if (!paperOrId) return 'cet6';
+  if (typeof paperOrId === 'string') return paperOrId.startsWith('cet4-') ? 'cet4' : 'cet6';
+  return paperOrId.examLevel === 'cet4' || String(paperOrId.id || '').startsWith('cet4-') ? 'cet4' : 'cet6';
+}
+function examLevelLabel(level = 'cet6') {
+  return level === 'cet4' ? '四级' : '六级';
+}
 const CET6_INDEX_NAME = '真题索引';
 const CET6_LEGACY_INDEX_NAME = '六级真题下载索引';
 const CET6_INDEX_MARKER = '<!-- ciyu:cet6-index -->';
@@ -54,30 +90,34 @@ const CET6_GROUP_CLIP_OVERRIDES = {
   ],
 };
 
-function cet6VaultPaths(rootFolder = '词屿') {
+function cet6VaultPaths(rootFolder = '词屿', examLevel = 'cet6') {
   const root = clean(rootFolder, 120).replace(/\/+$/u, '') || '词屿';
+  const label = examLevelLabel(examLevel);
   return {
     rootFolder: root,
-    examIndexNote: `${root}/六级题库/${CET6_INDEX_NAME}.md`,
-    papersFolder: `${root}/六级题库/历年真题`,
-    transcriptsFolder: `${root}/六级题库/听力原文`,
-    audioFolder: `${root}/六级题库/听力音频`,
-    mistakeIndexNote: `${root}/错题本/六级错题索引.md`,
+    examIndexNote: `${root}/${label}题库/${CET6_INDEX_NAME}.md`,
+    papersFolder: `${root}/${label}题库/历年真题`,
+    transcriptsFolder: `${root}/${label}题库/听力原文`,
+    audioFolder: `${root}/${label}题库/听力音频`,
+    mistakeIndexNote: `${root}/错题本/${label}错题索引.md`,
   };
 }
 
-function cet6IndexBody(plugin, files) {
+function cet6IndexBody(plugin, files, examLevel = 'cet6') {
   const { vault } = plugin.app;
-  const examRows = CET6_CATALOG.map(paper => {
+  const catalog = examCatalogFor(examLevel);
+  const label = examLevelLabel(examLevel);
+  const levelFilesCount = catalog.filter(p => files.has(p.id)).length;
+  const examRows = catalog.map(paper => {
     const file = files.get(paper.id);
     const local = file instanceof TFile && vault.getAbstractFileByPath(file.path) === file
       ? `[[${file.path.slice(0, -3)}\\|打开试卷]]` : '待导入';
     return `| ${paper.session} | 第 ${paper.set} 套 | ${local} | [在线自测与音频](<${paper.url}>) |`;
   });
   const official = '词屿/六级题库/文字版/' + CET6_SAMPLE.basename;
-  const reference = vault.getAbstractFileByPath(official + '.md') instanceof TFile
+  const reference = examLevel === 'cet6' && vault.getAbstractFileByPath(official + '.md') instanceof TFile
     ? '\n\n' + `[[${official}|官方六级笔试样卷（文字版）]]` : '';
-  return [CET6_INDEX_MARKER, '', `当前库已导入 **${files.size} / ${CET6_CATALOG.length}** 套六级真题。可在词屿侧栏「题库」一键下载、批量管理或直接启动听力自查。`, '',
+  return [CET6_INDEX_MARKER, '', `当前库已导入 **${levelFilesCount} / ${catalog.length}** 套${label}真题。可在词屿侧栏「题库」一键下载、批量管理或直接启动听力自查。`, '',
     '| 考次 | 套卷 | 本地文字版 | 在线题源与音频 |', '| --- | --- | --- | --- |', ...examRows, reference.trim(), '',
     CET6_INDEX_END].filter((line, index, lines) => line || lines[index - 1] !== '').join('\n');
 }
@@ -99,8 +139,10 @@ async function savedCet6Papers(plugin, primaryFolder) {
   const candidateFolders = [...new Set([
     primaryFolder,
     plugin.settings.cet6CatalogFolder,
-    cet6VaultPaths(plugin.cet6RootFolder || '词屿').papersFolder,
+    cet6VaultPaths(plugin.cet6RootFolder || '词屿', 'cet6').papersFolder,
+    cet6VaultPaths(plugin.cet6RootFolder || '词屿', 'cet4').papersFolder,
     '词屿/六级题库/文字版/历年真题',
+    '词屿/四级题库/文字版/历年真题',
   ].filter(f => typeof f === 'string'))];
 
   for (const folder of candidateFolders) {
@@ -108,7 +150,7 @@ async function savedCet6Papers(plugin, primaryFolder) {
     if (!(directory instanceof TFolder)) continue;
     for (const file of directory.children) {
       if (!(file instanceof TFile) || file.extension !== 'md') continue;
-      const paper = CET6_CATALOG.find(item => file.basename === item.title || file.basename.startsWith(item.title + ' ('));
+      const paper = ALL_EXAM_CATALOG.find(item => file.basename === item.title || file.basename.startsWith(item.title + ' ('));
       if (!paper || files.has(paper.id)) continue;
       try {
         const text = await vault.cachedRead ? await vault.cachedRead(file) : await vault.read(file);
@@ -121,14 +163,14 @@ async function savedCet6Papers(plugin, primaryFolder) {
   return files;
 }
 
-async function saveCet6Index(plugin, indexFilePath, files) {
+async function saveCet6Index(plugin, indexFilePath, files, examLevel = 'cet6') {
   const { vault } = plugin.app;
   const folder = indexFilePath.includes('/') ? indexFilePath.split('/').slice(0, -1).join('/') : '';
   const basename = indexFilePath.split('/').pop().replace(/\.md$/iu, '');
-  const body = cet6IndexBody(plugin, files);
+  const body = cet6IndexBody(plugin, files, examLevel);
   const candidates = new Set([
     vault.getAbstractFileByPath(indexFilePath),
-    plugin.settings.lastCet6Index ? vault.getAbstractFileByPath(plugin.settings.lastCet6Index) : null,
+    examLevel === 'cet6' && plugin.settings.lastCet6Index ? vault.getAbstractFileByPath(plugin.settings.lastCet6Index) : null,
   ]);
 
   for (const file of candidates) {
@@ -142,7 +184,8 @@ async function saveCet6Index(plugin, indexFilePath, files) {
     });
     if (updated) return file;
   }
-  return writeExamNote(plugin, folder, basename, `# 六级真题索引\n\n${body}\n`);
+  const label = examLevelLabel(examLevel);
+  return writeExamNote(plugin, folder, basename, `# ${label}真题索引\n\n${body}\n`);
 }
 
 /**
@@ -151,6 +194,8 @@ async function saveCet6Index(plugin, indexFilePath, files) {
 class Cet6StudyController {
   constructor(plugin) {
     this.plugin = plugin;
+    this.examLevel = 'cet6';
+    this.lastPaperByLevel = { cet6: '202606-1', cet4: 'cet4-202606-1' };
     this.subView = 'bank';
     this.workspaceMode = 'index';
     this.indexFilter = 'all';
@@ -224,7 +269,55 @@ class Cet6StudyController {
     this.localImportRawFiles = new Map();
   }
 
-  paths() {
+  activeCatalog(level = this.examLevel) {
+    return examCatalogFor(level);
+  }
+
+  savedCountForLevel(level = this.examLevel) {
+    return this.activeCatalog(level).filter(p => this.savedFiles.has(p.id)).length;
+  }
+
+  recomputeOverallStatus() {
+    if (this.overallStatus === 'downloading') return;
+    const catalog = this.activeCatalog();
+    const count = this.savedCountForLevel();
+    const failedCount = catalog.filter(p => this.failedByPaper.has(p.id)).length;
+    if (failedCount > 0 && count > 0) this.overallStatus = 'partial';
+    else if (failedCount > 0 && count === 0) this.overallStatus = 'error';
+    else if (count >= catalog.length) this.overallStatus = 'downloaded';
+    else if (count > 0) this.overallStatus = 'partial';
+    else this.overallStatus = 'not_downloaded';
+  }
+
+  async switchExamLevel(level) {
+    const next = level === 'cet4' ? 'cet4' : 'cet6';
+    if (this.examLevel === next) return;
+    this.lastPaperByLevel[this.examLevel] = this.activePaperId;
+    this.examLevel = next;
+    const catalog = this.activeCatalog(next);
+    const preferred = this.lastPaperByLevel[next];
+    this.activePaperId = catalog.some(p => p.id === preferred) ? preferred : catalog[0].id;
+    this.selectedPaperIds = catalog.slice(0, 3).map(p => p.id);
+    this.listeningSection = 'A';
+    this.listeningGroupId = '';
+    this.listeningLoadError = '';
+    this.justImported = null;
+    this.duplicateClickNotice = null;
+    if (this.audioPaperId && examLevelOf(this.audioPaperId) !== next) {
+      this.stopAudio();
+    }
+    this.recomputeOverallStatus();
+    this.notify();
+    if (this.subView === 'listening' || this.workspaceMode === 'listening') {
+      await this.ensurePaperLoaded(this.activePaperId);
+    }
+  }
+
+  paths(level = this.examLevel) {
+    const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    if (targetLevel === 'cet4') {
+      return cet6VaultPaths('词屿', 'cet4');
+    }
     const customFolder = clean(this.plugin.settings.cet6CatalogFolder || '', 200);
     if (customFolder && !customFolder.startsWith('词屿/六级题库')) {
       return {
@@ -236,7 +329,7 @@ class Cet6StudyController {
         mistakeIndexNote: `词屿/错题本/六级错题索引.md`,
       };
     }
-    return cet6VaultPaths('词屿');
+    return cet6VaultPaths('词屿', 'cet6');
   }
 
   cacheDocument(paperId, doc) {
@@ -267,19 +360,19 @@ class Cet6StudyController {
   async syncVaultFiles() {
     const p = this.paths();
     this.savedFiles = await savedCet6Papers(this.plugin, p.papersFolder);
-    if (this.overallStatus !== 'downloading') {
-      const count = this.savedFiles.size;
-      if (this.failedByPaper.size > 0 && count > 0) this.overallStatus = 'partial';
-      else if (this.failedByPaper.size > 0 && count === 0) this.overallStatus = 'error';
-      else if (count >= CET6_CATALOG.length) this.overallStatus = 'downloaded';
-      else if (count > 0) this.overallStatus = 'partial';
-      else this.overallStatus = 'not_downloaded';
-    }
+    this.recomputeOverallStatus();
     this.notify();
   }
 
-  transcriptCandidateFolders() {
-    const p = this.paths();
+  transcriptCandidateFolders(level = this.examLevel) {
+    const p = this.paths(level);
+    if (level === 'cet4') {
+      return [...new Set([
+        p.transcriptsFolder,
+        '词屿/四级题库/文字版/历年真题/听力原文',
+        `${p.papersFolder}/听力原文`,
+      ].filter(Boolean))];
+    }
     const customFolder = clean(this.plugin.settings.cet6CatalogFolder || '', 200).replace(/\/+$/u, '');
     return [...new Set([
       customFolder ? `${customFolder}/听力原文` : '',
@@ -292,14 +385,16 @@ class Cet6StudyController {
   resolveTranscriptFile(paper, allowSibling = true) {
     if (!paper) return null;
     const { vault } = this.plugin.app;
+    const level = examLevelOf(paper);
+    const catalog = examCatalogFor(level);
     const candidates = [paper];
     if (allowSibling && paper.set === 3) {
-      const set1 = CET6_CATALOG.find(item => item.sessionId === paper.sessionId && item.set === 1);
+      const set1 = catalog.find(item => item.sessionId === paper.sessionId && item.set === 1);
       if (set1) candidates.push(set1);
     }
     for (const target of candidates) {
       const filename = `${target.title} · 听力原文.md`;
-      for (const folder of this.transcriptCandidateFolders()) {
+      for (const folder of this.transcriptCandidateFolders(level)) {
         const file = vault.getAbstractFileByPath(`${folder}/${filename}`);
         if (file instanceof TFile) return file;
       }
@@ -310,13 +405,16 @@ class Cet6StudyController {
   transcriptPathFor(paper) {
     const existing = this.resolveTranscriptFile(paper, false);
     if (existing) return existing.path;
-    const customFolder = clean(this.plugin.settings.cet6CatalogFolder || '', 200).replace(/\/+$/u, '');
-    if (customFolder) return `${customFolder}/听力原文/${paper.title} · 听力原文.md`;
-    return `${this.paths().transcriptsFolder}/${paper.title} · 听力原文.md`;
+    const level = examLevelOf(paper);
+    if (level === 'cet6') {
+      const customFolder = clean(this.plugin.settings.cet6CatalogFolder || '', 200).replace(/\/+$/u, '');
+      if (customFolder) return `${customFolder}/听力原文/${paper.title} · 听力原文.md`;
+    }
+    return `${this.paths(level).transcriptsFolder}/${paper.title} · 听力原文.md`;
   }
 
   audioPathFor(paper) {
-    return `${this.paths().audioFolder}/${paper.id}.mp3`;
+    return `${this.paths(examLevelOf(paper)).audioFolder}/${paper.id}.mp3`;
   }
 
   hasOfflineAudio(paper) {
@@ -329,7 +427,7 @@ class Cet6StudyController {
 
   sessionsProps() {
     const grouped = new Map();
-    for (const paper of CET6_CATALOG) {
+    for (const paper of this.activeCatalog()) {
       if (!grouped.has(paper.sessionId)) {
         grouped.set(paper.sessionId, {
           sessionId: paper.sessionId,
@@ -402,7 +500,7 @@ class Cet6StudyController {
   }
 
   async ensurePaperLoaded(paperId) {
-    const paper = CET6_CATALOG.find(item => item.id === paperId) || CET6_CATALOG[0];
+    const paper = findExamPaper(paperId) || this.activeCatalog()[0];
     if (!paper) return null;
 
     let doc = this.docCache.get(paper.id);
@@ -496,7 +594,7 @@ class Cet6StudyController {
   }
 
   safePlayAudio(targetSec = null) {
-    const paper = CET6_CATALOG.find(item => item.id === this.activePaperId);
+    const paper = findExamPaper(this.activePaperId);
     const doc = this.docCache.get(this.activePaperId);
     if ((!this.audio || this.audio.error || this.audio.networkState === 3 || this.audioPaperId !== paper?.id) && paper && doc) {
       this.prepareAudioForPaper(paper, doc);
@@ -894,7 +992,7 @@ class Cet6StudyController {
   }
 
   toggleAudioPlay() {
-    const paper = CET6_CATALOG.find(item => item.id === this.activePaperId);
+    const paper = findExamPaper(this.activePaperId);
     const doc = this.docCache.get(this.activePaperId);
     if ((!this.audio || this.audio.error || this.audio.networkState === 3 || this.audioPaperId !== paper?.id) && paper && doc) {
       this.prepareAudioForPaper(paper, doc);
@@ -917,7 +1015,7 @@ class Cet6StudyController {
   }
 
   seekAudio(sec) {
-    const paper = CET6_CATALOG.find(item => item.id === this.activePaperId);
+    const paper = findExamPaper(this.activePaperId);
     const doc = this.docCache.get(this.activePaperId);
     if (!this.audio && paper && doc) this.prepareAudioForPaper(paper, doc);
     const clip = this.activeClipRange();
@@ -1047,7 +1145,7 @@ class Cet6StudyController {
       new Notice('已有真题下载正在进行中。');
       return;
     }
-    const targetPapers = CET6_CATALOG.filter(p => paperIds.includes(p.id));
+    const targetPapers = ALL_EXAM_CATALOG.filter(p => paperIds.includes(p.id));
     if (!targetPapers.length) {
       new Notice('请先勾选至少一套真题。');
       return;
@@ -1125,7 +1223,7 @@ class Cet6StudyController {
       }
 
       this.savedFiles = files;
-      const indexFile = await saveCet6Index(this.plugin, p.examIndexNote, files);
+      const indexFile = await saveCet6Index(this.plugin, p.examIndexNote, files, this.examLevel);
       await this.ensureMistakeIndexExists();
 
       await this.plugin.commit(draft => {
@@ -1178,7 +1276,7 @@ class Cet6StudyController {
   async handleSinglePaperDownload(paperId) {
     await this.syncVaultFiles();
     const existing = this.savedFiles.get(paperId);
-    const paper = CET6_CATALOG.find(item => item.id === paperId);
+    const paper = findExamPaper(paperId);
     if (!paper) return;
     if (existing instanceof TFile) {
       this.duplicateClickNotice = {
@@ -1200,7 +1298,7 @@ class Cet6StudyController {
     }
 
     const targets = validIds.map(id => {
-      const paper = CET6_CATALOG.find(item => item.id === id);
+      const paper = findExamPaper(id);
       const file = this.savedFiles.get(id);
       const mCount = this.mistakes().filter(m => m.paperId === id).length;
       return {
@@ -1299,10 +1397,10 @@ class Cet6StudyController {
       deletedCount++;
 
       if (options.deleteAssociatedMedia) {
-        const paper = CET6_CATALOG.find(item => item.id === id);
+        const paper = findExamPaper(id);
         if (paper) {
           // 若同考次其他仍保留的套卷共用听力，保护共用资源不误删
-          const siblingStillImported = CET6_CATALOG.some(
+          const siblingStillImported = examCatalogFor(examLevelOf(paper)).some(
             other =>
               other.sessionId === paper.sessionId &&
               !deletingSet.has(other.id) &&
@@ -1329,7 +1427,7 @@ class Cet6StudyController {
       const p = this.paths();
       const idxFile = this.plugin.app.vault.getAbstractFileByPath(p.examIndexNote);
       if (idxFile instanceof TFile || this.savedFiles.size > 0) {
-        await saveCet6Index(this.plugin, p.examIndexNote, this.savedFiles);
+        await saveCet6Index(this.plugin, p.examIndexNote, this.savedFiles, this.examLevel);
       }
     }
 
@@ -1367,13 +1465,13 @@ class Cet6StudyController {
     await this.syncVaultFiles();
     const p = this.paths();
     if (this.plugin.app.vault.getAbstractFileByPath(p.examIndexNote) instanceof TFile) {
-      await saveCet6Index(this.plugin, p.examIndexNote, this.savedFiles);
+      await saveCet6Index(this.plugin, p.examIndexNote, this.savedFiles, this.examLevel);
     }
     new Notice(`已从回收站恢复 ${restored} 个真题文件。`);
   }
 
   async downloadTranscriptMarkdown(paperId) {
-    const paper = CET6_CATALOG.find(item => item.id === paperId);
+    const paper = findExamPaper(paperId);
     if (!paper || this.transcriptSaving) return;
     const existingTranscript = this.resolveTranscriptFile(paper, false);
     if (existingTranscript instanceof TFile) {
@@ -1441,7 +1539,7 @@ class Cet6StudyController {
   }
 
   async savePastedTranscript(paperId, rawText) {
-    const paper = CET6_CATALOG.find(item => item.id === paperId);
+    const paper = findExamPaper(paperId);
     if (!paper || !rawText.trim()) return;
     const fullPath = this.transcriptPathFor(paper);
     const targetFolder = fullPath.includes('/') ? fullPath.slice(0, fullPath.lastIndexOf('/')) : this.paths().transcriptsFolder;
@@ -1460,7 +1558,7 @@ class Cet6StudyController {
   }
 
   async downloadAudioOffline(paperId) {
-    const paper = CET6_CATALOG.find(item => item.id === paperId);
+    const paper = findExamPaper(paperId);
     if (!paper || this.audioDownloading) return;
     const doc = await this.ensurePaperLoaded(paper.id);
     if (!doc?.audioUrl) {
@@ -1538,7 +1636,7 @@ class Cet6StudyController {
   }
 
   async addMistakeEntry(payload) {
-    const paper = CET6_CATALOG.find(item => item.id === payload.paperId);
+    const paper = findExamPaper(payload.paperId);
     const savedNote = this.savedFiles.get(payload.paperId);
     const noteLinkTarget = savedNote ? savedNote.path.slice(0, -3) : (paper?.title || payload.paperId);
     const questionBlockId = payload.blockId || `cet6-${payload.paperId}-q${payload.questionNumber}`;
@@ -1719,7 +1817,7 @@ class Cet6StudyController {
       },
       onToggleSession: (sessionId, checked) => {
         const set = new Set(this.selectedPaperIds);
-        for (const p of CET6_CATALOG.filter(item => item.sessionId === sessionId)) {
+        for (const p of this.activeCatalog().filter(item => item.sessionId === sessionId)) {
           if (checked) set.add(p.id);
           else set.delete(p.id);
         }
@@ -1727,7 +1825,7 @@ class Cet6StudyController {
         this.notify();
       },
       onSelectAllPapers: () => {
-        this.selectedPaperIds = CET6_CATALOG.map(p => p.id);
+        this.selectedPaperIds = this.activeCatalog().map(p => p.id);
         this.notify();
       },
       onSelectImportedPapers: () => {
@@ -1862,17 +1960,19 @@ class Cet6StudyController {
 
   examBankProps() {
     const p = this.paths();
+    const catalog = this.activeCatalog();
     const indexExists = this.plugin.app.vault.getAbstractFileByPath(p.examIndexNote) instanceof TFile ||
-      (this.plugin.settings.lastCet6Index && this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.lastCet6Index) instanceof TFile);
+      (this.examLevel === 'cet6' && this.plugin.settings.lastCet6Index && this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.lastCet6Index) instanceof TFile);
     return {
+      examLevel: this.examLevel,
       vaultName: this.plugin.app.vault.getName?.() || '当前库',
       targetFolder: p.papersFolder,
       vaultPaths: p,
       overallStatus: this.overallStatus,
       sessions: this.sessionsProps(),
       selectedPaperIds: this.selectedPaperIds,
-      downloadedCount: this.savedFiles.size,
-      totalCount: CET6_CATALOG.length,
+      downloadedCount: this.savedCountForLevel(),
+      totalCount: catalog.length,
       indexNotePath: p.examIndexNote,
       indexAvailable: Boolean(indexExists),
       lastImportedPaperId: this.justImported?.primaryPaperId || this.activePaperId,
@@ -1888,6 +1988,7 @@ class Cet6StudyController {
 
   examBankCallbacks() {
     return {
+      onSwitchExamLevel: level => void this.switchExamLevel(level),
       onTogglePaperSelect: (paperId, selected) => {
         const set = new Set(this.selectedPaperIds);
         if (selected) set.add(paperId);
@@ -1897,7 +1998,7 @@ class Cet6StudyController {
       },
       onToggleSessionSelect: (sessionId, selected) => {
         const set = new Set(this.selectedPaperIds);
-        for (const p of CET6_CATALOG.filter(item => item.sessionId === sessionId)) {
+        for (const p of this.activeCatalog().filter(item => item.sessionId === sessionId)) {
           if (selected) set.add(p.id);
           else set.delete(p.id);
         }
@@ -1905,11 +2006,11 @@ class Cet6StudyController {
         this.notify();
       },
       onSelectAllPapers: () => {
-        this.selectedPaperIds = CET6_CATALOG.map(p => p.id);
+        this.selectedPaperIds = this.activeCatalog().map(p => p.id);
         this.notify();
       },
       onSelectImportedPapers: () => {
-        this.selectedPaperIds = [...this.savedFiles.keys()];
+        this.selectedPaperIds = this.activeCatalog().filter(p => this.savedFiles.has(p.id)).map(p => p.id);
         this.notify();
       },
       onClearSelection: () => {
@@ -1918,7 +2019,7 @@ class Cet6StudyController {
       },
       onDownloadAndImportSelected: ids => void this.downloadPapersBatch(ids),
       onDownloadAllPapers: () => {
-        const allIds = CET6_CATALOG.map(p => p.id);
+        const allIds = this.activeCatalog().map(p => p.id);
         this.selectedPaperIds = allIds;
         void this.downloadPapersBatch(allIds);
       },
@@ -1963,7 +2064,7 @@ class Cet6StudyController {
   decoratedPaperDoc(paperId) {
     const raw = this.docCache.get(paperId);
     if (!raw) return null;
-    const paper = CET6_CATALOG.find(item => item.id === paperId);
+    const paper = findExamPaper(paperId);
     const saved = this.savedFiles.get(paperId);
     const ansMap = this.userAnswers(paperId);
 
@@ -2152,7 +2253,7 @@ class Cet6StudyController {
       onOpenImportModal: () => this.openExamModal('import_exam'),
       onOpenIndexNote: path => safeUi(async () => {
         const file = this.plugin.app.vault.getAbstractFileByPath(path) ||
-          await saveCet6Index(this.plugin, this.paths().examIndexNote, this.savedFiles);
+          await saveCet6Index(this.plugin, this.paths().examIndexNote, this.savedFiles, this.examLevel);
         await this.plugin.openSource(file.path);
       }),
       onOpenMistakeBook: () => {
@@ -2231,7 +2332,9 @@ class Cet6StudyController {
   }
 
   listeningProps(inWideLeaf = false) {
-    const paper = CET6_CATALOG.find(item => item.id === this.activePaperId) || CET6_CATALOG[0];
+    const catalog = this.activeCatalog();
+    const paper = findExamPaper(this.activePaperId) || catalog[0];
+    const levelCatalog = examCatalogFor(examLevelOf(paper));
     const rawDoc = this.docCache.get(paper.id);
     const ansMap = rawDoc ? this.userAnswers(paper.id) : null;
     const groups = rawDoc
@@ -2247,7 +2350,7 @@ class Cet6StudyController {
     // 同考次共用听力原文检测
     let sharedTranscriptInfo = null;
     if (!savedTranscript) {
-      const siblingWithTranscript = CET6_CATALOG.find(
+      const siblingWithTranscript = levelCatalog.find(
         other => other.sessionId === paper.sessionId && other.id !== paper.id && this.hasSavedTranscript(other)
       );
       if (siblingWithTranscript) {
@@ -2265,12 +2368,13 @@ class Cet6StudyController {
       ? (inWideLeaf ? (hasSidebarLeaf ? 'questions-only' : 'full') : 'transcript-only')
       : 'full';
     return {
+      examLevel: this.examLevel,
       paperId: paper.id,
       paperTitle: paper.title,
       isWideOpen,
       companionRole,
       notePath: this.savedFiles.get(paper.id)?.path,
-      availablePapers: CET6_CATALOG.map(item => ({
+      availablePapers: levelCatalog.map(item => ({
         id: item.id,
         title: item.title,
         session: item.session,
@@ -2337,6 +2441,7 @@ class Cet6StudyController {
 
   listeningCallbacks(inWideLeaf = false) {
     return {
+      onSwitchExamLevel: level => void this.switchExamLevel(level),
       onBackToBank: () => {
         this.subView = 'bank';
         this.notify();
@@ -2487,7 +2592,7 @@ class Cet6StudyController {
       onOpenSavedTranscriptNote: path => safeUi(() => this.plugin.openSource(path)),
       onDownloadAudioOffline: id => void this.downloadAudioOffline(id),
       onRetryLoadAudio: () => {
-        const paper = CET6_CATALOG.find(item => item.id === this.activePaperId);
+        const paper = findExamPaper(this.activePaperId);
         const doc = this.docCache.get(this.activePaperId);
         this.audioError = '';
         this.notify();
@@ -2675,8 +2780,12 @@ class CiyuCet6WorkspaceView extends ItemView {
           ctrl.workspaceMode = state.subView;
         }
       }
-      if (typeof state.activePaperId === 'string' && CET6_CATALOG.some(p => p.id === state.activePaperId)) {
+      if (state.examLevel === 'cet4' || state.examLevel === 'cet6') {
+        ctrl.examLevel = state.examLevel;
+      }
+      if (typeof state.activePaperId === 'string' && ALL_EXAM_CATALOG.some(p => p.id === state.activePaperId)) {
         ctrl.activePaperId = state.activePaperId;
+        ctrl.examLevel = examLevelOf(state.activePaperId);
       }
       if (['A', 'B', 'C'].includes(state.listeningSection)) {
         ctrl.listeningSection = state.listeningSection;

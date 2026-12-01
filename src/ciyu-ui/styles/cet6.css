@@ -2736,3 +2736,13 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.ciyu-ui .ciyu-level-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px;
+  border-radius: var(--ciyu-radius-pill);
+  background: var(--ciyu-reading-subtle);
+  border: 1px solid var(--ciyu-border-subtle);
+}

@@ -81,6 +81,11 @@ export function createExamBankView(
     root.innerHTML = '';
     const isDownloading = props.overallStatus === 'downloading';
     const selectedSet = new Set(props.selectedPaperIds);
+    const examLevel = props.examLevel === 'cet4' ? 'cet4' : 'cet6';
+    const isCet4 = examLevel === 'cet4';
+    if (yearFilter !== 'all' && !props.sessions.some((s) => s.year === yearFilter)) {
+      yearFilter = 'all';
+    }
 
     // 1. 极简顶部 Hero 卡（默认仅展示标题状态 + 2 枚核心按钮，其余路径/批量管理收纳进「管理」抽屉）
     const vaultCard = el('div', 'ciyu-surface ciyu-exam-hero');
@@ -88,7 +93,11 @@ export function createExamBankView(
     const heroTop = el('div', 'ciyu-exam-hero-top');
     const titleWrap = el('div');
     titleWrap.append(
-      el('h3', 'ciyu-exam-hero-title', '六级历年真题（2024 – 2026）'),
+      el(
+        'h3',
+        'ciyu-exam-hero-title',
+        isCet4 ? '四级历年真题（2023 – 2026）' : '六级历年真题（2024 – 2026）'
+      ),
       el(
         'p',
         'ciyu-exam-hero-sub',
@@ -97,6 +106,34 @@ export function createExamBankView(
     );
 
     const heroRight = el('div', 'ciyu-toolbar-actions');
+    if (callbacks.onSwitchExamLevel) {
+      const levelSwitch = el('div', 'ciyu-level-switch');
+      levelSwitch.setAttribute('role', 'tablist');
+      levelSwitch.setAttribute('aria-label', '切换四级或六级题库');
+      const levels: ReadonlyArray<{ id: 'cet6' | 'cet4'; label: string }> = [
+        { id: 'cet6', label: '六级' },
+        { id: 'cet4', label: '四级' },
+      ];
+      for (const lv of levels) {
+        const btn = el(
+          'button',
+          examLevel === lv.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+          lv.label
+        );
+        btn.type = 'button';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(examLevel === lv.id));
+        btn.disabled = isDownloading;
+        btn.addEventListener('click', () => {
+          if (examLevel !== lv.id) {
+            yearFilter = 'all';
+            callbacks.onSwitchExamLevel?.(lv.id);
+          }
+        });
+        levelSwitch.appendChild(btn);
+      }
+      heroRight.appendChild(levelSwitch);
+    }
     const statusMeta = overallStatusMeta(
       props.overallStatus,
       props.downloadedCount,

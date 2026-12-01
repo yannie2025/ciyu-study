@@ -141,10 +141,21 @@ module.exports = class CiyuPlugin extends Plugin {
       return this.showStudy('exams').catch(reportError);
     } });
     this.addCommand({ id: 'open-cet6-listening', name: '启动六级听力自查', callback: async () => {
+      await this.cet6Controller.switchExamLevel('cet6');
       await this.showStudy('exams');
       await this.cet6Controller.openListeningSelfCheck();
     } });
-    this.addCommand({ id: 'open-cet6-wide-listening', name: '在主阅读区打开六级听力自查（双栏宽屏）', callback: () => {
+    this.addCommand({ id: 'open-cet6-wide-listening', name: '在主阅读区打开六级听力自查（双栏宽屏）', callback: async () => {
+      await this.cet6Controller.switchExamLevel('cet6');
+      return this.openWideCet6Workspace('listening').catch(reportError);
+    } });
+    this.addCommand({ id: 'open-cet4-listening', name: '启动四级听力自查', callback: async () => {
+      await this.cet6Controller.switchExamLevel('cet4');
+      await this.showStudy('exams');
+      await this.cet6Controller.openListeningSelfCheck();
+    } });
+    this.addCommand({ id: 'open-cet4-wide-listening', name: '在主阅读区打开四级听力自查（双栏宽屏）', callback: async () => {
+      await this.cet6Controller.switchExamLevel('cet4');
       return this.openWideCet6Workspace('listening').catch(reportError);
     } });
     this.addCommand({ id: 'open-cet6-mistakes', name: '打开六级错题本', callback: async () => {
