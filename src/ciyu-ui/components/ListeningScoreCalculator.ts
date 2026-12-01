@@ -1,4 +1,4 @@
-import { el, applyCssProps } from '../dom';
+import { el } from '../dom';
 import { createIcon } from '../icons';
 import { showCiyuToast } from '../toast';
 import { attachLiquidLens } from './LiquidSegmented';
@@ -285,16 +285,8 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       const text = `${titlePrefix}${label}听力得分：${roundedEarned.toFixed(1)} / ${roundedMax.toFixed(1)}（${grade.label} ${pct}%）｜${secStr}｜${wrongStr}`;
       const done = () => showCiyuToast('已复制听力成绩摘要，可直接粘贴到复盘笔记', { tone: 'success' });
       if (navigator.clipboard?.writeText) {
-        navigator.clipboard.writeText(text).then(done).catch(() => {
-          const ta = document.createElement('textarea');
-          ta.value = text;
-          applyCssProps(ta, { 'position': 'fixed' });
-          applyCssProps(ta, { 'opacity': '0' });
-          document.body.appendChild(ta);
-          ta.select();
-          try { document.execCommand('copy'); } catch {}
-          ta.remove();
-          done();
+        void navigator.clipboard.writeText(text).then(done).catch(() => {
+          showCiyuToast('复制失败，请手动复制成绩摘要', { tone: 'error' });
         });
       } else {
         done();

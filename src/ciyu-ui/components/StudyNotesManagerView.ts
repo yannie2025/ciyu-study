@@ -1,4 +1,4 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, runAsync } from '../dom';
 import { createIcon } from '../icons';
 import type {
   StudyNotesManagerCallbacks,
@@ -75,7 +75,7 @@ export function createStudyNotesManagerView(
               : '回收站已空'
         )
       );
-      emptyTrashBtn.addEventListener('click', async () => {
+      emptyTrashBtn.addEventListener('click', runAsync(async () => {
         if (trashCount === 0 || emptyingTrash) return;
         if (!confirmingEmptyTrash) {
           confirmingEmptyTrash = true;
@@ -92,7 +92,7 @@ export function createStudyNotesManagerView(
           confirmingEmptyTrash = false;
           render();
         }
-      });
+      }));
       tools.appendChild(emptyTrashBtn);
     }
 
@@ -138,7 +138,7 @@ export function createStudyNotesManagerView(
       const okBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--danger', '确认清空');
       okBtn.type = 'button';
       okBtn.disabled = emptyingTrash;
-      okBtn.addEventListener('click', async () => {
+      okBtn.addEventListener('click', runAsync(async () => {
         emptyingTrash = true;
         render();
         try {
@@ -148,7 +148,7 @@ export function createStudyNotesManagerView(
           confirmingEmptyTrash = false;
           render();
         }
-      });
+      }));
       barActions.append(cancelBtn, okBtn);
       warnBar.appendChild(barActions);
       root.appendChild(warnBar);
@@ -178,7 +178,7 @@ export function createStudyNotesManagerView(
       submitBtn.type = 'submit';
 
       form.append(input, submitBtn);
-      form.addEventListener('submit', async (e) => {
+      form.addEventListener('submit', runAsync(async (e) => {
         e.preventDefault();
         const trimmed = draftName.trim();
         if (!trimmed) {
@@ -196,7 +196,7 @@ export function createStudyNotesManagerView(
           createError = (err as Error)?.message || '创建失败，请检查名称。';
           render();
         }
-      });
+      }));
       root.appendChild(form);
 
       if (createError) {

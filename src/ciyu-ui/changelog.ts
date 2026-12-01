@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.3.1';
+export const CIYU_VERSION = '1.3.2';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.3.2',
+    date: '2026-12-01',
+    title: 'Obsidian 官方自动审核规范全量对齐',
+    highlights: [
+      '全插件 UI 节点创建统一接入 Obsidian 原生 createEl 封装，补齐异步事件回调 runAsync 包装、显式 window.requestAnimationFrame 与非空异常捕获，全面通过 Obsidian 社区插件静态规则检查',
+      '同步修复并优化多处样式与交互细节',
+    ],
+  },
   {
     version: '1.3.1',
     date: '2026-12-01',

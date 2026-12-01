@@ -1,5 +1,5 @@
 import { CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, CIYU_VERSION } from '../changelog';
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, runAsync } from '../dom';
 import { createBrandLogo, createIcon, type IconName } from '../icons';
 import { getProMotionState, probeDisplayRefreshRate, subscribeProMotion } from '../promotion';
 import { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, normalizeHexColor } from '../themes';
@@ -238,7 +238,7 @@ function createAppleSegmented<T extends string>(
     if (isDragging) {
       if (dragRaf) cancelAnimationFrame(dragRaf);
       const cx = e.clientX;
-      dragRaf = requestAnimationFrame(() => {
+      dragRaf = window.requestAnimationFrame(() => {
         dragRaf = null;
         if (isDragging) updateDragLens(cx, vx);
       });
@@ -268,7 +268,7 @@ function createAppleSegmented<T extends string>(
     if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
     try {
       if (wrap.hasPointerCapture?.(e.pointerId)) wrap.releasePointerCapture(e.pointerId);
-    } catch {}
+    } catch (err) { void err; }
     const wasDrag = isDragging;
     isDragging = false;
     delete wrap.dataset.dragging;
@@ -293,7 +293,7 @@ function createAppleSegmented<T extends string>(
     lastX = e.clientX;
     downIdx = indexFromClientXCached(e.clientX);
     hoveredIdx = downIdx;
-    try { wrap.setPointerCapture(e.pointerId); } catch {}
+    try { wrap.setPointerCapture(e.pointerId); } catch (err) { void err; }
     attachWin();
     if (holdTimer) window.clearTimeout(holdTimer);
     holdTimer = window.setTimeout(() => {
@@ -304,18 +304,19 @@ function createAppleSegmented<T extends string>(
   // 初次挂载或重绘时：若刚从另一个选项切换过来，则从旧位置弹簧滑移到新位置
   const cachedList = cachedAppleSegGeom.get(ariaLabel);
   const hasCached = Boolean(cachedList && cachedList.length === buttons.length);
-  const shouldGlide = prevIdx !== undefined && prevIdx !== activeIdx && Boolean(buttons[prevIdx]);
+  const glideFromIdx =
+    prevIdx !== undefined && prevIdx !== activeIdx && Boolean(buttons[prevIdx]) ? prevIdx : null;
   if (hasCached && cachedList) {
-    const initGeom = cachedList[shouldGlide ? (prevIdx as number) : activeIdx];
+    const initGeom = cachedList[glideFromIdx !== null ? glideFromIdx : activeIdx];
     if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
   }
 
-  requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
     if (!wrap.isConnected) return;
-    if (shouldGlide) {
+    if (glideFromIdx !== null) {
       if (!hasCached) {
-        positionLens(prevIdx as number, true);
-        requestAnimationFrame(() => {
+        positionLens(glideFromIdx, true);
+        window.requestAnimationFrame(() => {
           if (wrap.isConnected) positionLens(activeIdx, false);
         });
       } else {
@@ -758,7 +759,7 @@ export function createSettingsView(
       if (dragStarted) {
         if (e.cancelable) e.preventDefault();
         if (dragRaf === null) {
-          dragRaf = requestAnimationFrame(flushNavDrag);
+          dragRaf = window.requestAnimationFrame(flushNavDrag);
         }
       }
     };
@@ -842,7 +843,7 @@ export function createSettingsView(
       const idx = categories.findIndex((c) => c.id === activeCategory);
       positionNavLens(idx >= 0 ? idx : 0, true);
     };
-    requestAnimationFrame(syncLensNow);
+    window.requestAnimationFrame(syncLensNow);
     if (typeof ResizeObserver !== 'undefined') {
       let roReady = false;
       const ro = new ResizeObserver(() => {
@@ -1248,16 +1249,8 @@ export function createSettingsView(
         const payload = JSON.stringify(currentCustom);
         const done = () => showCiyuToast('已复制 4 色配色代码，可直接备份或分享', { tone: 'success' });
         if (navigator.clipboard?.writeText) {
-          navigator.clipboard.writeText(payload).then(done).catch(() => {
-            const ta = document.createElement('textarea');
-            ta.value = payload;
-            applyCssProps(ta, { 'position': 'fixed' });
-            applyCssProps(ta, { 'opacity': '0' });
-            document.body.appendChild(ta);
-            ta.select();
-            try { document.execCommand('copy'); } catch {}
-            ta.remove();
-            done();
+          void navigator.clipboard.writeText(payload).then(done).catch(() => {
+            showCiyuToast('复制失败，请手动复制配色代码', { tone: 'error' });
           });
         } else {
           done();
@@ -1279,8 +1272,8 @@ export function createSettingsView(
         if (!raw) return;
         let parsed: Partial<CiyuCustomThemeColors> | null = null;
         try {
-          const obj = JSON.parse(raw);
-          if (obj && typeof obj === 'object') parsed = obj;
+          const obj: unknown = JSON.parse(raw);
+          if (obj && typeof obj === 'object') parsed = obj as Partial<CiyuCustomThemeColors>;
         } catch {
           const hexes = raw.match(/#[0-9a-fA-F]{3,6}\b/g);
           if (hexes && hexes.length >= 4) {
@@ -1704,7 +1697,7 @@ export function createSettingsView(
 
       const pasteKeyBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '剪贴板一键填入并启用');
       pasteKeyBtn.type = 'button';
-      pasteKeyBtn.addEventListener('click', async () => {
+      pasteKeyBtn.addEventListener('click', runAsync(async () => {
         try {
           const clip = (await navigator.clipboard.readText()).trim();
           if (!clip || clip.length < 10 || /\s/.test(clip)) {
@@ -1724,7 +1717,7 @@ export function createSettingsView(
           pasteKeyBtn.textContent = '请手动粘贴到上方输入框';
           window.setTimeout(() => { pasteKeyBtn.textContent = '剪贴板一键填入并启用'; }, 2200);
         }
-      });
+      }));
 
       const saveCloudBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存配置');
       saveCloudBtn.type = 'button';
@@ -1738,7 +1731,7 @@ export function createSettingsView(
 
       const testCloudBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '保存并测试连接');
       testCloudBtn.type = 'button';
-      testCloudBtn.addEventListener('click', async () => {
+      testCloudBtn.addEventListener('click', runAsync(async () => {
         callbacks.onCloudApiChange?.({
           enabled: true,
           apiKey: keyInput.value.trim(),
@@ -1746,7 +1739,7 @@ export function createSettingsView(
           baseUrl: urlInput.value.trim(),
         });
         window.setTimeout(() => callbacks.onTestCloudApi?.(), 120);
-      });
+      }));
       cloudBtnRow.append(pasteKeyBtn, saveCloudBtn, testCloudBtn);
       cloudFormRow.append(keyInput, modelInput, urlInput, cloudBtnRow);
 
@@ -2265,7 +2258,9 @@ export function createSettingsView(
       if (upd.releaseUrl) {
         const relLinkBtn = el('button', 'ciyu-mini-btn', '查看发布页');
         relLinkBtn.type = 'button';
-        relLinkBtn.addEventListener('click', () => window.open(upd.releaseUrl!, '_blank', 'noopener'));
+        relLinkBtn.addEventListener('click', () => {
+          if (upd.releaseUrl) window.open(upd.releaseUrl, '_blank', 'noopener');
+        });
         updActions.appendChild(relLinkBtn);
       }
     } else {

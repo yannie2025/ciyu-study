@@ -197,9 +197,6 @@ export function createExamDownloadImportModal(
       );
 
       const allPapers = props.sessions.flatMap((s) => s.papers);
-      const importedSelectedIds = allPapers
-        .filter((p) => selectedSet.has(p.id) && p.status === 'downloaded')
-        .map((p) => p.id);
       const totalImported = allPapers.filter((p) => p.status === 'downloaded').length;
 
       const batchTools = el('div', 'ciyu-toolbar-actions');
@@ -559,7 +556,7 @@ export function createExamDownloadImportModal(
 
     if (!wasOpen) {
       wasOpen = true;
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         const firstFocus =
           dialog.querySelector<HTMLElement>('.ciyu-modal-tab[aria-selected="true"]') ??
           dialog.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])');

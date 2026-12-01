@@ -17,7 +17,7 @@ export function createSelectionPopover(
   callbacks: SelectionPopoverCallbacks = {}
 ): UIComponentHandle<SelectionPopoverProps> {
   let props = initialProps;
-  let cardHandle: UIComponentHandle<any> | null = null;
+  let cardHandle: ReturnType<typeof createResultCard> | null = null;
 
   const shell = el('div', 'ciyu-ui ciyu-reduced-transparency ciyu-popover-shell');
   shell.dataset.reducedTransparency = 'true';

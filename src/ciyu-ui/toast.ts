@@ -251,7 +251,7 @@ export function showCiyuToast(
     swiping = true;
     try {
       node.setPointerCapture(e.pointerId);
-    } catch {}
+    } catch (err) { void err; }
   });
   node.addEventListener('pointermove', (e) => {
     if (!swiping) return;
@@ -265,7 +265,7 @@ export function showCiyuToast(
     swiping = false;
     try {
       if (node.hasPointerCapture?.(e.pointerId)) node.releasePointerCapture(e.pointerId);
-    } catch {}
+    } catch (err) { void err; }
     const dx = Math.max(0, e.clientX - swipeStartX);
     if (dx > 48) {
       dismissToast(item);
@@ -282,7 +282,7 @@ export function showCiyuToast(
     dismissToast(activeToasts[0]);
   }
 
-  requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
     node.dataset.mounted = 'true';
     layoutStack();
   });

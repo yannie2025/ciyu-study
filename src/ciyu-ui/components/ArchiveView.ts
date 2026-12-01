@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
 import {
   applyStudyTypographyVars,
@@ -520,7 +520,7 @@ export function createArchiveView(
             saveBtn.disabled = isSaving;
             formActions.append(cancelBtn, saveBtn);
 
-            form.addEventListener('submit', async (e) => {
+            form.addEventListener('submit', runAsync(async (e) => {
               e.preventDefault();
               if (savingEntryId) return;
               savingEntryId = entry.id;
@@ -535,7 +535,7 @@ export function createArchiveView(
                 savingEntryId = null;
                 render();
               }
-            });
+            }));
 
             form.append(rootField, derivField, formActions);
             card.appendChild(form);

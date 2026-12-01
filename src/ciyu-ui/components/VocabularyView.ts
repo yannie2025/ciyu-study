@@ -1,4 +1,4 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, runAsync } from '../dom';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
 import {
@@ -308,7 +308,7 @@ export function createVocabularyView(
       actions.insertBefore(fullEdit, submitBtn);
     }
 
-    form.addEventListener('submit', async (e) => {
+    form.addEventListener('submit', runAsync(async (e) => {
       e.preventDefault();
       const draft: VocabularyDraft = {
         word: wordInput.value.trim(),
@@ -337,7 +337,7 @@ export function createVocabularyView(
       } finally {
         submitBtn.disabled = false;
       }
-    });
+    }));
 
     form.append(
       title,
@@ -349,7 +349,7 @@ export function createVocabularyView(
       actions
     );
     editorHost.appendChild(form);
-    requestAnimationFrame(() => wordInput.focus());
+    window.requestAnimationFrame(() => wordInput.focus());
   }
 
   function renderList(): void {

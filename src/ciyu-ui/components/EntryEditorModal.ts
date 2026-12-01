@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
 import type {
   EntryEditorFieldValues,
@@ -243,7 +243,7 @@ export function createEntryEditorModal(
     footer.appendChild(actions);
 
     form.append(body, footer);
-    form.addEventListener('submit', async (e) => {
+    form.addEventListener('submit', runAsync(async (e) => {
       e.preventDefault();
       if (props.busy) return;
       if (!draft.term.trim() || !draft.translation.trim()) {
@@ -258,7 +258,7 @@ export function createEntryEditorModal(
         localError = (err as Error)?.message || '保存失败，请重试。';
         render();
       }
-    });
+    }));
 
     dialog.appendChild(form);
 

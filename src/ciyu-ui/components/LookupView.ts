@@ -17,7 +17,7 @@ export function createLookupView(
   callbacks: LookupViewCallbacks = {}
 ): UIComponentHandle<LookupViewProps> {
   let props = initialProps;
-  let resultCardHandle: UIComponentHandle<any> | null = null;
+  let resultCardHandle: ReturnType<typeof createResultCard> | null = null;
 
   const root = el('section', 'ciyu-lookup-view');
 

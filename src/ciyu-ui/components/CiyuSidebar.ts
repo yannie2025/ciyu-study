@@ -91,11 +91,11 @@ export function createCiyuSidebar(
       if (sidebarPenTargetInput) {
         sidebarPenTargetInput.setAttribute('inputmode', 'none');
         sidebarPenTargetInput.readOnly = true;
-        try { sidebarPenTargetInput.blur(); } catch {}
+        try { sidebarPenTargetInput.blur(); } catch (err) { void err; }
       }
       const ae = document.activeElement;
       if (ae instanceof HTMLElement && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
-        try { ae.blur(); } catch {}
+        try { ae.blur(); } catch (err) { void err; }
       }
     }
   }, { capture: true, passive: true });
@@ -107,11 +107,11 @@ export function createCiyuSidebar(
     restorePenInput();
     if (wasScrolling) {
       if (input) {
-        try { input.blur(); } catch {}
+        try { input.blur(); } catch (err) { void err; }
       }
     } else if (e.pointerType === 'pen' && input) {
       // 确认为手写笔轻点输入框（非滑动），主动聚焦以正常打字/随手写
-      try { input.focus(); } catch {}
+      try { input.focus(); } catch (err) { void err; }
     }
   }, true);
 
@@ -366,7 +366,7 @@ export function createCiyuSidebar(
   const MIN_SIDEBAR_W = 240;
 
   const findHostSplit = (): HTMLElement | null =>
-    (root.closest('.workspace-split.mod-right-split, .workspace-drawer.mod-right') as HTMLElement | null);
+    root.closest<HTMLElement>('.workspace-split.mod-right-split, .workspace-drawer.mod-right');
 
   const isResizerTarget = (target: EventTarget | null): boolean =>
     target instanceof Node && (target === touchResizer || touchResizer.contains(target));
@@ -382,7 +382,7 @@ export function createCiyuSidebar(
     if (!resizing || !cachedHostSplit) return;
     const now = performance.now();
     if (!force && now - lastApplyTime < 20) {
-      resizeRaf = requestAnimationFrame(() => flushResize(false));
+      resizeRaf = window.requestAnimationFrame(() => flushResize(false));
       return;
     }
     const dx = resizeStartX - pendingClientX;
@@ -419,14 +419,14 @@ export function createCiyuSidebar(
     if (pointerId !== null) {
       try {
         touchResizer.setPointerCapture(pointerId);
-      } catch {}
+      } catch (err) { void err; }
     }
   };
 
   const scheduleResizeTo = (clientX: number) => {
     pendingClientX = clientX;
     if (resizeRaf === null) {
-      resizeRaf = requestAnimationFrame(() => flushResize(false));
+      resizeRaf = window.requestAnimationFrame(() => flushResize(false));
     }
   };
 
@@ -453,7 +453,7 @@ export function createCiyuSidebar(
         if (touchResizer.hasPointerCapture?.(releaseId)) {
           touchResizer.releasePointerCapture(releaseId);
         }
-      } catch {}
+      } catch (err) { void err; }
     }
     if (latestDragW >= MIN_SIDEBAR_W) callbacks.onResizeSidebarWidth?.(latestDragW);
   };

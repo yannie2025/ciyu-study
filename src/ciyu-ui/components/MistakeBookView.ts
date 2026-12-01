@@ -275,7 +275,7 @@ export function createMistakeBookView(
       props.highlightedMistakeBlockId !== lastScrolledMistakeBlock
     ) {
       lastScrolledMistakeBlock = props.highlightedMistakeBlockId;
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         const target = root.querySelector<HTMLElement>(
           `[data-mistake-block-id="${props.highlightedMistakeBlockId}"]`
         );

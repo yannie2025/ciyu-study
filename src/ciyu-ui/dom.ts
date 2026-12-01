@@ -7,6 +7,10 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   className?: string,
   text?: string
 ): HTMLElementTagNameMap[K] {
+  const maybeCreateEl = (globalThis as { createEl?: (t: K, o?: { cls?: string; text?: string }) => HTMLElementTagNameMap[K] }).createEl;
+  if (typeof maybeCreateEl === 'function') {
+    return maybeCreateEl(tag, { cls: className, text });
+  }
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
@@ -28,6 +32,12 @@ export function applyCssProps(el: HTMLElement, props: Record<string, string>): v
   }
 }
 
+export function runAsync<T extends unknown[]>(fn: (...args: T) => Promise<void>): (...args: T) => void {
+  return (...args: T) => {
+    void fn(...args);
+  };
+}
+
 /**
  * 将句子中包含的目标词高亮为 <mark>（纯 DOM 创建，不拼接 HTML 字符串）
  */
@@ -46,9 +56,7 @@ export function appendHighlightedText(
   for (const part of parts) {
     if (!part) continue;
     if (part.toLowerCase() === keyword.trim().toLowerCase()) {
-      const mark = document.createElement('mark');
-      mark.textContent = part;
-      container.appendChild(mark);
+      container.appendChild(el('mark', undefined, part));
     } else {
       container.appendChild(document.createTextNode(part));
     }
@@ -73,15 +81,8 @@ export function appendClozeSentence(
     if (!part) continue;
     if (part.toLowerCase() === targetWord.trim().toLowerCase()) {
       matched = true;
-      const span = document.createElement('span');
-      if (revealed) {
-        span.className = 'ciyu-cloze-revealed';
-        span.textContent = part;
-      } else {
-        span.className = 'ciyu-cloze-blank';
-        span.setAttribute('aria-label', '待回忆词汇');
-        span.textContent = '______';
-      }
+      const span = el('span', revealed ? 'ciyu-cloze-revealed' : 'ciyu-cloze-blank', revealed ? part : '______');
+      if (!revealed) span.setAttribute('aria-label', '待回忆词汇');
       container.appendChild(span);
     } else {
       container.appendChild(document.createTextNode(part));
@@ -90,9 +91,7 @@ export function appendClozeSentence(
 
   if (!matched) {
     container.appendChild(document.createTextNode(' '));
-    const fallback = document.createElement('span');
-    fallback.className = revealed ? 'ciyu-cloze-revealed' : 'ciyu-cloze-blank';
-    fallback.textContent = revealed ? targetWord : '______';
+    const fallback = el('span', revealed ? 'ciyu-cloze-revealed' : 'ciyu-cloze-blank', revealed ? targetWord : '______');
     container.appendChild(fallback);
   }
 }

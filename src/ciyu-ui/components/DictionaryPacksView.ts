@@ -40,7 +40,7 @@ export function createDictionaryPacksView(
   root.setAttribute('aria-label', '离线词库管理');
 
   function renderPackRow(pack: DictionaryPackItem): HTMLDivElement {
-    const metaInfo = PACK_META[pack.id] ?? { group: 'base', tone: 'blue' as SquircleTone, icon: 'book-open' as IconName };
+    const metaInfo = PACK_META[pack.id] ?? { group: 'base', tone: 'blue', icon: 'book-open' };
     const row = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
 
     const lead = el('div', 'ciyu-apple-row-lead');

@@ -4761,7 +4761,7 @@
 /* Toast 通知同步跟随 PowerShell / Geist / Primer / Editorial UI 风格 */
 .ciyu-sonner-toaster[data-ui-style="powershell"] .ciyu-toast {
   border-radius: 5px;
-  font-family: "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas, ui-monospace, monospace;
+  font-family: "Cascadia Code", "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
 }
 
 .ciyu-sonner-toaster[data-ui-style="geist"] .ciyu-toast,

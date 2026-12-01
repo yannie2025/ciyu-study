@@ -927,7 +927,7 @@ export function createExamWorkspaceView(
       props.highlightedQuestionBlockId !== lastScrolledBlockId
     ) {
       lastScrolledBlockId = props.highlightedQuestionBlockId;
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         const target = host.querySelector<HTMLElement>(
           `[data-block-id="${props.highlightedQuestionBlockId}"]`
         );

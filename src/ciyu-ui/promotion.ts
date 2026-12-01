@@ -115,7 +115,7 @@ export function probeDisplayRefreshRate(
     frames += 1;
 
     if (deltas.length < PROBE_SAMPLES && frames < PROBE_SAMPLES + 8) {
-      requestAnimationFrame(step);
+      window.requestAnimationFrame(step);
       return;
     }
 
@@ -135,7 +135,7 @@ export function probeDisplayRefreshRate(
     onDone?.(currentState);
   };
 
-  requestAnimationFrame(step);
+  window.requestAnimationFrame(step);
 }
 
 /**

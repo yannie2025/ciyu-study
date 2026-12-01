@@ -164,7 +164,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     if (isDragging) {
       if (dragRaf) cancelAnimationFrame(dragRaf);
       const cx = e.clientX;
-      dragRaf = requestAnimationFrame(() => {
+      dragRaf = window.requestAnimationFrame(() => {
         dragRaf = null;
         if (isDragging) updateDragLens(cx, vx);
       });
@@ -236,7 +236,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     }
     try {
       if (container.hasPointerCapture?.(e.pointerId)) container.releasePointerCapture(e.pointerId);
-    } catch {}
+    } catch (err) { void err; }
     const wasDrag = isDragging;
     isDragging = false;
     delete container.dataset.dragging;
@@ -262,7 +262,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     positionLens(targetIdx, false);
     if (changed) {
       if (typeof requestAnimationFrame === 'function') {
-        requestAnimationFrame(() => onSelect(targetIdx));
+        window.requestAnimationFrame(() => onSelect(targetIdx));
       } else {
         onSelect(targetIdx);
       }
@@ -289,7 +289,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     hoveredIdx = downIdx;
     try {
       container.setPointerCapture(e.pointerId);
-    } catch {}
+    } catch (err) { void err; }
     attachWin();
     if (holdTimer) window.clearTimeout(holdTimer);
     holdTimer = window.setTimeout(() => {
@@ -312,21 +312,21 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   // 首帧同步定位（使用上次缓存的像素几何，0 回流、0 白块闪烁、0 延迟）
   const cachedList = cachedGeometryMap.get(cacheKey);
   const hasCachedMatch = Boolean(cachedList && cachedList.length === buttons.length);
-  const shouldGlide =
-    prevIdx !== undefined && prevIdx !== currentActive && Boolean(buttons[prevIdx]);
+  const glideFromIdx =
+    prevIdx !== undefined && prevIdx !== currentActive && Boolean(buttons[prevIdx]) ? prevIdx : null;
 
   if (hasCachedMatch && cachedList) {
-    const initialIdx = shouldGlide ? (prevIdx as number) : currentActive;
+    const initialIdx = glideFromIdx !== null ? glideFromIdx : currentActive;
     const initGeom = cachedList[initialIdx];
     if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
   }
 
-  requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
     if (!container.isConnected) return;
-    if (shouldGlide) {
+    if (glideFromIdx !== null) {
       if (!hasCachedMatch) {
-        positionLens(prevIdx as number, true);
-        requestAnimationFrame(() => {
+        positionLens(glideFromIdx, true);
+        window.requestAnimationFrame(() => {
           if (!container.isConnected) return;
           container.dataset.gliding = 'true';
           positionLens(currentActive, false);

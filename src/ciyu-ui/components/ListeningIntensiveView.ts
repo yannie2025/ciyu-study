@@ -91,7 +91,7 @@ export function createListeningIntensiveView(
         root.style.setProperty('--ciyu-audio-bar-h', `${h}px`);
       }
     };
-    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(syncHeight);
+    if (typeof requestAnimationFrame === 'function') window.requestAnimationFrame(syncHeight);
     if (typeof ResizeObserver === 'function') {
       audioBarResizeObs = new ResizeObserver(syncHeight);
       audioBarResizeObs.observe(barEl);
@@ -122,14 +122,15 @@ export function createListeningIntensiveView(
   }
 
   function computeClipWindow(p: ListeningIntensiveProps, grp?: ListeningQuestionGroup) {
+    const grpStart = grp?.startSec;
+    const grpEnd = grp?.endSec;
     const hasGroupClip =
-      Boolean(grp) &&
-      typeof grp!.startSec === 'number' &&
-      typeof grp!.endSec === 'number' &&
-      grp!.endSec! > grp!.startSec!;
+      typeof grpStart === 'number' &&
+      typeof grpEnd === 'number' &&
+      grpEnd > grpStart;
     const clipActive = hasGroupClip && (p.clipMode ?? 'group') === 'group';
-    const startSec = clipActive ? grp!.startSec! : 0;
-    const endSec = clipActive ? grp!.endSec! : Math.max(1, p.durationSec || 1);
+    const startSec = clipActive ? grpStart : 0;
+    const endSec = clipActive ? grpEnd : Math.max(1, p.durationSec || 1);
     const duration = Math.max(1, endSec - startSec);
     return { hasGroupClip, clipActive, startSec, endSec, duration };
   }

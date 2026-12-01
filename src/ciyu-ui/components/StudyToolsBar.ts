@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
 import type {
   StudyDocFormat,
@@ -235,13 +235,13 @@ export function buildDocExchangePanel(options: {
   fileInput.type = 'file';
   fileInput.accept = '.pdf,.docx,.pptx,.txt,.md,.csv,.tsv';
   fileInput.hidden = true;
-  fileInput.addEventListener('change', async () => {
+  fileInput.addEventListener('change', runAsync(async () => {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
     const buf = await file.arrayBuffer();
     await options.onImport?.(file.name, new Uint8Array(buf));
-  });
+  }));
 
   const importBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent');
   importBtn.type = 'button';

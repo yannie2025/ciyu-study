@@ -69,7 +69,7 @@ export function createSegmentedNav(
         const nextIdx = (index + delta + NAV_ITEMS.length) % NAV_ITEMS.length;
         const next = NAV_ITEMS[nextIdx];
         callbacks.onTabChange?.(next.id);
-        requestAnimationFrame(() => buttons[nextIdx]?.focus());
+        window.requestAnimationFrame(() => buttons[nextIdx]?.focus());
       }
     });
 
@@ -240,7 +240,7 @@ export function createSegmentedNav(
     if (!isDragging) return;
     if (settleRaf) cancelAnimationFrame(settleRaf);
     const cx = e.clientX;
-    settleRaf = requestAnimationFrame(() => {
+    settleRaf = window.requestAnimationFrame(() => {
       if (!isDragging) return;
       updateDragLens(cx, vx);
     });
@@ -302,7 +302,7 @@ export function createSegmentedNav(
     lastX = e.clientX;
     lastMoveTime = 0;
     hoveredIdx = -1;
-    try { nav.setPointerCapture(e.pointerId); } catch {}
+    try { nav.setPointerCapture(e.pointerId); } catch (err) { void err; }
     attachGlobalPointerListeners();
 
     // 长按 160ms（不移动）也进入液态玻璃水滴隆起态；快速单击则保持在原位置，松手后完整滑移
@@ -334,7 +334,7 @@ export function createSegmentedNav(
     delete nav.dataset.dragging;
     try {
       if (nav.hasPointerCapture?.(e.pointerId)) nav.releasePointerCapture(e.pointerId);
-    } catch {}
+    } catch (err) { void err; }
 
     const prevIdx = activeIndex();
     const targetIdx = commit ? indexFromClientX(e.clientX) : prevIdx;
@@ -383,7 +383,7 @@ export function createSegmentedNav(
 
   syncSelection(true);
   if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => positionLensToIndex(activeIndex(), true));
+    window.requestAnimationFrame(() => positionLensToIndex(activeIndex(), true));
   }
 
   return {
