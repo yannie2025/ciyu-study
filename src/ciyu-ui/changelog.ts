@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.4.2';
+export const CIYU_VERSION = '1.4.3';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.4.3',
+    date: '2026-12-01',
+    title: '全站可拖动液态玻璃栏统一去灰与纯白清透水滴升级',
+    highlights: [
+      '统一覆盖顶部主导航横栏、设置左侧竖栏、听力/题库子分段横栏与设置分段开关，纯亮白底座与全圆角胶囊彻底告别发灰感',
+      '拖动与滑移中的水滴采用纯亮清透玻璃与轻量外投影，浅色/深色模式均通透顺滑',
+    ],
+  },
   {
     version: '1.4.2',
     date: '2026-12-01',
