@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.3.2';
+export const CIYU_VERSION = '1.3.3';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.3.3',
+    date: '2026-12-01',
+    title: '液态玻璃平台检测与 SVG 样式写入规范化',
+    highlights: [
+      '移除 glass.ts 中的 navigator.userAgent 嗅探，改为基于 Obsidian 平台类名精准判定渲染引擎',
+      '扩展 applyCssProps 支持 SVGElement，并将液态玻璃 SVG 滤镜样式统一迁至 Obsidian setCssProps 接口',
+    ],
+  },
   {
     version: '1.3.2',
     date: '2026-12-01',

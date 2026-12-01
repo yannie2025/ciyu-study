@@ -17,8 +17,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-export function applyCssProps(el: HTMLElement, props: Record<string, string>): void {
-  const maybeObsidianEl = el as HTMLElement & { setCssProps?: (p: Record<string, string>) => void };
+export function applyCssProps(el: HTMLElement | SVGElement, props: Record<string, string>): void {
+  const maybeObsidianEl = el as (HTMLElement | SVGElement) & { setCssProps?: (p: Record<string, string>) => void };
   if (typeof maybeObsidianEl.setCssProps === 'function') {
     maybeObsidianEl.setCssProps(props);
     return;

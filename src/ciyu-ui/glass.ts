@@ -5,20 +5,23 @@
  * - 100% 适配任意宽高比容器（顶栏、侧边栏、分段器与卡片），在「降低透明度」模式自动安全退化。
  */
 
+import { applyCssProps } from './dom';
 import { getProMotionState } from './promotion';
 import { applyColorTheme } from './themes';
 import type { CiyuColorThemeId, CiyuCustomThemeColors } from './types';
 
 const FILTER_SVG_ID = 'ciyu-liquid-glass-defs';
 
-function isChromiumEngine(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  const ua = navigator.userAgent || '';
-  return /Chrome\/|Chromium\/|Electron\//i.test(ua);
+function isChromiumEngine(doc: Document = document): boolean {
+  if (doc.body?.classList.contains('is-mobile') || doc.body?.classList.contains('is-ios')) {
+    return false;
+  }
+  if (doc.body?.classList.contains('is-desktop')) return true;
+  return typeof window !== 'undefined' && ('chrome' in window || 'process' in window);
 }
 
 export function ensureLiquidGlassFilter(doc: Document = document): void {
-  if (!isChromiumEngine()) {
+  if (!isChromiumEngine(doc)) {
     const existing = doc.getElementById(FILTER_SVG_ID);
     if (existing) existing.remove();
     return;
@@ -31,11 +34,13 @@ export function ensureLiquidGlassFilter(doc: Document = document): void {
     return node;
   };
   const svg = makeSvg('svg', { id: FILTER_SVG_ID, 'aria-hidden': 'true' });
-  svg.style.position = 'fixed';
-  svg.style.width = '0';
-  svg.style.height = '0';
-  svg.style.overflow = 'hidden';
-  svg.style.pointerEvents = 'none';
+  applyCssProps(svg, {
+    position: 'fixed',
+    width: '0',
+    height: '0',
+    overflow: 'hidden',
+    'pointer-events': 'none',
+  });
 
   // 纯 DOM 构建 feOffset + feColorMatrix RGB 亚像素色散（零 innerHTML / 零 feImage / 零 WebGL 内存开销）
   const defs = doc.createElementNS(svgNS, 'defs');

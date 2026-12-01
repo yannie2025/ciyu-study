@@ -12,6 +12,11 @@
 
 ---
 
+## v1.3.3 · 2026-12-01 · 液态玻璃平台检测与 SVG 样式写入规范化
+
+- 移除 `glass.ts` 中的 `navigator.userAgent` 嗅探，改为基于 Obsidian 平台类名（`is-mobile` / `is-ios` / `is-desktop`）精准判定渲染引擎
+- 扩展 `applyCssProps` 支持 `SVGElement`，并将液态玻璃 SVG 滤镜样式统一迁至 Obsidian `setCssProps` 接口
+
 ## v1.3.2 · 2026-12-01 · Obsidian 官方自动审核规范全量对齐
 
 - 全插件 UI 节点创建统一接入 Obsidian 原生 `createEl` 封装，补齐异步事件回调 `runAsync` 包装、显式 `window.requestAnimationFrame` 与非空异常捕获，全面通过 Obsidian 社区插件静态规则检查
