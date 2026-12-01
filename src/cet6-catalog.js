@@ -204,6 +204,7 @@ class Cet6StudyController {
     this.savedFiles = new Map();
     this.failedByPaper = new Map();
     this.docCache = new Map();
+    this.bundledTranscriptsCache = new Map();
     this.userAnswersByPaper = new Map();
     this.gradedPapers = new Set();
     this.selfCheckByPaper = new Map();
@@ -258,6 +259,8 @@ class Cet6StudyController {
     this.progressText = '';
     this.progressPercent = undefined;
     this.errorMessage = '';
+    this.audioBatchBusy = null;
+    this.audioBatchProgressText = '';
     this.justImported = null;
     this.duplicateClickNotice = null;
     this.justDeleted = null;
@@ -413,12 +416,92 @@ class Cet6StudyController {
     return `${this.paths(level).transcriptsFolder}/${paper.title} · 听力原文.md`;
   }
 
+  audioCanonicalId(paper) {
+    if (!paper) return '';
+    if (paper.set === 3) {
+      const level = examLevelOf(paper);
+      return level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
+    }
+    return paper.id;
+  }
+
   audioPathFor(paper) {
-    return `${this.paths(examLevelOf(paper)).audioFolder}/${paper.id}.mp3`;
+    const folder = this.paths(examLevelOf(paper)).audioFolder;
+    const direct = `${folder}/${paper.id}.mp3`;
+    if (this.plugin.app.vault.getAbstractFileByPath(direct)) return direct;
+    const canonical = this.audioCanonicalId(paper);
+    if (canonical && canonical !== paper.id) {
+      return `${folder}/${canonical}.mp3`;
+    }
+    return direct;
   }
 
   hasOfflineAudio(paper) {
     return Boolean(this.plugin.app.vault.getAbstractFileByPath(this.audioPathFor(paper)));
+  }
+
+  uniqueAudioPapers(level = this.examLevel) {
+    // 第 3 套与第 1 套共享同一份官方听力音频；cet4-202606-2 官方题源暂无 MP3
+    return this.activeCatalog(level).filter(p => p.set !== 3 && p.id !== 'cet4-202606-2');
+  }
+
+  offlineAudioStats(level = this.examLevel) {
+    const catalog = this.activeCatalog(level);
+    const uniquePapers = this.uniqueAudioPapers(level);
+    const readyPapers = catalog.filter(p => this.hasOfflineAudio(p)).length;
+    const uniqueFiles = uniquePapers.filter(p => this.hasOfflineAudio(p)).length;
+    return {
+      readyPapers,
+      uniqueFiles,
+      uniqueTotal: uniquePapers.length,
+    };
+  }
+
+  async loadBundledTranscripts(level = 'cet6') {
+    const key = level === 'cet4' ? 'cet4' : 'cet6';
+    if (this.bundledTranscriptsCache.has(key)) return this.bundledTranscriptsCache.get(key);
+    const loading = (async () => {
+      try {
+        const root = pluginDirectory(this.plugin);
+        const adapter = this.plugin.app?.vault?.adapter;
+        if (!adapter) return {};
+        const gzPath = `${root}/transcripts/${key}.json.gz`;
+        const jsonPath = `${root}/transcripts/${key}.json`;
+        if (typeof adapter.readBinary === 'function') {
+          try {
+            const bin = await adapter.readBinary(gzPath);
+            if (bin && bin.byteLength > 0) {
+              const text = await gunzipBytesToUtf8(bin);
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') return parsed;
+            }
+          } catch {}
+        }
+        if (typeof adapter.read === 'function') {
+          try {
+            const text = await adapter.read(jsonPath);
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') return parsed;
+          } catch {}
+        }
+      } catch {}
+      return {};
+    })();
+    this.bundledTranscriptsCache.set(key, loading);
+    return loading;
+  }
+
+  async getBundledTranscriptMarkdown(paper) {
+    if (!paper) return '';
+    const level = examLevelOf(paper);
+    const map = await this.loadBundledTranscripts(level);
+    if (!map || typeof map !== 'object') return '';
+    if (typeof map[paper.id] === 'string' && map[paper.id].trim()) return map[paper.id];
+    if (paper.set === 3) {
+      const siblingId = level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
+      if (typeof map[siblingId] === 'string' && map[siblingId].trim()) return map[siblingId];
+    }
+    return '';
   }
 
   hasSavedTranscript(paper) {
@@ -524,12 +607,22 @@ class Cet6StudyController {
       this.loadingListeningPaper = false;
     }
 
-    // 读取用户已保存的独立听力原文（自动兼容默认目录与 词屿/六级题库/文字版/历年真题/听力原文；第 3 套无独立原文时自动复用第 1 套）
+    // 优先读取用户库内已保存的独立听力原文；若库内尚未保存，则自动回退读取插件内置双语听力原文（开箱即用）
+    let rawTranscriptText = '';
     const transcriptFile = this.resolveTranscriptFile(paper, true);
     if (transcriptFile instanceof TFile) {
       try {
-        const rawText = await this.plugin.app.vault.read(transcriptFile);
-        const parsed = parseTranscriptMarkdownIntoSegments(rawText, paper.id);
+        rawTranscriptText = await this.plugin.app.vault.read(transcriptFile);
+      } catch {}
+    }
+    if (!rawTranscriptText) {
+      try {
+        rawTranscriptText = await this.getBundledTranscriptMarkdown(paper);
+      } catch {}
+    }
+    if (rawTranscriptText) {
+      try {
+        const parsed = parseTranscriptMarkdownIntoSegments(rawTranscriptText, paper.id);
         if (parsed.segments.length > 0 && doc.listening.groups.length > 0) {
           if (parsed.groupedSegments && parsed.groupedSegments.size > 0) {
             doc.listening.groups.forEach((grp, idx) => {
@@ -1263,7 +1356,7 @@ class Cet6StudyController {
       new Notice(
         failedList.length
           ? `已导入 ${files.size} 套真题，${failedList.length} 套失败可重试。`
-          : `成功导入六级真题并更新索引（共收录 ${files.size} 套）。`
+          : `成功导入${examLevelLabel(this.examLevel)}真题并更新索引（共收录 ${this.savedCountForLevel()} 套）。`
       );
     } finally {
       this.plugin.cet6ImportRunning = false;
@@ -1574,7 +1667,7 @@ class Cet6StudyController {
     this.audioDownloadPercent = 25;
     this.notify();
     try {
-      const p = this.paths();
+      const p = this.paths(examLevelOf(paper));
       await this.plugin.ensureFolder(p.audioFolder);
       const response = await requestUrl({ url: doc.audioUrl, throw: false });
       if (response.status !== 200 || !response.arrayBuffer?.byteLength) {
@@ -1595,6 +1688,168 @@ class Cet6StudyController {
     } finally {
       this.audioDownloading = false;
       this.audioDownloadPercent = 0;
+      this.notify();
+    }
+  }
+
+  async removeAudioOffline(paperId) {
+    const paper = findExamPaper(paperId);
+    if (!paper || this.audioDownloading || this.audioBatchBusy) return;
+    const targetPath = this.audioPathFor(paper);
+    const file = this.plugin.app.vault.getAbstractFileByPath(targetPath);
+    if (!file) {
+      new Notice('当前套卷没有已下载的离线音频。');
+      return;
+    }
+    try {
+      if (this.plugin.app.vault.delete) {
+        await this.plugin.app.vault.delete(file, true);
+      } else if (this.plugin.app.vault.trash) {
+        await this.plugin.app.vault.trash(file, true);
+      } else if (this.plugin.app.vault.adapter?.remove) {
+        await this.plugin.app.vault.adapter.remove(targetPath);
+      }
+      const doc = this.docCache.get(paper.id);
+      if (doc && this.activePaperId === paper.id) {
+        this.prepareAudioForPaper(paper, doc);
+      }
+      new Notice(`已卸载「${paper.title}」离线音频，已自动切换为在线播放。`);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      this.notify();
+    }
+  }
+
+  async batchDownloadListeningAudio(level = this.examLevel) {
+    const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const label = examLevelLabel(targetLevel);
+    if (this.audioBatchBusy || this.audioDownloading) {
+      new Notice('正在处理听力音频，请稍候…');
+      return;
+    }
+    const uniquePapers = this.uniqueAudioPapers(targetLevel);
+    const pending = uniquePapers.filter(p => !this.hasOfflineAudio(p));
+    if (!pending.length) {
+      new Notice(`${label}全部 ${uniquePapers.length} 套官方听力音频均已离线保存。`);
+      return;
+    }
+
+    this.audioBatchBusy = 'downloading';
+    this.audioBatchProgressText = `准备下载${label}离线听力（0 / ${pending.length}）…`;
+    this.notify();
+
+    let downloaded = 0;
+    let skippedNoUrl = 0;
+    let failed = 0;
+    try {
+      const p = this.paths(targetLevel);
+      await this.plugin.ensureFolder(p.audioFolder);
+      for (let i = 0; i < pending.length; i++) {
+        const paper = pending[i];
+        this.audioBatchProgressText = `正在下载${label}听力 ${i + 1} / ${pending.length}：${paper.session} 卷${paper.set}…`;
+        this.notify();
+        try {
+          const doc = await this.ensurePaperLoaded(paper.id);
+          if (!doc?.audioUrl) {
+            skippedNoUrl++;
+            continue;
+          }
+          const response = await requestUrl({ url: doc.audioUrl, throw: false });
+          if (response.status !== 200 || !response.arrayBuffer?.byteLength) {
+            failed++;
+            continue;
+          }
+          const targetPath = this.audioPathFor(paper);
+          if (this.plugin.app.vault.createBinary) {
+            await this.plugin.app.vault.createBinary(targetPath, response.arrayBuffer);
+          } else if (this.plugin.app.vault.adapter?.writeBinary) {
+            await this.plugin.app.vault.adapter.writeBinary(targetPath, response.arrayBuffer);
+          }
+          downloaded++;
+        } catch {
+          failed++;
+        }
+      }
+      const activePaper = findExamPaper(this.activePaperId);
+      if (activePaper && examLevelOf(activePaper) === targetLevel) {
+        const activeDoc = this.docCache.get(activePaper.id);
+        if (activeDoc) this.prepareAudioForPaper(activePaper, activeDoc);
+      }
+      const parts = [`新增离线 ${downloaded} 套`];
+      if (skippedNoUrl > 0) parts.push(`${skippedNoUrl} 套暂无官方音频`);
+      if (failed > 0) parts.push(`${failed} 套下载失败可稍后重试`);
+      new Notice(`${label}离线听力下载完成：${parts.join('，')}。`);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      this.audioBatchBusy = null;
+      this.audioBatchProgressText = '';
+      this.notify();
+    }
+  }
+
+  async batchUninstallListeningAudio(level = this.examLevel) {
+    const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const label = examLevelLabel(targetLevel);
+    if (this.audioBatchBusy || this.audioDownloading) {
+      new Notice('正在处理听力音频，请稍候…');
+      return;
+    }
+    const p = this.paths(targetLevel);
+    const { vault } = this.plugin.app;
+    const filesToDelete = new Map();
+
+    // 收集该级别音频目录下的所有 MP3 文件以及当前目录表关联的本地音频
+    const folder = vault.getAbstractFileByPath(p.audioFolder);
+    if (folder instanceof TFolder && Array.isArray(folder.children)) {
+      for (const child of folder.children) {
+        if (child instanceof TFile && child.extension === 'mp3') {
+          filesToDelete.set(child.path, child);
+        }
+      }
+    }
+    for (const paper of this.activeCatalog(targetLevel)) {
+      for (const candidate of [`${p.audioFolder}/${paper.id}.mp3`, this.audioPathFor(paper)]) {
+        const f = vault.getAbstractFileByPath(candidate);
+        if (f && !(f instanceof TFolder)) filesToDelete.set(f.path || candidate, f);
+      }
+    }
+
+    if (filesToDelete.size === 0) {
+      new Notice(`当前没有已下载的${label}离线听力音频。`);
+      return;
+    }
+
+    this.audioBatchBusy = 'uninstalling';
+    this.audioBatchProgressText = `正在卸载${label}离线听力（共 ${filesToDelete.size} 个文件）…`;
+    this.notify();
+
+    let removed = 0;
+    try {
+      for (const [filePath, file] of filesToDelete.entries()) {
+        try {
+          if (vault.delete) {
+            await vault.delete(file, true);
+          } else if (vault.trash) {
+            await vault.trash(file, true);
+          } else if (vault.adapter?.remove) {
+            await vault.adapter.remove(filePath);
+          }
+          removed++;
+        } catch {}
+      }
+      const activePaper = findExamPaper(this.activePaperId);
+      if (activePaper && examLevelOf(activePaper) === targetLevel) {
+        const activeDoc = this.docCache.get(activePaper.id);
+        if (activeDoc) this.prepareAudioForPaper(activePaper, activeDoc);
+      }
+      new Notice(`已一键卸载${label}离线听力音频（共 ${removed} 个文件），已释放空间；在线播放与内置双语原文不受影响。`);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      this.audioBatchBusy = null;
+      this.audioBatchProgressText = '';
       this.notify();
     }
   }
@@ -1961,6 +2216,7 @@ class Cet6StudyController {
   examBankProps() {
     const p = this.paths();
     const catalog = this.activeCatalog();
+    const audioStats = this.offlineAudioStats(this.examLevel);
     const indexExists = this.plugin.app.vault.getAbstractFileByPath(p.examIndexNote) instanceof TFile ||
       (this.examLevel === 'cet6' && this.plugin.settings.lastCet6Index && this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.lastCet6Index) instanceof TFile);
     return {
@@ -1983,6 +2239,11 @@ class Cet6StudyController {
       progressPercent: this.progressPercent,
       errorMessage: this.errorMessage,
       mistakeCount: this.mistakes().length,
+      offlineAudioCount: audioStats.readyPapers,
+      offlineAudioUniqueCount: audioStats.uniqueFiles,
+      offlineAudioUniqueTotal: audioStats.uniqueTotal,
+      audioBatchBusy: this.audioBatchBusy,
+      audioBatchProgressText: this.audioBatchProgressText,
     };
   }
 
@@ -2023,6 +2284,8 @@ class Cet6StudyController {
         this.selectedPaperIds = allIds;
         void this.downloadPapersBatch(allIds);
       },
+      onBatchDownloadAudio: level => void this.batchDownloadListeningAudio(level || this.examLevel),
+      onBatchUninstallAudio: level => void this.batchUninstallListeningAudio(level || this.examLevel),
       onDownloadSinglePaper: id => void this.handleSinglePaperDownload(id),
       onRequestBatchDeletePapers: ids => this.openDeleteConfirmModal(ids),
       onRequestDeleteSinglePaper: id => this.openDeleteConfirmModal([id]),
@@ -2274,6 +2537,7 @@ class Cet6StudyController {
       onStepEmbeddedAudio: delta => this.seekAudio(this.audioCurrentTime + delta),
       onDownloadTranscriptMarkdown: id => void this.downloadTranscriptMarkdown(id),
       onDownloadAudioOffline: id => void this.downloadAudioOffline(id),
+      onRemoveAudioOffline: id => void this.removeAudioOffline(id),
       onAnswerObjective: (qNo, key) => {
         this.userAnswers(this.activePaperId).set(qNo, key);
         this.notify();
@@ -2309,7 +2573,7 @@ class Cet6StudyController {
             correctAnswer: item.q.answerKey,
           });
         }
-        new Notice(`已将 ${collect.length} 道错题加入六级错题本。`);
+        new Notice(`已将 ${collect.length} 道错题加入四六级错题本。`);
       }),
       onAddQuestionToMistakes: payload => safeUi(async () => {
         await this.addMistakeEntry(payload);
@@ -2591,6 +2855,7 @@ class Cet6StudyController {
       onDownloadTranscriptMarkdown: id => void this.downloadTranscriptMarkdown(id),
       onOpenSavedTranscriptNote: path => safeUi(() => this.plugin.openSource(path)),
       onDownloadAudioOffline: id => void this.downloadAudioOffline(id),
+      onRemoveAudioOffline: id => void this.removeAudioOffline(id),
       onRetryLoadAudio: () => {
         const paper = findExamPaper(this.activePaperId);
         const doc = this.docCache.get(this.activePaperId);
@@ -2647,7 +2912,7 @@ class Cet6StudyController {
             correctAnswer: q.answerKey,
           });
         }
-        new Notice(`已将 ${questions.length} 道听力错题加入六级错题本。`);
+        new Notice(`已将 ${questions.length} 道听力错题加入四六级错题本。`);
       }),
       onPasteTranscript: (paperId, rawText) => safeUi(() => this.savePastedTranscript(paperId, rawText)),
       onJumpToQuestion: (_, blockId) => {
@@ -2758,7 +3023,7 @@ class CiyuCet6WorkspaceView extends ItemView {
   }
 
   getViewType() { return CET6_WIDE_VIEW; }
-  getDisplayText() { return '词屿 · 六级听力自查与真题'; }
+  getDisplayText() { return '词屿 · 四六级听力自查与真题'; }
   getIcon() { return 'headphones'; }
 
   getState() {
@@ -2863,7 +3128,7 @@ class CiyuCet6WorkspaceView extends ItemView {
       } else {
         mark.setText('屿');
       }
-      brand.createSpan({ cls: 'ciyu-brand-title', text: '词屿 · 六级闭环与听力自查' });
+      brand.createSpan({ cls: 'ciyu-brand-title', text: '词屿 · 四六级闭环与听力自查' });
 
       const nav = this.header.createDiv({ cls: 'ciyu-toolbar-actions' });
       const tabs = [

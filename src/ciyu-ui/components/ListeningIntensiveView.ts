@@ -1011,7 +1011,7 @@ export function createListeningIntensiveView(
     );
     dlAudioBtn.type = 'button';
     dlAudioBtn.disabled = Boolean(props.loadingPaper) || props.audioDownloadStatus === 'downloading';
-    dlAudioBtn.title = '下载音频至 词屿/六级题库/听力音频/ 供离线播放';
+    dlAudioBtn.title = `下载音频至 词屿/${props.examLevel === 'cet4' ? '四级' : '六级'}题库/听力音频/ 供离线播放`;
     dlAudioBtn.append(
       createIcon(props.audioDownloadStatus === 'saved' ? 'check' : 'download', 'sm'),
       el(
@@ -1028,6 +1028,17 @@ export function createListeningIntensiveView(
       callbacks.onDownloadAudioOffline?.(props.paperId)
     );
     rightTools.appendChild(dlAudioBtn);
+
+    if (props.audioDownloadStatus === 'saved' && callbacks.onRemoveAudioOffline) {
+      const rmAudioBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+      rmAudioBtn.type = 'button';
+      rmAudioBtn.title = '卸载本套离线音频以释放空间（自动切换为在线播放）';
+      rmAudioBtn.append(createIcon('trash-2', 'sm'), el('span', undefined, '卸载音频'));
+      rmAudioBtn.addEventListener('click', () =>
+        callbacks.onRemoveAudioOffline?.(props.paperId)
+      );
+      rightTools.appendChild(rmAudioBtn);
+    }
 
     const scoreCalcBtn = el(
       'button',

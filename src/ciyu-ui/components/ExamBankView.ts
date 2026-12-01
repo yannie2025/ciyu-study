@@ -75,7 +75,7 @@ export function createExamBankView(
   let yearFilter: string = 'all';
 
   const root = el('section', 'ciyu-exam-bank');
-  root.setAttribute('aria-label', '六级真题题库与一键下载');
+  root.setAttribute('aria-label', '四六级真题题库与一键下载');
 
   function render(): void {
     root.innerHTML = '';
@@ -188,7 +188,9 @@ export function createExamBankView(
 
     const selfCheckBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
     selfCheckBtn.type = 'button';
-    selfCheckBtn.title = '在扩展内直接启动六级听力自查、在线播放与原文对照';
+    selfCheckBtn.title = isCet4
+      ? '在扩展内直接启动四级听力自查、在线播放与原文对照'
+      : '在扩展内直接启动六级听力自查、在线播放与原文对照';
     selfCheckBtn.append(
       createIcon('headphones', 'sm'),
       el('span', undefined, '启动听力自查')
@@ -199,6 +201,87 @@ export function createExamBankView(
 
     ctaGrid.append(primaryBtn, selfCheckBtn);
     vaultCard.appendChild(ctaGrid);
+
+    // 离线听力一键管理栏（随时一键下载或卸载当前级别的全部官方听力音频，方便按需管理空间）
+    if (callbacks.onBatchDownloadAudio || callbacks.onBatchUninstallAudio) {
+      const levelLabel = isCet4 ? '四级' : '六级';
+      const audioBusy = props.audioBatchBusy ?? null;
+      const audioUniqueCount = props.offlineAudioUniqueCount ?? 0;
+      const audioUniqueTotal = props.offlineAudioUniqueTotal ?? (isCet4 ? 11 : 10);
+      const allAudioOffline = audioUniqueTotal > 0 && audioUniqueCount >= audioUniqueTotal;
+
+      const audioBar = el('div', 'ciyu-exam-audio-bar');
+      const audioMeta = el(
+        'div',
+        'ciyu-exam-audio-meta',
+        audioBusy && props.audioBatchProgressText
+          ? props.audioBatchProgressText
+          : `${levelLabel}离线听力 · 已下载 ${audioUniqueCount} / ${audioUniqueTotal} 套音频`
+      );
+      const audioBtns = el('div', 'ciyu-exam-audio-actions');
+
+      if (callbacks.onBatchDownloadAudio) {
+        const dlAudioAllBtn = el(
+          'button',
+          allAudioOffline
+            ? 'ciyu-mini-btn ciyu-mini-btn--accent'
+            : 'ciyu-mini-btn'
+        );
+        dlAudioAllBtn.type = 'button';
+        dlAudioAllBtn.disabled = Boolean(audioBusy) || isDownloading || allAudioOffline;
+        dlAudioAllBtn.title = allAudioOffline
+          ? `${levelLabel}全部官方听力音频均已离线保存`
+          : `一键下载全部 ${audioUniqueTotal} 套${levelLabel}官方听力 MP3 到本地离线播放`;
+        dlAudioAllBtn.append(
+          createIcon(allAudioOffline ? 'check' : 'download', 'sm'),
+          el(
+            'span',
+            undefined,
+            audioBusy === 'downloading'
+              ? '下载听力中…'
+              : allAudioOffline
+              ? `${levelLabel}听力已全部离线`
+              : `一键下载${levelLabel}听力`
+          )
+        );
+        dlAudioAllBtn.addEventListener('click', () =>
+          callbacks.onBatchDownloadAudio?.(examLevel)
+        );
+        audioBtns.appendChild(dlAudioAllBtn);
+      }
+
+      if (callbacks.onBatchUninstallAudio) {
+        const uninstallAudioBtn = el(
+          'button',
+          audioUniqueCount > 0 ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn'
+        );
+        uninstallAudioBtn.type = 'button';
+        uninstallAudioBtn.disabled = Boolean(audioBusy) || isDownloading || audioUniqueCount === 0;
+        uninstallAudioBtn.title =
+          audioUniqueCount > 0
+            ? `一键删除本地已下载的 ${audioUniqueCount} 个${levelLabel}听力音频文件以释放空间（不影响试卷、笔记与内置双语原文，仍可在线播放）`
+            : `当前暂无已下载的离线${levelLabel}听力音频`;
+        uninstallAudioBtn.append(
+          createIcon('trash-2', 'sm'),
+          el(
+            'span',
+            undefined,
+            audioBusy === 'uninstalling'
+              ? '卸载听力中…'
+              : audioUniqueCount > 0
+              ? `一键卸载${levelLabel}听力 (${audioUniqueCount})`
+              : `一键卸载${levelLabel}听力`
+          )
+        );
+        uninstallAudioBtn.addEventListener('click', () =>
+          callbacks.onBatchUninstallAudio?.(examLevel)
+        );
+        audioBtns.appendChild(uninstallAudioBtn);
+      }
+
+      audioBar.append(audioMeta, audioBtns);
+      vaultCard.appendChild(audioBar);
+    }
 
     // 折叠管理区：路径切换、目录预览、全部下载、导入样卷、批量删除
     if (showMoreTools) {
@@ -273,13 +356,13 @@ export function createExamBankView(
         const r = props.vaultPaths.rootFolder || '词屿';
         treePre.textContent =
           `${r}/\n` +
-          `  六级题库/\n` +
+          `  ${isCet4 ? '四级题库' : '六级题库'}/\n` +
           `    真题索引.md\n` +
           `    历年真题/\n` +
           `    听力原文/\n` +
           `    听力音频/\n` +
           `  错题本/\n` +
-          `    六级错题索引.md`;
+          `    ${isCet4 ? '四级' : '六级'}错题索引.md`;
         vaultCard.appendChild(treePre);
       }
     }
@@ -495,7 +578,7 @@ export function createExamBankView(
 
     // 6. 按年份 · 月份 · 套卷分组卡片（支持直接勾选多套或单套下载/打开）
     const sessionList = el('ul', 'ciyu-session-list');
-    sessionList.setAttribute('aria-label', '按年份与月份分组的六级真题');
+    sessionList.setAttribute('aria-label', isCet4 ? '按年份与月份分组的四级真题' : '按年份与月份分组的六级真题');
 
     const visibleSessions =
       yearFilter === 'all'

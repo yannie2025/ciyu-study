@@ -42,6 +42,19 @@ for (const packId of ['common', 'cet6']) {
   writeFileSync(join(dictOut, `${packId}.json.gz`), gzipSync(srcJson, { level: 9 }));
 }
 
+// 内置四六级双语听力原文（gzip 预压缩，开箱即用、跨平台支持 macOS/Win/Linux/iPadOS）
+const transcriptSrcDir = join(project, 'transcripts');
+const transcriptOutDir = join(output, 'transcripts');
+rmSync(transcriptOutDir, { recursive: true, force: true });
+for (const level of ['cet6', 'cet4']) {
+  const srcPath = join(transcriptSrcDir, `${level}.json`);
+  try {
+    const raw = readFileSync(srcPath);
+    mkdirSync(transcriptOutDir, { recursive: true });
+    writeFileSync(join(transcriptOutDir, `${level}.json.gz`), gzipSync(raw, { level: 9 }));
+  } catch {}
+}
+
 if (process.platform === 'darwin') {
   const native = join(output, 'native');
   mkdirSync(native, { recursive: true });

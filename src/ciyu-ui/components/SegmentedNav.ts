@@ -22,7 +22,7 @@ const NAV_ITEMS: ReadonlyArray<{
   { id: 'vocabulary', label: '生词', fullLabel: '生词本', icon: 'book-open' },
   { id: 'review', label: '复习', fullLabel: '今日复习', icon: 'layers' },
   { id: 'archive', label: '归档', fullLabel: '每日归档', icon: 'calendar-days' },
-  { id: 'exams', label: '题库', fullLabel: '六级题库', icon: 'file-text' },
+  { id: 'exams', label: '题库', fullLabel: '四六级题库', icon: 'file-text' },
 ];
 
 /**

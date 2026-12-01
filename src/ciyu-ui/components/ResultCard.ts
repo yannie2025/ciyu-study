@@ -553,13 +553,18 @@ export function createResultCard(
     actionBar.setAttribute('aria-label', '词条快捷操作');
 
     const targetRow = el('div', 'ciyu-target-file');
+    const targetDisplay = targetNotePath
+      ? targetNotePath.split('/').pop()?.replace(/\.md$/i, '') || targetNotePath
+      : '选择笔记';
     const targetBtn = el('button', 'ciyu-target-file-link');
     targetBtn.type = 'button';
-    targetBtn.title = '选择或更换插入笔记';
-    targetBtn.setAttribute('aria-label', targetNotePath ? '更换插入笔记' : '选择插入笔记');
+    targetBtn.title = targetNotePath
+      ? `插入目标：${targetNotePath}（点击更换）`
+      : '选择或更换插入笔记';
+    targetBtn.setAttribute('aria-label', targetNotePath ? `更换插入笔记（当前：${targetDisplay}）` : '选择插入笔记');
     targetBtn.appendChild(createIcon('file-text', 'sm'));
-    targetBtn.appendChild(el('span', undefined, '插入目标：'));
-    targetBtn.appendChild(el('span', 'ciyu-target-file-path', targetNotePath || '选择笔记'));
+    targetBtn.appendChild(el('span', 'ciyu-target-file-prefix', '写入'));
+    targetBtn.appendChild(el('span', 'ciyu-target-file-path', targetDisplay));
     targetBtn.addEventListener('click', () =>
       callbacks.onOpenTargetNote?.(targetNotePath)
     );

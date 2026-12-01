@@ -143,7 +143,7 @@ function wordAndSentenceAtPoint(doc, clientX, clientY) {
   const sentences = para.split(/(?<=[.!?])\s+/u);
   const sentence = sentences.find(s => s.toLowerCase().includes(rawWord.toLowerCase())) || para.slice(0, 220);
 
-  return { word: rawWord, sentence: sentence.slice(0, 260), rect };
+  return { word: rawWord, sentence: sentence.slice(0, 260), rect, anchorEl: node.parentElement || null };
 }
 
 class IpadPencilController {
@@ -159,6 +159,7 @@ class IpadPencilController {
     this.lastHoverY = 0;
     this.lastHoverWord = '';
     this.highlightEl = null;
+    this.highlightOriginEl = null;
     this.highlightHoldUntil = 0;
     this.highlightHoldTimer = null;
     this.activeRangeStartCaret = null;
@@ -265,11 +266,28 @@ class IpadPencilController {
     }, true);
     on(document, 'focusin', e => this.handleFocusIn(e), true);
     on(document, 'selectionchange', () => this.handleSelectionChange(), { passive: true });
-    // 仅在正文笔记容器滚动时隐藏高亮；绝不因右侧词屿栏滚动刷新翻译结果而误清 3.5 秒整句框
+    // 当承载当前高亮/速览微卡的滚动容器发生滚动（含正文笔记滚动与听力原文自动跟随滚动）时，
+    // 立即收起悬浮高亮框与速览微卡，防止它们静止漂浮在原位；同时不误清跨栏翻译时另一侧的 3.5 秒整句框
     on(window, 'scroll', e => {
       const target = e.target;
-      if (target instanceof Element && target.closest('.ciyu-ui')) return;
+      if (target instanceof Element && target.closest('.ciyu-pencil-peek')) return;
+      const origin = this.highlightOriginEl;
+      if (origin && target instanceof Node) {
+        if (target.contains(origin) || !origin.isConnected) {
+          this.hideWordHighlight();
+          this.hidePeek();
+        }
+        return;
+      }
+      if (target instanceof Element && target.closest('.ciyu-ui')) {
+        if (this.peekEl?.isConnected || this.highlightEl?.isConnected) {
+          this.hideWordHighlight();
+          this.hidePeek();
+        }
+        return;
+      }
       this.hideWordHighlight();
+      this.hidePeek();
     }, { capture: true, passive: true });
 
     // 新切换笔记时自动保持精读态，避免打开新笔记又退回弹键盘模式
@@ -462,15 +480,20 @@ class IpadPencilController {
     }
   }
 
-  showWordHighlight(rect) {
+  showWordHighlight(rect, anchorEl = null) {
     if (typeof document === 'undefined' || !rect || rect.width <= 0 || rect.height <= 0) {
       this.hideWordHighlight();
       return;
     }
+    this.highlightOriginEl = anchorEl || this.highlightOriginEl;
     this.showRectsHighlight([rect]);
   }
 
   showRangeHighlight(range, { showHandles = false } = {}) {
+    const anchor = range?.startContainer?.nodeType === 3
+      ? range.startContainer.parentElement
+      : (range?.startContainer instanceof Element ? range.startContainer : null);
+    if (anchor) this.highlightOriginEl = anchor;
     if (typeof document === 'undefined' || !range) {
       this.hideWordHighlight();
       return;
@@ -837,7 +860,7 @@ class IpadPencilController {
       // 笔尖悬停即刻高亮当前英文单词（0ms 视觉反馈，不改 DOM、不重排）
       const instantHit = wordAndSentenceAtPoint(document, e.clientX, e.clientY);
       if (instantHit?.rect) {
-        this.showWordHighlight(instantHit.rect);
+        this.showWordHighlight(instantHit.rect, instantHit.anchorEl);
       } else {
         this.hideWordHighlight();
       }
@@ -858,7 +881,7 @@ class IpadPencilController {
       this.hidePeek();
       return;
     }
-    if (hit.rect) this.showWordHighlight(hit.rect);
+    if (hit.rect) this.showWordHighlight(hit.rect, hit.anchorEl);
     if (this.lastHoverWord === hit.word.toLowerCase() && this.peekEl?.isConnected) return;
     this.lastHoverWord = hit.word.toLowerCase();
 

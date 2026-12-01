@@ -695,6 +695,15 @@ export interface ExamBankViewProps {
   progressPercent?: number;
   errorMessage?: string;
   mistakeCount?: number;
+  /** 当前级别（四级/六级）已离线下载的听力套卷数 */
+  offlineAudioCount?: number;
+  /** 当前级别实际存储在库内的唯一音频文件数 */
+  offlineAudioUniqueCount?: number;
+  /** 当前级别唯一官方音频总数（四级 11 / 六级 10） */
+  offlineAudioUniqueTotal?: number;
+  /** 批量下载/卸载离线听力状态 */
+  audioBatchBusy?: 'downloading' | 'uninstalling' | null;
+  audioBatchProgressText?: string;
 }
 
 export interface ExamBankViewCallbacks {
@@ -729,6 +738,10 @@ export interface ExamBankViewCallbacks {
   onOpenMistakeBook?: () => void;
   onOpenOfficialSample?: () => void;
   onOpenLastImported?: () => void;
+  /** 一键下载当前级别（四级/六级）全部离线听力音频 */
+  onBatchDownloadAudio?: (level: ExamLevel) => void;
+  /** 一键卸载当前级别（四级/六级）全部离线听力音频以释放空间 */
+  onBatchUninstallAudio?: (level: ExamLevel) => void;
   /** 在 Obsidian 主阅读区独立宽窗口中打开听力自查或试卷 */
   onOpenInWideWorkspace?: (target: 'listening' | 'paper' | 'index' | 'mistakes', paperId?: string) => void;
 }
@@ -1045,6 +1058,8 @@ export interface ListeningIntensiveCallbacks {
   onOpenSavedTranscriptNote?: (notePath: string) => void;
   /** 独立操作 2：保存离线听力音频 */
   onDownloadAudioOffline?: (paperId: string) => void;
+  /** 卸载单套离线听力音频（自动回退为在线播放） */
+  onRemoveAudioOffline?: (paperId: string) => void;
   onRetryLoadAudio?: () => void;
   onOpenSourceAudioLink?: (url: string) => void;
   onAttachLocalAudio?: (paperId: string) => void;

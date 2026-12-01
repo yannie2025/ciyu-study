@@ -158,7 +158,11 @@ class ModelSettings {
   notify() {
     if (this.plugin.lifecycle.signal.aborted) return;
     this.plugin.refresh(['settings', 'lookup']);
-    this.plugin.refreshWideCet6Views?.();
+    for (const listener of this.listeners) listener();
+  }
+
+  notifyProgressOnly() {
+    if (this.plugin.lifecycle.signal.aborted) return;
     for (const listener of this.listeners) listener();
   }
 
@@ -338,7 +342,8 @@ class ModelSettings {
     const settings = { ...this.plugin.settings, model };
     const layers = new Map();
     this.download = { status: 'downloading', modelId: model, progressPercent: 0 };
-    this.notify();
+    this.notifyProgressOnly();
+    let lastProgressPaintAt = 0;
     try {
       await pullModel(settings, progress => {
         if (request.signal.aborted) return;
@@ -356,10 +361,13 @@ class ModelSettings {
           progressPercent: total ? Math.min(99, Math.floor(completed * 100 / total)) : 0,
           downloadedLabel: total ? formatBytes(completed) + ' / ' + formatBytes(total) : '准备下载',
         };
-        if (next.progressPercent !== this.download.progressPercent
-          || next.downloadedLabel !== this.download.downloadedLabel) {
+        const now = Date.now();
+        if ((next.progressPercent !== this.download.progressPercent
+          || next.downloadedLabel !== this.download.downloadedLabel)
+          && (now - lastProgressPaintAt >= 350 || next.progressPercent === 99)) {
+          lastProgressPaintAt = now;
           this.download = next;
-          this.notify();
+          this.notifyProgressOnly();
         }
       }, request.signal);
       if (request.signal.aborted) return;

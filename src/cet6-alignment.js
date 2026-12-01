@@ -175,16 +175,38 @@ function applyExactSentenceTimingsForGroup(paperId, grp, groupIndex) {
 
   if (appliedCount === 0 || !Number.isFinite(firstStart)) return false;
 
-  // 若题组默认切片范围未覆盖真实语音频段（例如含 2 分钟试音/导语），自动修正题组播放窗口
+  // 若题组默认切片范围未覆盖真实语音频段（例如含 2 分钟试音/导语），或四级无原生时间戳导致默认均分窗越界，自动修正题组播放窗口
   grp.speechStartSec = firstStart;
   grp.speechEndSec = lastEnd;
+  let nextGroupFirstStart = Infinity;
+  const nextGrpTimings = Array.isArray(paperTimings) ? paperTimings[groupIndex + 1] : null;
+  if (Array.isArray(nextGrpTimings)) {
+    for (const segT of nextGrpTimings) {
+      if (!Array.isArray(segT)) continue;
+      for (const pair of segT) {
+        if (Array.isArray(pair) && pair.length >= 2 && Number.isFinite(Number(pair[0]))) {
+          nextGroupFirstStart = Math.min(nextGroupFirstStart, Math.round(Number(pair[0])) / 1000);
+        }
+      }
+    }
+  }
   if (typeof grp.startSec !== 'number' || grp.startSec > firstStart - 0.5 || firstStart - grp.startSec > 45) {
     grp.startSec = Math.max(0, Math.round((firstStart - 2.0) * 10) / 10);
   }
-  if (typeof grp.endSec !== 'number' || grp.endSec < lastEnd + 1) {
-    grp.endSec = Math.round((lastEnd + 12.0) * 10) / 10;
+  const maxAllowedEnd = Number.isFinite(nextGroupFirstStart) && nextGroupFirstStart > lastEnd + 2
+    ? Math.round((nextGroupFirstStart - 1.5) * 10) / 10
+    : Infinity;
+  if (typeof grp.endSec !== 'number' || grp.endSec < lastEnd + 1 || grp.endSec > maxAllowedEnd) {
+    grp.endSec = Number.isFinite(maxAllowedEnd)
+      ? Math.min(maxAllowedEnd, Math.round((lastEnd + 35.0) * 10) / 10)
+      : Math.round((lastEnd + 25.0) * 10) / 10;
   }
   const grpStart = grp.startSec;
+  const fmtMmSs = sec => {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  };
+  grp.timeRangeLabel = `${fmtMmSs(grp.startSec)}-${fmtMmSs(grp.endSec)}`;
   for (const seg of grp.segments) {
     if (typeof seg.startSec === 'number') seg.timeLabel = formatClockMs(seg.startSec - grpStart);
     for (const sent of seg.sentences || []) {

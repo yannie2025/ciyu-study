@@ -303,7 +303,9 @@ export function createReviewView(
         const btn = el('button', cfg.className);
         btn.type = 'button';
         const top = el('span', 'ciyu-rate-head');
-        top.append(el('span', 'ciyu-rate-label', cfg.label), el('kbd', 'ciyu-kbd', String(idx + 1)));
+        const dot = el('span', 'ciyu-rate-dot');
+        dot.setAttribute('aria-hidden', 'true');
+        top.append(dot, el('span', 'ciyu-rate-label', cfg.label), el('kbd', 'ciyu-kbd', String(idx + 1)));
         btn.append(top, el('span', 'ciyu-rate-hint', cardData.intervals[cfg.key]));
         btn.addEventListener('click', () => callbacks.onRate?.(cardData.id, cfg.key));
         ratingBar.appendChild(btn);

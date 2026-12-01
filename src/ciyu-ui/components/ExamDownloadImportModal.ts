@@ -140,7 +140,7 @@ export function createExamDownloadImportModal(
     const title = el(
       'h3',
       'ciyu-modal-title',
-      props.activeTab === 'batch_download' ? '批量下载历年六级真题' : '导入六级样卷或其他试卷'
+      props.activeTab === 'batch_download' ? '批量下载历年四六级真题' : '导入真题样卷或其他试卷'
     );
     title.id = titleId;
 

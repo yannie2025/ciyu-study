@@ -115,7 +115,7 @@ export function createExamDeleteConfirmModal(
     const titleEl = el(
       'h3',
       'ciyu-modal-title',
-      count > 1 ? `确认批量删除 ${count} 套六级真题` : '确认删除已导入真题'
+      count > 1 ? `确认批量删除 ${count} 套真题` : '确认删除已导入真题'
     );
     titleEl.id = titleId;
     titleGroup.append(dangerIconBadge, titleEl);

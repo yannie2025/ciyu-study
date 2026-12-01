@@ -5930,9 +5930,25 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   width: 100vw;
   height: 100vh;
   pointer-events: none;
-  opacity: 0.19;
-  fill: var(--interactive-accent, #007aff);
-  filter: drop-shadow(0 2px 8px color-mix(in srgb, var(--interactive-accent, #007aff) 24%, transparent));
+  opacity: 0.24;
+  fill: #007aff;
+  filter: drop-shadow(0 2px 6px rgba(0, 122, 255, 0.22));
+}
+
+.ciyu-range-svg rect,
+.ciyu-range-svg path {
+  fill: #007aff !important;
+}
+
+.theme-dark .ciyu-range-svg {
+  opacity: 0.28;
+  fill: #4d8ef7;
+  filter: drop-shadow(0 2px 6px rgba(77, 142, 247, 0.26));
+}
+
+.theme-dark .ciyu-range-svg rect,
+.theme-dark .ciyu-range-svg path {
+  fill: #4d8ef7 !important;
 }
 
 /* Apple Pencil 悬停 & 普通手写笔/手指点按/横划 0ms 多行荧光高亮浮层（零 DOM 改写、零重排） */
@@ -5990,8 +6006,14 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   height: 11px;
   border-radius: 999px;
   background: #fff;
-  border: 2.5px solid var(--interactive-accent, #007aff);
+  border: 2.5px solid #007aff;
   box-shadow: 0 2px 8px rgba(0, 122, 255, 0.42);
+}
+
+.theme-dark .ciyu-range-handle::after {
+  background: #1c1c1e;
+  border-color: #4d8ef7;
+  box-shadow: 0 2px 8px rgba(77, 142, 247, 0.45);
 }
 
 .ciyu-range-handle:active {
@@ -6450,4 +6472,314 @@ body.ciyu-reading-lock-active .markdown-reading-view {
     inset 0.75px 0.6px 0 rgba(96, 205, 255, 0.26),
     inset -0.75px -0.6px 0 rgba(255, 145, 185, 0.2),
     0 4px 14px rgba(0, 0, 0, 0.34) !important;
+}
+
+/* ==========================================================================
+   精细视觉收口（v1.3.x）：
+   1. 查词骨架屏柔和流光 + 插入路径极简化
+   2. 生词本 & 每日归档 Apple Inset Grouped 连续分组列表
+   3. 复习闪卡景深揭示 + 6px 语义色点克制玻璃评分条
+   4. 全站圆角（16px 卡片 / 999px 胶囊）、三档字阶（600 / 450 / 400）与弹窗弹簧入场
+   ========================================================================== */
+
+/* 1. 查词等待骨架屏柔和流光 + 插入目标极简前缀 */
+.ciyu-ui .ciyu-loading-card {
+  padding: 16px;
+  gap: 10px;
+  border-radius: 16px;
+}
+
+.ciyu-ui .ciyu-skeleton-line {
+  height: 11px;
+  border-radius: 999px;
+  background: linear-gradient(
+    100deg,
+    rgba(118, 118, 128, 0.08) 20%,
+    rgba(118, 118, 128, 0.16) 48%,
+    rgba(118, 118, 128, 0.08) 78%
+  );
+  background-size: 240% 100%;
+  animation: ciyu-shimmer 1.65s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.ciyu-ui .ciyu-skeleton-line--lg {
+  height: 18px;
+  width: 52%;
+}
+
+.theme-dark .ciyu-ui .ciyu-skeleton-line,
+.ciyu-ui[data-theme="dark"] .ciyu-skeleton-line {
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.06) 20%,
+    rgba(255, 255, 255, 0.13) 48%,
+    rgba(255, 255, 255, 0.06) 78%
+  );
+  background-size: 240% 100%;
+}
+
+.ciyu-ui .ciyu-target-file-prefix {
+  color: var(--ciyu-text-tertiary);
+  font-weight: 450;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-target-file-path {
+  font-weight: 450;
+  color: var(--ciyu-text-primary);
+}
+
+/* 2. 生词本 & 每日归档：Apple Inset Grouped 连续分组列表（去除碎卡片间距，同屏多展示约 30%） */
+.ciyu-ui .ciyu-vocab-list {
+  gap: 0 !important;
+  border-radius: 16px;
+  background: var(--ciyu-reading-bg-solid, #ffffff);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.theme-dark .ciyu-ui .ciyu-vocab-list,
+.ciyu-ui[data-theme="dark"] .ciyu-vocab-list {
+  background: rgba(28, 28, 30, 0.92);
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: none;
+}
+
+.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item {
+  position: relative;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 10px 14px !important;
+  gap: 5px;
+  transition: background 140ms ease;
+}
+
+.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item:hover {
+  background: rgba(118, 118, 128, 0.05) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item:hover,
+.ciyu-ui[data-theme="dark"] .ciyu-vocab-list > .ciyu-vocab-item:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+
+.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item + .ciyu-vocab-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 0.5px;
+  background: var(--ciyu-border-subtle);
+  pointer-events: none;
+}
+
+.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item .ciyu-vocab-meta {
+  border-top: none;
+  padding-top: 2px;
+}
+
+/* 每日归档：同一天词块收进连续 Inset Grouped 分组，用 0.5px 内缩发丝线分隔 */
+.ciyu-ui .ciyu-archive-group {
+  border-radius: 16px !important;
+}
+
+.ciyu-ui .ciyu-archive-blocks {
+  padding: 0 !important;
+  gap: 0 !important;
+  border-top: 0.5px solid var(--ciyu-border-subtle);
+}
+
+.ciyu-ui .ciyu-archive-blocks > .ciyu-archive-word-block {
+  position: relative;
+  border: none !important;
+  border-radius: 0 !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 10px 14px !important;
+  gap: 5px;
+  transition: background 140ms ease;
+}
+
+.ciyu-ui .ciyu-archive-blocks > .ciyu-archive-word-block:hover {
+  background: rgba(118, 118, 128, 0.05) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-archive-blocks > .ciyu-archive-word-block:hover,
+.ciyu-ui[data-theme="dark"] .ciyu-archive-blocks > .ciyu-archive-word-block:hover {
+  background: rgba(255, 255, 255, 0.04) !important;
+}
+
+.ciyu-ui .ciyu-archive-blocks > .ciyu-archive-word-block + .ciyu-archive-word-block::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 0.5px;
+  background: var(--ciyu-border-subtle);
+  pointer-events: none;
+}
+
+/* 3. 复习闪卡：景深揭示动效 + 6px 语义色点克制玻璃评分按钮 */
+@keyframes ciyu-flashcard-depth-reveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.985);
+    filter: blur(2px);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+    filter: blur(0);
+  }
+}
+
+.ciyu-ui .ciyu-flashcard {
+  border-radius: 16px;
+}
+
+.ciyu-ui .ciyu-flashcard-answer {
+  border-top: 0.5px solid var(--ciyu-border-subtle);
+  animation: ciyu-flashcard-depth-reveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ciyu-ui .ciyu-rating-grid {
+  padding: 6px;
+  gap: 5px;
+  border-radius: 16px;
+}
+
+.ciyu-ui .ciyu-rate-btn {
+  border-radius: 999px !important;
+  padding: 7px 6px !important;
+  background: rgba(255, 255, 255, 0.58) !important;
+  border: 0.5px solid rgba(15, 23, 42, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72) !important;
+  transition:
+    background 160ms ease,
+    border-color 160ms ease,
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-rate-btn,
+.ciyu-ui[data-theme="dark"] .ciyu-rate-btn {
+  background: rgba(255, 255, 255, 0.07) !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.ciyu-ui .ciyu-rate-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.ciyu-ui .ciyu-rate-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-rate-btn .ciyu-rate-label {
+  color: var(--ciyu-text-primary) !important;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.ciyu-ui .ciyu-rate-btn--again .ciyu-rate-dot {
+  background: #ff453a;
+}
+.ciyu-ui .ciyu-rate-btn--again:hover {
+  background: rgba(255, 69, 58, 0.09) !important;
+  border-color: rgba(255, 69, 58, 0.28) !important;
+}
+
+.ciyu-ui .ciyu-rate-btn--hard .ciyu-rate-dot {
+  background: #ff9f0a;
+}
+.ciyu-ui .ciyu-rate-btn--hard:hover {
+  background: rgba(255, 159, 10, 0.1) !important;
+  border-color: rgba(255, 159, 10, 0.28) !important;
+}
+
+.ciyu-ui .ciyu-rate-btn--good .ciyu-rate-dot {
+  background: #30d158;
+}
+.ciyu-ui .ciyu-rate-btn--good:hover {
+  background: rgba(48, 209, 88, 0.1) !important;
+  border-color: rgba(48, 209, 88, 0.28) !important;
+}
+
+.ciyu-ui .ciyu-rate-btn--easy .ciyu-rate-dot {
+  background: #007aff;
+}
+.ciyu-ui .ciyu-rate-btn--easy:hover {
+  background: rgba(0, 122, 255, 0.1) !important;
+  border-color: rgba(0, 122, 255, 0.28) !important;
+}
+
+/* 4. 全站圆角（16px 卡片 / 999px 胶囊）、三档字阶（600 / 450 / 400）与弹窗弹簧入场 */
+.ciyu-ui .ciyu-surface,
+.ciyu-ui .ciyu-reading-card,
+.ciyu-ui .ciyu-exam-hero,
+.ciyu-ui .ciyu-exam-group-card,
+.ciyu-ui .ciyu-exam-item-card,
+.ciyu-ui .ciyu-apple-group {
+  border-radius: 16px;
+}
+
+.ciyu-ui .ciyu-btn,
+.ciyu-ui .ciyu-action-btn,
+.ciyu-ui .ciyu-shortcut-btn,
+.ciyu-ui .ciyu-group-pill,
+.ciyu-ui .ciyu-count-pill,
+.ciyu-ui .ciyu-note-link {
+  border-radius: 999px;
+}
+
+/* 统一三档字阶：标题 600 / 正文控件 450 / 辅助信息 400 */
+.ciyu-ui .ciyu-vocab-word,
+.ciyu-ui .ciyu-archive-date,
+.ciyu-ui .ciyu-flashcard-word,
+.ciyu-ui .ciyu-stat-num {
+  font-weight: 600;
+}
+
+.ciyu-ui .ciyu-loading-label,
+.ciyu-ui .ciyu-due-pill,
+.ciyu-ui .ciyu-vocab-meaning {
+  font-weight: 450;
+}
+
+.ciyu-ui .ciyu-next-review-tag,
+.ciyu-ui .ciyu-archive-sub,
+.ciyu-ui .ciyu-rate-hint,
+.ciyu-ui .ciyu-stat-name {
+  font-weight: 400;
+}
+
+/* 弹窗统一毛玻璃背板 + 轻弹簧入场 */
+.ciyu-ui.ciyu-modal-backdrop {
+  backdrop-filter: blur(12px) saturate(140%);
+  -webkit-backdrop-filter: blur(12px) saturate(140%);
+  animation: ciyu-vaul-backdrop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.ciyu-ui .ciyu-modal-dialog {
+  border-radius: 16px;
+  animation: ciyu-vaul-dialog-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-flashcard-answer {
+    animation: none !important;
+  }
 }

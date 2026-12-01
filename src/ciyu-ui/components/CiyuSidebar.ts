@@ -273,7 +273,7 @@ export function createCiyuSidebar(
   const openLastExam = el('button', 'ciyu-btn ciyu-btn--glass', '打开上次导入的文字版');
   openLastExam.type = 'button';
   openLastExam.addEventListener('click', () => callbacks.onOpenLastExam?.());
-  const openExams = el('button', 'ciyu-btn ciyu-btn--glass', '打开六级题库索引');
+  const openExams = el('button', 'ciyu-btn ciyu-btn--glass', '打开四六级题库索引');
   openExams.type = 'button';
   openExams.addEventListener('click', () => callbacks.onOpenExamBank?.());
   legacyExamsCard.append(
@@ -288,13 +288,13 @@ export function createCiyuSidebar(
 
   const examSubNav = el('div', 'ciyu-exam-subnav');
   examSubNav.setAttribute('role', 'navigation');
-  examSubNav.setAttribute('aria-label', '六级闭环子页面切换');
+  examSubNav.setAttribute('aria-label', '四六级闭环子页面切换');
 
   const wideCompanionCard = el('div', 'ciyu-surface ciyu-state-card');
   wideCompanionCard.hidden = true;
   const wideCardIcon = el('div', 'ciyu-state-icon');
   wideCardIcon.appendChild(createIcon('headphones', 'lg'));
-  const wideCardTitle = el('h3', 'ciyu-state-title', '六级题库已在左侧宽屏打开');
+  const wideCardTitle = el('h3', 'ciyu-state-title', '四六级题库已在左侧宽屏打开');
   const wideCardDesc = el(
     'p',
     'ciyu-state-desc',
@@ -616,7 +616,7 @@ export function createCiyuSidebar(
       openExams.hidden = !examsAvailable;
       openLastExam.hidden = !props.lastExamAvailable;
       localIndex.hidden = !props.cet6IndexAvailable;
-      examsDescription.textContent = '下载 2024 年 6 月至 2026 年 6 月的 15 套六级真题，并在目标文件夹生成索引。';
+      examsDescription.textContent = '下载四级（18 套）与六级（15 套）历年真题，并在目标文件夹生成索引。';
 
       const subView: ExamSubViewId = props.examSubView ?? 'bank';
       const hasRichExams = Boolean(

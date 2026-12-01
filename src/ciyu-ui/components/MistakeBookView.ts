@@ -37,7 +37,7 @@ export function createMistakeBookView(
   let lastScrolledMistakeBlock: string | null = null;
 
   const root = el('section', 'ciyu-mistake-view');
-  root.setAttribute('aria-label', '六级错题本与双向跳转');
+  root.setAttribute('aria-label', '四六级错题本与双向跳转');
 
   function render(): void {
     root.innerHTML = '';
@@ -56,7 +56,7 @@ export function createMistakeBookView(
       leftMeta.appendChild(backBtn);
     }
     const chip = el('span', 'ciyu-vault-chip');
-    chip.append(createIcon('flag', 'sm'), el('span', undefined, '六级错题本'));
+    chip.append(createIcon('flag', 'sm'), el('span', undefined, '四六级错题本'));
     leftMeta.append(
       chip,
       el('span', 'ciyu-folder-path', props.indexNotePath),
@@ -148,7 +148,7 @@ export function createMistakeBookView(
     }
 
     const list = el('ul', 'ciyu-session-list');
-    list.setAttribute('aria-label', '六级错题条目列表');
+    list.setAttribute('aria-label', '四六级错题条目列表');
 
     for (const item of filtered) {
       const isHighlighted = props.highlightedMistakeBlockId === item.mistakeBlockId;

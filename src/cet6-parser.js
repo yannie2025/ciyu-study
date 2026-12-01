@@ -10,8 +10,13 @@ function cet6PlainText(node) {
 function cet6Link(raw, base, extension) {
   try {
     const url = new URL(raw, base);
-    if (url.origin === new URL(CET6_ORIGIN).origin && url.pathname.startsWith('/cet6/papers/') &&
-      url.pathname.toLowerCase().endsWith(extension)) return url.href;
+    if (
+      url.origin === new URL(CET6_ORIGIN).origin &&
+      (url.pathname.startsWith('/cet6/papers/') || url.pathname.startsWith('/cet4/papers/')) &&
+      url.pathname.toLowerCase().endsWith(extension)
+    ) {
+      return url.href;
+    }
   } catch {}
   return '';
 }
@@ -70,7 +75,10 @@ function parseCet6PaperStructured(paper, html) {
   const [writing, listening, banked, matching, careful, translation] = sections;
   const assets = [...root.querySelectorAll('.topbar a[download]')].map(link => link.getAttribute('href'));
   const pdfs = assets.map(href => cet6Link(href, paper.url, '.pdf')).filter(Boolean);
-  const audio = assets.map(href => cet6Link(href, paper.url, '.mp3')).find(Boolean) || '';
+  const audioTagSrc = root.querySelector('audio source[src], audio[src]')?.getAttribute('src') || '';
+  const audio = assets.map(href => cet6Link(href, paper.url, '.mp3')).find(Boolean)
+    || (audioTagSrc ? cet6Link(audioTagSrc, paper.url, '.mp3') : '')
+    || '';
 
   const answers = new Map();
   const explanations = new Map();
@@ -484,9 +492,20 @@ function formatCet6Paper(paper, html) {
   return out.join('\n\n') + '\n';
 }
 
-function detectTranscriptGroupIndex(headingLine) {
+function detectTranscriptGroupIndex(headingLine, isCet4 = false) {
   const h = String(headingLine || '').replace(/^#+\s*/u, '').trim();
   if (!h) return -1;
+  if (isCet4) {
+    if (/Questions?\s*1\s*[-–—to]+\s*2\b|News\s*Report\s*(?:1|One)\b|新闻(?:报道)?\s*[一1]/iu.test(h)) return 0;
+    if (/Questions?\s*3\s*[-–—to]+\s*4\b|News\s*Report\s*(?:2|Two)\b|新闻(?:报道)?\s*[二2]/iu.test(h)) return 1;
+    if (/Questions?\s*5\s*[-–—to]+\s*7\b|News\s*Report\s*(?:3|Three)\b|新闻(?:报道)?\s*[三3]/iu.test(h)) return 2;
+    if (/Questions?\s*8\s*[-–—to]+\s*11\b|Conversation\s*(?:1|One)\b|长对话\s*[一1]/iu.test(h)) return 3;
+    if (/Questions?\s*12\s*[-–—to]+\s*15\b|Conversation\s*(?:2|Two)\b|长对话\s*[二2]/iu.test(h)) return 4;
+    if (/Questions?\s*16\s*[-–—to]+\s*18\b|Passage\s*(?:1|One)\b|短文\s*[一1]/iu.test(h)) return 5;
+    if (/Questions?\s*19\s*[-–—to]+\s*21\b|Passage\s*(?:2|Two)\b|短文\s*[二2]/iu.test(h)) return 6;
+    if (/Questions?\s*22\s*[-–—to]+\s*25\b|Passage\s*(?:3|Three)\b|短文\s*[三3]/iu.test(h)) return 7;
+    return -1;
+  }
   if (/Questions?\s*1\s*[-–—to]+\s*4\b|Conversation\s*(?:1|One)\b|长对话\s*[一1]/iu.test(h)) return 0;
   if (/Questions?\s*5\s*[-–—to]+\s*8\b|Conversation\s*(?:2|Two)\b|长对话\s*[二2]/iu.test(h)) return 1;
   if (/Questions?\s*9\s*[-–—to]+\s*11\b|Passage\s*(?:1|One)\b|短文\s*[一1]/iu.test(h)) return 2;
@@ -498,6 +517,7 @@ function detectTranscriptGroupIndex(headingLine) {
 }
 
 function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRangeNums = []) {
+  const isCet4 = String(paperId || '').startsWith('cet4-');
   const cleaned = (rawMarkdown || '')
     .replace(/^---[\s\S]*?---\n*/u, '')
     .replace(/^#\s+.+$/gmu, '')
@@ -510,23 +530,33 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
   let currentGroupIdx = -1;
   let hasExplicitGroups = false;
   let hasParagraphTs = false;
+  let inQuestionsBlock = false;
   let segSeq = 0;
   let groupSegSeq = 0;
 
   blocks.forEach(block => {
     if (
       block.startsWith('> [!info]') ||
+      block.startsWith('> [!check]') ||
       block.startsWith('| ') ||
       /^-{3,}$/u.test(block) ||
       /^(?:\[\[#[^\]]+\]\](?:\s*[·•|]\s*)?)+$/u.test(block) ||
-      /^\*\*对应试卷\*\*/u.test(block)
+      /^\*\*对应试卷\*\*/u.test(block) ||
+      /^_（当前在线题源未内置独立听力文字稿/.test(block)
     ) return;
     const rawLines = block.split(/\r?\n/u).map(l => l.trim()).filter(Boolean);
     if (!rawLines.length) return;
 
-    // 若该段以 ## / ### 题组标题开头，切换到对应听力题组（0..6 对应 Q1-4 .. Q22-25）
+    // 跳过「保存全文」生成的「### 对应自查题目」区块，避免把选择题选项误当成听力原文
+    if (/^###\s*对应自查题目/u.test(rawLines[0])) {
+      inQuestionsBlock = true;
+      return;
+    }
+
+    // 若该段以 ## / ### 题组标题开头，切换到对应听力题组
     if (/^#{2,4}\s+/u.test(rawLines[0])) {
-      const detected = detectTranscriptGroupIndex(rawLines[0]);
+      inQuestionsBlock = false;
+      const detected = detectTranscriptGroupIndex(rawLines[0], isCet4);
       if (detected >= 0) {
         currentGroupIdx = detected;
         groupSegSeq = 0;
@@ -536,6 +566,9 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
       rawLines.shift();
       if (!rawLines.length) return;
     }
+
+    if (inQuestionsBlock) return;
+    if (/^\*\*\d+\.\*\*/u.test(rawLines[0]) && rawLines.some(l => /^-\s*\*\*[A-D]\)\*\*/u.test(l))) return;
 
     let first = rawLines[0];
     let startSec;
@@ -549,12 +582,17 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
     }
 
     const nextGroupIdx = groupSegSeq + 1;
-    let speaker =
-      currentGroupIdx === 2 || currentGroupIdx === 3
-        ? `独白 · 第 ${nextGroupIdx} 段`
-        : currentGroupIdx >= 4
-          ? `讲座 · 第 ${nextGroupIdx} 段`
-          : `第 ${nextGroupIdx} 段`;
+    let speaker = isCet4
+      ? (currentGroupIdx >= 0 && currentGroupIdx <= 2
+          ? `新闻 · 第 ${nextGroupIdx} 段`
+          : currentGroupIdx >= 5
+            ? `短文 · 第 ${nextGroupIdx} 段`
+            : `第 ${nextGroupIdx} 段`)
+      : (currentGroupIdx === 2 || currentGroupIdx === 3
+          ? `独白 · 第 ${nextGroupIdx} 段`
+          : currentGroupIdx >= 4
+            ? `讲座 · 第 ${nextGroupIdx} 段`
+            : `第 ${nextGroupIdx} 段`);
     let speakerRole = 'narrator';
     const genderMatch = first.match(
       /^(?:\*\*|__)?\s*(?:([♂♀])\s*)?(Woman|Man|Female|Male|W|M|女士(?:\s*[（(]W[）)])?|男士(?:\s*[（(]M[）)])?|女人(?:\s*[（(]W[）)])?|男人(?:\s*[（(]M[）)])?|女(?:\s*[（(]W[）)])?|男(?:\s*[（(]M[）)])?)\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(.+)$/iu
@@ -568,7 +606,7 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
       first = genderMatch[3].trim();
     } else {
       const narratorMatch = first.match(
-        /^(?:\*\*|__)?\s*(Speaker\s*\d+|Narrator|Question\s*\d*|Q\d*|(?:独白|短文|讲座|旁白|段落)(?:\s*[·•\-]\s*第?\s*\d+\s*段?)?|第\s*\d+\s*段)\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(.+)$/iu
+        /^(?:\*\*|__)?\s*(Speaker\s*\d+|Narrator|Question\s*\d*|Q\d*|(?:新闻|独白|短文|讲座|旁白|段落)(?:\s*[·•\-]\s*第?\s*\d+\s*段?)?|第\s*\d+\s*段)\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(.+)$/iu
       );
       if (narratorMatch) {
         speaker = narratorMatch[1].trim();
