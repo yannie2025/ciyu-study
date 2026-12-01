@@ -1027,10 +1027,10 @@
   width: 100%;
   height: 4px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--ciyu-text-tertiary) 26%, transparent);
+  background: color-mix(in srgb, var(--ciyu-text-tertiary) 22%, transparent);
   overflow: hidden;
   pointer-events: none;
-  transition: height 140ms var(--ciyu-ease-standard);
+  transition: height 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ciyu-ui .ciyu-scrubber-bar:hover .ciyu-scrubber-track,
@@ -1050,19 +1050,26 @@
   position: absolute;
   top: 50%;
   left: 0%;
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
   background: #ffffff;
-  border: 2.5px solid var(--ciyu-accent);
-  box-shadow: 0 1.5px 5px rgba(0, 0, 0, 0.24);
+  border: 0.5px solid rgba(15, 23, 42, 0.1);
+  box-shadow:
+    0 1.5px 5px rgba(15, 23, 42, 0.24),
+    0 0.5px 1.5px rgba(15, 23, 42, 0.14);
   pointer-events: none;
-  transition: transform 110ms ease, box-shadow 110ms ease;
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 160ms ease;
 }
 
 .ciyu-ui .ciyu-scrubber-bar:hover .ciyu-scrubber-thumb {
-  transform: translate(-50%, -50%) scale(1.14);
+  transform: translate(-50%, -50%) scale(1.18);
+  box-shadow:
+    0 2px 8px rgba(15, 23, 42, 0.26),
+    0 0 0 3px color-mix(in srgb, var(--ciyu-accent) 16%, transparent);
 }
 
 .ciyu-ui .ciyu-scrubber-bar[data-dragging="true"] {
@@ -1070,8 +1077,10 @@
 }
 
 .ciyu-ui .ciyu-scrubber-bar[data-dragging="true"] .ciyu-scrubber-thumb {
-  transform: translate(-50%, -50%) scale(1.22);
-  box-shadow: 0 0 0 4px var(--ciyu-accent-soft), 0 2px 8px rgba(0, 0, 0, 0.28);
+  transform: translate(-50%, -50%) scale(1.26);
+  box-shadow:
+    0 0 0 5px color-mix(in srgb, var(--ciyu-accent) 22%, transparent),
+    0 3px 10px rgba(15, 23, 42, 0.3);
 }
 
 .ciyu-ui .ciyu-scrubber-bar:focus-visible .ciyu-scrubber-thumb {
@@ -1347,18 +1356,23 @@
 .ciyu-ui .ciyu-option-btn {
   display: flex;
   align-items: baseline;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   box-sizing: border-box;
   text-align: left;
-  padding: 6px 9px;
-  border-radius: var(--ciyu-radius-xs);
+  padding: 8px 11px;
+  border-radius: 12px;
   background: var(--ciyu-reading-bg-solid);
-  border: 1px solid var(--ciyu-border-subtle);
+  border: 0.5px solid var(--ciyu-border-subtle);
   font-size: 12.5px;
-  line-height: 1.45;
+  line-height: 1.48;
   color: var(--ciyu-text-primary);
   cursor: pointer;
+  transition:
+    background 150ms ease,
+    border-color 150ms ease,
+    box-shadow 150ms ease,
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ciyu-ui .ciyu-option-btn > span:last-child,
@@ -1396,12 +1410,14 @@
 }
 
 .ciyu-ui .ciyu-option-btn:hover {
-  border-color: var(--ciyu-accent-border);
+  background: rgba(118, 118, 128, 0.055);
+  border-color: color-mix(in srgb, var(--ciyu-accent) 26%, transparent);
 }
 
 .ciyu-ui .ciyu-option-btn[aria-pressed="true"] {
-  background: var(--ciyu-accent-soft);
-  border-color: var(--ciyu-accent-border);
+  background: color-mix(in srgb, var(--ciyu-accent) 9%, transparent);
+  border-color: color-mix(in srgb, var(--ciyu-accent) 30%, transparent);
+  box-shadow: inset 3px 0 0 var(--ciyu-accent);
 }
 
 .ciyu-ui .ciyu-option-key {
@@ -1744,15 +1760,35 @@
   cursor: wait;
 }
 
-/* 交卷判分后选项状态与双向跳转目标块高亮 */
+/* 交卷判分后选项状态：克制柔和 Apple 绿/珊瑚红 + 左侧细指示条 */
 .ciyu-ui .ciyu-option-btn--correct {
-  border-color: rgba(52, 199, 89, 0.48) !important;
-  background: var(--ciyu-success-soft) !important;
+  border-color: rgba(48, 209, 88, 0.34) !important;
+  background: rgba(48, 209, 88, 0.095) !important;
+  box-shadow: inset 3px 0 0 #30d158 !important;
+}
+
+.ciyu-ui .ciyu-option-btn--correct .ciyu-option-key {
+  color: #1f8a3c;
+}
+
+.theme-dark .ciyu-ui .ciyu-option-btn--correct .ciyu-option-key,
+.ciyu-ui[data-theme="dark"] .ciyu-option-btn--correct .ciyu-option-key {
+  color: #4ade80;
 }
 
 .ciyu-ui .ciyu-option-btn--wrong {
-  border-color: rgba(255, 59, 48, 0.45) !important;
-  background: var(--ciyu-danger-soft) !important;
+  border-color: rgba(255, 69, 58, 0.32) !important;
+  background: rgba(255, 69, 58, 0.085) !important;
+  box-shadow: inset 3px 0 0 #ff453a !important;
+}
+
+.ciyu-ui .ciyu-option-btn--wrong .ciyu-option-key {
+  color: #d70015;
+}
+
+.theme-dark .ciyu-ui .ciyu-option-btn--wrong .ciyu-option-key,
+.ciyu-ui[data-theme="dark"] .ciyu-option-btn--wrong .ciyu-option-key {
+  color: #ff6961;
 }
 
 .ciyu-ui .ciyu-block-highlight {

@@ -40,7 +40,7 @@ export function createMistakeBookView(
   root.setAttribute('aria-label', '四六级错题本与双向跳转');
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
 
     const reviewingCount = props.items.filter((i) => i.status === 'reviewing').length;
     const masteredCount = props.items.filter((i) => i.status === 'mastered').length;

@@ -88,89 +88,124 @@ export function createVocabularyView(
   root.append(summaryHost, stickySearchHost, editorHost, listHost);
 
   function renderSummary(): void {
-    summaryHost.innerHTML = '';
-    const strip = el('div', 'ciyu-glass ciyu-summary-strip');
+    summaryHost.replaceChildren();
+    const strip = el('div', 'ciyu-surface ciyu-summary-strip ciyu-vocab-summary-card');
 
-    const statGroup = el('div', 'ciyu-paper-info');
+    const headRow = el('div', 'ciyu-vocab-summary-head');
     const dueBtn = el('button', 'ciyu-due-pill');
     dueBtn.type = 'button';
-    dueBtn.title = '进入今日复习';
+    dueBtn.title = '点击进入「今日复习」，开始背诵到期单词';
     dueBtn.append(
       el('span', undefined, '今日待复习'),
-      el('span', 'ciyu-due-count', String(props.dueTodayCount))
+      el('span', 'ciyu-due-count', String(props.dueTodayCount)),
+      el('span', 'ciyu-due-subhint', '开始背词 ›')
     );
     dueBtn.addEventListener('click', () => callbacks.onStartReview?.());
-    statGroup.append(
-      dueBtn,
-      el('span', 'ciyu-badge ciyu-badge--neutral', `共 ${props.items.length} 词`)
-    );
 
-    const actions = el('div', 'ciyu-toolbar-actions');
+    const totalBadge = el('span', 'ciyu-badge ciyu-badge--neutral', `共 ${props.items.length} 词`);
+    totalBadge.title = '当前生词本已收录的总词条数';
+    headRow.append(dueBtn, totalBadge);
+
+    const actions = el('div', 'ciyu-vocab-action-grid');
+
+    const makeToolTile = (opts: {
+      icon?: 'download' | 'plus' | 'file-text' | 'upload';
+      title: string;
+      caption: string;
+      tooltip: string;
+      primary?: boolean;
+      active?: boolean;
+      onClick: () => void;
+    }): HTMLButtonElement => {
+      const cls = [
+        'ciyu-vocab-tool-tile',
+        opts.primary ? 'ciyu-vocab-tool-tile--primary' : '',
+        opts.active ? 'ciyu-vocab-tool-tile--active' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const btn = el('button', cls);
+      btn.type = 'button';
+      btn.title = opts.tooltip;
+      if (opts.active !== undefined) {
+        btn.setAttribute('aria-pressed', String(opts.active));
+      }
+      const topLine = el('span', 'ciyu-vocab-tool-title');
+      if (opts.icon) topLine.appendChild(createIcon(opts.icon, 'sm'));
+      topLine.appendChild(el('span', undefined, opts.title));
+      btn.append(topLine, el('span', 'ciyu-vocab-tool-desc', opts.caption));
+      btn.addEventListener('click', opts.onClick);
+      return btn;
+    };
 
     if (callbacks.onOpenQuickImport) {
-      const quickImportBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
-      quickImportBtn.type = 'button';
-      quickImportBtn.title = '批量粘贴词单、导入 TXT/CSV/Anki 文件，或从库内笔记一键提取';
-      quickImportBtn.append(
-        createIcon('download', 'sm'),
-        el('span', undefined, '快捷导入')
+      actions.appendChild(
+        makeToolTile({
+          icon: 'download',
+          title: '批量导词',
+          caption: '词单 · 笔记提取',
+          tooltip: '批量粘贴单词表、导入 TXT/CSV/Anki 文件，或从当前库内笔记一键提取生词并自动补全释义',
+          primary: true,
+          onClick: () => callbacks.onOpenQuickImport?.(),
+        })
       );
-      quickImportBtn.addEventListener('click', () => callbacks.onOpenQuickImport?.());
-      actions.appendChild(quickImportBtn);
     }
 
-    const addBtn = el(
-      'button',
-      callbacks.onOpenQuickImport
-        ? 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+    actions.appendChild(
+      makeToolTile({
+        icon: 'plus',
+        title: '手动添加',
+        caption: '新建单个生词',
+        tooltip: '展开表单手动录入 1 个新单词与释义',
+        primary: !callbacks.onOpenQuickImport,
+        active: editorMode?.type === 'add',
+        onClick: () => {
+          editorMode = editorMode?.type === 'add' ? null : { type: 'add' };
+          confirmingDeleteId = null;
+          renderSummary();
+          renderEditor();
+        },
+      })
     );
-    addBtn.type = 'button';
-    addBtn.append(createIcon('plus', 'sm'), el('span', undefined, '添加'));
-    addBtn.addEventListener('click', () => {
-      editorMode = editorMode?.type === 'add' ? null : { type: 'add' };
-      confirmingDeleteId = null;
-      renderEditor();
-    });
 
-    const exportBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
-    exportBtn.type = 'button';
-    exportBtn.title = '导出为 Anki 牌组 (.tsv)';
-    exportBtn.append(createIcon('upload', 'sm'), el('span', undefined, 'Anki'));
-    exportBtn.addEventListener('click', () => callbacks.onExportAnki?.());
-
-    const docBtn = el(
-      'button',
-      activeToolDrawer === 'doc'
-        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
+    actions.appendChild(
+      makeToolTile({
+        icon: 'file-text',
+        title: '文档互导',
+        caption: 'PDF · Word · PPT',
+        tooltip: '将生词本导出为可打印 PDF / Word (.docx) / PPTX，或从文档/PPT 照片导入',
+        active: activeToolDrawer === 'doc',
+        onClick: () => {
+          activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+          renderSummary();
+        },
+      })
     );
-    docBtn.type = 'button';
-    docBtn.title = '一键导出 / 导入 PDF、Word (.docx)、PPT 照片与 PPTX';
-    docBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'doc'));
-    docBtn.append(createIcon('file-text', 'sm'), el('span', undefined, '导入/导出'));
-    docBtn.addEventListener('click', () => {
-      activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
-      renderSummary();
-    });
 
-    const typoBtn = el(
-      'button',
-      activeToolDrawer === 'typo'
-        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
-      '排版 Aa'
+    actions.appendChild(
+      makeToolTile({
+        title: '排版 Aa',
+        caption: '字体 · 字号行距',
+        tooltip: '切换生词本字体预设或自由调整字号与行距（导出文档时同步生效）',
+        active: activeToolDrawer === 'typo',
+        onClick: () => {
+          activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
+          renderSummary();
+        },
+      })
     );
-    typoBtn.type = 'button';
-    typoBtn.title = '切换生词本字体预设或自由调整字号与行距（导出同步生效）';
-    typoBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'typo'));
-    typoBtn.addEventListener('click', () => {
-      activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
-      renderSummary();
-    });
 
-    actions.append(addBtn, docBtn, typoBtn, exportBtn);
-    strip.append(statGroup, actions);
+    actions.appendChild(
+      makeToolTile({
+        icon: 'upload',
+        title: '导出 Anki',
+        caption: '生成 .tsv 牌组',
+        tooltip: '一键导出整个生词本为 UTF-8 .tsv 文件，可直接导入 Anki 记忆软件',
+        onClick: () => callbacks.onExportAnki?.(),
+      })
+    );
+
+    strip.append(headRow, actions);
     summaryHost.appendChild(strip);
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
@@ -192,7 +227,7 @@ export function createVocabularyView(
   }
 
   function renderEditor(): void {
-    editorHost.innerHTML = '';
+    editorHost.replaceChildren();
     if (!editorMode) return;
 
     const isEdit = editorMode.type === 'edit';
@@ -353,7 +388,7 @@ export function createVocabularyView(
   }
 
   function renderList(): void {
-    listHost.innerHTML = '';
+    listHost.replaceChildren();
 
     const q = props.searchQuery.trim().toLowerCase();
     const filtered = q

@@ -127,7 +127,7 @@ export function createExamDownloadImportModal(
       ? (document.activeElement as HTMLElement | null)?.dataset?.focusKey
       : undefined;
 
-    dialog.innerHTML = '';
+    dialog.replaceChildren();
     if (props.busy) {
       dialog.setAttribute('aria-busy', 'true');
     } else {

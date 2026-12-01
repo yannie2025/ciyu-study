@@ -73,7 +73,7 @@ export function createResultCard(
   const detailsId = `ciyu-details-${Math.random().toString(36).slice(2, 8)}`;
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
     const { entry, targetNotePath, isSpeaking } = props;
 
     // 1. 稳定高对比阅读层

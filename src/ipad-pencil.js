@@ -60,13 +60,127 @@ function buildExpandedWordRange(doc, startCaret, endCaret) {
     out.setStart(a.node, startOffset);
     out.setEnd(b.node, endOffset);
     const text = out.toString().trim();
-    if (!text || text.length > 1000) return null;
+    if (!text || text.length > 20000) return null;
     const box = out.getBoundingClientRect();
-    // 防止误扫到整页容器导致超大荧光框（允许完整框选长段落，最高至屏高 72%）
-    if (!box || box.width <= 0 || box.height <= 0 || box.height > Math.min(540, (window.innerHeight || 800) * 0.72)) {
+    if (!box || box.width <= 0 || box.height <= 0) {
       return null;
     }
     return out;
+  } catch {
+    return null;
+  }
+}
+
+function extractRangeTextWithBreaks(range) {
+  if (!range) return '';
+  let raw = '';
+  try {
+    const frag = range.cloneContents();
+    const parts = [];
+    const blockTags = new Set([
+      'P', 'DIV', 'LI', 'UL', 'OL', 'BR', 'BLOCKQUOTE',
+      'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'TR', 'PRE', 'SECTION', 'ARTICLE',
+    ]);
+    const walk = node => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        parts.push(String(node.textContent || ''));
+        return;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 11) return;
+      const tag = node.tagName ? node.tagName.toUpperCase() : '';
+      if (tag === 'BR') {
+        parts.push('\n');
+        return;
+      }
+      const isBlock = blockTags.has(tag);
+      if (isBlock && parts.length && !parts[parts.length - 1].endsWith('\n')) {
+        parts.push('\n');
+      }
+      for (const child of node.childNodes || []) walk(child);
+      if (isBlock && parts.length && !parts[parts.length - 1].endsWith('\n')) {
+        parts.push('\n');
+      }
+    };
+    walk(frag);
+    raw = parts.join('');
+  } catch {
+    raw = String(range.toString?.() || '');
+  }
+  return raw
+    .replace(/\r\n?/gu, '\n')
+    .replace(/[ \t]+\n/gu, '\n')
+    .replace(/\n[ \t]+/gu, '\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .replace(/[ \t]{2,}/gu, ' ')
+    .trim();
+}
+
+function buildSentenceRangeFromHit(doc, hit) {
+  if (!doc || !hit?.node || hit.node.nodeType !== 3) return null;
+  try {
+    const block = hit.node.parentElement?.closest?.(
+      'p, li, blockquote, .cm-line, .ciyu-segment-en, .ciyu-option-text, h1, h2, h3, h4, h5, h6, td, div'
+    ) || hit.node.parentElement;
+    if (!block) return null;
+
+    const textNodes = [];
+    const walker = doc.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let cur;
+    let totalLen = 0;
+    let wordAbsStart = -1;
+    let wordAbsEnd = -1;
+    while ((cur = walker.nextNode())) {
+      const len = String(cur.textContent || '').length;
+      if (cur === hit.node) {
+        wordAbsStart = totalLen + (hit.wordStart ?? 0);
+        wordAbsEnd = totalLen + (hit.wordEnd ?? len);
+      }
+      textNodes.push({ node: cur, start: totalLen, end: totalLen + len });
+      totalLen += len;
+    }
+    if (wordAbsStart < 0 || !textNodes.length) return null;
+
+    const fullText = textNodes.map(t => t.node.textContent || '').join('');
+    // 向前寻找句首（. ! ? 或换行符之后）
+    let sStart = wordAbsStart;
+    while (sStart > 0) {
+      const prevCh = fullText[sStart - 1];
+      if (prevCh === '\n' || ((prevCh === '.' || prevCh === '!' || prevCh === '?') && /\s/u.test(fullText[sStart] || ''))) {
+        break;
+      }
+      sStart--;
+    }
+    while (sStart < wordAbsStart && /\s/u.test(fullText[sStart])) sStart++;
+
+    // 向后寻找句尾（包含标点 . ! ? 及紧随的右引号）
+    let sEnd = wordAbsEnd;
+    while (sEnd < fullText.length) {
+      const ch = fullText[sEnd];
+      if (ch === '\n') break;
+      sEnd++;
+      if (ch === '.' || ch === '!' || ch === '?') {
+        if (sEnd < fullText.length && /["”’'\)\]]/u.test(fullText[sEnd])) sEnd++;
+        break;
+      }
+    }
+    while (sEnd > wordAbsEnd && /\s/u.test(fullText[sEnd - 1])) sEnd--;
+
+    const findPos = abs => {
+      for (const item of textNodes) {
+        if (abs >= item.start && abs <= item.end) {
+          return { node: item.node, offset: abs - item.start };
+        }
+      }
+      const last = textNodes[textNodes.length - 1];
+      return { node: last.node, offset: last.end - last.start };
+    };
+    const pStart = findPos(sStart);
+    const pEnd = findPos(sEnd);
+    const range = doc.createRange();
+    range.setStart(pStart.node, pStart.offset);
+    range.setEnd(pEnd.node, pEnd.offset);
+    return range.toString().trim() ? range : null;
   } catch {
     return null;
   }
@@ -143,7 +257,15 @@ function wordAndSentenceAtPoint(doc, clientX, clientY) {
   const sentences = para.split(/(?<=[.!?])\s+/u);
   const sentence = sentences.find(s => s.toLowerCase().includes(rawWord.toLowerCase())) || para.slice(0, 220);
 
-  return { word: rawWord, sentence: sentence.slice(0, 260), rect, anchorEl: node.parentElement || null };
+  return {
+    word: rawWord,
+    sentence: sentence.slice(0, 420),
+    rect,
+    anchorEl: node.parentElement || null,
+    node,
+    wordStart: start,
+    wordEnd: end,
+  };
 }
 
 class IpadPencilController {
@@ -166,6 +288,7 @@ class IpadPencilController {
     this.activeRangeEndCaret = null;
     this.adjustingHandle = null;
     this.peekEl = null;
+    this.rangeBarEl = null;
     this.dockEl = null;
     this.selectionTimer = null;
     this.tapStart = null;
@@ -270,24 +393,27 @@ class IpadPencilController {
     // 立即收起悬浮高亮框与速览微卡，防止它们静止漂浮在原位；同时不误清跨栏翻译时另一侧的 3.5 秒整句框
     on(window, 'scroll', e => {
       const target = e.target;
-      if (target instanceof Element && target.closest('.ciyu-pencil-peek')) return;
+      if (target instanceof Element && target.closest('.ciyu-pencil-peek, .ciyu-range-action-bar')) return;
       const origin = this.highlightOriginEl;
       if (origin && target instanceof Node) {
         if (target.contains(origin) || !origin.isConnected) {
           this.hideWordHighlight();
           this.hidePeek();
+          this.hideRangeBar();
         }
         return;
       }
       if (target instanceof Element && target.closest('.ciyu-ui')) {
-        if (this.peekEl?.isConnected || this.highlightEl?.isConnected) {
+        if (this.peekEl?.isConnected || this.highlightEl?.isConnected || this.rangeBarEl?.isConnected) {
           this.hideWordHighlight();
           this.hidePeek();
+          this.hideRangeBar();
         }
         return;
       }
       this.hideWordHighlight();
       this.hidePeek();
+      this.hideRangeBar();
     }, { capture: true, passive: true });
 
     // 新切换笔记时自动保持精读态，避免打开新笔记又退回弹键盘模式
@@ -321,6 +447,7 @@ class IpadPencilController {
     }
     this.hideWordHighlight();
     this.hidePeek();
+    this.hideRangeBar();
     this.hideDock();
     for (const off of this._bound) {
       try { off(); } catch {}
@@ -458,7 +585,7 @@ class IpadPencilController {
 
   isInsideReadableArea(target) {
     if (!target || !(target instanceof Element)) return false;
-    if (target.closest('.ciyu-pencil-peek, .ciyu-ipad-dock-bar')) return false;
+    if (target.closest('.ciyu-pencil-peek, .ciyu-range-action-bar, .ciyu-ipad-dock-bar')) return false;
     return Boolean(
       target.closest(
         '.markdown-preview-view, .markdown-reading-view, .cm-content, .ciyu-segment-en, .ciyu-option-text'
@@ -503,11 +630,10 @@ class IpadPencilController {
     if (!rawRects.length) {
       const box = range.getBoundingClientRect?.();
       if (box && box.width > 1 && box.height > 1) {
-        this.showSeamlessLinesHighlight([box], showHandles);
-      } else {
-        this.hideWordHighlight();
+        return this.showSeamlessLinesHighlight([box], showHandles);
       }
-      return;
+      this.hideWordHighlight();
+      return null;
     }
     // 1. 按行合并同一行内的零碎 rect（保留每行真实的起点 left 和终点 right，绝不越过最后一个字）
     const sorted = [...rawRects].sort((a, b) => (a.top - b.top) || (a.left - b.left));
@@ -532,17 +658,30 @@ class IpadPencilController {
         });
       }
     }
-    this.showSeamlessLinesHighlight(lines, showHandles);
+    return this.showSeamlessLinesHighlight(lines, showHandles);
   }
 
   showRectsHighlight(rects, _isBlock = false, handleAnchors = null) {
-    this.showSeamlessLinesHighlight(rects, Boolean(handleAnchors));
+    return this.showSeamlessLinesHighlight(rects, Boolean(handleAnchors));
+  }
+
+  syncHighlightAccent(layer) {
+    if (!layer || typeof document === 'undefined') return;
+    try {
+      const uiRoot = document.querySelector('.ciyu-ui');
+      const accent = uiRoot ? getComputedStyle(uiRoot).getPropertyValue('--ciyu-accent').trim() : '';
+      if (accent) {
+        layer.style.setProperty('--ciyu-accent', accent);
+      } else {
+        layer.style.removeProperty('--ciyu-accent');
+      }
+    } catch {}
   }
 
   showSeamlessLinesHighlight(lines, showHandles = false) {
     if (typeof document === 'undefined' || !lines.length) {
       this.hideWordHighlight();
-      return;
+      return null;
     }
     if (!this.highlightEl || !this.highlightEl.isConnected) {
       const layer = document.createElement('div');
@@ -551,13 +690,13 @@ class IpadPencilController {
       document.body.appendChild(layer);
       this.highlightEl = layer;
     }
+    this.syncHighlightAccent(this.highlightEl);
 
     const padX = 4;
     const padY = 2;
     const vw = window.innerWidth || 1024;
     const vh = window.innerHeight || 768;
 
-    // 2. 用单个 SVG 组统一透明合成：相邻行上下无缝衔接，既融合成一整个平滑荧光形状，又精准止步于最后一个词
     const svgNS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(svgNS, 'svg');
     svg.setAttribute('class', 'ciyu-range-svg');
@@ -565,8 +704,6 @@ class IpadPencilController {
     svg.setAttribute('width', String(vw));
     svg.setAttribute('height', String(vh));
 
-    // 多行框选美学对齐：显式提取 DOMRect 坐标（避免 { ...DOMRect } 丢失原型 getter 变成 NaN 导致单点无高亮）；
-    // 除最后一行精准止步于末词外，前面各行右端严格对齐同一条垂直边线，后续各行左端对齐
     const aligned = lines
       .map(l => {
         if (!l) return null;
@@ -591,11 +728,9 @@ class IpadPencilController {
       .filter(Boolean);
     if (!aligned.length) {
       this.hideWordHighlight();
-      return;
+      return null;
     }
-    // 2. 用单个 SVG 连续外轮廓 <path> 绘制：
-    //    左右两侧完全平直对齐，绝无逐行圆角拼接造成的锯齿/波浪边；
-    //    仅在外角与首尾缩进转角处做柔和圆角过渡，末行依然精准止步于最后一个词
+
     const buildRoundedOrthoPath = (rawPts, radius = 8) => {
       const pts = [];
       for (const p of rawPts) {
@@ -650,44 +785,81 @@ class IpadPencilController {
       svg.appendChild(rectEl);
     };
 
-    const first = aligned[0];
-    const last = aligned[aligned.length - 1];
-    let startHandleX = Math.max(0, first.left - padX);
-    let startHandleY = Math.max(0, first.top - padY);
-    let endHandleX = last.right + padX;
-    let endHandleY = last.bottom + padY;
+    // 按自然段空行拆分（若两行间垂直空隙大于行高的 65% 或 14px，则分块绘各自平直无锯齿外轮廓，保留段落呼吸感）
+    const blocks = [[aligned[0]]];
+    for (let i = 1; i < aligned.length; i++) {
+      const prev = aligned[i - 1];
+      const curr = aligned[i];
+      const gapY = curr.top - prev.bottom;
+      const splitThreshold = Math.max(14, Math.min(prev.height, curr.height) * 0.65);
+      if (gapY > splitThreshold) {
+        blocks.push([curr]);
+      } else {
+        blocks[blocks.length - 1].push(curr);
+      }
+    }
 
-    if (aligned.length === 1) {
-      appendRoundedRect(startHandleX, startHandleY, endHandleX, endHandleY, 8);
-    } else {
-      // 统一整块框选的左右基准边线（等宽平直外缘）
-      const unifiedLeft = Math.min(...aligned.slice(1).map(l => l.left));
-      const unifiedRight = Math.max(...aligned.slice(0, -1).map(l => l.right));
-      const L = Math.max(0, Math.min(unifiedLeft, first.left) - padX);
-      const R = Math.max(unifiedRight, last.right) + padX;
+    // 跨段落统一主轴左右基准边（让多个连续自然段外边缘同样齐整如纸面印刷）
+    const multiLineBlocks = blocks.filter(b => b.length >= 2);
+    const sharedLeft = multiLineBlocks.length
+      ? Math.max(0, Math.min(...multiLineBlocks.flatMap(b => b.slice(1).map(l => l.left))) - padX)
+      : null;
+    const sharedRight = multiLineBlocks.length
+      ? Math.max(...multiLineBlocks.flatMap(b => b.slice(0, -1).map(l => l.right))) + padX
+      : null;
 
-      // 首行若靠近左基准（误差 <= 10px），直接贴齐左直边；末行若靠近右基准，直接贴齐右直边
+    let startHandleX = Math.max(0, aligned[0].left - padX);
+    let startHandleY = Math.max(0, aligned[0].top - padY);
+    let endHandleX = aligned[aligned.length - 1].right + padX;
+    let endHandleY = aligned[aligned.length - 1].bottom + padY;
+    let minLeft = Infinity;
+    let maxRight = -Infinity;
+    let minTop = Infinity;
+    let maxBottom = -Infinity;
+
+    blocks.forEach((blk, bIdx) => {
+      const first = blk[0];
+      const last = blk[blk.length - 1];
+      const yTop = Math.max(0, first.top - padY);
+      const yBot = last.bottom + padY;
+
+      if (blk.length === 1) {
+        const bx0 = Math.max(0, first.left - padX);
+        const bx1 = first.right + padX;
+        appendRoundedRect(bx0, yTop, bx1, yBot, 8);
+        if (bIdx === 0) { startHandleX = bx0; startHandleY = yTop; }
+        if (bIdx === blocks.length - 1) { endHandleX = bx1; endHandleY = yBot; }
+        minLeft = Math.min(minLeft, bx0);
+        maxRight = Math.max(maxRight, bx1);
+        minTop = Math.min(minTop, yTop);
+        maxBottom = Math.max(maxBottom, yBot);
+        return;
+      }
+
+      const blkLeft = Math.max(0, Math.min(...blk.slice(1).map(l => l.left), first.left) - padX);
+      const blkRight = Math.max(...blk.slice(0, -1).map(l => l.right), last.right) + padX;
+      const L = sharedLeft != null ? Math.min(sharedLeft, blkLeft) : blkLeft;
+      const R = sharedRight != null ? Math.max(sharedRight, blkRight) : blkRight;
+
       let xStart = Math.max(0, first.left - padX);
       if (Math.abs(xStart - L) <= 10) xStart = L;
       let xEnd = last.right + padX;
       if (Math.abs(xEnd - R) <= 10) xEnd = R;
 
-      const yTop = Math.max(0, first.top - padY);
-      const yBot = last.bottom + padY;
-      const yRow1Split = (aligned[0].bottom + aligned[1].top) * 0.5;
-      const yLastSplit = (aligned[aligned.length - 2].bottom + aligned[aligned.length - 1].top) * 0.5;
+      const yRow1Split = (blk[0].bottom + blk[1].top) * 0.5;
+      const yLastSplit = (blk[blk.length - 2].bottom + blk[blk.length - 1].top) * 0.5;
 
-      startHandleX = xStart;
-      startHandleY = yTop;
-      endHandleX = xEnd;
-      endHandleY = yBot;
+      if (bIdx === 0) { startHandleX = xStart; startHandleY = yTop; }
+      if (bIdx === blocks.length - 1) { endHandleX = xEnd; endHandleY = yBot; }
+      minLeft = Math.min(minLeft, L);
+      maxRight = Math.max(maxRight, R);
+      minTop = Math.min(minTop, yTop);
+      maxBottom = Math.max(maxBottom, yBot);
 
-      if (aligned.length === 2 && xStart >= xEnd - 4) {
-        // 特殊情况：仅两行且首行起点在末行终点右侧（水平无重叠），分别绘两个平整圆角块
-        appendRoundedRect(xStart, yTop, R, aligned[0].bottom + padY, 8);
-        appendRoundedRect(L, aligned[1].top - padY, xEnd, yBot, 8);
+      if (blk.length === 2 && xStart >= xEnd - 4) {
+        appendRoundedRect(xStart, yTop, R, blk[0].bottom + padY, 8);
+        appendRoundedRect(L, blk[1].top - padY, xEnd, yBot, 8);
       } else {
-        // 顺时针构造单一闭合正交多边形，左右两侧完全一条直线，彻底消除锯齿
         const pts = [
           { x: xStart, y: yTop },
           { x: R, y: yTop },
@@ -706,7 +878,7 @@ class IpadPencilController {
         }
         appendPath(buildRoundedOrthoPath(pts, 8));
       }
-    }
+    });
 
     const frag = document.createDocumentFragment();
     frag.appendChild(svg);
@@ -721,6 +893,7 @@ class IpadPencilController {
           ev.stopPropagation();
           ev.preventDefault();
           this.clearHighlightHold();
+          this.hideRangeBar();
           this.adjustingHandle = which;
           this.penTouchingReadable = true;
         });
@@ -732,6 +905,16 @@ class IpadPencilController {
 
     this.highlightEl.replaceChildren(frag);
     this.highlightEl.dataset.visible = 'true';
+    return {
+      startX: startHandleX,
+      startY: startHandleY,
+      endX: endHandleX,
+      endY: endHandleY,
+      left: minLeft,
+      right: maxRight,
+      top: minTop,
+      bottom: maxBottom,
+    };
   }
 
   clearHighlightHold() {
@@ -934,6 +1117,22 @@ class IpadPencilController {
       void this.plugin.lookupFromSelection?.(hit.word, hit.sentence);
     });
 
+    const sentenceBtn = document.createElement('button');
+    sentenceBtn.type = 'button';
+    sentenceBtn.className = 'ciyu-mini-btn';
+    sentenceBtn.textContent = '整句';
+    sentenceBtn.title = '一键扩选所在完整句子';
+    sentenceBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      this.hidePeek();
+      const sRange = buildSentenceRangeFromHit(document, hit);
+      if (sRange) {
+        this.commitSweptRange(sRange, 'mouse', { immediateLookup: true });
+      } else if (hit.sentence) {
+        void this.plugin.lookupFromSelection?.(hit.sentence, hit.sentence);
+      }
+    });
+
     const speakBtn = document.createElement('button');
     speakBtn.type = 'button';
     speakBtn.className = 'ciyu-mini-btn';
@@ -959,7 +1158,7 @@ class IpadPencilController {
       this.hidePeek();
     });
 
-    actions.append(lookupBtn, speakBtn, saveBtn);
+    actions.append(lookupBtn, sentenceBtn, speakBtn, saveBtn);
     card.append(head, body, actions);
     document.body.appendChild(card);
 
@@ -998,6 +1197,95 @@ class IpadPencilController {
     }
   }
 
+  showRangeActionBar(text, para, bounds) {
+    this.hideRangeBar();
+    if (typeof document === 'undefined' || !text) return;
+
+    const isSentence = text.includes('\n') || text.split(/\s+/u).length >= 3 || /[.!?]/u.test(text);
+    const bar = document.createElement('div');
+    bar.className = 'ciyu-ui ciyu-range-action-bar';
+    if (document.body.classList.contains('theme-dark')) bar.dataset.theme = 'dark';
+    bar.addEventListener('pointerdown', ev => ev.stopPropagation());
+
+    const lookupBtn = document.createElement('button');
+    lookupBtn.type = 'button';
+    lookupBtn.className = 'ciyu-mini-btn ciyu-mini-btn--accent';
+    lookupBtn.textContent = isSentence ? '翻译整句' : '查词';
+    lookupBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      this.hideRangeBar();
+      this.holdHighlightFor(3800);
+      void this.plugin.lookupFromSelection?.(text, para);
+    });
+
+    const speakBtn = document.createElement('button');
+    speakBtn.type = 'button';
+    speakBtn.className = 'ciyu-mini-btn';
+    speakBtn.textContent = '朗读';
+    speakBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      void this.plugin.speak?.(text);
+    });
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'ciyu-mini-btn';
+    copyBtn.textContent = '复制';
+    copyBtn.addEventListener('click', async ev => {
+      ev.stopPropagation();
+      try {
+        await navigator.clipboard?.writeText?.(text);
+        new Notice('已复制选区文本', 1800);
+      } catch {}
+      this.hideRangeBar();
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'ciyu-range-action-close';
+    closeBtn.setAttribute('aria-label', '取消框选');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      this.hideRangeBar();
+      this.hideWordHighlight();
+    });
+
+    bar.append(lookupBtn, speakBtn, copyBtn, closeBtn);
+    document.body.appendChild(bar);
+
+    const vw = window.innerWidth || 1024;
+    const vh = window.innerHeight || 768;
+    const rect = bar.getBoundingClientRect();
+    const barW = Math.ceil(rect.width || 228);
+    const barH = Math.ceil(rect.height || 38);
+    const gap = 14;
+
+    const anchorCenterX = bounds ? (bounds.left + bounds.right) * 0.5 : vw * 0.5;
+    const left = Math.max(12, Math.min(vw - barW - 12, anchorCenterX - barW * 0.5));
+    let top = vh - barH - 20;
+    if (bounds) {
+      if (bounds.bottom + gap + barH <= vh - 12) {
+        top = bounds.bottom + gap;
+      } else if (bounds.top - barH - gap >= 12) {
+        top = bounds.top - barH - gap;
+      } else {
+        top = Math.max(12, Math.min(vh - barH - 12, bounds.bottom + gap));
+      }
+    }
+
+    bar.style.left = `${Math.round(left)}px`;
+    bar.style.top = `${Math.round(top)}px`;
+    this.rangeBarEl = bar;
+  }
+
+  hideRangeBar() {
+    if (this.rangeBarEl) {
+      this.rangeBarEl.remove();
+      this.rangeBarEl = null;
+    }
+  }
+
   handlePointerDown(e) {
     this.clearHoverTimer();
     this.clearLongPressTimer();
@@ -1006,7 +1294,15 @@ class IpadPencilController {
       this.liveLookupTimer = null;
     }
     this.longPressTriggered = false;
-    if (this.peekEl && !(e.target instanceof Element && this.peekEl.contains(e.target))) {
+    const targetEl = e.target instanceof Element ? e.target : null;
+    if (targetEl && targetEl.closest('.ciyu-range-action-bar, .ciyu-range-handle')) {
+      return;
+    }
+    if (this.rangeBarEl) {
+      this.hideRangeBar();
+      this.hideWordHighlight();
+    }
+    if (this.peekEl && !(targetEl && this.peekEl.contains(targetEl))) {
       this.hidePeek();
       this.hideWordHighlight();
     }
@@ -1049,14 +1345,14 @@ class IpadPencilController {
     }
   }
 
-  commitSweptRange(sweptRange, pointerType) {
+  commitSweptRange(sweptRange, pointerType, { immediateLookup = false } = {}) {
     if (this.liveLookupTimer) {
       clearTimeout(this.liveLookupTimer);
       this.liveLookupTimer = null;
     }
     this.lastLiveWord = '';
-    const sweptText = sweptRange.toString().replace(/\s+/gu, ' ').trim();
-    if (sweptText && sweptText.length <= 1000 && /[A-Za-z]/u.test(sweptText)) {
+    const sweptText = extractRangeTextWithBreaks(sweptRange);
+    if (sweptText && sweptText.length <= 20000 && /[A-Za-z]/u.test(sweptText)) {
       const containerEl = sweptRange.commonAncestorContainer?.nodeType === 3
         ? sweptRange.commonAncestorContainer.parentElement
         : sweptRange.commonAncestorContainer;
@@ -1064,13 +1360,19 @@ class IpadPencilController {
       this.activeRangeStartCaret = { node: sweptRange.startContainer, offset: sweptRange.startOffset };
       this.activeRangeEndCaret = { node: sweptRange.endContainer, offset: sweptRange.endOffset };
       this.blurVirtualKeyboard();
-      // 保留荧光框与起止微调手柄 4.5 秒，期间可拖动手柄精细微调，移笔不误切单字
-      this.showRangeHighlight(sweptRange, { showHandles: true });
-      this.holdHighlightFor(4500);
-      // 无论是手指还是触控笔，框选松手后均直接一步在词屿侧栏弹出实时翻译结果
+      const bounds = this.showRangeHighlight(sweptRange, { showHandles: true });
       this.hideDock();
-      void this.plugin.lookupFromSelection?.(sweptText, para);
+      if (immediateLookup) {
+        this.hideRangeBar();
+        this.holdHighlightFor(4500);
+        void this.plugin.lookupFromSelection?.(sweptText, para);
+      } else {
+        // 拖选/微调手柄松手后：保留高亮与起止圆点，紧贴选区弹出极简纯白玻璃确认胶囊，不浪费 AI 请求
+        this.clearHighlightHold();
+        this.showRangeActionBar(sweptText, para, bounds);
+      }
     } else {
+      this.hideRangeBar();
       this.hideWordHighlight();
     }
   }

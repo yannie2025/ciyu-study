@@ -101,48 +101,67 @@ export function createArchiveView(
 
   function render(): void {
     applyStudyTypographyVars(root, props.typography);
-    root.innerHTML = '';
+    root.replaceChildren();
 
-    // 顶部工具条：一键导入/导出（PDF/Word/PPT转图）+ 排版预设与字号自由调整
-    const topStrip = el('div', 'ciyu-glass ciyu-summary-strip ciyu-archive-toolbar');
+    // 顶部工具条：与生词本统一的带注释双卡网格（文档互导 + 排版 Aa）
+    const topStrip = el('div', 'ciyu-surface ciyu-summary-strip ciyu-vocab-summary-card ciyu-archive-toolbar');
     const totalCount = props.groups.reduce((sum, g) => sum + g.entries.length, 0);
-    const leftInfo = el('div', 'ciyu-paper-info');
-    leftInfo.append(
+    const headRow = el('div', 'ciyu-vocab-summary-head');
+    headRow.append(
+      el('span', 'ciyu-archive-toolbar-title', '每日归档'),
       el('span', 'ciyu-badge ciyu-badge--neutral', `${props.groups.length} 天 · ${totalCount} 词`)
     );
-    const rightTools = el('div', 'ciyu-toolbar-actions');
-    const docBtn = el(
-      'button',
-      activeToolDrawer === 'doc'
-        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
-    );
-    docBtn.type = 'button';
-    docBtn.title = '一键导出 / 导入 PDF、Word (.docx)、PPT 照片与 PPTX';
-    docBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'doc'));
-    docBtn.append(createIcon('file-text', 'sm'), el('span', undefined, '导入/导出'));
-    docBtn.addEventListener('click', () => {
-      activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
-      render();
-    });
 
-    const typoBtn = el(
-      'button',
-      activeToolDrawer === 'typo'
-        ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
-      '排版 Aa'
-    );
-    typoBtn.type = 'button';
-    typoBtn.title = '切换归档字体预设或自由调整字号与行距（导出同步生效）';
-    typoBtn.setAttribute('aria-pressed', String(activeToolDrawer === 'typo'));
-    typoBtn.addEventListener('click', () => {
-      activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
-      render();
-    });
+    const rightTools = el('div', 'ciyu-vocab-action-grid');
 
-    rightTools.append(docBtn, typoBtn);
-    topStrip.append(leftInfo, rightTools);
+    const makeToolTile = (opts: {
+      icon?: 'file-text';
+      title: string;
+      caption: string;
+      tooltip: string;
+      active: boolean;
+      onClick: () => void;
+    }): HTMLButtonElement => {
+      const btn = el(
+        'button',
+        opts.active ? 'ciyu-vocab-tool-tile ciyu-vocab-tool-tile--active' : 'ciyu-vocab-tool-tile'
+      );
+      btn.type = 'button';
+      btn.title = opts.tooltip;
+      btn.setAttribute('aria-pressed', String(opts.active));
+      const topLine = el('span', 'ciyu-vocab-tool-title');
+      if (opts.icon) topLine.appendChild(createIcon(opts.icon, 'sm'));
+      topLine.appendChild(el('span', undefined, opts.title));
+      btn.append(topLine, el('span', 'ciyu-vocab-tool-desc', opts.caption));
+      btn.addEventListener('click', opts.onClick);
+      return btn;
+    };
+
+    rightTools.append(
+      makeToolTile({
+        icon: 'file-text',
+        title: '文档互导',
+        caption: 'PDF · Word · PPT',
+        tooltip: '将每日归档导出为可打印 PDF / Word (.docx) / PPTX，或从文档导入',
+        active: activeToolDrawer === 'doc',
+        onClick: () => {
+          activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+          render();
+        },
+      }),
+      makeToolTile({
+        title: '排版 Aa',
+        caption: '字体 · 字号行距',
+        tooltip: '切换归档字体预设或自由调整字号与行距（导出文档时同步生效）',
+        active: activeToolDrawer === 'typo',
+        onClick: () => {
+          activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
+          render();
+        },
+      })
+    );
+
+    topStrip.append(headRow, rightTools);
     root.appendChild(topStrip);
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
@@ -238,7 +257,20 @@ export function createArchiveView(
       }
       heatGrid.appendChild(btn);
     }
-    heatCard.append(heatHead, heatGrid);
+    const heatLegend = el('div', 'ciyu-heatmap-legend');
+    heatLegend.appendChild(el('span', 'ciyu-heatmap-legend-hint', '点击有记录的日期可快速跳转'));
+    const legendScale = el('span', 'ciyu-heatmap-legend-scale');
+    legendScale.appendChild(el('span', undefined, '少'));
+    for (let lv = 0; lv <= 4; lv++) {
+      const swatch = el('span', 'ciyu-heatmap-swatch');
+      swatch.dataset.level = String(lv);
+      swatch.setAttribute('aria-hidden', 'true');
+      legendScale.appendChild(swatch);
+    }
+    legendScale.appendChild(el('span', undefined, '多'));
+    heatLegend.appendChild(legendScale);
+
+    heatCard.append(heatHead, heatGrid, heatLegend);
     root.appendChild(heatCard);
 
     const list = el('ul', 'ciyu-archive-list');

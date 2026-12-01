@@ -1,4 +1,5 @@
 import './preview.css';
+import { el } from '../src/ciyu-ui/dom';
 import {
   applyGlassPreferences,
   createCiyuSidebar,
@@ -590,68 +591,83 @@ function handleLookupSelection(term: string, contextSentence: string, rect?: DOM
 
 const app = document.getElementById('preview-app')!;
 
-const toolbar = document.createElement('header');
-toolbar.className = 'pv-toolbar';
-toolbar.innerHTML = `
-  <div class="pv-group">
-    <span class="pv-title">词屿 v0.5 · 六级全链路闭环预览</span>
-    <button type="button" class="pv-btn" data-theme="light">浅色</button>
-    <button type="button" class="pv-btn" data-theme="dark">深色</button>
-    <button type="button" class="pv-btn" id="pv-glass-btn">Liquid Glass：开</button>
-    <button type="button" class="pv-btn" data-stage="index">主区：真题索引</button>
-    <button type="button" class="pv-btn" data-stage="paper">主区：忠实原卷</button>
-    <button type="button" class="pv-btn" data-stage="listening">主区：三模精听对照</button>
-    <button type="button" class="pv-btn" data-stage="mistakes">主区：错题本双向跳转</button>
-  </div>
-  <div class="pv-group">
-    <button type="button" class="pv-btn" data-width="360">侧栏 360px</button>
-    <button type="button" class="pv-btn" data-width="320">窄栏 320px</button>
-    <select class="pv-select" id="pv-preset" aria-label="快速切换闭环状态">
-      <option value="">快速切换闭环演示状态…</option>
-      <option value="bank-imported-cta">1. 题库选卷 · 导入成功（显示打开试卷/打开索引）</option>
-      <option value="batch-delete-confirm">1. 批量删除真题 · 确定删除与关联清理选项弹窗</option>
-      <option value="batch-delete-permanent">1. 批量删除真题 · 彻底删除二次确认保护</option>
-      <option value="bank-duplicate">1. 题库选卷 · 重复点击防覆盖提示</option>
-      <option value="paper-faithful">2. 忠实原卷 · 完整题型与卷首目录</option>
-      <option value="paper-graded">2. 忠实原卷 · 交卷判分与一键加错题</option>
-      <option value="listen-selfcheck-graded">3. 扩展内听力自查 · 即时核对得分与错题入本</option>
-      <option value="listen-blind">3. 听力自查 · 模式 1：盲听自查</option>
-      <option value="listen-en-sentence">3. 听力自查 · 模式 2：英文对照（句级跳播）</option>
-      <option value="listen-bilingual">3. 听力自查 · 模式 3：中英对照（逐句对齐）</option>
-      <option value="listen-missing-zh">3. 听力自查 · 段落级时间戳 & 缺译文标明</option>
-      <option value="listen-no-ts">3. 听力自查 · 无时间戳整轨精读</option>
-      <option value="sidebar-narrow-listen">3. 窄侧栏 360px ·「自查题目 / 原文 / 中英」切换</option>
-      <option value="mistakes-jump">4. 错题本 · 稳定块 ID 与回到原题</option>
-      <option value="redrawn-dictionaries">5. 风格统一重绘 · 离线词库（Apple 分组卡片）</option>
-      <option value="redrawn-notes">5. 风格统一重绘 · 词屿笔记工作台与每日归档</option>
-      <option value="redrawn-entry-modal">5. 风格统一重绘 · 词条完整编辑弹窗</option>
-    </select>
-  </div>
-`;
+const toolbar = el('header', 'pv-toolbar');
+const leftGroup = el('div', 'pv-group');
+leftGroup.appendChild(el('span', 'pv-title', '词屿 v0.5 · 六级全链路闭环预览'));
+const makePvBtn = (text: string, attrs: Record<string, string>) => {
+  const b = el('button', 'pv-btn', text);
+  b.type = 'button';
+  for (const [k, v] of Object.entries(attrs)) b.setAttribute(k, v);
+  return b;
+};
+leftGroup.append(
+  makePvBtn('浅色', { 'data-theme': 'light' }),
+  makePvBtn('深色', { 'data-theme': 'dark' }),
+  makePvBtn('Liquid Glass：开', { id: 'pv-glass-btn' }),
+  makePvBtn('主区：真题索引', { 'data-stage': 'index' }),
+  makePvBtn('主区：忠实原卷', { 'data-stage': 'paper' }),
+  makePvBtn('主区：三模精听对照', { 'data-stage': 'listening' }),
+  makePvBtn('主区：错题本双向跳转', { 'data-stage': 'mistakes' })
+);
 
-const workbench = document.createElement('div');
-workbench.className = 'pv-workbench';
+const rightGroup = el('div', 'pv-group');
+rightGroup.append(
+  makePvBtn('侧栏 360px', { 'data-width': '360' }),
+  makePvBtn('窄栏 320px', { 'data-width': '320' })
+);
+const toolbarPresetSelect = el('select', 'pv-select');
+toolbarPresetSelect.id = 'pv-preset';
+toolbarPresetSelect.setAttribute('aria-label', '快速切换闭环状态');
+const presetOptions: Array<[string, string]> = [
+  ['', '快速切换闭环演示状态…'],
+  ['bank-imported-cta', '1. 题库选卷 · 导入成功（显示打开试卷/打开索引）'],
+  ['batch-delete-confirm', '1. 批量删除真题 · 确定删除与关联清理选项弹窗'],
+  ['batch-delete-permanent', '1. 批量删除真题 · 彻底删除二次确认保护'],
+  ['bank-duplicate', '1. 题库选卷 · 重复点击防覆盖提示'],
+  ['paper-faithful', '2. 忠实原卷 · 完整题型与卷首目录'],
+  ['paper-graded', '2. 忠实原卷 · 交卷判分与一键加错题'],
+  ['listen-selfcheck-graded', '3. 扩展内听力自查 · 即时核对得分与错题入本'],
+  ['listen-blind', '3. 听力自查 · 模式 1：盲听自查'],
+  ['listen-en-sentence', '3. 听力自查 · 模式 2：英文对照（句级跳播）'],
+  ['listen-bilingual', '3. 听力自查 · 模式 3：中英对照（逐句对齐）'],
+  ['listen-missing-zh', '3. 听力自查 · 段落级时间戳 & 缺译文标明'],
+  ['listen-no-ts', '3. 听力自查 · 无时间戳整轨精读'],
+  ['sidebar-narrow-listen', '3. 窄侧栏 360px ·「自查题目 / 原文 / 中英」切换'],
+  ['mistakes-jump', '4. 错题本 · 稳定块 ID 与回到原题'],
+  ['redrawn-dictionaries', '5. 风格统一重绘 · 离线词库（Apple 分组卡片）'],
+  ['redrawn-notes', '5. 风格统一重绘 · 词屿笔记工作台与每日归档'],
+  ['redrawn-entry-modal', '5. 风格统一重绘 · 词条完整编辑弹窗'],
+];
+for (const [val, label] of presetOptions) {
+  const opt = el('option', undefined, label);
+  opt.value = val;
+  toolbarPresetSelect.appendChild(opt);
+}
+rightGroup.appendChild(toolbarPresetSelect);
+toolbar.append(leftGroup, rightGroup);
 
-const mainSlot = document.createElement('main');
-mainSlot.className = 'pv-main-slot';
-const mainLeaf = document.createElement('div');
-mainLeaf.className = 'ciyu-ui ciyu-workspace-leaf';
-const mainInner = document.createElement('div');
-mainInner.className = 'ciyu-workspace-inner';
+const workbench = el('div', 'pv-workbench');
+
+const mainSlot = el('main', 'pv-main-slot');
+const mainLeaf = el('div', 'ciyu-ui ciyu-workspace-leaf');
+const mainInner = el('div', 'ciyu-workspace-inner');
 mainLeaf.appendChild(mainInner);
 mainSlot.appendChild(mainLeaf);
 
-const sidebarSlot = document.createElement('div');
-sidebarSlot.className = 'pv-sidebar-slot';
+const sidebarSlot = el('div', 'pv-sidebar-slot');
 
 workbench.append(mainSlot, sidebarSlot);
 
-const eventBar = document.createElement('footer');
-eventBar.className = 'pv-event-bar';
-eventBar.innerHTML = `
-  <span class="pv-event-log" id="pv-event-log">闭环路径：右侧勾选套卷 → 点击「下载并导入文字版」→ 打开试卷 → 逐段精听 → 加入错题 → 点击「回到原题」</span>
-  <span>主阅读区约 800px + 窄侧栏 360px · <code>.ciyu-ui</code></span>
-`;
+const eventBar = el('footer', 'pv-event-bar');
+const eventLog = el(
+  'span',
+  'pv-event-log',
+  '闭环路径：右侧勾选套卷 → 点击「下载并导入文字版」→ 打开试卷 → 逐段精听 → 加入错题 → 点击「回到原题」'
+);
+eventLog.id = 'pv-event-log';
+const layoutHint = el('span', undefined, '主阅读区约 800px + 窄侧栏 360px · ');
+layoutHint.appendChild(el('code', undefined, '.ciyu-ui'));
+eventBar.append(eventLog, layoutHint);
 
 app.append(toolbar, workbench, eventBar);
 
@@ -991,14 +1007,17 @@ const workspaceCallbacks = {
     );
     syncAll();
   },
-  onDownloadTranscriptMarkdown: listeningCallbacks.onDownloadTranscriptMarkdown,
-  onDownloadAudioOffline: listeningCallbacks.onDownloadAudioOffline,
+  onDownloadTranscriptMarkdown: (paperId: string) =>
+    listeningCallbacks.onDownloadTranscriptMarkdown(paperId),
+  onDownloadAudioOffline: (paperId: string) =>
+    listeningCallbacks.onDownloadAudioOffline(paperId),
   onAnswerObjective(questionNumber: number, answerKey: string) {
     const p = workspaceState.activePaper;
     if (!p) return;
+    const choiceKey = answerKey as 'A' | 'B' | 'C' | 'D';
     for (const g of p.listening.groups) {
       for (const q of g.questions) {
-        if (q.number === questionNumber) q.selectedKey = answerKey as any;
+        if (q.number === questionNumber) q.selectedKey = choiceKey;
       }
     }
     for (const bq of p.bankedCloze.questions) {
@@ -1009,7 +1028,7 @@ const workspaceCallbacks = {
     }
     for (const ps of p.carefulReading.passages) {
       for (const q of ps.questions) {
-        if (q.number === questionNumber) q.selectedKey = answerKey as any;
+        if (q.number === questionNumber) q.selectedKey = choiceKey;
       }
     }
     logEvent('examWorkspace.onAnswerObjective', { questionNumber, answerKey });
@@ -1070,7 +1089,8 @@ const workspaceCallbacks = {
     syncAll();
   },
   onAddQuestionToMistakes: addMistakeRecord,
-  onViewMistakeRecord: listeningCallbacks.onViewMistakeRecord,
+  onViewMistakeRecord: (ref: Parameters<typeof listeningCallbacks.onViewMistakeRecord>[0]) =>
+    listeningCallbacks.onViewMistakeRecord(ref),
   onToggleAnswers(expanded: boolean) {
     workspaceState.answersExpanded = expanded;
     syncAll();

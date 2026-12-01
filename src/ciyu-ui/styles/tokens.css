@@ -171,27 +171,28 @@
   --ciyu-text-secondary: var(--text-muted, #aeaeb2);
   --ciyu-text-tertiary: var(--text-faint, #8e8e93);
 
-  --ciyu-canvas-bg: var(--background-secondary, #14151a);
-  --ciyu-reading-bg: rgba(40, 42, 48, 0.36);
-  --ciyu-reading-bg-solid: var(--background-primary, #24252a);
-  --ciyu-reading-subtle: rgba(118, 118, 128, 0.18);
-  --ciyu-input-bg: rgba(44, 44, 48, 0.34);
+  /* Apple Dark Mode 三阶中性灰：#141416 画布 → #1c1c1e 分组卡 → rgba(44,44,46,0.78) 悬浮玻璃 */
+  --ciyu-canvas-bg: var(--background-secondary, #141416);
+  --ciyu-reading-bg: rgba(28, 28, 30, 0.92);
+  --ciyu-reading-bg-solid: var(--background-primary, #1c1c1e);
+  --ciyu-reading-subtle: rgba(255, 255, 255, 0.06);
+  --ciyu-input-bg: rgba(44, 44, 46, 0.62);
 
-  --ciyu-glass-bg: rgba(36, 38, 44, 0.28);
-  --ciyu-glass-bg-elevated: rgba(46, 48, 56, 0.38);
-  --ciyu-glass-bg-popover: rgba(32, 34, 40, 0.46);
-  --ciyu-glass-thumb-bg: rgba(110, 112, 120, 0.44);
-  --ciyu-glass-pill-bg: rgba(118, 118, 128, 0.18);
-  --ciyu-glass-pill-hover: rgba(255, 255, 255, 0.12);
-  --ciyu-glass-saturate: 210%;
-  --ciyu-glass-brightness: 1.08;
+  --ciyu-glass-bg: rgba(44, 44, 46, 0.78);
+  --ciyu-glass-bg-elevated: rgba(54, 54, 58, 0.84);
+  --ciyu-glass-bg-popover: rgba(44, 44, 46, 0.84);
+  --ciyu-glass-thumb-bg: rgba(118, 118, 124, 0.44);
+  --ciyu-glass-pill-bg: rgba(255, 255, 255, 0.08);
+  --ciyu-glass-pill-hover: rgba(255, 255, 255, 0.13);
+  --ciyu-glass-saturate: 195%;
+  --ciyu-glass-brightness: 1.06;
 
-  --ciyu-border-subtle: rgba(255, 255, 255, 0.07);
-  --ciyu-border-glass: rgba(255, 255, 255, 0.09);
-  --ciyu-border-outer: rgba(255, 255, 255, 0.1);
-  --ciyu-specular-top: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-  --ciyu-specular-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.04);
-  --ciyu-specular-bottom: inset 0 -1px 0 rgba(0, 0, 0, 0.36);
+  --ciyu-border-subtle: rgba(255, 255, 255, 0.08);
+  --ciyu-border-glass: rgba(255, 255, 255, 0.1);
+  --ciyu-border-outer: rgba(255, 255, 255, 0.12);
+  --ciyu-specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
+  --ciyu-specular-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --ciyu-specular-bottom: inset 0 -0.5px 0 rgba(0, 0, 0, 0.36);
   --ciyu-glass-sheen: linear-gradient(
     165deg,
     rgba(255, 255, 255, 0.04) 0%,

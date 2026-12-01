@@ -93,7 +93,7 @@ export function createDictionaryPacksView(
   }
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
     const enabledPacks = props.packs.filter((p) => p.enabled);
     const primaryPack = props.packs.find((p) => p.isPrimary);
     const totalActiveCount = enabledPacks.reduce((acc, p) => acc + p.count, 0);

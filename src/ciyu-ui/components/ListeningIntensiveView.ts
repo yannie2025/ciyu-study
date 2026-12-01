@@ -404,7 +404,7 @@ export function createListeningIntensiveView(
       lastShellSig = nextShellSig;
       secTabsEl = null;
       secTabsLens = null;
-      root.innerHTML = '';
+      root.replaceChildren();
     }
     root.dataset.companionRole = companionRole;
     root.dataset.narrowPane = props.narrowPane;

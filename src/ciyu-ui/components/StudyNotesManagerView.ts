@@ -26,7 +26,7 @@ export function createStudyNotesManagerView(
   root.setAttribute('aria-label', '管理词屿笔记');
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
 
     const head = el('div', 'ciyu-session-head');
     const titleWrap = el('div', 'ciyu-paper-info');

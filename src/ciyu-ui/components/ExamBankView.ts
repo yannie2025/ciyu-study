@@ -78,7 +78,7 @@ export function createExamBankView(
   root.setAttribute('aria-label', '四六级真题题库与一键下载');
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
     const isDownloading = props.overallStatus === 'downloading';
     const selectedSet = new Set(props.selectedPaperIds);
     const examLevel = props.examLevel === 'cet4' ? 'cet4' : 'cet6';

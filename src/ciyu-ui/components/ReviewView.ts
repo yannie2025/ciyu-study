@@ -35,7 +35,7 @@ export function createReviewView(
   root.setAttribute('aria-label', '今日复习');
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
 
     // 1. 无待复习状态
     if (props.status === 'empty') {

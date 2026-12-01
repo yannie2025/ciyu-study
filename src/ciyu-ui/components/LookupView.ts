@@ -32,7 +32,7 @@ export function createLookupView(
 
   const input = el('input', 'ciyu-search-input');
   input.type = 'text';
-  input.placeholder = '输入词句，按 Enter 查询…';
+  input.placeholder = '输入或划选词句…';
   input.maxLength = 1000;
   input.autocomplete = 'off';
   input.spellcheck = false;
@@ -49,9 +49,6 @@ export function createLookupView(
     input.focus();
   });
 
-  const enterHint = el('kbd', 'ciyu-kbd ciyu-search-kbd', '↵');
-  enterHint.setAttribute('aria-hidden', 'true');
-
   const ocrBtn = el('button', 'ciyu-icon-btn ciyu-ocr-trigger-btn');
   ocrBtn.type = 'button';
   ocrBtn.title = '截图识别图片中的单词（也可在输入框直接 ⌘V 粘贴图片）';
@@ -61,11 +58,11 @@ export function createLookupView(
 
   const submitBtn = el('button', 'ciyu-search-submit');
   submitBtn.type = 'submit';
-  submitBtn.title = '按 Enter 查询';
-  submitBtn.appendChild(el('span', undefined, '查词'));
+  submitBtn.title = '查词（Enter）';
+  submitBtn.setAttribute('aria-label', '查词');
   submitBtn.appendChild(createIcon('corner-down-left', 'sm'));
 
-  capsule.append(searchIcon, input, enterHint, clearBtn, ocrBtn, submitBtn);
+  capsule.append(searchIcon, input, clearBtn, ocrBtn, submitBtn);
   form.appendChild(capsule);
 
   input.addEventListener('paste', (e: ClipboardEvent) => {
@@ -88,7 +85,6 @@ export function createLookupView(
   input.addEventListener('input', () => {
     const empty = input.value.length === 0;
     clearBtn.hidden = empty;
-    enterHint.hidden = !empty;
     callbacks.onQueryChange?.(input.value);
   });
 
@@ -123,7 +119,7 @@ export function createLookupView(
   function renderOcrPanel(): void {
     ocrBtn.hidden = !callbacks.onCaptureImageOcr;
     ocrBtn.disabled = Boolean(props.ocrBusy);
-    ocrPanel.innerHTML = '';
+    ocrPanel.replaceChildren();
 
     if (props.ocrBusy) {
       ocrPanel.hidden = false;
@@ -207,11 +203,10 @@ export function createLookupView(
       if (input.value !== '') input.value = '';
       input.placeholder = '已翻译选中内容 · 输入新词查询…';
     } else {
-      input.placeholder = '输入英文单词或句子，按 Enter 查询…';
+      input.placeholder = '输入或划选词句…';
       if (input.value !== props.query) input.value = props.query;
     }
     clearBtn.hidden = input.value.length === 0;
-    enterHint.hidden = input.value.length > 0;
     shortcuts.hidden = !input.value.trim() || props.status === 'success' || shortcuts.children.length === 0;
     if (callbacks.onSpeakQuery) updateSpeechButton(readInput, props.query, Boolean(props.isSpeaking));
     submitBtn.disabled = props.status === 'loading';
@@ -226,22 +221,15 @@ export function createLookupView(
       resultCardHandle.destroy();
       resultCardHandle = null;
     }
-    stage.innerHTML = '';
+    stage.replaceChildren();
 
     if (props.status === 'empty') {
-      const card = el('div', 'ciyu-surface ciyu-state-card');
-      const iconBox = el('div', 'ciyu-state-icon');
-      iconBox.appendChild(createIcon('sparkles', 'lg'));
-
-      card.append(
-        iconBox,
-        el('h3', 'ciyu-state-title', '随时查词、拆解短语或理解长句'),
-        el(
-          'p',
-          'ciyu-state-desc',
-          '单词优先使用离线词库。输入英文整句，按 Enter 或点「翻译句子」。'
-        )
-      );
+      const card = el('div', 'ciyu-surface ciyu-state-card ciyu-state-card--quiet');
+      const quietHead = el('div', 'ciyu-quiet-empty-head');
+      const iconBox = el('span', 'ciyu-quiet-empty-glyph');
+      iconBox.appendChild(createIcon('search', 'sm'));
+      quietHead.append(iconBox, el('span', 'ciyu-quiet-empty-hint', '输入或划选词句开始查词'));
+      card.appendChild(quietHead);
 
       if (props.recentQueries.length > 0) {
         const recentSection = el('div', 'ciyu-recent-section');
@@ -266,7 +254,6 @@ export function createLookupView(
           chip.addEventListener('click', () => {
             input.value = item;
             clearBtn.hidden = false;
-            enterHint.hidden = true;
             callbacks.onSearch?.(item);
           });
           wrap.appendChild(chip);

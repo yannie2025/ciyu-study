@@ -100,7 +100,7 @@ export function createExamDeleteConfirmModal(
       ? (document.activeElement as HTMLElement | null)?.dataset?.focusKey
       : undefined;
 
-    dialog.innerHTML = '';
+    dialog.replaceChildren();
     const count = props.targets.length;
     const opts = props.options;
     const busy = Boolean(props.busy);

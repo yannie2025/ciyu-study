@@ -498,7 +498,7 @@ export function createSettingsView(
   }
 
   function render(): void {
-    root.innerHTML = '';
+    root.replaceChildren();
 
     const categories: Array<{
       id: AppleSettingsCategory;

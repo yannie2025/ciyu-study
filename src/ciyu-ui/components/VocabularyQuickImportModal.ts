@@ -184,7 +184,7 @@ export function createVocabularyQuickImportModal(
       lastTriggerEl = document.activeElement as HTMLElement | null;
     }
 
-    dialog.innerHTML = '';
+    dialog.replaceChildren();
     const busy = Boolean(props.busy);
 
     // 1. 头部 + 三合一导入方式分段导航

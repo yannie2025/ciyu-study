@@ -134,7 +134,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
   }
 
   function render(): void {
-    card.innerHTML = '';
+    card.replaceChildren();
     const { roundedEarned, roundedMax, pct, grade, perSection } = computeSummary();
     const sections = BLUEPRINTS[level];
 

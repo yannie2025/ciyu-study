@@ -105,7 +105,7 @@ export function createEntryEditorModal(
       localError = '';
     }
 
-    dialog.innerHTML = '';
+    dialog.replaceChildren();
 
     const header = el('header', 'ciyu-modal-header');
     const titleRow = el('div', 'ciyu-modal-title-row');
