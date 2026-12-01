@@ -1176,8 +1176,14 @@ class IpadPencilController {
     this.selectionTimer = setTimeout(() => {
       this.selectionTimer = null;
       const sel = window.getSelection();
-      const raw = (sel?.toString() || '').replace(/\s+/gu, ' ').trim();
-      if (!raw || raw.length > 360 || !/[A-Za-z]/u.test(raw)) {
+      const raw = (sel?.toString() || '')
+        .replace(/\r\n?/gu, '\n')
+        .replace(/[ \t]+\n/gu, '\n')
+        .replace(/\n[ \t]+/gu, '\n')
+        .replace(/\n{3,}/gu, '\n\n')
+        .replace(/[ \t]{2,}/gu, ' ')
+        .trim();
+      if (!raw || !/[A-Za-z]/u.test(raw)) {
         if (!this.readingLock) this.hideDock();
         return;
       }
@@ -1198,7 +1204,8 @@ class IpadPencilController {
 
     const preview = document.createElement('span');
     preview.className = 'ciyu-ipad-dock-text';
-    preview.textContent = text.length > 36 ? text.slice(0, 36) + '…' : text;
+    const previewOneLine = text.replace(/\s+/gu, ' ').trim();
+    preview.textContent = previewOneLine.length > 36 ? previewOneLine.slice(0, 36) + '…' : previewOneLine;
 
     const lookupBtn = document.createElement('button');
     lookupBtn.type = 'button';

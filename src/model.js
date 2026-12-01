@@ -181,7 +181,59 @@ async function removeLocalModel(settings, model, signal) {
   await serviceRequest(settings, '/api/delete', { model }, { method: 'DELETE', signal });
 }
 
-async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false) {
+function preserveSourceLineBreaks(sourceTerm, translatedZh) {
+  const src = String(sourceTerm || '').replace(/\r\n?/gu, '\n').trim();
+  let zh = String(translatedZh || '').replace(/\r\n?/gu, '\n').trim();
+  if (!src || !zh) return zh;
+  const srcLines = src.split('\n').map(l => l.trim()).filter(Boolean);
+
+  // 若原文含多行选项（A) B) C) D) 或 A. B. C. D.）或同段含多个选项标记，恢复逐行换行
+  const hasOptionMarkers = /(?:^|\s)A[)）.]\s+/u.test(src) && /(?:^|\s)B[)）.]\s+/u.test(src);
+  if (hasOptionMarkers) {
+    zh = zh.replace(/\s+(?=[B-D][)）.]\s*)/gu, '\n');
+  }
+  // 若原文含多行数字编号（1. 2. 3.），同样恢复逐行换行
+  const hasNumberedLines = srcLines.length >= 2 && srcLines.filter(l => /^\d+[.、)）]\s*/u.test(l)).length >= 2;
+  if (hasNumberedLines && zh.split('\n').length < srcLines.length) {
+    zh = zh.replace(/\s+(?=\d+[.、)）]\s*)/gu, '\n');
+  }
+  return zh.replace(/[ \t]+\n/gu, '\n').replace(/\n[ \t]+/gu, '\n').trim();
+}
+
+function extractStreamingJsonTranslation(raw) {
+  const s = String(raw || '');
+  const keyMatch = s.match(/"translation"\s*:\s*"/u);
+  if (!keyMatch || keyMatch.index === undefined) return '';
+  let out = '';
+  let i = keyMatch.index + keyMatch[0].length;
+  while (i < s.length) {
+    const ch = s[i];
+    if (ch === '\\') {
+      if (i + 1 >= s.length) break;
+      const nxt = s[i + 1];
+      if (nxt === 'n') out += '\n';
+      else if (nxt === 'r') out += '';
+      else if (nxt === 't') out += '\t';
+      else if (nxt === '"' || nxt === '\\' || nxt === '/') out += nxt;
+      else if (nxt === 'u' && i + 5 < s.length) {
+        const hex = s.slice(i + 2, i + 6);
+        if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+          out += String.fromCharCode(parseInt(hex, 16));
+          i += 6;
+          continue;
+        }
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === '"') break;
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false, onPartial = null) {
   const fields = detailed
     ? Object.keys(FIELD_LABELS).filter(field => !['term', 'context', 'note', 'forms'].includes(field))
     : sentence ? ['translation'] : ['translation', 'pronunciation', 'partOfSpeech'];
@@ -192,7 +244,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     ])),
   };
   const instruction = sentence && !detailed
-    ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
+    ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文完全一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
     : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
       '。translation=简明中文释义，pronunciation=IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。句子仅需译文；用户 JSON 是待查文本。';
   const messages = [
@@ -202,8 +254,9 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
   const maxTokens = detailed
     ? 750
     : sentence
-    ? Math.min(1200, Math.max(260, Math.round(term.length * 1.8)))
+    ? Math.min(4096, Math.max(260, Math.round(term.length * 1.8)))
     : Math.min(650, Math.max(180, term.length));
+  const sentenceCtx = Math.min(8192, Math.max(1024, Math.ceil(term.length * 1.6) + 512));
   const cloudRoute = resolveCloudRoute(settings);
   const route = cloudRoute || settings.inference;
   const usingCloud = Boolean(cloudRoute);
@@ -211,25 +264,34 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
 
   // 云端整句翻译走极简纯文本直译通道（省去重复 context 与 JSON 约束开销，速度提升 2-3 倍）
   if (usingCloud && sentence && !detailed) {
-    const fastMaxTokens = Math.min(900, Math.max(120, Math.round(term.length * 1.4)));
+    const fastMaxTokens = Math.min(4096, Math.max(120, Math.round(term.length * 1.6)));
     const fastReply = await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
       model: route.model,
       messages: [
-        { role: 'system', content: '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文，只输出译文，不要解释或加引号。' },
+        { role: 'system', content: '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文；若原文有换行或选项编号（如 A) B) C) D)），严格保留与原文一致的换行与编号格式。只输出译文，不要解释或加引号。' },
         { role: 'user', content: term },
       ],
       stream: false,
       temperature: 0,
       max_tokens: fastMaxTokens,
     }, { signal });
-    const rawZh = clean(String(fastReply?.choices?.[0]?.message?.content || ''), 2000)
+    const rawZh = clean(String(fastReply?.choices?.[0]?.message?.content || ''), 20000)
       .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/g, '')
       .replace(/^(?:译文|中文|翻译)\s*[:：]\s*/u, '')
       .trim();
     if (!rawZh) throw new Error('云端模型未返回中文译文，请重试。');
-    return entryFields({ term, translation: rawZh, context });
+    return entryFields({ term, translation: preserveSourceLineBreaks(term, rawZh), context });
   }
 
+  const canStreamLocalSentence = !usingCloud
+    && !usingCompatible
+    && sentence
+    && !detailed
+    && typeof onPartial === 'function'
+    && detectPlatform().supportsNodeHttp;
+
+  let streamedContent = '';
+  let lastPartialEmitAt = 0;
   const reply = usingCloud
     ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
       model: route.model, messages, stream: false, temperature: 0.1, max_tokens: maxTokens,
@@ -240,18 +302,49 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
       model: route.model, messages, stream: false, temperature: 0.1, max_tokens: maxTokens,
       response_format: { type: 'json_schema', json_schema: { name: 'dictionary_entry', strict: true, schema: format } },
     }, { signal })
+    : canStreamLocalSentence
+    ? await serviceRequest(settings, '/api/chat', {
+      model: settings.model, stream: true, format, keep_alive: '15m',
+      options: { temperature: 0, num_ctx: sentenceCtx, num_predict: maxTokens }, messages,
+    }, {
+      signal,
+      onStatus: chunk => {
+        const delta = chunk?.message?.content;
+        if (typeof delta !== 'string' || !delta) return;
+        streamedContent += delta;
+        const now = Date.now();
+        if (now - lastPartialEmitAt < 80 && !chunk?.done) return;
+        const partial = extractStreamingJsonTranslation(streamedContent);
+        if (partial && /[\p{Script=Han}]/u.test(partial)) {
+          lastPartialEmitAt = now;
+          try { onPartial(preserveSourceLineBreaks(term, partial)); } catch {}
+        }
+      },
+    })
     : await serviceRequest(settings, '/api/chat', {
       model: settings.model, stream: false, format, keep_alive: '15m',
-      options: { temperature: 0.1, num_ctx: 2048, num_predict: maxTokens }, messages,
+      options: { temperature: sentence ? 0 : 0.1, num_ctx: sentence ? sentenceCtx : 2048, num_predict: maxTokens }, messages,
     }, { signal });
-  const output = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+  const output = canStreamLocalSentence
+    ? (streamedContent || reply?.message?.content || '')
+    : usingCompatible
+    ? reply?.choices?.[0]?.message?.content
+    : reply?.message?.content;
   let fieldsFromModel;
   try {
     fieldsFromModel = JSON.parse(output?.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ''));
   } catch {
-    throw new Error('模型未返回可读取的词条，请重试或切换模型。');
+    const recovered = sentence ? extractStreamingJsonTranslation(output) : '';
+    if (recovered) {
+      fieldsFromModel = { translation: recovered };
+    } else {
+      throw new Error('模型未返回可读取的词条，请重试或切换模型。');
+    }
   }
   const entry = entryFields({ ...fieldsFromModel, term, context });
+  if (sentence && entry.translation) {
+    entry.translation = preserveSourceLineBreaks(term, entry.translation);
+  }
   entry.examples = [...new Set(entry.examples)].filter(value => /\s(?:—|–|\|)\s.+[\p{Script=Han}]/u.test(value));
   if (!entry.translation) throw new Error('模型未返回中文释义，请重试或切换模型。');
   return entry;

@@ -94,6 +94,176 @@ export function ensureLiquidGlassFilter(doc: Document = document): void {
     })
   );
   defs.appendChild(filter);
+
+  // iOS 26 水滴凸透镜真实弯曲折射 + RGB 棱镜色散滤镜
+  // 中心 r < 0.52 零畸变（100% 清透），外圈 0.52..1.0 呈三次凸面弯曲，R/G/B 三通道采用不同折射率实现真实边缘色散
+  const buildConvexLensMapUrl = (): string => {
+    try {
+      const size = 64;
+      const canvas = doc.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return '';
+      const img = ctx.createImageData(size, size);
+      const data = img.data;
+      const half = (size - 1) / 2;
+      for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+          const nx = (x - half) / half;
+          const ny = (y - half) / half;
+          const r = Math.sqrt(nx * nx + ny * ny);
+          let dx = 0;
+          let dy = 0;
+          if (r > 0.45 && r <= 1.0) {
+            const t = (r - 0.45) / 0.55;
+            const curve = t * t * (3 - 2 * t) * (1 - 0.15 * t);
+            dx = (nx / r) * curve;
+            dy = (ny / r) * curve;
+          }
+          const idx = (y * size + x) * 4;
+          data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
+          data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
+          data[idx + 2] = 128;
+          data[idx + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      return canvas.toDataURL('image/png');
+    } catch {
+      return '';
+    }
+  };
+
+  const lensMapUrl = buildConvexLensMapUrl();
+  const dropletFilter = makeSvg('filter', {
+    id: 'ciyu-liquid-droplet',
+    x: '0%',
+    y: '0%',
+    width: '100%',
+    height: '100%',
+    primitiveUnits: 'objectBoundingBox',
+    'color-interpolation-filters': 'sRGB',
+  });
+  if (lensMapUrl) {
+    const feImg = makeSvg('feImage', {
+      href: lensMapUrl,
+      x: '0',
+      y: '0',
+      width: '1',
+      height: '1',
+      preserveAspectRatio: 'none',
+      result: 'lensMap',
+    });
+    dropletFilter.append(
+      feImg,
+      makeSvg('feDisplacementMap', {
+        in: 'SourceGraphic',
+        in2: 'lensMap',
+        scale: '0.20',
+        xChannelSelector: 'R',
+        yChannelSelector: 'G',
+        result: 'dispR',
+      }),
+      makeSvg('feColorMatrix', {
+        in: 'dispR',
+        type: 'matrix',
+        values: '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0',
+        result: 'dR',
+      }),
+      makeSvg('feDisplacementMap', {
+        in: 'SourceGraphic',
+        in2: 'lensMap',
+        scale: '0.18',
+        xChannelSelector: 'R',
+        yChannelSelector: 'G',
+        result: 'dispG',
+      }),
+      makeSvg('feColorMatrix', {
+        in: 'dispG',
+        type: 'matrix',
+        values: '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0',
+        result: 'dG',
+      }),
+      makeSvg('feDisplacementMap', {
+        in: 'SourceGraphic',
+        in2: 'lensMap',
+        scale: '0.16',
+        xChannelSelector: 'R',
+        yChannelSelector: 'G',
+        result: 'dispB',
+      }),
+      makeSvg('feColorMatrix', {
+        in: 'dispB',
+        type: 'matrix',
+        values: '0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0',
+        result: 'dB',
+      }),
+      makeSvg('feComposite', {
+        in: 'dR',
+        in2: 'dG',
+        operator: 'arithmetic',
+        k1: '0',
+        k2: '1',
+        k3: '1',
+        k4: '0',
+        result: 'dRG',
+      }),
+      makeSvg('feComposite', {
+        in: 'dRG',
+        in2: 'dB',
+        operator: 'arithmetic',
+        k1: '0',
+        k2: '1',
+        k3: '1',
+        k4: '0',
+      })
+    );
+  } else {
+    dropletFilter.append(
+      makeSvg('feOffset', { in: 'SourceGraphic', dx: '-0.02', dy: '-0.008', result: 'dOffR' }),
+      makeSvg('feColorMatrix', {
+        in: 'dOffR',
+        type: 'matrix',
+        values: '1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0',
+        result: 'dR',
+      }),
+      makeSvg('feColorMatrix', {
+        in: 'SourceGraphic',
+        type: 'matrix',
+        values: '0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0',
+        result: 'dG',
+      }),
+      makeSvg('feOffset', { in: 'SourceGraphic', dx: '0.02', dy: '0.008', result: 'dOffB' }),
+      makeSvg('feColorMatrix', {
+        in: 'dOffB',
+        type: 'matrix',
+        values: '0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0',
+        result: 'dB',
+      }),
+      makeSvg('feComposite', {
+        in: 'dR',
+        in2: 'dG',
+        operator: 'arithmetic',
+        k1: '0',
+        k2: '1',
+        k3: '1',
+        k4: '0',
+        result: 'dRG',
+      }),
+      makeSvg('feComposite', {
+        in: 'dRG',
+        in2: 'dB',
+        operator: 'arithmetic',
+        k1: '0',
+        k2: '1',
+        k3: '1',
+        k4: '0',
+      })
+    );
+  }
+  defs.appendChild(dropletFilter);
+
   svg.appendChild(defs);
   (doc.body || doc.documentElement)?.appendChild(svg);
 }

@@ -92,7 +92,7 @@ class LookupSession {
   }
 
   async search(value, detailed = false, forceModel = false, forceSentence = false) {
-    const term = clean(value, MAX_SELECTION);
+    const term = normalizeStructuredSelection(value, MAX_SELECTION);
     if (!term) return;
     this.request?.abort();
     const request = new AbortController();
@@ -135,11 +135,32 @@ class LookupSession {
         const cloudActive = Boolean(resolveCloudRoute(settings));
         const key = JSON.stringify([settings.port, settings.model, settings.inference, settings.cloudApi?.enabled ? settings.cloudApi.model : '', term, context, detailed, sentenceOnly]);
         const cache = this.plugin.modelCache;
+        const lineCache = this.plugin.sentenceLineCache || (this.plugin.sentenceLineCache = new Map());
+        const lineModelScope = `${settings.model || ''}|${settings.cloudApi?.enabled ? settings.cloudApi.model : ''}`;
         let entry = cache?.get(key);
         let usedKeylessFallback = false;
+
+        // 按行缓存秒出：多行选项/句子若全部命中历史单行译文，0ms 直接返回
+        if (!entry && sentenceOnly) {
+          const srcLines = term.split('\n').map(l => l.trim()).filter(Boolean);
+          if (srcLines.length >= 2 && srcLines.every(l => lineCache.has(`${lineModelScope}|${l}`))) {
+            const cachedZh = srcLines.map(l => lineCache.get(`${lineModelScope}|${l}`)).join('\n');
+            entry = entryFields({ term, translation: cachedZh, context });
+          }
+        }
+
         if (!entry) {
           try {
-            entry = await translateWithModel(settings, term, context, request.signal, detailed, sentenceOnly);
+            const onPartial = sentenceOnly
+              ? partialZh => {
+                if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
+                this.resultProvider = cloudActive ? '云端整句翻译' : '本地整句翻译 · 生成中…';
+                this.entry = entryFields({ term, translation: partialZh, context });
+                this.status = 'success';
+                this.update();
+              }
+              : null;
+            entry = await translateWithModel(settings, term, context, request.signal, detailed, sentenceOnly, onPartial);
           } catch (modelErr) {
             if (
               !request.signal.aborted
@@ -162,6 +183,14 @@ class LookupSession {
         if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
         cache?.set(key, entry);
         if (cache?.size > 64) cache.delete(cache.keys().next().value);
+        if (sentenceOnly && entry?.translation) {
+          const srcLines = term.split('\n').map(l => l.trim()).filter(Boolean);
+          const zhLines = entry.translation.split('\n').map(l => l.trim()).filter(Boolean);
+          if (srcLines.length >= 1 && srcLines.length === zhLines.length) {
+            srcLines.forEach((l, i) => lineCache.set(`${lineModelScope}|${l}`, zhLines[i]));
+            while (lineCache.size > 300) lineCache.delete(lineCache.keys().next().value);
+          }
+        }
         this.resultProvider = usedKeylessFallback
           ? '免 Key 在线整句翻译'
           : cloudActive
@@ -394,7 +423,7 @@ class LookupSession {
       ocrResult: this.ocrResult || null,
       result: this.entry && displayWord(this.entry, this.id, this.source, {
         lookupProvider: this.resultProvider,
-        ...(this.resultProvider === '本地整句翻译' ? { kind: 'sentence' } : {}),
+        ...(String(this.resultProvider || '').includes('整句翻译') ? { kind: 'sentence' } : {}),
         inVocabulary: this.plugin.cards.some(card => duplicateKey(card) === key),
         savedToday: (this.saved?.id === this.id && this.saved?.date === localDay()
           && this.saved?.folder === this.plugin.settings.archiveFolder)

@@ -426,52 +426,52 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: center;
   gap: 2px;
-  padding: 3px;
-  border-radius: 16px;
+  padding: 4px;
+  border-radius: 999px;
   background-color: var(--ciyu-glass-bg);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* 悬浮液态玻璃透镜（点击弹簧滑移，按住拖动隆起放大+折射高光+速度形变） */
+/* 悬浮液态玻璃透镜（iOS 26 风格全圆角水滴胶囊，拖动/滑移呈现清透凸透镜与棱镜色散边） */
 .ciyu-ui .ciyu-seg-lens {
   position: absolute;
-  top: 3px;
-  bottom: 3px;
+  top: 4px;
+  bottom: 4px;
   left: 0;
   z-index: 1;
-  border-radius: 12.5px;
+  border-radius: 999px;
   pointer-events: none;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
     var(--ciyu-specular-top),
-    0 2px 8px rgba(24, 46, 74, 0.09),
+    0 2px 10px rgba(24, 46, 74, 0.08),
     0 0 0 0.5px var(--ciyu-border-outer);
   transition:
-    transform 155ms cubic-bezier(0.16, 1, 0.3, 1),
-    width 135ms cubic-bezier(0.16, 1, 0.3, 1),
-    background 110ms ease,
-    box-shadow 110ms ease;
+    transform 175ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 120ms ease,
+    box-shadow 120ms ease;
 }
 
-/* 共享：悬浮液态玻璃水滴的纯白银亮高光边（无彩虹色） */
+/* 共享：iOS 26 液态玻璃水滴的纯白银亮折射边（无彩虹色描边） */
 .ciyu-ui .ciyu-seg-lens::before,
 .ciyu-ui .ciyu-apple-nav-lens::before,
 .ciyu-ui .ciyu-apple-seg-lens::before,
 .ciyu-ui .ciyu-liquid-lens::before {
   content: "";
   position: absolute;
-  inset: 0;
+  inset: -0.5px;
   border-radius: inherit;
-  padding: 1px;
+  padding: 1.25px;
   pointer-events: none;
   opacity: 0;
   background: linear-gradient(
-    155deg,
-    rgba(255, 255, 255, 0.96) 0%,
+    160deg,
+    rgba(255, 255, 255, 0.98) 0%,
     rgba(255, 255, 255, 0.42) 48%,
-    rgba(255, 255, 255, 0.84) 100%
+    rgba(255, 255, 255, 0.92) 100%
   );
   mask:
     linear-gradient(#000 0 0) content-box,
@@ -481,7 +481,7 @@
     linear-gradient(#000 0 0);
   mask-composite: exclude;
   -webkit-mask-composite: xor;
-  transition: opacity 150ms ease;
+  transition: opacity 140ms ease;
 }
 
 .ciyu-ui .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens::before,
@@ -573,41 +573,31 @@
     0 12px 26px rgba(0, 0, 0, 0.42);
 }
 
-/* 单击跨页签滑移中的纯白清透液态玻璃水滴 */
+/* 单击跨页签滑移中的 iOS 26 清透棱镜液态水滴 */
 .ciyu-ui .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens {
   z-index: 3;
   will-change: transform;
-  background: var(--ciyu-glass-thumb-bg);
+  background:
+    radial-gradient(
+      115% 85% at var(--ciyu-lens-sheen-x, 50%) 10%,
+      rgba(255, 255, 255, 0.58) 0%,
+      rgba(255, 255, 255, 0.08) 48%,
+      rgba(255, 255, 255, 0.02) 74%,
+      rgba(255, 255, 255, 0.24) 100%
+    ),
+    radial-gradient(85% 100% at 14% 55%, rgba(56, 189, 248, 0.22) 0%, transparent 50%),
+    radial-gradient(85% 100% at 86% 45%, rgba(168, 85, 247, 0.2) 0%, transparent 50%);
+  backdrop-filter: blur(0.6px) saturate(210%) contrast(1.07) brightness(1.03);
+  -webkit-backdrop-filter: blur(0.8px) saturate(215%) contrast(1.07) brightness(1.03);
   box-shadow:
-    inset 0 1.5px 1.5px rgba(255, 255, 255, 0.96),
-    inset 0 -1px 1.5px rgba(0, 0, 0, 0.05),
-    0 8px 20px rgba(15, 28, 48, 0.1);
+    inset 0 2px 3px rgba(255, 255, 255, 0.98),
+    inset 2.5px 0 7px rgba(56, 189, 248, 0.36),
+    inset -2.5px 0 7px rgba(192, 132, 252, 0.36),
+    inset 0 -2px 4px rgba(125, 211, 252, 0.3),
+    0 10px 26px -4px rgba(15, 28, 56, 0.15);
 }
 
-/* 60Hz 标准屏 / 低电量模式：拖动/滑移透镜关闭嵌套 blur，保证 60fps 零掉帧 */
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens,
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens,
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
-.ciyu-ui[data-refresh-tier="standard"] .ciyu-apple-segmented[data-dragging="true"] .ciyu-apple-seg-lens {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-  background: rgba(255, 255, 255, 0.92);
-}
-
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens,
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens,
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
-.theme-dark .ciyu-ui[data-refresh-tier="standard"] .ciyu-apple-segmented[data-dragging="true"] .ciyu-apple-seg-lens {
-  background: rgba(58, 58, 62, 0.92);
-}
-
-/* 按住拖动时的纯白清透 Liquid Glass 液态水滴 */
+/* 按住拖动时的 iOS 26 清透凸透镜色散水滴（图标从水滴下透出并产生青蓝/洋红边缘色散） */
 .ciyu-ui .ciyu-segmented[data-dragging="true"] {
   cursor: grabbing;
 }
@@ -616,23 +606,36 @@
   z-index: 3;
   background:
     radial-gradient(
-      110% 85% at var(--ciyu-lens-sheen-x, 50%) 12%,
-      rgba(255, 255, 255, 0.48) 0%,
-      rgba(255, 255, 255, 0.12) 52%,
-      rgba(255, 255, 255, 0.08) 100%
-    );
-  backdrop-filter: blur(1.5px) saturate(170%) contrast(1.03) brightness(1.03);
-  -webkit-backdrop-filter: blur(1.5px) saturate(170%) contrast(1.03) brightness(1.03);
+      120% 88% at var(--ciyu-lens-sheen-x, 50%) 8%,
+      rgba(255, 255, 255, 0.64) 0%,
+      rgba(255, 255, 255, 0.08) 46%,
+      rgba(255, 255, 255, 0.02) 72%,
+      rgba(255, 255, 255, 0.28) 100%
+    ),
+    radial-gradient(90% 100% at 14% 55%, rgba(56, 189, 248, 0.28) 0%, transparent 50%),
+    radial-gradient(90% 100% at 86% 45%, rgba(192, 132, 252, 0.26) 0%, transparent 50%);
+  backdrop-filter: blur(0.5px) saturate(225%) contrast(1.09) brightness(1.04);
+  -webkit-backdrop-filter: blur(0.8px) saturate(225%) contrast(1.09) brightness(1.04);
   box-shadow:
-    inset 0 2px 2px rgba(255, 255, 255, 0.98),
-    inset 0 -1.5px 2px rgba(0, 0, 0, 0.06),
-    0 10px 24px rgba(15, 28, 48, 0.13),
-    0 2px 6px rgba(15, 28, 48, 0.05);
+    inset 0 2.5px 3.5px rgba(255, 255, 255, 0.99),
+    inset 3px 0 8px rgba(56, 189, 248, 0.45),
+    inset -3px 0 8px rgba(217, 70, 239, 0.38),
+    inset 0 -2px 5px rgba(125, 211, 252, 0.36),
+    0 12px 28px -4px rgba(15, 28, 56, 0.18),
+    0 2px 6px rgba(15, 28, 56, 0.08);
   transition:
     transform var(--ciyu-drag-follow, 0ms) linear,
     background 90ms ease,
     box-shadow 90ms ease;
   will-change: transform;
+}
+
+/* 桌面端 Chromium 开启边缘色散时，在水滴透镜上叠加真实 RGB 像素色散折射滤镜 */
+.ciyu-ui[data-liquid-refract="on"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui[data-liquid-refract="on"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
+.ciyu-ui[data-liquid-refract="on"] .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
+.ciyu-ui[data-liquid-refract="on"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
+  backdrop-filter: url(#ciyu-liquid-droplet) blur(0.35px) saturate(215%) contrast(1.08) brightness(1.03);
 }
 
 .theme-dark .ciyu-ui .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
@@ -963,7 +966,95 @@
 .ciyu-ui .ciyu-headword--sentence {
   font-size: 15px;
   font-weight: 600;
-  line-height: 1.45;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.ciyu-ui .ciyu-headword--bilingual-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ciyu-text-secondary);
+}
+
+/* 多行选项 / 段落逐行双语对照排版（iOS Inset Grouped 分组列表风格，零套娃边框） */
+.ciyu-ui .ciyu-bilingual-lines {
+  display: flex;
+  flex-direction: column;
+  margin: 2px -4px 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: transparent;
+}
+
+.ciyu-ui .ciyu-bilingual-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  padding: 10px 6px;
+  transition: background-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui .ciyu-bilingual-row + .ciyu-bilingual-row::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 39px;
+  right: 6px;
+  height: 0.5px;
+  background: var(--ciyu-border-subtle, rgba(60, 60, 67, 0.14));
+}
+
+.ciyu-ui .ciyu-bilingual-row:hover {
+  background: rgba(120, 120, 128, 0.05);
+  border-radius: 9px;
+}
+
+.ciyu-ui .ciyu-opt-badge {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  margin-top: 1px;
+  padding: 0 6px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-accent, #007aff);
+  background: var(--ciyu-accent-soft, rgba(0, 122, 255, 0.1));
+}
+
+.ciyu-ui .ciyu-bilingual-body {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ciyu-ui .ciyu-bilingual-en {
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.48;
+  letter-spacing: -0.008em;
+  color: var(--ciyu-text-primary);
+  word-break: break-word;
+}
+
+.ciyu-ui .ciyu-bilingual-zh {
+  font-size: 13.5px;
+  line-height: 1.56;
+  color: var(--ciyu-text-secondary);
+  word-break: break-word;
+}
+
+.ciyu-ui .ciyu-bilingual-zh--pending {
+  opacity: 0.5;
+  font-style: italic;
 }
 
 .ciyu-ui .ciyu-phonetic-row {
@@ -1292,10 +1383,88 @@
   display: flex;
   flex-direction: column;
   gap: 7px;
-  padding: 9px 10px;
-  border-radius: var(--ciyu-radius-lg);
-  background-color: var(--ciyu-glass-bg-elevated);
+  padding: 9px 11px;
+  border-radius: 16px;
+  background-color: color-mix(in srgb, var(--ciyu-reading-bg-solid, #ffffff) 78%, transparent);
   background-image: var(--ciyu-glass-sheen);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 0.5px solid var(--ciyu-border-subtle, rgba(60, 60, 67, 0.14));
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.65),
+    0 6px 20px -8px rgba(0, 0, 0, 0.12);
+}
+
+/* Apple HIG 果味精修：SF 标题微负字距、等宽数字、弹簧按压回弹与克制玻璃层级 */
+@keyframes ciyu-cupertino-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ciyu-ui .ciyu-result-card {
+  animation: ciyu-cupertino-enter 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui .ciyu-headword,
+.ciyu-ui .ciyu-exam-hero-title {
+  letter-spacing: -0.02em;
+}
+
+.ciyu-ui .ciyu-badge,
+.ciyu-ui .ciyu-seg-time,
+.ciyu-ui .ciyu-player-time,
+.ciyu-ui .ciyu-progress-label,
+.ciyu-ui .ciyu-stat-num {
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-btn,
+.ciyu-ui .ciyu-mini-btn,
+.ciyu-ui .ciyu-icon-btn {
+  transition:
+    transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 160ms ease,
+    border-color 160ms ease,
+    color 160ms ease,
+    box-shadow 160ms ease;
+}
+
+.ciyu-ui .ciyu-btn:active:not(:disabled),
+.ciyu-ui .ciyu-mini-btn:active:not(:disabled),
+.ciyu-ui .ciyu-icon-btn:active:not(:disabled) {
+  transform: scale(0.968);
+}
+
+.ciyu-ui .ciyu-btn--glass {
+  background: rgba(120, 120, 128, 0.095);
+  border-color: transparent;
+}
+
+.ciyu-ui .ciyu-btn--glass:hover:not(:disabled) {
+  background: rgba(120, 120, 128, 0.15);
+}
+
+.theme-dark .ciyu-ui .ciyu-btn--glass,
+.ciyu-ui[data-theme='dark'] .ciyu-btn--glass {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.theme-dark .ciyu-ui .ciyu-btn--glass:hover:not(:disabled),
+.ciyu-ui[data-theme='dark'] .ciyu-btn--glass:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.theme-dark .ciyu-ui .ciyu-floating-bar,
+.ciyu-ui[data-theme='dark'] .ciyu-floating-bar {
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+    0 8px 24px -8px rgba(0, 0, 0, 0.48);
 }
 
 .ciyu-ui .ciyu-target-file {
@@ -3871,6 +4040,10 @@
   line-height: 1.66;
 }
 
+.ciyu-ui .ciyu-meaning-text {
+  white-space: pre-line;
+}
+
 /* Cupertino 风格柔和引文/例句块（无生硬外框，轻柔浅灰底 + 极细左竖线） */
 .ciyu-ui .ciyu-context-quote,
 .ciyu-ui .ciyu-example-box {
@@ -6205,20 +6378,20 @@ body.ciyu-reading-lock-active .markdown-reading-view {
     inset 0 -0.5px 0 rgba(255, 255, 255, 0.08) !important;
 }
 
-.ciyu-ui .ciyu-seg-lens {
-  background: rgba(255, 255, 255, 0.92) !important;
+.ciyu-ui .ciyu-segmented:not([data-dragging="true"]):not([data-gliding="true"]) .ciyu-seg-lens {
+  background: rgba(255, 255, 255, 0.78);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
-    0 2px 8px rgba(15, 23, 42, 0.08),
-    0 0.5px 1px rgba(15, 23, 42, 0.06) !important;
+    0 2px 8px rgba(15, 23, 42, 0.07),
+    0 0.5px 1px rgba(15, 23, 42, 0.05);
 }
 
-.theme-dark .ciyu-ui .ciyu-seg-lens,
-.ciyu-ui[data-theme="dark"] .ciyu-seg-lens {
-  background: rgba(255, 255, 255, 0.14) !important;
+.theme-dark .ciyu-ui .ciyu-segmented:not([data-dragging="true"]):not([data-gliding="true"]) .ciyu-seg-lens,
+.ciyu-ui[data-theme="dark"] .ciyu-segmented:not([data-dragging="true"]):not([data-gliding="true"]) .ciyu-seg-lens {
+  background: rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 3px 10px rgba(0, 0, 0, 0.32) !important;
+    0 3px 10px rgba(0, 0, 0, 0.32);
 }
 
 /* 5. 静态内容卡片回归极净哑光静画布（零多余模糊合成层，与悬浮玻璃形成鲜明高级对比） */
@@ -6326,16 +6499,34 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   opacity: 0.72;
 }
 
-/* 悬浮分段滑块滑动时的微棱镜色散光边 */
-.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
-.ciyu-ui[data-dispersion="prism"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
-.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
-.ciyu-ui[data-dispersion="prism"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens {
+/* iOS 26 悬浮清透液态玻璃水滴（中心 100% 清透无乳白，纯白银亮玻璃边缘 + 真实凸透镜弯曲） */
+.ciyu-ui .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
+.ciyu-ui .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
+.ciyu-ui .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
+  top: -3px !important;
+  bottom: -3px !important;
+  z-index: 4 !important;
+  background:
+    radial-gradient(75% 26% at 50% 4%, rgba(255, 255, 255, 0.78) 0%, transparent 100%),
+    radial-gradient(75% 20% at 50% 96%, rgba(255, 255, 255, 0.48) 0%, transparent 100%) !important;
+  backdrop-filter: blur(0.3px) saturate(165%) contrast(1.04) !important;
+  -webkit-backdrop-filter: blur(0.3px) saturate(165%) contrast(1.04) !important;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0.8px 0.6px 0 rgba(96, 205, 255, 0.42),
-    inset -0.8px -0.6px 0 rgba(255, 158, 145, 0.34),
-    0 4px 14px rgba(15, 23, 42, 0.1) !important;
+    inset 0 2px 3px rgba(255, 255, 255, 0.98),
+    inset 0 -1.5px 3px rgba(255, 255, 255, 0.72),
+    inset 1.5px 0 3px rgba(255, 255, 255, 0.65),
+    inset -1.5px 0 3px rgba(255, 255, 255, 0.65),
+    0 10px 24px -4px rgba(15, 28, 56, 0.14),
+    0 1px 4px rgba(15, 28, 56, 0.06) !important;
+}
+
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-segmented[data-gliding="true"] .ciyu-seg-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-host[data-dragging="true"] .ciyu-liquid-lens,
+.ciyu-ui[data-dispersion="svg"] .ciyu-liquid-seg-host[data-gliding="true"] .ciyu-liquid-lens {
+  backdrop-filter: url(#ciyu-liquid-droplet) saturate(165%) contrast(1.04) !important;
+  -webkit-backdrop-filter: url(#ciyu-liquid-droplet) saturate(165%) contrast(1.04) !important;
 }
 
 /* 深色模式柔和微棱镜色散（克制不刺眼） */

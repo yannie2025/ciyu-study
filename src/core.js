@@ -96,8 +96,18 @@ function speechAudioCandidates(term, accent = 'us') {
   return [];
 }
 
-function clean(value, limit = 2000) {
+function clean(value, limit = 20000) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : '';
+}
+
+function normalizeStructuredSelection(value, limit = 2000) {
+  let text = clean(value, limit).replace(/\r\n?/gu, '\n');
+  if (!text) return '';
+  // 当选区包含连续多选选项（如 A) ... B) ... C) ... D) ...）但浏览器 getSelection 压成单行时，还原逐行格式
+  if (/(?:^|\s)A[)）.]\s+/u.test(text) && /(?:^|\s)B[)）.]\s+/u.test(text)) {
+    text = text.replace(/\s+(?=[B-D][)）.]\s+)/gu, '\n');
+  }
+  return text.replace(/[ \t]+\n/gu, '\n').replace(/\n[ \t]+/gu, '\n').trim();
 }
 
 function entryFields(raw = {}) {
@@ -107,7 +117,7 @@ function entryFields(raw = {}) {
       const values = Array.isArray(raw[field]) ? raw[field] : clean(raw[field]).split(/\r?\n/);
       result[field] = values.map(value => clean(value, 500)).filter(Boolean).slice(0, 12);
     } else {
-      result[field] = clean(raw[field], field === 'term' ? 1000 : 2000);
+      result[field] = clean(raw[field], field === 'term' || field === 'translation' ? 20000 : 2000);
     }
   }
   return result;

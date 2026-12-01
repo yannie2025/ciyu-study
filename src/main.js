@@ -28,7 +28,7 @@ class Notice {
 }
 
 const VIEW = 'ciyu-study';
-const MAX_SELECTION = 1000;
+const MAX_SELECTION = 20000;
 
 module.exports = class CiyuPlugin extends Plugin {
   async onload() {
@@ -343,7 +343,7 @@ module.exports = class CiyuPlugin extends Plugin {
   }
 
   async lookupFromSelection(term, sentence = '') {
-    const cleanTerm = clean(term, MAX_SELECTION);
+    const cleanTerm = normalizeStructuredSelection(term, MAX_SELECTION);
     if (!cleanTerm) return;
     const session = new LookupSession(this, cleanTerm, clean(sentence, 420));
     await this.showStudy('lookup', session);
@@ -458,7 +458,7 @@ module.exports = class CiyuPlugin extends Plugin {
       return;
     }
     const cleaned = String(term || '').trim();
-    if (!cleaned || cleaned.length > MAX_SELECTION) return;
+    if (!cleaned) return;
     const point = rect
       ? { x: rect.left, y: rect.bottom }
       : { x: window.innerWidth / 2 - 110, y: window.innerHeight / 3 };

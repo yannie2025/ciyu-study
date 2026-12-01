@@ -18,6 +18,54 @@ export function createResultCard(
   let props = initialProps;
   let editing = false;
   let detailsExpanded = initialProps.detailsExpanded ?? true;
+  let showSentenceExtraTools = false;
+  let copiedFeedback = false;
+  let copiedTimer: number | null = null;
+
+  interface BilingualLineRow {
+    badge?: string;
+    en: string;
+    zh: string;
+  }
+
+  function parseBilingualLineRows(term: string, meaningZh: string): BilingualLineRow[] | null {
+    const enLines = String(term || '')
+      .replace(/\r\n?/gu, '\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    if (enLines.length < 2) return null;
+    const zhLines = String(meaningZh || '')
+      .replace(/\r\n?/gu, '\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+
+    // 优先按 A/B/C/D 选项标记对齐（即使流式只生成到一半也精准对应）
+    const optRe = /^([A-D])[)）.\s]\s*(.+)$/u;
+    const numRe = /^(\d+)[.、)）]\s*(.+)$/u;
+    const zhByBadge = new Map<string, string>();
+    for (const zl of zhLines) {
+      const om = zl.match(optRe);
+      if (om) zhByBadge.set(om[1].toUpperCase(), om[2].trim());
+    }
+
+    return enLines.map((line, idx) => {
+      const om = line.match(optRe);
+      if (om) {
+        const key = om[1].toUpperCase();
+        const matchedZh = zhByBadge.get(key)
+          ?? (zhLines[idx] ? zhLines[idx].replace(/^[A-D][)）.]\s*/u, '').trim() : '');
+        return { badge: key, en: om[2].trim(), zh: matchedZh };
+      }
+      const nm = line.match(numRe);
+      if (nm) {
+        const rawZh = zhLines[idx] ? zhLines[idx].replace(/^\d+[.、)）]\s*/u, '').trim() : '';
+        return { badge: nm[1], en: nm[2].trim(), zh: rawZh };
+      }
+      return { en: line, zh: zhLines[idx] ?? '' };
+    });
+  }
 
   const root = el('article', 'ciyu-result-card');
   root.setAttribute('aria-label', '查词结果');
@@ -30,17 +78,23 @@ export function createResultCard(
 
     // 1. 稳定高对比阅读层
     const reading = el('div', 'ciyu-surface ciyu-result-reading');
+    const isSentenceCard = entry.kind === 'sentence';
+    const fullMeaningZh = entry.senses.map((s) => s.meaningZh).filter(Boolean).join('\n');
+    const bilingualRows =
+      isSentenceCard && !editing ? parseBilingualLineRows(entry.term, fullMeaningZh) : null;
 
-    // 头部：原词、音标、词性 + 朗读/编辑按钮
+    // 头部：原词/双语对照标题、音标、词性 + 朗读/复制/编辑按钮
     const header = el('header', 'ciyu-word-header');
     const titleWrap = el('div', 'ciyu-word-title-wrap');
 
     const headword = el(
       'h3',
-      entry.kind === 'sentence'
+      bilingualRows
+        ? 'ciyu-headword ciyu-headword--bilingual-title'
+        : isSentenceCard
         ? 'ciyu-headword ciyu-headword--sentence'
         : 'ciyu-headword',
-      entry.term
+      bilingualRows ? `双语对照 · ${bilingualRows.length} 项` : entry.term
     );
     titleWrap.appendChild(headword);
 
@@ -65,6 +119,33 @@ export function createResultCard(
 
     const speakBtn = speechButton(entry.term, Boolean(isSpeaking), () => callbacks.onSpeak?.(entry));
     tools.appendChild(speakBtn);
+
+    if (fullMeaningZh) {
+      const copyBtn = el(
+        'button',
+        copiedFeedback ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
+      );
+      copyBtn.type = 'button';
+      copyBtn.title = copiedFeedback ? '已复制译文' : '复制中文译文';
+      copyBtn.setAttribute('aria-label', copiedFeedback ? '已复制译文' : '复制中文译文');
+      copyBtn.appendChild(createIcon(copiedFeedback ? 'check' : 'copy', 'sm'));
+      copyBtn.addEventListener('click', () => {
+        try {
+          void navigator.clipboard?.writeText(fullMeaningZh);
+        } catch {
+          // 忽略无剪贴板权限环境
+        }
+        copiedFeedback = true;
+        if (copiedTimer !== null) window.clearTimeout(copiedTimer);
+        copiedTimer = window.setTimeout(() => {
+          copiedFeedback = false;
+          copiedTimer = null;
+          render();
+        }, 1400);
+        render();
+      });
+      tools.appendChild(copyBtn);
+    }
 
     const editBtn = el(
       'button',
@@ -205,6 +286,35 @@ export function createResultCard(
 
       form.append(meaningField, rootsField, derivField, sourceField, noteField, actions);
       reading.appendChild(form);
+    } else if (bilingualRows) {
+      // 多行选项 / 段落：逐行双语对照排版（英文在上、译文紧跟在下，无需上下回找）
+      const pairList = el('div', 'ciyu-bilingual-lines');
+      pairList.setAttribute('aria-label', '逐行双语对照');
+      for (const row of bilingualRows) {
+        const item = el('div', 'ciyu-bilingual-row');
+        if (row.badge) {
+          item.appendChild(el('span', 'ciyu-opt-badge', row.badge));
+        }
+        const body = el('div', 'ciyu-bilingual-body');
+        body.appendChild(el('div', 'ciyu-bilingual-en', row.en));
+        body.appendChild(
+          el(
+            'div',
+            row.zh ? 'ciyu-bilingual-zh' : 'ciyu-bilingual-zh ciyu-bilingual-zh--pending',
+            row.zh || '翻译中…'
+          )
+        );
+        item.appendChild(body);
+        pairList.appendChild(item);
+      }
+      reading.appendChild(pairList);
+
+      if (entry.note) {
+        const noteBox = el('div', 'ciyu-etymology-box');
+        noteBox.appendChild(el('span', 'ciyu-section-label', '备注 · '));
+        noteBox.appendChild(document.createTextNode(entry.note));
+        reading.appendChild(noteBox);
+      }
     } else {
       // 中文释义列表
       const classifyPos = (rawPos: string): string => {
@@ -532,17 +642,29 @@ export function createResultCard(
         button.addEventListener('click', click);
         shortcuts.appendChild(button);
       };
-      if (callbacks.onEditEntry && !editing) {
+      if (!isSentenceCard && callbacks.onEditEntry && !editing) {
         addShortcut('+ 词根/派生词', () => {
           editing = true;
           render();
           root.querySelector<HTMLInputElement>('input[placeholder*="词根"], input[placeholder*="re-"]')?.focus();
         });
       }
-      if (callbacks.onEnrich && entry.lookupProvider && entry.lookupProvider !== '本地 AI') {
+      if (callbacks.onEnrich && entry.lookupProvider && entry.lookupProvider !== '本地 AI' && !entry.lookupProvider.includes('生成中')) {
         addShortcut('AI 补充解析', () => callbacks.onEnrich?.(entry));
       }
-      nativeLookupButtons(shortcuts, () => entry.term, callbacks.onNativeLookup);
+      if (isSentenceCard) {
+        if (callbacks.onNativeLookup) {
+          addShortcut(showSentenceExtraTools ? '收起外部词典' : '···', () => {
+            showSentenceExtraTools = !showSentenceExtraTools;
+            render();
+          });
+          if (showSentenceExtraTools) {
+            nativeLookupButtons(shortcuts, () => entry.term, callbacks.onNativeLookup);
+          }
+        }
+      } else {
+        nativeLookupButtons(shortcuts, () => entry.term, callbacks.onNativeLookup);
+      }
       reading.appendChild(shortcuts);
     }
     root.appendChild(reading);
@@ -638,6 +760,10 @@ export function createResultCard(
       if (redraw) render();
     },
     destroy() {
+      if (copiedTimer !== null) {
+        window.clearTimeout(copiedTimer);
+        copiedTimer = null;
+      }
       root.remove();
     },
   };

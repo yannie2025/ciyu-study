@@ -200,7 +200,16 @@ export function createLookupView(
 
   function renderStage(): void {
     renderOcrPanel();
-    if (input.value !== props.query) input.value = props.query;
+    const isLongSelection =
+      (props.query.includes('\n') || props.query.length > 70) &&
+      (props.status === 'success' || props.status === 'loading');
+    if (isLongSelection && document.activeElement !== input) {
+      if (input.value !== '') input.value = '';
+      input.placeholder = '已翻译选中内容 · 输入新词查询…';
+    } else {
+      input.placeholder = '输入英文单词或句子，按 Enter 查询…';
+      if (input.value !== props.query) input.value = props.query;
+    }
     clearBtn.hidden = input.value.length === 0;
     enterHint.hidden = input.value.length > 0;
     shortcuts.hidden = !input.value.trim() || props.status === 'success' || shortcuts.children.length === 0;

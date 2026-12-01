@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.3.7';
+export const CIYU_VERSION = '1.4.1';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,51 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.4.1',
+    date: '2026-12-01',
+    title: 'Apple HIG 果味精修与 iOS 26 清透凸透镜液态玻璃水滴',
+    highlights: [
+      '顶部导航与悬浮滑块升级为全圆角胶囊，拖动/滑移时水滴中心 100% 清透、纯白银亮玻璃边缘微隆起，配合径向凸透镜法线贴图实现图标与文字的自然弯曲折射',
+      '落地 Apple HIG 精修：iOS Inset Grouped 0.5px 发丝分隔线、贴底磨砂操作条、Spring 弹性按压反馈与等宽数字 tabular-nums',
+    ],
+  },
+  {
+    version: '1.4.0',
+    date: '2026-12-01',
+    title: '无限制长文框选翻译与动态上下文扩容',
+    highlights: [
+      '解除桌面端与 iPad 端划选字数限制，支持任意框选多道题目、整篇阅读或长段落直接翻译',
+      '原文与译文容纳上限扩至 20,000 字符，本地与云端模型上下文窗口及输出上限按选区长度动态自适应（短句极速、长文不截断）',
+    ],
+  },
+  {
+    version: '1.3.10',
+    date: '2026-12-01',
+    title: '逐行双语对照卡片、一键复制译文与整句极简降噪',
+    highlights: [
+      '多行选项（A/B/C/D）与段落自动切换为逐行双语对照排版，英文在上、中文紧跟在下，无需上下回找',
+      '整句模式自动收纳单词专属工具至 ··· 开关，搜索框面对长文本保持清爽占位，并新增右上角一键复制中文译文按钮',
+    ],
+  },
+  {
+    version: '1.3.9',
+    date: '2026-12-01',
+    title: '整句翻译流式实时出字与按行独立缓存',
+    highlights: [
+      '本地 Ollama 整句翻译升级为 stream: true 实时流式输出，边生成边逐行填入对应卡片，首字响应显著提速',
+      '新增按行独立翻译缓存，已译选项或句子再次划选 0ms 秒出',
+    ],
+  },
+  {
+    version: '1.3.8',
+    date: '2026-12-01',
+    title: '多行划选格式保留与原文/译文逐行对齐',
+    highlights: [
+      '桌面与 iPad 选区完整保留原有换行结构，自动还原 A) / B) / C) / D) 与数字编号的逐行排版',
+      '结果卡原文与译文统一启用 pre-line，确保与原笔记格式完全一致',
+    ],
+  },
   {
     version: '1.3.7',
     date: '2026-12-01',
