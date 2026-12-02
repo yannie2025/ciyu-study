@@ -217,7 +217,18 @@ module.exports = class CiyuPlugin extends Plugin {
         }
       }
     });
-    this.registerInterval(window.setInterval(() => this.refresh(['vocabulary', 'review', 'lookup']), 30_000));
+    const dueRefreshSignature = () => {
+      const due = this.dueCards();
+      return `${localDay()}|${due.length}|${due.map(c => `${c.id}:${c.due}`).join(',')}`;
+    };
+    this._lastDueRefreshSig = dueRefreshSignature();
+    this.registerInterval(window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const nextSig = dueRefreshSignature();
+      if (nextSig === this._lastDueRefreshSig) return;
+      this._lastDueRefreshSig = nextSig;
+      this.refresh(['vocabulary', 'review', 'lookup']);
+    }, 30_000));
     if (typeof IpadPencilController === 'function') {
       this.ipadPencil = new IpadPencilController(this);
       this.ipadPencil.mount();

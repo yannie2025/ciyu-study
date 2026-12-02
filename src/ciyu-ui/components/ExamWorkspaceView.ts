@@ -742,6 +742,15 @@ export function createExamWorkspaceView(
     bankedSec.appendChild(wbBox);
 
     const bankedList = el('div', 'ciyu-question-list');
+    const wordByKey = new Map<string, string>(
+      paper.bankedCloze.wordBank.map((wb) => [wb.key, wb.word])
+    );
+    const usedWordMap = new Map<string, number>();
+    for (const qItem of paper.bankedCloze.questions) {
+      if (qItem.selectedKey && !usedWordMap.has(qItem.selectedKey)) {
+        usedWordMap.set(qItem.selectedKey, qItem.number);
+      }
+    }
     for (const bq of paper.bankedCloze.questions) {
       const isTarget = props.highlightedQuestionBlockId === bq.blockId;
       const row = el(
@@ -754,20 +763,54 @@ export function createExamWorkspaceView(
       const leftWrap = el('div', 'ciyu-paper-info');
       leftWrap.appendChild(el('strong', undefined, `空 〔${bq.number}〕 选择词库字母：`));
 
-      const select = el('select', 'ciyu-select');
-      applyCssProps(select, { 'width': 'auto' });
-      applyCssProps(select, { 'padding': '3px 8px' });
-      select.appendChild(el('option', undefined, '未选'));
-      for (const wb of paper.bankedCloze.wordBank) {
-        const opt = el('option', undefined, `${wb.key}) ${wb.word}`);
-        opt.value = wb.key;
-        opt.selected = bq.selectedKey === wb.key;
-        select.appendChild(opt);
+      let pickerCls = 'ciyu-apple-menu-picker ciyu-apple-menu-picker--sm ciyu-exam-picker';
+      if (props.graded && bq.selectedKey && bq.selectedKey === bq.answerKey) {
+        pickerCls += ' ciyu-exam-picker--correct';
+      } else if (props.graded && bq.selectedKey && bq.selectedKey !== bq.answerKey) {
+        pickerCls += ' ciyu-exam-picker--wrong';
+      } else if (bq.selectedKey) {
+        pickerCls += ' ciyu-exam-picker--filled';
       }
-      select.addEventListener('change', () =>
-        callbacks.onAnswerObjective?.(bq.number, select.value)
+      const pickerBtn = el('button', pickerCls);
+      pickerBtn.type = 'button';
+      pickerBtn.setAttribute('aria-haspopup', 'menu');
+      pickerBtn.setAttribute('aria-expanded', 'false');
+      const selectedWord = bq.selectedKey ? wordByKey.get(bq.selectedKey) : '';
+      const pickerLabel = bq.selectedKey
+        ? `${bq.selectedKey}) ${selectedWord ?? ''}`.trim()
+        : '未选';
+      pickerBtn.append(
+        el('span', 'ciyu-apple-menu-picker-label', pickerLabel),
+        createIcon('chevron-down', 'sm')
       );
-      leftWrap.appendChild(select);
+      pickerBtn.addEventListener('click', () => {
+        const menuItems: AppleMenuItem[] = [];
+        if (bq.selectedKey) {
+          menuItems.push(
+            {
+              label: '清空选择',
+              subtitle: '恢复为未作答',
+              icon: 'x',
+              onSelect: () => callbacks.onAnswerObjective?.(bq.number, ''),
+            },
+            { type: 'separator' }
+          );
+        }
+        for (const wb of paper.bankedCloze.wordBank) {
+          const usedBy = usedWordMap.get(wb.key);
+          menuItems.push({
+            label: `${wb.key}) ${wb.word}`,
+            subtitle:
+              usedBy !== undefined && usedBy !== bq.number
+                ? `已用于第 ${usedBy} 空`
+                : undefined,
+            checked: bq.selectedKey === wb.key,
+            onSelect: () => callbacks.onAnswerObjective?.(bq.number, wb.key),
+          });
+        }
+        toggleAppleMenu(pickerBtn, menuItems, { align: 'left', minWidth: 212 });
+      });
+      leftWrap.appendChild(pickerBtn);
 
       const rightWrap = el('div', 'ciyu-paper-actions');
       rightWrap.appendChild(el('code', 'ciyu-block-id-tag', `#^${bq.blockId}`));
@@ -818,25 +861,48 @@ export function createExamWorkspaceView(
       );
 
       const rightWrap = el('div', 'ciyu-paper-actions');
-      const select = el('select', 'ciyu-select');
-      applyCssProps(select, { 'width': 'auto' });
-      applyCssProps(select, { 'padding': '3px 8px' });
-      select.setAttribute('aria-label', `第 ${mq.number} 题匹配段落`);
-      const emptyOpt = el('option', undefined, '段落');
-      emptyOpt.value = '';
-      select.appendChild(emptyOpt);
-      for (const p of paper.matching.paragraphs) {
-        const opt = el('option', undefined, p.letter);
-        opt.value = p.letter;
-        opt.selected = mq.selectedKey === p.letter;
-        select.appendChild(opt);
+      let matchPickerCls = 'ciyu-apple-menu-picker ciyu-apple-menu-picker--sm ciyu-exam-picker';
+      if (props.graded && mq.selectedKey && mq.selectedKey === mq.answerKey) {
+        matchPickerCls += ' ciyu-exam-picker--correct';
+      } else if (props.graded && mq.selectedKey && mq.selectedKey !== mq.answerKey) {
+        matchPickerCls += ' ciyu-exam-picker--wrong';
+      } else if (mq.selectedKey) {
+        matchPickerCls += ' ciyu-exam-picker--filled';
       }
-      select.addEventListener('change', () =>
-        callbacks.onAnswerObjective?.(mq.number, select.value)
+      const matchPickerBtn = el('button', matchPickerCls);
+      matchPickerBtn.type = 'button';
+      matchPickerBtn.setAttribute('aria-haspopup', 'menu');
+      matchPickerBtn.setAttribute('aria-expanded', 'false');
+      matchPickerBtn.append(
+        el('span', 'ciyu-apple-menu-picker-label', mq.selectedKey ? `段落 ${mq.selectedKey}` : '段落'),
+        createIcon('chevron-down', 'sm')
       );
+      matchPickerBtn.addEventListener('click', () => {
+        const menuItems: AppleMenuItem[] = [];
+        if (mq.selectedKey) {
+          menuItems.push(
+            {
+              label: '清空选择',
+              icon: 'x',
+              onSelect: () => callbacks.onAnswerObjective?.(mq.number, ''),
+            },
+            { type: 'separator' }
+          );
+        }
+        for (const p of paper.matching.paragraphs) {
+          const preview = p.text.replace(/\s+/g, ' ').trim();
+          menuItems.push({
+            label: `段落 ${p.letter}`,
+            subtitle: preview.length > 28 ? `${preview.slice(0, 28)}…` : preview,
+            checked: mq.selectedKey === p.letter,
+            onSelect: () => callbacks.onAnswerObjective?.(mq.number, p.letter),
+          });
+        }
+        toggleAppleMenu(matchPickerBtn, menuItems, { align: 'right', minWidth: 224 });
+      });
 
       rightWrap.append(
-        select,
+        matchPickerBtn,
         el('code', 'ciyu-block-id-tag', `#^${mq.blockId}`),
         createMistakeActionControl({
           paperId: paper.paperId,

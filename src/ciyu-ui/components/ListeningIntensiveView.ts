@@ -78,6 +78,8 @@ export function createListeningIntensiveView(
   let lastShellSig = '';
   let secTabsEl: HTMLElement | null = null;
   let secTabsLens: LiquidLensHandle | null = null;
+  let transcriptModeLens: LiquidLensHandle | null = null;
+  let scoreCalcCleanup: (() => void) | null = null;
   let lastScrollContext = '';
   let audioBarResizeObs: ResizeObserver | null = null;
   let lastAudioBarHeight = -1;
@@ -288,6 +290,7 @@ export function createListeningIntensiveView(
   const scoreCalcWrongs = new Set<number>();
 
   function patchPlaybackInPlace(): void {
+    root.dataset.playing = String(Boolean(props.playing));
     const activeGroup = resolveActiveGroup(props);
     const clip = computeClipWindow(props, activeGroup);
     currentClipStart = clip.startSec;
@@ -372,6 +375,7 @@ export function createListeningIntensiveView(
   }
 
   function render(): void {
+    root.dataset.playing = String(Boolean(props.playing));
     const scrollHost = root.closest<HTMLElement>('.ciyu-wide-study-body, .ciyu-sidebar-body');
     const nextScrollContext = `${props.paperId}::${props.activeSection}::${props.activeGroupId}`;
     const sameContext = Boolean(scrollHost && lastScrollContext === nextScrollContext);
@@ -400,6 +404,8 @@ export function createListeningIntensiveView(
       secTabsEl.parentElement === root
     );
 
+    transcriptModeLens?.destroy?.();
+    transcriptModeLens = null;
     if (reuseShell && secTabsEl) {
       while (secTabsEl.nextSibling) {
         secTabsEl.nextSibling.remove();
@@ -408,6 +414,9 @@ export function createListeningIntensiveView(
       secTabsLens?.setActive(nextSecIdx, false);
     } else {
       lastShellSig = nextShellSig;
+      scoreCalcCleanup?.();
+      scoreCalcCleanup = null;
+      secTabsLens?.destroy?.();
       secTabsEl = null;
       secTabsLens = null;
       root.replaceChildren();
@@ -447,8 +456,8 @@ export function createListeningIntensiveView(
       );
       modeTitleWrap.appendChild(tsBadge);
 
-      const modeSwitch = el('div', 'ciyu-glass ciyu-mode-switch');
-      modeSwitch.setAttribute('role', 'group');
+      const modeSwitch = el('div', 'ciyu-apple-segmented ciyu-listening-mode-seg');
+      modeSwitch.setAttribute('role', 'tablist');
       const modes: Array<{ id: ListeningTranscriptMode; label: string }> = [
         { id: 'blind', label: '盲听' },
         { id: 'en', label: '英文对照' },
@@ -459,13 +468,21 @@ export function createListeningIntensiveView(
       modes.forEach((m, idx) => {
         const isCurrent = props.transcriptMode === m.id;
         if (isCurrent) activeModeIdx = idx;
-        const mBtn = el('button', 'ciyu-mode-btn', m.label);
+        const mBtn = el(
+          'button',
+          isCurrent
+            ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active'
+            : 'ciyu-apple-seg-btn',
+          m.label
+        );
         mBtn.type = 'button';
-        mBtn.setAttribute('aria-pressed', String(isCurrent));
+        mBtn.setAttribute('role', 'tab');
+        mBtn.setAttribute('aria-selected', String(isCurrent));
         modeBtns.push(mBtn);
         modeSwitch.appendChild(mBtn);
       });
-      attachLiquidLens({
+      transcriptModeLens?.destroy?.();
+      transcriptModeLens = attachLiquidLens({
         container: modeSwitch,
         buttons: modeBtns,
         activeIndex: activeModeIdx,
@@ -767,6 +784,10 @@ export function createListeningIntensiveView(
               );
               if (canJumpSent || canLoopSent) {
                 const sentActions = el('div', 'ciyu-sent-actions');
+                const sentEq = el('span', 'ciyu-sent-eq');
+                sentEq.setAttribute('aria-hidden', 'true');
+                sentEq.append(el('i'), el('i'), el('i'));
+                sentActions.appendChild(sentEq);
                 if (canJumpSent) {
                   const playSentBtn = el(
                     'button',
@@ -1263,6 +1284,10 @@ export function createListeningIntensiveView(
           paperTitle: props.paperTitle,
           initialLevel: props.examLevel,
           wrongSet: scoreCalcWrongs,
+          registerCleanup: (fn) => {
+            scoreCalcCleanup?.();
+            scoreCalcCleanup = fn;
+          },
           getOnlineWrongNumbers: () => {
             const wrongs: number[] = [];
             for (const g of props.groups) {
@@ -1275,6 +1300,8 @@ export function createListeningIntensiveView(
             return wrongs;
           },
           onClose: () => {
+            scoreCalcCleanup?.();
+            scoreCalcCleanup = null;
             scoreCalcOpen = false;
             render();
           },
@@ -2271,6 +2298,12 @@ export function createListeningIntensiveView(
       if (keyDoc) {
         keyDoc.removeEventListener('keydown', onListeningKeydown, true);
       }
+      secTabsLens?.destroy?.();
+      secTabsLens = null;
+      transcriptModeLens?.destroy?.();
+      transcriptModeLens = null;
+      scoreCalcCleanup?.();
+      scoreCalcCleanup = null;
       audioBarResizeObs?.disconnect();
       audioBarResizeObs = null;
       root.remove();

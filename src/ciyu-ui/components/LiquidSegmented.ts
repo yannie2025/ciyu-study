@@ -243,6 +243,10 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   let lastMoveTime = 0;
   const onWinMove = (e: PointerEvent) => {
     if (!pointerDown || e.pointerId !== activePointerId) return;
+    if (!container.isConnected) {
+      cleanupLens();
+      return;
+    }
     if (e.pointerType === 'mouse' && e.buttons === 0) {
       finishPointer(e, true);
       return;
@@ -264,6 +268,10 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       const cx = e.clientX;
       dragRaf = window.requestAnimationFrame(() => {
         dragRaf = null;
+        if (!container.isConnected) {
+          cleanupLens();
+          return;
+        }
         if (isDragging) updateDragLens(cx, vx);
       });
     }
@@ -401,6 +409,11 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     attachWin();
     if (holdTimer) window.clearTimeout(holdTimer);
     holdTimer = window.setTimeout(() => {
+      holdTimer = null;
+      if (!container.isConnected) {
+        cleanupLens();
+        return;
+      }
       if (pointerDown && !isDragging) enterDrag(lastX);
     }, 90);
   });
@@ -504,6 +517,17 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     }
   }
 
+  function cleanupLens(): void {
+    detachWin();
+    pointerDown = false;
+    isDragging = false;
+    if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
+    if (glideTimer) { window.clearTimeout(glideTimer); glideTimer = null; }
+    if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
+    ro?.disconnect();
+    ro = null;
+  }
+
   return {
     setActive(nextIndex: number, instant = false) {
       const clamped = Math.max(0, Math.min(buttons.length - 1, nextIndex));
@@ -524,13 +548,6 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       positionLens(clamped, instant);
     },
     syncLabels,
-    destroy() {
-      detachWin();
-      if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-      if (glideTimer) { window.clearTimeout(glideTimer); glideTimer = null; }
-      if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
-      ro?.disconnect();
-      ro = null;
-    },
+    destroy: cleanupLens,
   };
 }

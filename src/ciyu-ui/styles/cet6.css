@@ -523,16 +523,120 @@
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 11px 14px;
-  border-radius: 13px;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 15px;
   background: rgba(118, 118, 128, 0.055);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+
+.theme-dark .ciyu-ui .ciyu-score-calc-hero,
+.ciyu-ui[data-theme="dark"] .ciyu-score-calc-hero {
+  background: rgba(255, 255, 255, 0.04);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+@container ciyu-root (width < 420px) {
+  .ciyu-ui .ciyu-score-calc-hero {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
+.ciyu-ui .ciyu-listening-mode-seg {
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-listening-mode-seg .ciyu-apple-seg-btn {
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+}
+
+.ciyu-ui .ciyu-score-hero-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-score-ring {
+  position: relative;
+  width: 62px;
+  height: 62px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --ciyu-ring-color: var(--ciyu-success, #34c759);
+  --ciyu-ring-glow: color-mix(in srgb, var(--ciyu-ring-color) 28%, transparent);
+}
+
+.ciyu-ui .ciyu-score-ring--ok {
+  --ciyu-ring-color: #34c759;
+}
+
+.ciyu-ui .ciyu-score-ring--accent {
+  --ciyu-ring-color: var(--ciyu-accent, #007aff);
+}
+
+.ciyu-ui .ciyu-score-ring--warn {
+  --ciyu-ring-color: #ff9f0a;
+}
+
+.ciyu-ui .ciyu-score-ring--danger {
+  --ciyu-ring-color: #ff453a;
+}
+
+.ciyu-ui .ciyu-score-ring-svg {
+  width: 100%;
+  height: 100%;
+  transform: rotate(-90deg);
+  overflow: visible;
+}
+
+.ciyu-ui .ciyu-score-ring-track {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ciyu-ring-color) 16%, rgba(120, 120, 128, 0.14));
+  stroke-width: 6;
+}
+
+.ciyu-ui .ciyu-score-ring-arc {
+  fill: none;
+  stroke: var(--ciyu-ring-color);
+  stroke-width: 6;
+  stroke-linecap: round;
+  filter: drop-shadow(0 0 4px var(--ciyu-ring-glow));
+  transition:
+    stroke-dashoffset 520ms cubic-bezier(0.22, 1, 0.36, 1),
+    stroke 260ms ease;
+}
+
+.ciyu-ui .ciyu-score-ring-pct {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui.ciyu-reduced-motion .ciyu-score-ring-arc,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-score-ring-arc {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-score-ring-arc {
+    transition: none;
+  }
 }
 
 .ciyu-ui .ciyu-score-calc-big {
   display: inline-flex;
   align-items: baseline;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: 6px 7px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -893,26 +997,30 @@
   position: absolute;
   top: 50%;
   left: 0%;
-  width: 14px;
-  height: 14px;
+  width: 15px;
+  height: 15px;
   transform: translate(-50%, -50%);
   border-radius: 50%;
-  background: #ffffff;
-  border: 0.5px solid rgba(15, 23, 42, 0.1);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 247, 252, 0.9) 100%);
+  border: 0.5px solid rgba(255, 255, 255, 0.92);
   box-shadow:
-    0 1.5px 5px rgba(15, 23, 42, 0.24),
+    inset 0 1px 1px rgba(255, 255, 255, 0.95),
+    0 1.5px 5px rgba(15, 23, 42, 0.22),
     0 0.5px 1.5px rgba(15, 23, 42, 0.14);
   pointer-events: none;
   transition:
-    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 160ms ease;
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 180ms ease,
+    border-color 180ms ease,
+    box-shadow 180ms ease;
 }
 
 .ciyu-ui .ciyu-scrubber-bar:hover .ciyu-scrubber-thumb {
   transform: translate(-50%, -50%) scale(1.18);
   box-shadow:
-    0 2px 8px rgba(15, 23, 42, 0.26),
-    0 0 0 3px color-mix(in srgb, var(--ciyu-accent) 16%, transparent);
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.98),
+    0 2px 8px rgba(15, 23, 42, 0.24),
+    0 0 0 3.5px color-mix(in srgb, var(--ciyu-accent) 16%, transparent);
 }
 
 .ciyu-ui .ciyu-scrubber-bar[data-dragging="true"] {
@@ -920,10 +1028,45 @@
 }
 
 .ciyu-ui .ciyu-scrubber-bar[data-dragging="true"] .ciyu-scrubber-thumb {
-  transform: translate(-50%, -50%) scale(1.26);
+  transform: translate(-50%, -50%) scale(1.42);
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(255, 255, 255, 0.34) 52%,
+    rgba(255, 255, 255, 0.52) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px) saturate(190%) brightness(1.08);
+  -webkit-backdrop-filter: blur(8px) saturate(190%) brightness(1.08);
   box-shadow:
-    0 0 0 5px color-mix(in srgb, var(--ciyu-accent) 22%, transparent),
-    0 3px 10px rgba(15, 23, 42, 0.3);
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.96),
+    inset 0 -1px 1.5px rgba(15, 23, 42, 0.08),
+    0 0 0 6px color-mix(in srgb, var(--ciyu-accent) 22%, transparent),
+    0 4px 14px rgba(15, 23, 42, 0.24);
+}
+
+.theme-dark .ciyu-ui .ciyu-scrubber-thumb,
+.ciyu-ui[data-theme="dark"] .ciyu-scrubber-thumb {
+  background: linear-gradient(180deg, rgba(248, 251, 255, 0.96) 0%, rgba(210, 220, 238, 0.88) 100%);
+  border-color: rgba(255, 255, 255, 0.62);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.86),
+    0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.theme-dark .ciyu-ui .ciyu-scrubber-bar[data-dragging="true"] .ciyu-scrubber-thumb,
+.ciyu-ui[data-theme="dark"] .ciyu-scrubber-bar[data-dragging="true"] .ciyu-scrubber-thumb {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.56) 0%,
+    rgba(200, 222, 255, 0.22) 52%,
+    rgba(255, 255, 255, 0.4) 100%
+  );
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.86),
+    0 0 0 6px color-mix(in srgb, var(--ciyu-accent) 30%, transparent),
+    0 4px 16px rgba(0, 0, 0, 0.54);
 }
 
 .ciyu-ui .ciyu-scrubber-bar:focus-visible .ciyu-scrubber-thumb {
@@ -1625,6 +1768,105 @@
   align-items: center;
   gap: 3px;
   margin-top: 1px;
+}
+
+/* 当前精听句 Apple Music 风格 3 柱跳动音律条 */
+.ciyu-ui .ciyu-sent-eq {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1.5px;
+  width: 0;
+  height: 12px;
+  margin-right: 0;
+  opacity: 0;
+  overflow: hidden;
+  flex-shrink: 0;
+  pointer-events: none;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease, margin-right 180ms ease;
+}
+
+.ciyu-ui .ciyu-sent-eq i {
+  display: block;
+  width: 2.2px;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ciyu-accent);
+  transform-origin: bottom center;
+  transform: scaleY(0.28);
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.ciyu-ui .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq {
+  width: 12px;
+  margin-right: 3px;
+  opacity: 0.48;
+}
+
+.ciyu-ui .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq {
+  opacity: 1;
+}
+
+.ciyu-ui .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq i:nth-child(1) {
+  animation: ciyuEqBounceA 0.7s ease-in-out infinite;
+}
+
+.ciyu-ui .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq i:nth-child(2) {
+  animation: ciyuEqBounceB 0.58s ease-in-out infinite;
+}
+
+.ciyu-ui .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq i:nth-child(3) {
+  animation: ciyuEqBounceC 0.8s ease-in-out infinite;
+}
+
+.ciyu-ui.ciyu-reduced-motion .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq i,
+.ciyu-ui[data-reduced-motion="true"] .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq i {
+  animation: none !important;
+  transform: scaleY(0.75);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-listening-view[data-playing="true"] .ciyu-sentence-pair[data-active="true"] .ciyu-sent-eq i {
+    animation: none !important;
+    transform: scaleY(0.75);
+  }
+}
+
+/* 原卷选词填空 / 段落匹配毛玻璃选单胶囊状态色 */
+.ciyu-ui .ciyu-exam-picker {
+  border: 0.5px solid var(--ciyu-border-subtle) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+}
+
+.ciyu-ui .ciyu-exam-picker--filled {
+  background: color-mix(in srgb, var(--ciyu-accent) 11%, rgba(255, 255, 255, 0.72)) !important;
+  border-color: color-mix(in srgb, var(--ciyu-accent) 30%, transparent) !important;
+  color: var(--ciyu-accent-text, var(--ciyu-accent)) !important;
+  font-weight: 600 !important;
+}
+
+.ciyu-ui .ciyu-exam-picker--correct {
+  background: color-mix(in srgb, var(--ciyu-success, #34c759) 14%, transparent) !important;
+  border-color: color-mix(in srgb, var(--ciyu-success, #34c759) 38%, transparent) !important;
+  color: var(--ciyu-success, #248a3d) !important;
+  font-weight: 620 !important;
+}
+
+.ciyu-ui .ciyu-exam-picker--wrong {
+  background: color-mix(in srgb, var(--ciyu-danger, #ff3b30) 13%, transparent) !important;
+  border-color: color-mix(in srgb, var(--ciyu-danger, #ff3b30) 36%, transparent) !important;
+  color: var(--ciyu-danger, #d70015) !important;
+  font-weight: 620 !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-exam-picker,
+.ciyu-ui[data-theme="dark"] .ciyu-exam-picker {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.theme-dark .ciyu-ui .ciyu-exam-picker--filled,
+.ciyu-ui[data-theme="dark"] .ciyu-exam-picker--filled {
+  background: color-mix(in srgb, var(--ciyu-accent) 18%, rgba(255, 255, 255, 0.06)) !important;
 }
 
 .ciyu-ui .ciyu-sent-play-btn,

@@ -419,7 +419,6 @@ export function createCiyuSidebar(
   const touchResizer = el('div', 'ciyu-touch-resizer');
   touchResizer.setAttribute('role', 'separator');
   touchResizer.setAttribute('aria-orientation', 'vertical');
-  touchResizer.setAttribute('aria-label', '左右拖动调整词屿侧边栏宽度');
   touchResizer.appendChild(el('span', 'ciyu-touch-resizer-pill'));
   let resizing = false;
   let activePointerId: number | null = null;
@@ -466,6 +465,40 @@ export function createCiyuSidebar(
     applyHostWidth(nextW);
   };
 
+  let activeDragListenersBound = false;
+  let detachTouchShieldTimer: number | null = null;
+  const captureNonPassive: AddEventListenerOptions = { capture: true, passive: false };
+
+  const detachActiveDragListeners = () => {
+    if (detachTouchShieldTimer !== null) {
+      window.clearTimeout(detachTouchShieldTimer);
+      detachTouchShieldTimer = null;
+    }
+    if (!activeDragListenersBound) return;
+    activeDragListenersBound = false;
+    window.removeEventListener('pointermove', onWindowPointerMove, captureNonPassive);
+    window.removeEventListener('pointerup', onWindowPointerEnd, captureNonPassive);
+    window.removeEventListener('pointercancel', onWindowPointerEnd, captureNonPassive);
+    window.removeEventListener('touchmove', onWindowTouchMove, captureNonPassive);
+    window.removeEventListener('touchend', onWindowTouchEnd, captureNonPassive);
+    window.removeEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
+  };
+
+  const attachActiveDragListeners = () => {
+    if (detachTouchShieldTimer !== null) {
+      window.clearTimeout(detachTouchShieldTimer);
+      detachTouchShieldTimer = null;
+    }
+    if (activeDragListenersBound) return;
+    activeDragListenersBound = true;
+    window.addEventListener('pointermove', onWindowPointerMove, captureNonPassive);
+    window.addEventListener('pointerup', onWindowPointerEnd, captureNonPassive);
+    window.addEventListener('pointercancel', onWindowPointerEnd, captureNonPassive);
+    window.addEventListener('touchmove', onWindowTouchMove, captureNonPassive);
+    window.addEventListener('touchend', onWindowTouchEnd, captureNonPassive);
+    window.addEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
+  };
+
   const beginResize = (clientX: number, pointerId: number | null) => {
     if (resizing) {
       if (pointerId !== null && activePointerId === null) activePointerId = pointerId;
@@ -487,6 +520,7 @@ export function createCiyuSidebar(
     applyCssProps(cachedHostSplit, { 'touch-action': 'none' });
     touchResizer.dataset.dragging = 'true';
     root.dataset.resizing = 'true';
+    attachActiveDragListeners();
     if (pointerId !== null) {
       try {
         touchResizer.setPointerCapture(pointerId);
@@ -526,11 +560,16 @@ export function createCiyuSidebar(
         }
       } catch (err) { void err; }
     }
+    // 保留 200ms 尾触吞噬窗口防 iPadOS 残余 touchend 触发底层手势，随后立即卸载全局监听，彻底释放原生滚动合成器
+    if (detachTouchShieldTimer !== null) window.clearTimeout(detachTouchShieldTimer);
+    detachTouchShieldTimer = window.setTimeout(() => {
+      detachTouchShieldTimer = null;
+      if (!resizing) detachActiveDragListeners();
+    }, 200);
     if (latestDragW >= MIN_SIDEBAR_W) callbacks.onResizeSidebarWidth?.(latestDragW);
   };
 
-  const onWindowPointerDown = (e: PointerEvent) => {
-    if (!isResizerTarget(e.target)) return;
+  const onResizerPointerDown = (e: PointerEvent) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.stopImmediatePropagation();
     e.stopPropagation();
@@ -555,8 +594,7 @@ export function createCiyuSidebar(
     finishResize(e.pointerId);
   };
 
-  const onWindowTouchStart = (e: TouchEvent) => {
-    if (!resizing && !isResizerTarget(e.target)) return;
+  const onResizerTouchStart = (e: TouchEvent) => {
     e.stopImmediatePropagation();
     e.stopPropagation();
     if (e.cancelable) e.preventDefault();
@@ -581,25 +619,13 @@ export function createCiyuSidebar(
     if (resizing) finishResize(null);
   };
 
-  const captureNonPassive: AddEventListenerOptions = { capture: true, passive: false };
-  window.addEventListener('pointerdown', onWindowPointerDown, captureNonPassive);
-  window.addEventListener('pointermove', onWindowPointerMove, captureNonPassive);
-  window.addEventListener('pointerup', onWindowPointerEnd, captureNonPassive);
-  window.addEventListener('pointercancel', onWindowPointerEnd, captureNonPassive);
-  window.addEventListener('touchstart', onWindowTouchStart, captureNonPassive);
-  window.addEventListener('touchmove', onWindowTouchMove, captureNonPassive);
-  window.addEventListener('touchend', onWindowTouchEnd, captureNonPassive);
-  window.addEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
+  touchResizer.addEventListener('pointerdown', onResizerPointerDown, { passive: false });
+  touchResizer.addEventListener('touchstart', onResizerTouchStart, { passive: false });
 
   const detachResizerShield = () => {
-    window.removeEventListener('pointerdown', onWindowPointerDown, captureNonPassive);
-    window.removeEventListener('pointermove', onWindowPointerMove, captureNonPassive);
-    window.removeEventListener('pointerup', onWindowPointerEnd, captureNonPassive);
-    window.removeEventListener('pointercancel', onWindowPointerEnd, captureNonPassive);
-    window.removeEventListener('touchstart', onWindowTouchStart, captureNonPassive);
-    window.removeEventListener('touchmove', onWindowTouchMove, captureNonPassive);
-    window.removeEventListener('touchend', onWindowTouchEnd, captureNonPassive);
-    window.removeEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
+    touchResizer.removeEventListener('pointerdown', onResizerPointerDown);
+    touchResizer.removeEventListener('touchstart', onResizerTouchStart);
+    detachActiveDragListeners();
   };
 
   root.append(touchResizer, header, body, bottomDock);

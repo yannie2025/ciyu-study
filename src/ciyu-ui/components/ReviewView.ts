@@ -1,6 +1,6 @@
 import { appendClozeSentence, appendHighlightedText, el, applyCssProps } from '../dom';
 import { speechButton } from './LookupTools';
-import { attachLiquidLens } from './LiquidSegmented';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createIcon } from '../icons';
 import type {
   ReviewRating,
@@ -20,6 +20,53 @@ const RATING_CONFIG: ReadonlyArray<{
   { key: 'easy', label: '轻松', className: 'ciyu-rate-btn ciyu-rate-btn--easy' },
 ];
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function buildCompletionRing(masteryPct: number): HTMLElement {
+  const clamped = Math.max(0, Math.min(100, Math.round(masteryPct)));
+  const radius = 36;
+  const circumference = 2 * Math.PI * radius;
+  const targetOffset = circumference * (1 - clamped / 100);
+  const tone =
+    clamped >= 80 ? 'ok' : clamped >= 55 ? 'accent' : clamped >= 30 ? 'warn' : 'danger';
+
+  const wrap = el('div', `ciyu-review-ring ciyu-review-ring--${tone}`);
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 88 88');
+  svg.setAttribute('class', 'ciyu-review-ring-svg');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const track = document.createElementNS(SVG_NS, 'circle');
+  track.setAttribute('class', 'ciyu-review-ring-track');
+  track.setAttribute('cx', '44');
+  track.setAttribute('cy', '44');
+  track.setAttribute('r', String(radius));
+
+  const arc = document.createElementNS(SVG_NS, 'circle');
+  arc.setAttribute('class', 'ciyu-review-ring-arc');
+  arc.setAttribute('cx', '44');
+  arc.setAttribute('cy', '44');
+  arc.setAttribute('r', String(radius));
+  arc.setAttribute('stroke-dasharray', circumference.toFixed(2));
+  arc.setAttribute('stroke-dashoffset', circumference.toFixed(2));
+
+  svg.append(track, arc);
+
+  const center = el('div', 'ciyu-review-ring-center');
+  center.append(
+    el('span', 'ciyu-review-ring-pct', `${clamped}%`),
+    el('span', 'ciyu-review-ring-label', '掌握率')
+  );
+  wrap.append(svg, center);
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      arc.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
+    });
+  });
+  return wrap;
+}
+
 /**
  * 视图 4：「今日复习」卡片
  * 支持只看原词 / 原句挖空模式，揭晓后显示「忘记 / 模糊 / 记得 / 轻松」及下次复习间隔提示；
@@ -30,14 +77,21 @@ export function createReviewView(
   callbacks: ReviewViewCallbacks = {}
 ): UIComponentHandle<ReviewViewProps> {
   let props = initialProps;
+  let modeLensHandle: LiquidLensHandle | null = null;
+  let lastCardId: string | null = null;
+  let lastRevealed = false;
 
   const root = el('section', 'ciyu-review-view');
 
   function render(): void {
+    modeLensHandle?.destroy?.();
+    modeLensHandle = null;
     root.replaceChildren();
 
     // 1. 无待复习状态
     if (props.status === 'empty') {
+      lastCardId = null;
+      lastRevealed = false;
       const card = el('div', 'ciyu-surface ciyu-state-card');
       const icon = el('div', 'ciyu-state-icon ciyu-state-icon--success');
       icon.appendChild(createIcon('check', 'lg'));
@@ -67,9 +121,9 @@ export function createReviewView(
 
     // 2. 复习完成状态
     if (props.status === 'completed') {
+      lastCardId = null;
+      lastRevealed = false;
       const card = el('div', 'ciyu-surface ciyu-state-card ciyu-review-celebrate');
-      const icon = el('div', 'ciyu-state-icon ciyu-state-icon--success ciyu-state-icon--celebrate');
-      icon.appendChild(createIcon('sparkles', 'lg'));
 
       const summary = props.summary ?? {
         totalReviewed: 0,
@@ -78,9 +132,18 @@ export function createReviewView(
         goodCount: 0,
         easyCount: 0,
       };
+      const items = [
+        { key: 'again', label: '忘记', count: summary.againCount },
+        { key: 'hard', label: '模糊', count: summary.hardCount },
+        { key: 'good', label: '记得', count: summary.goodCount },
+        { key: 'easy', label: '轻松', count: summary.easyCount },
+      ];
+      const distTotal = items.reduce((sum, it) => sum + it.count, 0);
+      const masteredCount = summary.goodCount + summary.easyCount;
+      const masteryPct = distTotal > 0 ? Math.round((masteredCount / distTotal) * 100) : 100;
 
       card.append(
-        icon,
+        buildCompletionRing(masteryPct),
         el('h3', 'ciyu-state-title', '今日复习已全部完成'),
         el(
           'p',
@@ -90,12 +153,6 @@ export function createReviewView(
       );
 
       const stats = el('div', 'ciyu-review-stats');
-      const items = [
-        { key: 'again', label: '忘记', count: summary.againCount },
-        { key: 'hard', label: '模糊', count: summary.hardCount },
-        { key: 'good', label: '记得', count: summary.goodCount },
-        { key: 'easy', label: '轻松', count: summary.easyCount },
-      ];
       for (const item of items) {
         const box = el('div', 'ciyu-stat-box');
         box.dataset.grade = item.key;
@@ -107,10 +164,8 @@ export function createReviewView(
       }
       card.appendChild(stats);
 
-      const distTotal = items.reduce((sum, it) => sum + it.count, 0);
       if (distTotal > 0) {
         const distBar = el('div', 'ciyu-rating-dist-bar');
-        distBar.setAttribute('aria-label', '本次复习评分分布');
         for (const item of items) {
           if (item.count <= 0) continue;
           const seg = el('span', 'ciyu-rating-dist-seg');
@@ -141,24 +196,42 @@ export function createReviewView(
     // 3. 活跃复习态
     const cardData = props.currentCard;
     if (!cardData) return;
+    const justRevealed = Boolean(
+      props.revealed && lastCardId === cardData.id && !lastRevealed
+    );
+    lastCardId = cardData.id;
+    lastRevealed = Boolean(props.revealed);
 
     // 顶部栏：模式切换 + 进度
     const topbar = el('div', 'ciyu-review-topbar');
 
-    const modeSwitch = el('div', 'ciyu-glass ciyu-mode-switch');
-    modeSwitch.setAttribute('role', 'group');
-    modeSwitch.setAttribute('aria-label', '复习题面模式');
+    const modeSwitch = el('div', 'ciyu-apple-segmented ciyu-review-mode-seg');
+    modeSwitch.setAttribute('role', 'tablist');
 
-    const wordModeBtn = el('button', 'ciyu-mode-btn', '只看原词');
+    const wordModeBtn = el(
+      'button',
+      props.mode === 'word'
+        ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active'
+        : 'ciyu-apple-seg-btn',
+      '只看原词'
+    );
     wordModeBtn.type = 'button';
-    wordModeBtn.setAttribute('aria-pressed', String(props.mode === 'word'));
+    wordModeBtn.setAttribute('role', 'tab');
+    wordModeBtn.setAttribute('aria-selected', String(props.mode === 'word'));
 
-    const clozeModeBtn = el('button', 'ciyu-mode-btn', '原句挖空');
+    const clozeModeBtn = el(
+      'button',
+      props.mode === 'cloze'
+        ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active'
+        : 'ciyu-apple-seg-btn',
+      '原句挖空'
+    );
     clozeModeBtn.type = 'button';
-    clozeModeBtn.setAttribute('aria-pressed', String(props.mode === 'cloze'));
+    clozeModeBtn.setAttribute('role', 'tab');
+    clozeModeBtn.setAttribute('aria-selected', String(props.mode === 'cloze'));
 
     modeSwitch.append(wordModeBtn, clozeModeBtn);
-    attachLiquidLens({
+    modeLensHandle = attachLiquidLens({
       container: modeSwitch,
       buttons: [wordModeBtn, clozeModeBtn],
       activeIndex: props.mode === 'cloze' ? 1 : 0,
@@ -253,7 +326,12 @@ export function createReviewView(
       revealWrap.appendChild(revealBtn);
       flashcard.appendChild(revealWrap);
     } else {
-      const answer = el('div', 'ciyu-flashcard-answer');
+      const answer = el(
+        'div',
+        justRevealed
+          ? 'ciyu-flashcard-answer ciyu-flashcard-answer--entering'
+          : 'ciyu-flashcard-answer'
+      );
       if (props.mode === 'cloze') {
         const wordRow = el('div', 'ciyu-word-header');
         wordRow.appendChild(el('strong', 'ciyu-vocab-word', cardData.word));
@@ -294,9 +372,13 @@ export function createReviewView(
 
     // 揭晓后：悬浮液态玻璃反馈评分条
     if (props.revealed) {
-      const ratingBar = el('footer', 'ciyu-glass ciyu-glass-refract ciyu-rating-grid');
+      const ratingBar = el(
+        'footer',
+        justRevealed
+          ? 'ciyu-glass ciyu-glass-refract ciyu-rating-grid ciyu-rating-grid--entering'
+          : 'ciyu-glass ciyu-glass-refract ciyu-rating-grid'
+      );
       ratingBar.setAttribute('role', 'toolbar');
-      ratingBar.setAttribute('aria-label', '选择记忆熟悉度');
 
       RATING_CONFIG.forEach((cfg, idx) => {
         const btn = el('button', cfg.className);
@@ -372,6 +454,8 @@ export function createReviewView(
       render();
     },
     destroy() {
+      modeLensHandle?.destroy?.();
+      modeLensHandle = null;
       if (keyDoc) {
         keyDoc.removeEventListener('keydown', onReviewKeydown, true);
       }

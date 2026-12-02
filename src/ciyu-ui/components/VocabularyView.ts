@@ -224,7 +224,6 @@ export function createVocabularyView(
     const current = editorMode.type === 'edit' ? editorMode.item : null;
 
     const form = el('form', 'ciyu-surface ciyu-inline-editor');
-    form.setAttribute('aria-label', isEdit ? '编辑生词' : '手动添加生词');
 
     const title = el(
       'strong',
@@ -421,7 +420,6 @@ export function createVocabularyView(
     }
 
     const ul = el('ul', 'ciyu-vocab-list');
-    ul.setAttribute('aria-label', '生词列表');
 
     for (const item of filtered) {
       const li = el('li', 'ciyu-surface ciyu-vocab-item');

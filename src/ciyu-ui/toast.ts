@@ -97,7 +97,6 @@ function ensureToaster(): HTMLDivElement | null {
   }
   const host = el('div', 'ciyu-ui ciyu-sonner-toaster');
   host.setAttribute('role', 'region');
-  host.setAttribute('aria-label', '词屿通知');
   host.setAttribute('aria-live', 'polite');
 
   host.addEventListener('mouseenter', () => {

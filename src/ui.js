@@ -1877,7 +1877,9 @@ class StudyView extends ItemView {
         onChangeMode: mode => {
           this.reviewMode = mode;
           this.refresh();
-          this.handle.element.querySelector('[data-tab-panel="review"] .ciyu-mode-btn[aria-pressed="true"]')?.focus();
+          this.handle.element
+            .querySelector('[data-tab-panel="review"] .ciyu-review-mode-seg .ciyu-apple-seg-btn[aria-selected="true"], [data-tab-panel="review"] .ciyu-mode-btn[aria-pressed="true"]')
+            ?.focus();
         },
         onReveal: () => {
           this.revealed = true;

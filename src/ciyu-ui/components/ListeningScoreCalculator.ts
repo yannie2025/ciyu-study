@@ -82,7 +82,12 @@ export interface ListeningScoreCalcOptions {
   wrongSet: Set<number>;
   getOnlineWrongNumbers?: () => number[];
   onClose?: () => void;
+  registerCleanup?: (fn: () => void) => void;
 }
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const SCORE_RING_RADIUS = 30;
+const SCORE_RING_CIRCUMFERENCE = 2 * Math.PI * SCORE_RING_RADIUS;
 
 export function createListeningScoreCalculator(options: ListeningScoreCalcOptions): HTMLElement {
   let level: ListeningExamLevel = options.initialLevel ?? 'cet6';
@@ -122,12 +127,12 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     const pct = totalMax > 0 ? Math.round((totalEarned / totalMax) * 100) : 0;
     const grade =
       roundedEarned >= 210
-        ? { label: '优秀', cls: 'ciyu-badge ciyu-badge--ok' }
+        ? { label: '优秀', tone: 'ok' as const, cls: 'ciyu-badge ciyu-badge--ok' }
         : roundedEarned >= 180
-          ? { label: '良好', cls: 'ciyu-badge ciyu-badge--accent' }
+          ? { label: '良好', tone: 'accent' as const, cls: 'ciyu-badge ciyu-badge--accent' }
           : roundedEarned >= 149.1
-            ? { label: '及格', cls: 'ciyu-badge ciyu-badge--warn' }
-            : { label: '待加强', cls: 'ciyu-badge ciyu-badge--danger' };
+            ? { label: '及格', tone: 'warn' as const, cls: 'ciyu-badge ciyu-badge--warn' }
+            : { label: '待加强', tone: 'danger' as const, cls: 'ciyu-badge ciyu-badge--danger' };
 
     return { roundedEarned, roundedMax, pct, grade, perSection };
   }
@@ -183,6 +188,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       }
     },
   });
+  options.registerCleanup?.(() => levelLens.destroy?.());
   headRight.appendChild(levelSwitch);
 
   if (options.onClose) {
@@ -198,31 +204,87 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
   }
 
   head.append(titleWrap, headRight);
+
+  // 2. 持久分数总览条 + Apple Fitness 风格 SVG 分数环（点选题号时圆环弧度与等级色实时丝滑过渡）
+  const hero = el('div', 'ciyu-score-calc-hero');
+  const heroLead = el('div', 'ciyu-score-hero-lead');
+
+  const ringWrap = el('div', 'ciyu-score-ring ciyu-score-ring--ok');
+  const ringSvg = document.createElementNS(SVG_NS, 'svg');
+  ringSvg.setAttribute('viewBox', '0 0 72 72');
+  ringSvg.setAttribute('class', 'ciyu-score-ring-svg');
+  ringSvg.setAttribute('aria-hidden', 'true');
+
+  const ringTrack = document.createElementNS(SVG_NS, 'circle');
+  ringTrack.setAttribute('class', 'ciyu-score-ring-track');
+  ringTrack.setAttribute('cx', '36');
+  ringTrack.setAttribute('cy', '36');
+  ringTrack.setAttribute('r', String(SCORE_RING_RADIUS));
+
+  const ringArc = document.createElementNS(SVG_NS, 'circle');
+  ringArc.setAttribute('class', 'ciyu-score-ring-arc');
+  ringArc.setAttribute('cx', '36');
+  ringArc.setAttribute('cy', '36');
+  ringArc.setAttribute('r', String(SCORE_RING_RADIUS));
+  ringArc.setAttribute('stroke-dasharray', SCORE_RING_CIRCUMFERENCE.toFixed(2));
+  ringArc.setAttribute('stroke-dashoffset', SCORE_RING_CIRCUMFERENCE.toFixed(2));
+
+  ringSvg.append(ringTrack, ringArc);
+  const ringPctEl = el('span', 'ciyu-score-ring-pct', '100%');
+  ringWrap.append(ringSvg, ringPctEl);
+
+  const scoreMain = el('div', 'ciyu-score-calc-big');
+  const scoreNumEl = el('span', 'ciyu-score-num', '248.5');
+  const scoreDenomEl = el('span', 'ciyu-score-denom', '/ 248.5');
+  const gradeBadgeEl = el('span', 'ciyu-badge ciyu-badge--ok', '优秀');
+  scoreMain.append(scoreNumEl, scoreDenomEl, gradeBadgeEl);
+
+  heroLead.append(ringWrap, scoreMain);
+  const breakdownEl = el('div', 'ciyu-score-breakdown');
+  hero.append(heroLead, breakdownEl);
+
   const bodyWrap = el('div', 'ciyu-score-calc-body');
-  card.append(head, bodyWrap);
+  card.append(head, hero, bodyWrap);
 
-  function renderBody(): void {
-    bodyWrap.replaceChildren();
-    const { roundedEarned, roundedMax, pct, grade, perSection } = computeSummary();
-    const sections = BLUEPRINTS[level];
+  let ringInitialized = false;
 
-    // 2. 分数总览条
-    const hero = el('div', 'ciyu-score-calc-hero');
-    const scoreMain = el('div', 'ciyu-score-calc-big');
-    scoreMain.append(
-      el('span', 'ciyu-score-num', roundedEarned.toFixed(1)),
-      el('span', 'ciyu-score-denom', `/ ${roundedMax.toFixed(1)}`),
-      el('span', grade.cls, `${grade.label} · ${pct}%`)
-    );
+  function updateHero(summary: ReturnType<typeof computeSummary>): void {
+    const { roundedEarned, roundedMax, pct, grade, perSection } = summary;
+    const clampedPct = Math.max(0, Math.min(100, pct));
+    const nextOffset = SCORE_RING_CIRCUMFERENCE * (1 - clampedPct / 100);
 
-    const breakdown = el('div', 'ciyu-score-breakdown');
+    ringWrap.className = `ciyu-score-ring ciyu-score-ring--${grade.tone}`;
+    ringPctEl.textContent = `${clampedPct}%`;
+    if (!ringInitialized) {
+      ringInitialized = true;
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          ringArc.setAttribute('stroke-dashoffset', nextOffset.toFixed(2));
+        });
+      });
+    } else {
+      ringArc.setAttribute('stroke-dashoffset', nextOffset.toFixed(2));
+    }
+
+    scoreNumEl.textContent = roundedEarned.toFixed(1);
+    scoreDenomEl.textContent = `/ ${roundedMax.toFixed(1)}`;
+    gradeBadgeEl.className = grade.cls;
+    gradeBadgeEl.textContent = grade.label;
+
+    breakdownEl.replaceChildren();
     for (const ps of perSection) {
       const chip = el('span', 'ciyu-score-sec-chip');
       chip.textContent = `Sec ${ps.code}: ${ps.earned.toFixed(1)}/${ps.max.toFixed(1)}${ps.wrongCount > 0 ? ` (错${ps.wrongCount})` : ''}`;
-      breakdown.appendChild(chip);
+      breakdownEl.appendChild(chip);
     }
-    hero.append(scoreMain, breakdown);
-    bodyWrap.appendChild(hero);
+  }
+
+  function renderBody(): void {
+    bodyWrap.replaceChildren();
+    const summary = computeSummary();
+    const { roundedEarned, roundedMax, pct, grade, perSection } = summary;
+    updateHero(summary);
+    const sections = BLUEPRINTS[level];
 
     // 3. 分篇分题交互网格（点选做错的题号）
     const gridWrap = el('div', 'ciyu-score-sections');

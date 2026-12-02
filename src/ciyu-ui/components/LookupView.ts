@@ -10,6 +10,7 @@ import type {
   UIComponentHandle,
 } from '../types';
 import { nativeLookupButtons, speechButton, updateSpeechButton } from './LookupTools';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createResultCard } from './ResultCard';
 
 type ReverseFilterKey = 'all' | 'exact' | ReversePosBucket;
@@ -59,6 +60,7 @@ export function createLookupView(
 ): UIComponentHandle<LookupViewProps> {
   let props = initialProps;
   let resultCardHandle: ReturnType<typeof createResultCard> | null = null;
+  let reverseFilterLens: LiquidLensHandle | null = null;
   let activeSuggestionIndex = -1;
   let lastSuggestionsSig = '';
   let lastReverseQuery = '';
@@ -384,13 +386,13 @@ export function createLookupView(
       { key: 'all', label: '全部', count: rev.totalCount },
     ];
     if (rev.exactCount > 0 && rev.exactCount < rev.totalCount) {
-      filterDefs.push({ key: 'exact', label: '精准义项', count: rev.exactCount });
+      filterDefs.push({ key: 'exact', label: '精准', count: rev.exactCount });
     }
     const posLabels: ReadonlyArray<[ReversePosBucket, string]> = [
-      ['v.', '动词 v.'],
-      ['n.', '名词 n.'],
-      ['adj.', '形容词 adj.'],
-      ['adv.', '副词 adv.'],
+      ['v.', 'v.'],
+      ['n.', 'n.'],
+      ['adj.', 'adj.'],
+      ['adv.', 'adv.'],
       ['other', '其他'],
     ];
     for (const [bucket, label] of posLabels) {
@@ -403,140 +405,170 @@ export function createLookupView(
       reverseFilter = 'all';
     }
 
+    const listHost = el('div', 'ciyu-reverse-list-host');
+
+    const renderReverseList = (): void => {
+      listHost.replaceChildren();
+      // 3. 过滤并展示所有对应英文词条
+      const filtered: ReverseLookupItem[] = rev.items.filter((item) => {
+        if (reverseFilter === 'all') return true;
+        if (reverseFilter === 'exact') return item.matchTier === 'exact';
+        return item.posBucket === reverseFilter;
+      });
+
+      const visibleItems = filtered.slice(0, reverseVisibleLimit);
+      const list = el('ul', 'ciyu-reverse-list');
+      list.setAttribute('role', 'list');
+
+      for (const item of visibleItems) {
+        const li = el('li', 'ciyu-reverse-row');
+        const mainBtn = el('button', 'ciyu-reverse-item-main');
+        mainBtn.type = 'button';
+
+        const topLine = el('div', 'ciyu-reverse-top');
+        topLine.appendChild(el('span', 'ciyu-reverse-word', item.word));
+        if (item.phonetic) {
+          topLine.appendChild(el('span', 'ciyu-suggest-phonetic', `/${item.phonetic}/`));
+        }
+        if (item.pos) {
+          topLine.appendChild(el('span', 'ciyu-reverse-pos', item.pos));
+        }
+        if (item.matchTier === 'exact') {
+          topLine.appendChild(el('span', 'ciyu-reverse-exact-tag', '精准'));
+        }
+        if (item.inVocabulary) {
+          topLine.appendChild(el('span', 'ciyu-reverse-saved-tag', '已收'));
+        }
+        mainBtn.appendChild(topLine);
+
+        const glossEl = el('div', 'ciyu-reverse-gloss');
+        appendHighlightedChinese(glossEl, item.meaningZh, rev.tokens);
+        mainBtn.appendChild(glossEl);
+
+        mainBtn.addEventListener('click', () => {
+          if (callbacks.onInspectReverseWord) {
+            callbacks.onInspectReverseWord(item.word);
+          } else {
+            pickSuggestion(item.word);
+          }
+        });
+
+        li.appendChild(mainBtn);
+
+        const rowActions = el('div', 'ciyu-reverse-item-actions');
+        if (callbacks.onSpeakQuery) {
+          const speakBtn = el('button', 'ciyu-reverse-action-btn');
+          speakBtn.type = 'button';
+          speakBtn.title = `朗读 ${item.word}`;
+          speakBtn.appendChild(createIcon('volume-2', 'sm'));
+          speakBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onSpeakQuery?.(item.word);
+          });
+          rowActions.appendChild(speakBtn);
+        }
+        if (callbacks.onQuickAddReverseWord) {
+          const addBtn = el(
+            'button',
+            item.inVocabulary
+              ? 'ciyu-reverse-action-btn ciyu-reverse-action-btn--saved'
+              : 'ciyu-reverse-action-btn'
+          );
+          addBtn.type = 'button';
+          addBtn.title = item.inVocabulary ? `「${item.word}」已在生词本` : `将「${item.word}」加入生词本`;
+          addBtn.appendChild(createIcon(item.inVocabulary ? 'check' : 'plus', 'sm'));
+          addBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onQuickAddReverseWord?.(item.word);
+          });
+          rowActions.appendChild(addBtn);
+        }
+        if (rowActions.childElementCount > 0) {
+          li.appendChild(rowActions);
+        }
+        list.appendChild(li);
+      }
+      listHost.appendChild(list);
+
+      // 4. 大结果集渐进展开（保证单字查出数百词时 120fps，同时支持一键展开全部）
+      if (filtered.length > visibleItems.length) {
+        const remaining = filtered.length - visibleItems.length;
+        const moreBar = el('div', 'ciyu-reverse-more-bar');
+        moreBar.appendChild(
+          el('span', 'ciyu-reverse-more-meta', `已显示 ${visibleItems.length} / ${filtered.length} 词`)
+        );
+        const moreActions = el('div', 'ciyu-reverse-more-actions');
+        const nextStep = Math.min(REVERSE_PAGE_SIZE, remaining);
+        const loadMoreBtn = el('button', 'ciyu-reverse-more-btn', `再展开 ${nextStep} 词`);
+        loadMoreBtn.type = 'button';
+        loadMoreBtn.addEventListener('click', () => {
+          reverseVisibleLimit += REVERSE_PAGE_SIZE;
+          renderReverseList();
+        });
+        const showAllBtn = el('button', 'ciyu-reverse-more-btn ciyu-reverse-more-btn--accent', `展开全部 (${filtered.length})`);
+        showAllBtn.type = 'button';
+        showAllBtn.addEventListener('click', () => {
+          reverseVisibleLimit = filtered.length;
+          renderReverseList();
+        });
+        moreActions.append(loadMoreBtn, showAllBtn);
+        moreBar.appendChild(moreActions);
+        listHost.appendChild(moreBar);
+      }
+    };
+
     if (filterDefs.length > 1) {
-      const filterBar = el('div', 'ciyu-reverse-filters');
-      for (const f of filterDefs) {
+      const filterScroll = el('div', 'ciyu-reverse-filter-scroll');
+      const filterBar = el('div', 'ciyu-apple-segmented ciyu-reverse-filter-seg');
+      filterBar.setAttribute('role', 'tablist');
+      const filterBtns: HTMLButtonElement[] = [];
+      let activeIdx = 0;
+
+      filterDefs.forEach((f, idx) => {
         const isActive = reverseFilter === f.key;
+        if (isActive) activeIdx = idx;
         const btn = el(
           'button',
-          isActive ? 'ciyu-reverse-filter-btn ciyu-reverse-filter-btn--active' : 'ciyu-reverse-filter-btn'
+          isActive
+            ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active ciyu-reverse-seg-btn'
+            : 'ciyu-apple-seg-btn ciyu-reverse-seg-btn'
         );
         btn.type = 'button';
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(isActive));
         btn.append(
           el('span', undefined, f.label),
           el('span', 'ciyu-reverse-filter-count', String(f.count))
         );
-        btn.addEventListener('click', () => {
-          if (reverseFilter === f.key) return;
-          reverseFilter = f.key;
-          reverseVisibleLimit = REVERSE_PAGE_SIZE;
-          stage.replaceChildren();
-          renderReverseStage(rev);
-        });
+        filterBtns.push(btn);
         filterBar.appendChild(btn);
-      }
-      card.appendChild(filterBar);
-    }
-
-    // 3. 过滤并展示所有对应英文词条
-    const filtered: ReverseLookupItem[] = rev.items.filter((item) => {
-      if (reverseFilter === 'all') return true;
-      if (reverseFilter === 'exact') return item.matchTier === 'exact';
-      return item.posBucket === reverseFilter;
-    });
-
-    const visibleItems = filtered.slice(0, reverseVisibleLimit);
-    const list = el('ul', 'ciyu-reverse-list');
-    list.setAttribute('role', 'list');
-
-    for (const item of visibleItems) {
-      const li = el('li', 'ciyu-reverse-row');
-      const mainBtn = el('button', 'ciyu-reverse-item-main');
-      mainBtn.type = 'button';
-
-      const topLine = el('div', 'ciyu-reverse-top');
-      topLine.appendChild(el('span', 'ciyu-reverse-word', item.word));
-      if (item.phonetic) {
-        topLine.appendChild(el('span', 'ciyu-suggest-phonetic', `/${item.phonetic}/`));
-      }
-      if (item.pos) {
-        topLine.appendChild(el('span', 'ciyu-reverse-pos', item.pos));
-      }
-      if (item.matchTier === 'exact') {
-        topLine.appendChild(el('span', 'ciyu-reverse-exact-tag', '精准'));
-      }
-      if (item.inVocabulary) {
-        topLine.appendChild(el('span', 'ciyu-reverse-saved-tag', '已收'));
-      }
-      mainBtn.appendChild(topLine);
-
-      const glossEl = el('div', 'ciyu-reverse-gloss');
-      appendHighlightedChinese(glossEl, item.meaningZh, rev.tokens);
-      mainBtn.appendChild(glossEl);
-
-      mainBtn.addEventListener('click', () => {
-        if (callbacks.onInspectReverseWord) {
-          callbacks.onInspectReverseWord(item.word);
-        } else {
-          pickSuggestion(item.word);
-        }
       });
 
-      li.appendChild(mainBtn);
-
-      const rowActions = el('div', 'ciyu-reverse-item-actions');
-      if (callbacks.onSpeakQuery) {
-        const speakBtn = el('button', 'ciyu-reverse-action-btn');
-        speakBtn.type = 'button';
-        speakBtn.title = `朗读 ${item.word}`;
-        speakBtn.appendChild(createIcon('volume-2', 'sm'));
-        speakBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          callbacks.onSpeakQuery?.(item.word);
-        });
-        rowActions.appendChild(speakBtn);
-      }
-      if (callbacks.onQuickAddReverseWord) {
-        const addBtn = el(
-          'button',
-          item.inVocabulary
-            ? 'ciyu-reverse-action-btn ciyu-reverse-action-btn--saved'
-            : 'ciyu-reverse-action-btn'
-        );
-        addBtn.type = 'button';
-        addBtn.title = item.inVocabulary ? `「${item.word}」已在生词本` : `将「${item.word}」加入生词本`;
-        addBtn.appendChild(createIcon(item.inVocabulary ? 'check' : 'plus', 'sm'));
-        addBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          callbacks.onQuickAddReverseWord?.(item.word);
-        });
-        rowActions.appendChild(addBtn);
-      }
-      if (rowActions.childElementCount > 0) {
-        li.appendChild(rowActions);
-      }
-      list.appendChild(li);
-    }
-    card.appendChild(list);
-
-    // 4. 大结果集渐进展开（保证单字查出数百词时 120fps，同时支持一键展开全部）
-    if (filtered.length > visibleItems.length) {
-      const remaining = filtered.length - visibleItems.length;
-      const moreBar = el('div', 'ciyu-reverse-more-bar');
-      moreBar.appendChild(
-        el('span', 'ciyu-reverse-more-meta', `已显示 ${visibleItems.length} / ${filtered.length} 词`)
-      );
-      const moreActions = el('div', 'ciyu-reverse-more-actions');
-      const nextStep = Math.min(REVERSE_PAGE_SIZE, remaining);
-      const loadMoreBtn = el('button', 'ciyu-reverse-more-btn', `再展开 ${nextStep} 词`);
-      loadMoreBtn.type = 'button';
-      loadMoreBtn.addEventListener('click', () => {
-        reverseVisibleLimit += REVERSE_PAGE_SIZE;
-        stage.replaceChildren();
-        renderReverseStage(rev);
+      reverseFilterLens?.destroy?.();
+      reverseFilterLens = attachLiquidLens({
+        container: filterBar,
+        buttons: filterBtns,
+        activeIndex: activeIdx,
+        cacheKey: 'ciyu-reverse-filter',
+        onSelect: (idx) => {
+          const picked = filterDefs[idx];
+          if (!picked || reverseFilter === picked.key) return;
+          reverseFilter = picked.key;
+          reverseVisibleLimit = REVERSE_PAGE_SIZE;
+          filterBtns.forEach((b, i) => {
+            const on = i === idx;
+            b.classList.toggle('ciyu-apple-seg-btn--active', on);
+            b.setAttribute('aria-selected', String(on));
+          });
+          renderReverseList();
+        },
       });
-      const showAllBtn = el('button', 'ciyu-reverse-more-btn ciyu-reverse-more-btn--accent', `展开全部 (${filtered.length})`);
-      showAllBtn.type = 'button';
-      showAllBtn.addEventListener('click', () => {
-        reverseVisibleLimit = filtered.length;
-        stage.replaceChildren();
-        renderReverseStage(rev);
-      });
-      moreActions.append(loadMoreBtn, showAllBtn);
-      moreBar.appendChild(moreActions);
-      card.appendChild(moreBar);
+      filterScroll.appendChild(filterBar);
+      card.appendChild(filterScroll);
     }
 
+    renderReverseList();
+    card.appendChild(listHost);
     stage.appendChild(card);
   }
 
@@ -574,6 +606,10 @@ export function createLookupView(
     if (resultCardHandle) {
       resultCardHandle.destroy();
       resultCardHandle = null;
+    }
+    if (reverseFilterLens) {
+      reverseFilterLens.destroy?.();
+      reverseFilterLens = null;
     }
     stage.replaceChildren();
 
@@ -884,6 +920,8 @@ export function createLookupView(
       renderStage();
     },
     destroy() {
+      reverseFilterLens?.destroy?.();
+      reverseFilterLens = null;
       resultCardHandle?.destroy();
       root.remove();
     },
