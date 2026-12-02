@@ -42,16 +42,16 @@ for (const packId of ['common', 'cet6']) {
   writeFileSync(join(dictOut, `${packId}.json.gz`), gzipSync(srcJson, { level: 9 }));
 }
 
-// 内置四六级双语听力原文（gzip 预压缩，开箱即用、跨平台支持 macOS/Win/Linux/iPadOS）
+// 内置四六级双语听力原文与听力题目译文（gzip 预压缩，开箱即用、跨平台支持 macOS/Win/Linux/iPadOS）
 const transcriptSrcDir = join(project, 'transcripts');
 const transcriptOutDir = join(output, 'transcripts');
 rmSync(transcriptOutDir, { recursive: true, force: true });
-for (const level of ['cet6', 'cet4']) {
-  const srcPath = join(transcriptSrcDir, `${level}.json`);
+for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans']) {
+  const srcPath = join(transcriptSrcDir, `${name}.json`);
   try {
     const raw = readFileSync(srcPath);
     mkdirSync(transcriptOutDir, { recursive: true });
-    writeFileSync(join(transcriptOutDir, `${level}.json.gz`), gzipSync(raw, { level: 9 }));
+    writeFileSync(join(transcriptOutDir, `${name}.json.gz`), gzipSync(raw, { level: 9 }));
   } catch {}
 }
 

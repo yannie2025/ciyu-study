@@ -8,7 +8,7 @@ const project = path.join(__dirname, '..');
 const distDir = path.join(project, 'dist', 'ciyu-study');
 
 function loadCetContext() {
-  const srcFiles = ['core.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js'];
+  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js'];
   const combined = srcFiles
     .map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8'))
     .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, Cet6StudyController };';
@@ -19,6 +19,10 @@ function loadCetContext() {
     require,
     console,
     URL,
+    Buffer,
+    Blob,
+    Response,
+    DecompressionStream,
     TextEncoder,
     TextDecoder,
     DOMParser: undefined,
@@ -29,6 +33,7 @@ function loadCetContext() {
     Modal: class Modal {},
     Notice: class Notice {},
     normalizePath: p => p,
+    pluginDirectory: p => p.manifest.dir || (p.app.vault.configDir + '/plugins/' + p.manifest.id),
     requestUrl: async () => ({ status: 200, text: '' }),
   });
   vm.runInContext(combined, ctx);
@@ -299,4 +304,103 @@ test('All 21 bundled CET-6 & CET-4 transcripts include 25 bilingual spokenQuesti
     assert.ok(fb.translation.includes('Part IV Translation') && fb.translation.includes('参考译文：') && fb.translation.includes('翻译要点：'), `${pid} translation fallback must match standard CET-6 format`);
     assert.ok(fb.writing.includes('题目回顾：') && fb.writing.includes('写作思路：') && fb.writing.includes('参考范文：'), `${pid} writing fallback must match standard CET-6 format`);
   }
+});
+
+test('Bundled gzipped CET-6 & CET-4 listening question translations cover all 33 papers offline with hideable 0ms toggle', async () => {
+  const api = loadCetContext();
+  const cjkRe = /[\u4e00-\u9fff]/;
+
+  // 1. Decompress both gzipped qtrans bundles via zero-Node Web Streams & verify full coverage
+  const bundles = {};
+  for (const level of ['cet6', 'cet4']) {
+    const gzPath = path.join(distDir, 'transcripts', `${level}-qtrans.json.gz`);
+    assert.ok(fs.existsSync(gzPath), `dist/ciyu-study/transcripts/${level}-qtrans.json.gz should exist`);
+    const gz = fs.readFileSync(gzPath);
+    const text = await new Response(
+      new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
+    ).text();
+    const parsed = JSON.parse(text);
+    assert.ok(parsed.papers && typeof parsed.papers === 'object', `${level} bundle must contain papers`);
+    assert.ok(parsed.aliases && typeof parsed.aliases === 'object', `${level} bundle must contain aliases`);
+    bundles[level] = parsed;
+  }
+
+  assert.equal(Object.keys(bundles.cet6.papers).length, 10, '10 unique CET-6 listening question sets');
+  assert.equal(Object.keys(bundles.cet4.papers).length, 12, '12 unique CET-4 listening question sets');
+
+  // 2. Wire Cet6StudyController with dist/ciyu-study adapter (zero AI/network) and verify all 33 papers
+  const plugin = {
+    manifest: { id: 'ciyu-study', dir: distDir },
+    settings: { cet6CatalogFolder: '词屿/六级题库', cet4CatalogFolder: '词屿/四级题库' },
+    data: {},
+    app: {
+      vault: {
+        configDir: '.obsidian',
+        adapter: {
+          readBinary: async p => fs.readFileSync(p),
+          read: async p => fs.readFileSync(p, 'utf8'),
+        },
+        getAbstractFileByPath: () => null,
+      },
+    },
+  };
+  const ctrl = new api.Cet6StudyController(plugin);
+  ctrl.notify = () => {};
+
+  for (const paper of api.ALL_EXAM_CATALOG) {
+    for (let n = 1; n <= 25; n++) {
+      const tr = await ctrl.getBundledListeningQuestionTranslation(paper.id, n);
+      assert.ok(tr, `${paper.id} Q${n} should have built-in listening translation`);
+      for (const optKey of ['A', 'B', 'C', 'D']) {
+        assert.ok(
+          tr.optionsZh?.[optKey] && cjkRe.test(tr.optionsZh[optKey]),
+          `${paper.id} Q${n} option ${optKey} should have Chinese translation`
+        );
+      }
+      if (paper.id.startsWith('cet4-202512-')) {
+        assert.ok(
+          tr.stemZh && cjkRe.test(tr.stemZh),
+          `${paper.id} Q${n} should include built-in Chinese stem translation`
+        );
+      }
+    }
+  }
+
+  // 3. Verify hydrate defaults to hidden, single-question & group toggle flip cleanly offline without AI
+  const samplePaper = api.findExamPaper('cet4-202406-3'); // Set 3 aliased to Set 2!
+  const mockQs = [1, 2, 3].map(n => ({
+    number: n,
+    blockId: `cet6-${samplePaper.id}-q${n}`,
+    stem: '',
+    options: [
+      { key: 'A', text: 'opt A' },
+      { key: 'B', text: 'opt B' },
+      { key: 'C', text: 'opt C' },
+      { key: 'D', text: 'opt D' },
+    ],
+  }));
+  await ctrl.hydrateBuiltInListeningTranslations(samplePaper, {
+    listening: { groups: [{ id: 'g0', questions: mockQs }] },
+  });
+
+  // Defaults to hidden (visible: false) & marked builtIn
+  for (const q of mockQs) {
+    const entry = ctrl.questionTranslations.get(q.blockId);
+    assert.equal(entry?.status, 'ready');
+    assert.equal(entry?.visible, false);
+    assert.equal(entry?.builtIn, true);
+  }
+
+  // Single question peek toggle on/off
+  await ctrl.toggleQuestionTranslation(mockQs[0]);
+  assert.equal(ctrl.questionTranslations.get(mockQs[0].blockId)?.visible, true);
+  assert.equal(ctrl.questionTranslations.get(mockQs[1].blockId)?.visible, false);
+  await ctrl.toggleQuestionTranslation(mockQs[0]);
+  assert.equal(ctrl.questionTranslations.get(mockQs[0].blockId)?.visible, false);
+
+  // Group toggle reveal all & hide all
+  await ctrl.toggleGroupTranslations(mockQs, true);
+  assert.ok(mockQs.every(q => ctrl.questionTranslations.get(q.blockId)?.visible === true));
+  await ctrl.toggleGroupTranslations(mockQs, false);
+  assert.ok(mockQs.every(q => ctrl.questionTranslations.get(q.blockId)?.visible === false));
 });

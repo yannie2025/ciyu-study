@@ -161,28 +161,37 @@ export function createExamWorkspaceView(
     const rightMeta = el('div', 'ciyu-paper-actions');
     rightMeta.appendChild(el('code', 'ciyu-block-id-tag', `#^${q.blockId}`));
     if (callbacks.onToggleQuestionTranslation) {
+      const isBuiltIn = Boolean(qTrans?.builtIn);
       const transBtn = el(
         'button',
         showTrans
-          ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-toggle-stable-btn'
+          ? 'ciyu-translate-chip ciyu-translate-chip--active'
           : loadingTrans
-            ? 'ciyu-translate-chip ciyu-translate-chip--loading ciyu-toggle-stable-btn'
-            : 'ciyu-translate-chip ciyu-toggle-stable-btn'
+            ? 'ciyu-translate-chip ciyu-translate-chip--loading'
+            : 'ciyu-translate-chip'
       );
       transBtn.type = 'button';
       transBtn.disabled = loadingTrans;
       transBtn.setAttribute('aria-pressed', String(showTrans));
       transBtn.title = showTrans
-        ? '隐藏本题中文译文'
+        ? '收起本题中文译文'
         : errorTrans
           ? '重新翻译本题与选项'
-          : '显示本题与选项中文翻译';
+          : isBuiltIn
+            ? '展开本题内置中文译文（离线秒开）'
+            : '显示本题与选项中文翻译';
       transBtn.append(
         createIcon('languages', 'sm'),
         el(
           'span',
           undefined,
-          loadingTrans ? '翻译中…' : showTrans ? '隐藏译文' : errorTrans ? '重试翻译' : '题目翻译'
+          loadingTrans
+            ? '翻译中…'
+            : showTrans
+              ? isBuiltIn ? '隐藏' : '隐藏译文'
+              : errorTrans
+                ? '重试翻译'
+                : isBuiltIn ? '译文' : '题目翻译'
         )
       );
       transBtn.addEventListener('click', () => callbacks.onToggleQuestionTranslation?.(q));
@@ -577,6 +586,50 @@ export function createExamWorkspaceView(
     lHead.appendChild(el('h4', undefined, 'Part II · Listening Comprehension'));
 
     const lActions = el('div', 'ciyu-toolbar-actions');
+    const allListeningQs = paper.listening.groups.flatMap((g) => g.questions);
+    if (callbacks.onToggleGroupTranslations && allListeningQs.length > 0) {
+      const qTransMap = props.questionTranslations ?? {};
+      const visibleCount = allListeningQs.filter(
+        (q) => qTransMap[q.blockId]?.status === 'ready' && qTransMap[q.blockId]?.visible
+      ).length;
+      const anyLoading = allListeningQs.some(
+        (q) => qTransMap[q.blockId]?.status === 'loading'
+      );
+      const allVisible = visibleCount === allListeningQs.length;
+      const partialVisible = visibleCount > 0 && !allVisible;
+      const allTransBtn = el(
+        'button',
+        allVisible
+          ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-translate-chip--group'
+          : partialVisible
+            ? 'ciyu-translate-chip ciyu-translate-chip--partial ciyu-translate-chip--group'
+            : 'ciyu-translate-chip ciyu-translate-chip--group'
+      );
+      allTransBtn.type = 'button';
+      allTransBtn.disabled = anyLoading;
+      allTransBtn.setAttribute('aria-pressed', String(allVisible));
+      allTransBtn.title = allVisible
+        ? '一键隐藏全部听力题译文'
+        : '一键展开全部听力题内置中文译文（可随时隐藏）';
+      allTransBtn.append(
+        createIcon('languages', 'sm'),
+        el(
+          'span',
+          undefined,
+          anyLoading
+            ? '翻译中…'
+            : allVisible
+              ? '隐藏译文'
+              : partialVisible
+                ? `译文 ${visibleCount}/${allListeningQs.length}`
+                : '题目译文'
+        )
+      );
+      allTransBtn.addEventListener('click', () =>
+        callbacks.onToggleGroupTranslations?.(allListeningQs, !allVisible)
+      );
+      lActions.appendChild(allTransBtn);
+    }
     const dlTextBtn = el(
       'button',
       paper.listening.transcriptSaved || paper.transcriptNotePath
@@ -632,19 +685,19 @@ export function createExamWorkspaceView(
     const backStepBtn = el('button', 'ciyu-paper-audio-step');
     backStepBtn.type = 'button';
     backStepBtn.title = '后退 5 秒';
-    backStepBtn.appendChild(createIcon('skip-back', 'sm'));
+    backStepBtn.appendChild(createIcon('rewind-solid', 'sm'));
     backStepBtn.addEventListener('click', () => callbacks.onStepEmbeddedAudio?.(-5));
 
     const playBtn = el('button', 'ciyu-paper-audio-play');
     playBtn.type = 'button';
     playBtn.title = paper.listening.playing ? '暂停听力' : '播放听力';
-    playBtn.appendChild(createIcon(paper.listening.playing ? 'pause' : 'play', 'sm'));
+    playBtn.appendChild(createIcon(paper.listening.playing ? 'pause-solid' : 'play-solid', 'md'));
     playBtn.addEventListener('click', () => callbacks.onToggleEmbeddedPlay?.());
 
     const fwdStepBtn = el('button', 'ciyu-paper-audio-step');
     fwdStepBtn.type = 'button';
     fwdStepBtn.title = '前进 5 秒';
-    fwdStepBtn.appendChild(createIcon('skip-forward', 'sm'));
+    fwdStepBtn.appendChild(createIcon('fast-forward-solid', 'sm'));
     fwdStepBtn.addEventListener('click', () => callbacks.onStepEmbeddedAudio?.(5));
     transport.append(backStepBtn, playBtn, fwdStepBtn);
 

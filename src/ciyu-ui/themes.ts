@@ -25,7 +25,7 @@ export interface CiyuColorThemePreset {
 
 export const DEFAULT_CUSTOM_THEME: CiyuCustomThemeColors = {
   accent: '#007aff',
-  canvasBg: '#f4f6fb',
+  canvasBg: '#f2f2f7',
   surfaceBg: '#ffffff',
   textPrimary: '#1c1c1e',
 };

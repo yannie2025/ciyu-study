@@ -798,7 +798,7 @@ export function createSettingsView(
       if (mode === 'apple-dark') {
         applyCssProps(appleWin, { 'background': '#1c1c1e' });
         applyCssProps(appleWinCard, { 'background': '#2c2c2e' });
-        applyCssProps(appleWinBar, { 'background': '#0a84ff' });
+        applyCssProps(appleWinBar, { 'background': '#4d8ef7' });
         applyCssProps(appleWinLine, { 'background': '#f5f5f7' });
       } else if (mode === 'apple-light') {
         applyCssProps(appleWin, { 'background': '#f2f2f7' });

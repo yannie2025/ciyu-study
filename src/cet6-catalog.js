@@ -205,6 +205,7 @@ class Cet6StudyController {
     this.failedByPaper = new Map();
     this.docCache = new Map();
     this.bundledTranscriptsCache = new Map();
+    this.bundledQTransCache = new Map();
     this.userAnswersByPaper = new Map();
     this.gradedPapers = new Set();
     this.selfCheckByPaper = new Map();
@@ -505,6 +506,91 @@ class Cet6StudyController {
     return '';
   }
 
+  async loadBundledListeningTranslations(level = 'cet6') {
+    const key = level === 'cet4' ? 'cet4' : 'cet6';
+    if (this.bundledQTransCache.has(key)) return this.bundledQTransCache.get(key);
+    const loading = (async () => {
+      try {
+        const root = pluginDirectory(this.plugin);
+        const adapter = this.plugin.app?.vault?.adapter;
+        if (!adapter) return null;
+        const gzPath = `${root}/transcripts/${key}-qtrans.json.gz`;
+        const jsonPath = `${root}/transcripts/${key}-qtrans.json`;
+        if (typeof adapter.readBinary === 'function') {
+          try {
+            const bin = await adapter.readBinary(gzPath);
+            if (bin && bin.byteLength > 0) {
+              const text = await gunzipBytesToUtf8(bin);
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') return parsed;
+            }
+          } catch {}
+        }
+        if (typeof adapter.read === 'function') {
+          try {
+            const text = await adapter.read(jsonPath);
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') return parsed;
+          } catch {}
+        }
+      } catch {}
+      return null;
+    })();
+    this.bundledQTransCache.set(key, loading);
+    return loading;
+  }
+
+  async getBundledListeningQuestionTranslation(paperId, questionNumber) {
+    if (!paperId || !Number.isFinite(Number(questionNumber))) return null;
+    const num = Number(questionNumber);
+    if (num < 1 || num > 25) return null;
+    const level = examLevelOf(paperId);
+    const bundle = await this.loadBundledListeningTranslations(level);
+    if (!bundle || typeof bundle !== 'object') return null;
+    const papers = bundle.papers && typeof bundle.papers === 'object' ? bundle.papers : bundle;
+    const aliases = bundle.aliases && typeof bundle.aliases === 'object' ? bundle.aliases : {};
+    let canonId = aliases[paperId] || paperId;
+    let paperMap = papers[canonId];
+    if (!paperMap) {
+      const paper = findExamPaper(paperId);
+      if (paper?.set === 3) {
+        const fallbackId = level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
+        paperMap = papers[fallbackId];
+      }
+    }
+    const raw = paperMap?.[String(num)];
+    if (!raw || typeof raw !== 'object') return null;
+    const optionsZh = {};
+    for (const k of ['A', 'B', 'C', 'D']) {
+      if (typeof raw[k] === 'string' && raw[k].trim()) optionsZh[k] = raw[k].trim();
+    }
+    const stemZh = typeof raw.stemZh === 'string' && raw.stemZh.trim() ? raw.stemZh.trim() : undefined;
+    if (!stemZh && Object.keys(optionsZh).length === 0) return null;
+    return { stemZh, optionsZh };
+  }
+
+  async hydrateBuiltInListeningTranslations(paper, doc) {
+    if (!paper?.id || !doc?.listening?.groups?.length) return;
+    const allQs = doc.listening.groups.flatMap(g => g.questions || []);
+    if (!allQs.length) return;
+    let hydrated = false;
+    for (const q of allQs) {
+      if (!q?.blockId) continue;
+      if (this.questionTranslations.has(q.blockId)) continue;
+      const builtIn = await this.getBundledListeningQuestionTranslation(paper.id, q.number);
+      if (!builtIn) continue;
+      this.questionTranslations.set(q.blockId, {
+        status: 'ready',
+        visible: false,
+        builtIn: true,
+        stemZh: builtIn.stemZh,
+        optionsZh: builtIn.optionsZh,
+      });
+      hydrated = true;
+    }
+    if (hydrated) this.notify();
+  }
+
   hasSavedTranscript(paper) {
     return this.resolveTranscriptFile(paper, true) instanceof TFile;
   }
@@ -696,6 +782,10 @@ class Cet6StudyController {
           }
         } catch {}
       }
+
+      try {
+        await this.hydrateBuiltInListeningTranslations(paper, doc);
+      } catch {}
 
       if (!this.listeningGroupId || !doc.listening.groups.some(g => g.id === this.listeningGroupId)) {
         const firstInSec = doc.listening.groups.find(g => g.section === this.listeningSection) || doc.listening.groups[0];
@@ -2483,6 +2573,24 @@ class Cet6StudyController {
     const key = question.blockId;
     let existing = this.questionTranslations.get(key);
     if (!existing) {
+      const mPaper = String(key).match(/^cet6-(.+)-q(\d+)$/);
+      const inferredPaperId = mPaper?.[1] || this.activePaperId;
+      const qNum = Number(question.number || mPaper?.[2] || 0);
+      if (qNum >= 1 && qNum <= 25 && inferredPaperId) {
+        const builtIn = await this.getBundledListeningQuestionTranslation(inferredPaperId, qNum);
+        if (builtIn) {
+          existing = {
+            status: 'ready',
+            visible: false,
+            builtIn: true,
+            stemZh: builtIn.stemZh,
+            optionsZh: builtIn.optionsZh,
+          };
+          this.questionTranslations.set(key, existing);
+        }
+      }
+    }
+    if (!existing) {
       const persisted = this.plugin.data?.questionTranslations?.[key];
       if (persisted && (persisted.stemZh || (persisted.optionsZh && Object.keys(persisted.optionsZh).length))) {
         existing = {
@@ -2657,6 +2765,7 @@ class Cet6StudyController {
         this.notify();
       },
       onToggleQuestionTranslation: q => void this.toggleQuestionTranslation(q),
+      onToggleGroupTranslations: (questions, show) => void this.toggleGroupTranslations(questions, show),
       onToggleAnswers: exp => {
         this.paperAnswersExpanded = exp;
         this.notify();

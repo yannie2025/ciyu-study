@@ -39,6 +39,10 @@ export type IconName =
   | 'headphones'
   | 'play'
   | 'pause'
+  | 'play-solid'
+  | 'pause-solid'
+  | 'rewind-solid'
+  | 'fast-forward-solid'
   | 'rotate-ccw'
   | 'repeat'
   | 'link'
@@ -128,6 +132,14 @@ const ICON_PATHS: Record<IconName, string> = {
     '<polygon points="6 3 20 12 6 21 6 3"/>',
   pause:
     '<rect x="14" y="4" width="4" height="16" rx="1"/><rect x="6" y="4" width="4" height="16" rx="1"/>',
+  'play-solid':
+    '<path d="M7.5 5.72c0-1.22 1.32-1.98 2.37-1.37l9.9 6.28c1.05.61 1.05 2.13 0 2.74l-9.9 6.28c-1.05.61-2.37-.15-2.37-1.37V5.72Z" fill="currentColor" stroke="none"/>',
+  'pause-solid':
+    '<rect x="6" y="4.5" width="4.4" height="15" rx="1.6" fill="currentColor" stroke="none"/><rect x="13.6" y="4.5" width="4.4" height="15" rx="1.6" fill="currentColor" stroke="none"/>',
+  'rewind-solid':
+    '<path d="M11.6 7.05c0-.95-1.06-1.52-1.86-1.01l-6.6 4.95c-.62.46-.62 1.56 0 2.02l6.6 4.95c.8.51 1.86-.06 1.86-1.01V7.05Z" fill="currentColor" stroke="none"/><path d="M20.4 7.05c0-.95-1.06-1.52-1.86-1.01l-6.6 4.95c-.62.46-.62 1.56 0 2.02l6.6 4.95c.8.51 1.86-.06 1.86-1.01V7.05Z" fill="currentColor" stroke="none"/>',
+  'fast-forward-solid':
+    '<path d="M3.6 7.05c0-.95 1.06-1.52 1.86-1.01l6.6 4.95c.62.46.62 1.56 0 2.02l-6.6 4.95c-.8.51-1.86-.06-1.86-1.01V7.05Z" fill="currentColor" stroke="none"/><path d="M12.4 7.05c0-.95 1.06-1.52 1.86-1.01l6.6 4.95c.62.46.62 1.56 0 2.02l-6.6 4.95c-.8.51-1.86-.06-1.86-1.01V7.05Z" fill="currentColor" stroke="none"/>',
   'rotate-ccw':
     '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
   repeat:

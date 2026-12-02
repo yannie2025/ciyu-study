@@ -56,7 +56,7 @@ const DEFAULT_SETTINGS = {
   cet6CatalogFolder: '词屿/六级题库/文字版/历年真题', lastCet6Index: '',
   speechEngine: 'human', speechAccent: 'us',
   colorTheme: 'system',
-  customTheme: { accent: '#007aff', canvasBg: '#f4f6fb', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
+  customTheme: { accent: '#007aff', canvasBg: '#f2f2f7', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
   studyTypography: { preset: 'memory-editorial', termSize: 16, bodySize: 14, lineHeight: 1.65 },
   ipadReadingLock: null,
   ipadPenOnlyLock: false,

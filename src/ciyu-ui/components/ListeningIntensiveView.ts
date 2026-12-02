@@ -208,6 +208,7 @@ export function createListeningIntensiveView(
         k,
         v.status,
         v.visible ? 1 : 0,
+        v.builtIn ? 1 : 0,
         v.stemZh || '',
         v.optionsZh ? `${v.optionsZh.A || ''}|${v.optionsZh.B || ''}|${v.optionsZh.C || ''}|${v.optionsZh.D || ''}` : '',
         v.error || '',
@@ -297,9 +298,9 @@ export function createListeningIntensiveView(
     currentClipDuration = clip.duration;
 
     if (playerPlayBtnEl) {
-      playerPlayBtnEl.setAttribute('aria-label', props.playing ? '暂停' : '播放');
+      playerPlayBtnEl.title = props.playing ? '暂停（快捷键 Space）' : '播放（快捷键 Space）';
       playerPlayBtnEl.setAttribute('aria-pressed', String(props.playing));
-      playerPlayBtnEl.replaceChildren(createIcon(props.playing ? 'pause' : 'play', 'md'));
+      playerPlayBtnEl.replaceChildren(createIcon(props.playing ? 'pause-solid' : 'play-solid', 'md'));
       const audioBarRegion = playerPlayBtnEl.closest<HTMLElement>('.ciyu-audio-bar');
       if (audioBarRegion) audioBarRegion.dataset.playing = String(Boolean(props.playing));
     }
@@ -1528,29 +1529,29 @@ export function createListeningIntensiveView(
 
       const mainRow = el('div', 'ciyu-audio-main');
 
-      const prevBtn = el('button', 'ciyu-icon-btn');
+      const transport = el('div', 'ciyu-audio-transport');
+
+      const prevBtn = el('button', 'ciyu-transport-step-btn');
       prevBtn.type = 'button';
-      prevBtn.title = '后退 5 秒';
       prevBtn.title = '后退 5 秒（快捷键 ←）';
-      prevBtn.setAttribute('aria-label', '后退 5 秒');
-      prevBtn.appendChild(createIcon('skip-back', 'sm'));
+      prevBtn.appendChild(createIcon('rewind-solid', 'md'));
       prevBtn.addEventListener('click', () => callbacks.onStepSkip?.(-5));
 
       const playBtn = el('button', 'ciyu-play-btn');
       playBtn.type = 'button';
-      playBtn.title = '播放 / 暂停（快捷键 Space）';
-      playBtn.setAttribute('aria-label', props.playing ? '暂停' : '播放');
+      playBtn.title = props.playing ? '暂停（快捷键 Space）' : '播放（快捷键 Space）';
       playBtn.setAttribute('aria-pressed', String(props.playing));
-      playBtn.appendChild(createIcon(props.playing ? 'pause' : 'play', 'md'));
+      playBtn.appendChild(createIcon(props.playing ? 'pause-solid' : 'play-solid', 'md'));
       playBtn.addEventListener('click', () => callbacks.onTogglePlay?.());
       playerPlayBtnEl = playBtn;
 
-      const nextBtn = el('button', 'ciyu-icon-btn');
+      const nextBtn = el('button', 'ciyu-transport-step-btn');
       nextBtn.type = 'button';
       nextBtn.title = '前进 5 秒（快捷键 →）';
-      nextBtn.setAttribute('aria-label', '前进 5 秒');
-      nextBtn.appendChild(createIcon('skip-forward', 'sm'));
+      nextBtn.appendChild(createIcon('fast-forward-solid', 'md'));
       nextBtn.addEventListener('click', () => callbacks.onStepSkip?.(5));
+
+      transport.append(prevBtn, playBtn, nextBtn);
 
       const scrubWrap = el('div', 'ciyu-scrubber-wrap');
       const relSec = Math.max(0, Math.min(clip.duration, props.currentTimeSec - clip.startSec));
@@ -1658,7 +1659,7 @@ export function createListeningIntensiveView(
       modeHintWrap.append(eqBars, el('span', undefined, modeHint));
       timeRow.append(curTimeSpan, modeHintWrap, durTimeSpan);
       scrubWrap.append(bar, timeRow);
-      mainRow.append(prevBtn, playBtn, nextBtn, scrubWrap);
+      mainRow.append(transport, scrubWrap);
 
       // Apple Podcasts 风格极简底排控制：单一倍速菜单胶囊 + 截取/重播/循环轻按钮
       const toolsRow = el('div', 'ciyu-audio-tools ciyu-apple-audio-tools');
@@ -1814,22 +1815,38 @@ export function createListeningIntensiveView(
       const anyLoading = activeGroup.questions.some(
         (q) => qTransMap[q.blockId]?.status === 'loading'
       );
-      const allVisible = activeGroup.questions.every(
+      const visibleCount = activeGroup.questions.filter(
         (q) => qTransMap[q.blockId]?.status === 'ready' && qTransMap[q.blockId]?.visible
-      );
+      ).length;
+      const allBuiltIn = activeGroup.questions.every((q) => Boolean(qTransMap[q.blockId]?.builtIn));
+      const allVisible = visibleCount === activeGroup.questions.length;
+      const partialVisible = visibleCount > 0 && !allVisible;
       const grpTransBtn = el(
         'button',
         allVisible
-          ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-toggle-stable-btn'
-          : 'ciyu-translate-chip ciyu-toggle-stable-btn'
+          ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-translate-chip--group'
+          : partialVisible
+            ? 'ciyu-translate-chip ciyu-translate-chip--partial ciyu-translate-chip--group'
+            : 'ciyu-translate-chip ciyu-translate-chip--group'
       );
       grpTransBtn.type = 'button';
       grpTransBtn.disabled = anyLoading;
       grpTransBtn.setAttribute('aria-pressed', String(allVisible));
-      grpTransBtn.title = allVisible ? '隐藏本组所有题目译文' : '翻译本组所有题目与选项';
+      grpTransBtn.title = allVisible
+        ? '收起本组所有题目译文'
+        : allBuiltIn
+          ? '展开本组内置中文译文（离线秒开，可随时隐藏）'
+          : '显示本组所有题目与选项中文翻译';
+      const labelText = anyLoading
+        ? '翻译中…'
+        : allVisible
+          ? '隐藏译文'
+          : partialVisible
+            ? `译文 ${visibleCount}/${activeGroup.questions.length}`
+            : '本组译文';
       grpTransBtn.append(
         createIcon('languages', 'sm'),
-        el('span', undefined, anyLoading ? '翻译中…' : allVisible ? '隐藏本组译文' : '本组译文')
+        el('span', undefined, labelText)
       );
       grpTransBtn.addEventListener('click', () =>
         callbacks.onToggleGroupTranslations?.(activeGroup.questions, !allVisible)
@@ -1983,28 +2000,37 @@ export function createListeningIntensiveView(
       const errorTrans = Boolean(qTrans?.visible && qTrans?.status === 'error');
 
       if (callbacks.onToggleQuestionTranslation) {
+        const isBuiltIn = Boolean(qTrans?.builtIn);
         const transBtn = el(
           'button',
           showTrans
-            ? 'ciyu-translate-chip ciyu-translate-chip--active ciyu-toggle-stable-btn'
+            ? 'ciyu-translate-chip ciyu-translate-chip--active'
             : loadingTrans
-              ? 'ciyu-translate-chip ciyu-translate-chip--loading ciyu-toggle-stable-btn'
-              : 'ciyu-translate-chip ciyu-toggle-stable-btn'
+              ? 'ciyu-translate-chip ciyu-translate-chip--loading'
+              : 'ciyu-translate-chip'
         );
         transBtn.type = 'button';
         transBtn.disabled = loadingTrans;
         transBtn.setAttribute('aria-pressed', String(showTrans));
         transBtn.title = showTrans
-          ? '隐藏本题中文译文'
+          ? '收起本题中文译文'
           : errorTrans
             ? '重新翻译本题与选项'
-            : '显示本题与选项中文翻译';
+            : isBuiltIn
+              ? '展开本题内置中文译文（离线秒开）'
+              : '显示本题与选项中文翻译';
         transBtn.append(
           createIcon('languages', 'sm'),
           el(
             'span',
             undefined,
-            loadingTrans ? '翻译中…' : showTrans ? '隐藏译文' : errorTrans ? '重试翻译' : '题目翻译'
+            loadingTrans
+              ? '翻译中…'
+              : showTrans
+                ? isBuiltIn ? '隐藏' : '隐藏译文'
+                : errorTrans
+                  ? '重试翻译'
+                  : isBuiltIn ? '译文' : '题目翻译'
           )
         );
         transBtn.addEventListener('click', () => callbacks.onToggleQuestionTranslation?.(q));

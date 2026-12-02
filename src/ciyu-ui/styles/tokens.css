@@ -70,13 +70,13 @@
   --ciyu-dur-base: 260ms;
   --ciyu-dur-slow: 360ms;
 
-  /* ---------- Apple 官方系统设置配色：System Blue 主点缀（浅色） ---------- */
+  /* ---------- Apple 系统设置风格：清澈纯正苹果蓝（浅色 · 锐利通透零迷雾） ---------- */
   --ciyu-accent: #007aff;
   --ciyu-accent-hover: #0066d6;
   --ciyu-accent-active: #0055b3;
-  --ciyu-accent-soft: rgba(0, 122, 255, 0.11);
-  --ciyu-accent-soft-strong: rgba(0, 122, 255, 0.18);
-  --ciyu-accent-border: rgba(0, 122, 255, 0.28);
+  --ciyu-accent-soft: rgba(0, 122, 255, 0.1);
+  --ciyu-accent-soft-strong: rgba(0, 122, 255, 0.16);
+  --ciyu-accent-border: rgba(0, 122, 255, 0.24);
   --ciyu-accent-text: #0066d6;
   --ciyu-on-accent: var(--text-on-accent, #ffffff);
 
@@ -94,8 +94,8 @@
   --ciyu-text-secondary: var(--text-muted, #636366);
   --ciyu-text-tertiary: var(--text-faint, #8e8e93);
 
-  /* ---------- 基底与稳定阅读面（柔和护眼浅白底，无刺眼反光） ---------- */
-  --ciyu-canvas-bg: var(--background-secondary, #f6f6f8);
+  /* ---------- 基底与稳定阅读面（Apple 系统设置经典清亮浅银白画布 + 纯白分组卡） ---------- */
+  --ciyu-canvas-bg: var(--background-secondary, #f2f2f7);
   --ciyu-reading-bg: rgba(255, 255, 255, 0.78);
   --ciyu-reading-bg-solid: var(--background-primary, #ffffff);
   --ciyu-reading-subtle: rgba(118, 118, 128, 0.06);
@@ -138,14 +138,14 @@
     0 0 0 1px rgba(255, 255, 255, 0.62);
 
   /* 焦点环 */
-  --ciyu-focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 4px rgba(0, 122, 255, 0.48);
+  --ciyu-focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 4px rgba(0, 122, 255, 0.42);
 
   /* 边缘折射滤镜开关（由 glass.ts 注入 SVG filter 后启用） */
   --ciyu-refraction-opacity: 1;
 }
 
 /* ==========================================================================
-   深色模式：Apple macOS / iOS 系统设置深色配色（纯中性炭灰 + System Blue/Green）
+   深色模式：Apple macOS / iOS 系统设置深色配色（纯中性炭灰 + System Blue）
    ========================================================================== */
 .theme-dark .ciyu-ui,
 .ciyu-ui.theme-dark,
@@ -153,9 +153,9 @@
   --ciyu-accent: #4d8ef7;
   --ciyu-accent-hover: #649ef9;
   --ciyu-accent-active: #3a7be5;
-  --ciyu-accent-soft: rgba(77, 142, 247, 0.13);
-  --ciyu-accent-soft-strong: rgba(77, 142, 247, 0.2);
-  --ciyu-accent-border: rgba(77, 142, 247, 0.28);
+  --ciyu-accent-soft: rgba(77, 142, 247, 0.14);
+  --ciyu-accent-soft-strong: rgba(77, 142, 247, 0.22);
+  --ciyu-accent-border: rgba(77, 142, 247, 0.3);
   --ciyu-accent-text: #7cb3ff;
   --ciyu-on-accent: #ffffff;
 

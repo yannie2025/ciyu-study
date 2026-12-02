@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.6.8';
+export const CIYU_VERSION = '1.6.10';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,26 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.6.10',
+    date: '2026-12-03',
+    title: '听力播控升级 Apple Music 实心圆角图标与纯白悬浮水晶播放键',
+    highlights: [
+      '新增 SF Symbols 风格实心圆角播控图标（play-solid / pause-solid / rewind-solid / fast-forward-solid），将精听播放器与原卷 Part II 播控升级为饱满实心 ▶/⏸ 与 Apple Music 标志性双三角 ⏪/⏩',
+      '彻底修复播放键被 Obsidian 默认按钮样式撑成方圆角的问题，升级为与顶栏白色液态玻璃枕 1:1 呼应的纯白悬浮水晶圆盘 + 清澈苹果蓝实心 ▶（暗色自动切半透高光玻璃圆盘），附带悬停浅冰蓝光泽与弹性按压微缩',
+      '浅色画布统一回归 Apple 系统设置清亮浅银白 #f2f2f7，并将液态玻璃透镜枕底、设置侧栏指示、男士说话徽章与进度条全量收口至主题强调色变量，零迷雾感且自动跟随自定义配色',
+    ],
+  },
+  {
+    version: '1.6.9',
+    date: '2026-12-03',
+    title: '全 33 套四六级听力题目内置可隐藏离线译文与 Apple 毛玻璃译文交互',
+    highlights: [
+      '为全部 15 套六级与 18 套四级真题听力（22 套唯一听力卷共 550 题 / 2,200 个 A–D 选项 + 50 条英文题干，含精确卷三共享映射）内置 gzip 离线中文译文包，macOS 与 iPadOS 零网络、零 AI 依赖 0ms 秒开',
+      '默认保持纯英文考场态，听力精听与原卷 Part II 同步提供 Apple 磨砂胶囊开关（支持单题点按偷看/收起、本组与全卷一键显隐及「译文 2/4」部分展开计数），译文采用苹果级细虚线层级、淡蓝题干译文条与弹簧柔展动效',
+      '同步净化题源解析器中选项末尾残留的 Section B/C、Questions X to Y 与 📢 杂项文字，全卷英文选项更清爽',
+    ],
+  },
   {
     version: '1.6.8',
     date: '2026-12-02',

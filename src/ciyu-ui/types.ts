@@ -989,6 +989,8 @@ export interface MistakeLinkRef {
 export interface QuestionTranslationState {
   status: 'loading' | 'ready' | 'error';
   visible: boolean;
+  /** 是否来自插件内置离线题库译文（0ms 秒开，无需 AI） */
+  builtIn?: boolean;
   stemZh?: string;
   optionsZh?: Partial<Record<'A' | 'B' | 'C' | 'D', string>>;
   error?: string;
@@ -1295,6 +1297,7 @@ export interface ExamWorkspaceCallbacks {
   }) => void;
   onViewMistakeRecord?: (mistakeRef: MistakeLinkRef) => void;
   onToggleQuestionTranslation?: (question: ExamChoiceQuestion) => void;
+  onToggleGroupTranslations?: (questions: ExamChoiceQuestion[], show: boolean) => void;
   onToggleAnswers?: (expanded: boolean) => void;
   onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect) => void;
 }

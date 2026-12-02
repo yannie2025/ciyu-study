@@ -169,6 +169,13 @@ function parseCet6PaperStructured(paper, html) {
         sectionDirections.set(followingDirections[1], followingDirections[2]);
         body = body.slice(0, followingDirections.index).trim();
       }
+      if (min === 1) {
+        body = body
+          .replace(/\s*📢[\s\S]*$/u, '')
+          .replace(/\s+Section [ABC]\s+(?:Passages|Recordings|Long Conversations|Conversations|News Reports|Lectures(?:\s+or\s+Talks)?)(?:\s+Questions\s+\d+\s+(?:to|and)\s+\d+)?\s*$/iu, '')
+          .replace(/\s+Questions\s+\d+\s+(?:to|and)\s+\d+\s*$/iu, '')
+          .trim();
+      }
       if (key && body) options.push({ key, text: body });
     }
     if (options.length !== 4 || [...'ABCD'].some(letter => !options.some(o => o.key === letter))) {
