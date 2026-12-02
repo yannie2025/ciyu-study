@@ -223,6 +223,7 @@ class Cet6StudyController {
     this.listeningAnswersExpanded = false;
     this.loadingListeningPaper = false;
     this.listeningLoadError = '';
+    this._paperLoadPromises = new Map();
     this.transcriptSaving = false;
     this.audioDownloading = false;
     this.audioDownloadPercent = 0;
@@ -341,10 +342,10 @@ class Cet6StudyController {
 
   notify() {
     if (this.plugin.lifecycle?.signal.aborted) return;
-    this.plugin.refresh(['exams']);
-    this.plugin.refreshWideCet6Views?.();
+    try { this.plugin.refresh(['exams']); } catch (err) { console.error('[ciyu-study] exams refresh failed:', err); }
+    try { this.plugin.refreshWideCet6Views?.(); } catch (err) { console.error('[ciyu-study] wide refresh failed:', err); }
     if (this.modalHandle && this.modalState?.open) {
-      this.modalHandle.update(this.buildExamModalProps());
+      try { this.modalHandle.update(this.buildExamModalProps()); } catch (err) { console.error('[ciyu-study] modal update failed:', err); }
     }
   }
 
@@ -586,88 +587,117 @@ class Cet6StudyController {
     const paper = findExamPaper(paperId) || this.activeCatalog()[0];
     if (!paper) return null;
 
-    let doc = this.docCache.get(paper.id);
-    if (!doc) {
-      this.loadingListeningPaper = true;
-      this.listeningLoadError = '';
-      this.notify();
-      try {
-        const response = await requestUrl({ url: paper.url, throw: false });
-        if (response.status !== 200 || !response.text) {
-          throw new Error(`无法连接在线题源（HTTP ${response.status || '网络未就绪'}），请检查网络连接后重试。`);
-        }
-        doc = parseCet6PaperStructured(paper, response.text);
-        this.docCache.set(paper.id, doc);
-      } catch (err) {
-        this.listeningLoadError = err?.message || '加载听力题组失败。';
-        this.loadingListeningPaper = false;
-        this.notify();
-        return null;
-      }
-      this.loadingListeningPaper = false;
+    if (this._paperLoadPromises?.has(paper.id)) {
+      return this._paperLoadPromises.get(paper.id);
     }
 
-    // 优先读取用户库内已保存的独立听力原文；若库内尚未保存，则自动回退读取插件内置双语听力原文（开箱即用）
-    let rawTranscriptText = '';
-    const transcriptFile = this.resolveTranscriptFile(paper, true);
-    if (transcriptFile instanceof TFile) {
-      try {
-        rawTranscriptText = await this.plugin.app.vault.read(transcriptFile);
-      } catch {}
-    }
-    if (!rawTranscriptText) {
-      try {
-        rawTranscriptText = await this.getBundledTranscriptMarkdown(paper);
-      } catch {}
-    }
-    if (rawTranscriptText) {
-      try {
-        const parsed = parseTranscriptMarkdownIntoSegments(rawTranscriptText, paper.id);
-        if (parsed.segments.length > 0 && doc.listening.groups.length > 0) {
-          if (parsed.groupedSegments && parsed.groupedSegments.size > 0) {
-            doc.listening.groups.forEach((grp, idx) => {
-              const matchedSegs = parsed.groupedSegments.get(idx) || [];
-              grp.segments = matchedSegs;
-              estimateSegmentTimingsForGroup(grp, idx);
-              ensureGroupSentenceUnits(grp);
-              applyExactSentenceTimingsForGroup(paper.id, grp, idx);
-              grp.timestampLevel = grp.timestampLevel === 'sentence'
-                ? 'sentence'
-                : parsed.timestampLevel !== 'none'
-                ? parsed.timestampLevel
-                : (grp.timeRangeLabel ? 'paragraph' : 'none');
-              grp.hasTimestamps = grp.timestampLevel !== 'none' || Boolean(grp.timeRangeLabel);
-            });
-          } else {
-            const perGroup = Math.max(1, Math.ceil(parsed.segments.length / doc.listening.groups.length));
-            doc.listening.groups.forEach((grp, idx) => {
-              const slice = parsed.segments.slice(idx * perGroup, (idx + 1) * perGroup);
-              grp.segments = slice.length ? slice : idx === 0 ? parsed.segments : [];
-              estimateSegmentTimingsForGroup(grp, idx);
-              ensureGroupSentenceUnits(grp);
-              applyExactSentenceTimingsForGroup(paper.id, grp, idx);
-              grp.timestampLevel = grp.timestampLevel === 'sentence'
-                ? 'sentence'
-                : parsed.timestampLevel !== 'none'
-                ? parsed.timestampLevel
-                : (grp.timeRangeLabel ? 'paragraph' : 'none');
-              grp.hasTimestamps = grp.timestampLevel !== 'none' || Boolean(grp.timeRangeLabel);
-            });
+    const task = (async () => {
+      let doc = this.docCache.get(paper.id);
+      if (!doc) {
+        this.loadingListeningPaper = true;
+        this.listeningLoadError = '';
+        try {
+          this.notify();
+          let timeoutId = null;
+          const timeoutPromise = new Promise((_, reject) => {
+            timeoutId = setTimeout(
+              () => reject(new Error('连接在线题源超时（12 秒），请检查网络或点击重试。')),
+              12000
+            );
+          });
+          let response;
+          try {
+            response = await Promise.race([
+              requestUrl({ url: paper.url, throw: false }),
+              timeoutPromise,
+            ]);
+          } finally {
+            if (timeoutId) clearTimeout(timeoutId);
           }
+          if (!response || response.status !== 200 || !response.text) {
+            throw new Error(`无法连接在线题源（HTTP ${response?.status || '网络未就绪'}），请检查网络连接后重试。`);
+          }
+          doc = parseCet6PaperStructured(paper, response.text);
+          this.docCache.set(paper.id, doc);
+        } catch (err) {
+          this.listeningLoadError = err?.message || '加载听力题组失败。';
+          return null;
+        } finally {
+          this.loadingListeningPaper = false;
         }
-      } catch {}
-    }
-
-    if (!this.listeningGroupId || !doc.listening.groups.some(g => g.id === this.listeningGroupId)) {
-      const firstInSec = doc.listening.groups.find(g => g.section === this.listeningSection) || doc.listening.groups[0];
-      if (firstInSec) {
-        this.listeningSection = firstInSec.section;
-        this.listeningGroupId = firstInSec.id;
       }
+
+      // 优先读取用户库内已保存的独立听力原文；若库内尚未保存，则自动回退读取插件内置双语听力原文（开箱即用）
+      let rawTranscriptText = '';
+      const transcriptFile = this.resolveTranscriptFile(paper, true);
+      if (transcriptFile instanceof TFile) {
+        try {
+          rawTranscriptText = await this.plugin.app.vault.read(transcriptFile);
+        } catch {}
+      }
+      if (!rawTranscriptText) {
+        try {
+          rawTranscriptText = await this.getBundledTranscriptMarkdown(paper);
+        } catch {}
+      }
+      if (rawTranscriptText) {
+        try {
+          const parsed = parseTranscriptMarkdownIntoSegments(rawTranscriptText, paper.id);
+          if (parsed.segments.length > 0 && doc.listening.groups.length > 0) {
+            if (parsed.groupedSegments && parsed.groupedSegments.size > 0) {
+              doc.listening.groups.forEach((grp, idx) => {
+                const matchedSegs = parsed.groupedSegments.get(idx) || [];
+                grp.segments = matchedSegs;
+                estimateSegmentTimingsForGroup(grp, idx);
+                ensureGroupSentenceUnits(grp);
+                applyExactSentenceTimingsForGroup(paper.id, grp, idx);
+                grp.timestampLevel = grp.timestampLevel === 'sentence'
+                  ? 'sentence'
+                  : parsed.timestampLevel !== 'none'
+                  ? parsed.timestampLevel
+                  : (grp.timeRangeLabel ? 'paragraph' : 'none');
+                grp.hasTimestamps = grp.timestampLevel !== 'none' || Boolean(grp.timeRangeLabel);
+              });
+            } else {
+              const perGroup = Math.max(1, Math.ceil(parsed.segments.length / doc.listening.groups.length));
+              doc.listening.groups.forEach((grp, idx) => {
+                const slice = parsed.segments.slice(idx * perGroup, (idx + 1) * perGroup);
+                grp.segments = slice.length ? slice : idx === 0 ? parsed.segments : [];
+                estimateSegmentTimingsForGroup(grp, idx);
+                ensureGroupSentenceUnits(grp);
+                applyExactSentenceTimingsForGroup(paper.id, grp, idx);
+                grp.timestampLevel = grp.timestampLevel === 'sentence'
+                  ? 'sentence'
+                  : parsed.timestampLevel !== 'none'
+                  ? parsed.timestampLevel
+                  : (grp.timeRangeLabel ? 'paragraph' : 'none');
+                grp.hasTimestamps = grp.timestampLevel !== 'none' || Boolean(grp.timeRangeLabel);
+              });
+            }
+          }
+        } catch {}
+      }
+
+      if (!this.listeningGroupId || !doc.listening.groups.some(g => g.id === this.listeningGroupId)) {
+        const firstInSec = doc.listening.groups.find(g => g.section === this.listeningSection) || doc.listening.groups[0];
+        if (firstInSec) {
+          this.listeningSection = firstInSec.section;
+          this.listeningGroupId = firstInSec.id;
+        }
+      }
+      this.prepareAudioForPaper(paper, doc);
+      return doc;
+    })();
+
+    this._paperLoadPromises.set(paper.id, task);
+    try {
+      return await task;
+    } finally {
+      if (this._paperLoadPromises.get(paper.id) === task) {
+        this._paperLoadPromises.delete(paper.id);
+      }
+      this.notify();
     }
-    this.prepareAudioForPaper(paper, doc);
-    this.notify();
-    return doc;
   }
 
   activeListeningGroup(paperId = this.activePaperId) {
@@ -3082,6 +3112,8 @@ class CiyuCet6WorkspaceView extends ItemView {
   }
 
   async onClose() {
+    this._wideLensHandle?.destroy?.();
+    this._wideLensHandle = null;
     this.detachProMotion?.();
     this.detachProMotion = null;
     this.destroyHandles();
@@ -3116,51 +3148,60 @@ class CiyuCet6WorkspaceView extends ItemView {
     }
 
     const mistakeCount = ctrl.mistakes().length;
-    const ver = this.plugin.manifest?.version || CiyuUI.CIYU_VERSION;
-    const headerSig = `${ctrl.subView}::${mistakeCount}::${ver}`;
+    const examLevel = ctrl.examLevel === 'cet4' ? '四级' : '六级';
+    const headerSig = `${ctrl.subView}::${mistakeCount}::${examLevel}`;
     if (this._lastHeaderSig !== headerSig) {
       this._lastHeaderSig = headerSig;
+      this._wideLensHandle?.destroy?.();
+      this._wideLensHandle = null;
       this.header.empty();
-      const brand = this.header.createDiv({ cls: 'ciyu-brand' });
-      const mark = brand.createSpan({ cls: 'ciyu-brand-mark' });
-      if (typeof CiyuUI !== 'undefined' && CiyuUI?.createBrandLogo) {
-        mark.appendChild(CiyuUI.createBrandLogo());
-      } else {
-        mark.setText('屿');
-      }
-      brand.createSpan({ cls: 'ciyu-brand-title', text: '词屿 · 四六级闭环与听力自查' });
 
-      const nav = this.header.createDiv({ cls: 'ciyu-toolbar-actions' });
-      const tabs = [
-        ['bank', '题库选卷'],
-        ['index', '真题索引'],
-        ['paper', '原卷做题'],
-        ['listening', '听力自查'],
-        ['mistakes', mistakeCount ? `错题本 (${mistakeCount})` : '错题本'],
-      ];
-      for (const [id, label] of tabs) {
-        const btn = nav.createEl('button', {
-          cls: ctrl.subView === id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-          text: label,
-          attr: { type: 'button', 'aria-current': String(ctrl.subView === id) },
-        });
-        btn.addEventListener('click', () => {
-          ctrl.subView = id;
-          if (id === 'index') ctrl.workspaceMode = 'index';
-          if (id === 'paper') {
-            ctrl.workspaceMode = 'paper';
-            void ctrl.ensurePaperLoaded(ctrl.activePaperId);
-          }
-          if (id === 'listening') void ctrl.ensurePaperLoaded(ctrl.activePaperId);
-          ctrl.notify();
-        });
-      }
+      const titleWrap = this.header.createDiv({ cls: 'ciyu-wide-title-group' });
+      titleWrap.createEl('h1', { cls: 'ciyu-wide-large-title', text: `${examLevel}真题` });
 
-      const verBadge = nav.createSpan({
-        cls: 'ciyu-version-pill',
-        attr: { title: `当前版本 v${ver}` },
+      const navHost = this.header.createDiv({
+        cls: 'ciyu-wide-seg-nav ciyu-liquid-seg-host',
+        attr: { role: 'tablist', 'aria-label': '四六级功能切换' },
       });
-      verBadge.createSpan({ cls: 'ciyu-version-text', text: `v${ver}` });
+      const tabs = [
+        ['bank', '题库'],
+        ['index', '索引'],
+        ['paper', '原卷'],
+        ['listening', '听力'],
+        ['mistakes', mistakeCount ? `错题 ${mistakeCount}` : '错题'],
+      ];
+      const navBtns = [];
+      let activeIdx = 0;
+      tabs.forEach(([id, label], idx) => {
+        const isActive = ctrl.subView === id;
+        if (isActive) activeIdx = idx;
+        const btn = navHost.createEl('button', {
+          cls: isActive ? 'ciyu-wide-seg-btn ciyu-wide-seg-btn--active' : 'ciyu-wide-seg-btn',
+          text: label,
+          attr: { type: 'button', role: 'tab', 'aria-selected': String(isActive) },
+        });
+        navBtns.push(btn);
+      });
+      if (typeof CiyuUI !== 'undefined' && CiyuUI?.attachLiquidLens) {
+        this._wideLensHandle = CiyuUI.attachLiquidLens({
+          container: navHost,
+          buttons: navBtns,
+          activeIndex: activeIdx,
+          cacheKey: 'cet6-wide-subnav',
+          onSelect: (idx) => {
+            const picked = tabs[idx]?.[0];
+            if (!picked || picked === ctrl.subView) return;
+            ctrl.subView = picked;
+            if (picked === 'index') ctrl.workspaceMode = 'index';
+            if (picked === 'paper') {
+              ctrl.workspaceMode = 'paper';
+              void ctrl.ensurePaperLoaded(ctrl.activePaperId);
+            }
+            if (picked === 'listening') void ctrl.ensurePaperLoaded(ctrl.activePaperId);
+            ctrl.notify();
+          },
+        });
+      }
     }
 
     const activeView = ctrl.subView;

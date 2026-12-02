@@ -1,4 +1,5 @@
 import { el, applyCssProps, runAsync } from '../dom';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
 import {
@@ -89,124 +90,115 @@ export function createVocabularyView(
 
   function renderSummary(): void {
     summaryHost.replaceChildren();
-    const strip = el('div', 'ciyu-surface ciyu-summary-strip ciyu-vocab-summary-card');
+    // 苹果原生极简单行工具栏：左「今日待复习 0 › · 共 N 词」，右「+」「•••」弹出带注释 UIMenu
+    const subbar = el('div', 'ciyu-apple-subbar');
 
-    const headRow = el('div', 'ciyu-vocab-summary-head');
-    const dueBtn = el('button', 'ciyu-due-pill');
+    const leftCluster = el('div', 'ciyu-apple-subbar-left');
+    const dueBtn = el('button', 'ciyu-apple-text-action');
     dueBtn.type = 'button';
     dueBtn.title = '点击进入「今日复习」，开始背诵到期单词';
     dueBtn.append(
-      el('span', undefined, '今日待复习'),
-      el('span', 'ciyu-due-count', String(props.dueTodayCount)),
-      el('span', 'ciyu-due-subhint', '开始背词 ›')
+      el('span', undefined, `待复习 ${props.dueTodayCount}`),
+      el('span', 'ciyu-apple-chevron', '›')
     );
     dueBtn.addEventListener('click', () => callbacks.onStartReview?.());
 
-    const totalBadge = el('span', 'ciyu-badge ciyu-badge--neutral', `共 ${props.items.length} 词`);
-    totalBadge.title = '当前生词本已收录的总词条数';
-    headRow.append(dueBtn, totalBadge);
+    const totalMeta = el('span', 'ciyu-apple-subbar-meta', `共 ${props.items.length} 词`);
+    leftCluster.append(dueBtn, el('span', 'ciyu-apple-subbar-dot', '·'), totalMeta);
 
-    const actions = el('div', 'ciyu-vocab-action-grid');
+    const rightCluster = el('div', 'ciyu-apple-subbar-right');
 
-    const makeToolTile = (opts: {
-      icon?: 'download' | 'plus' | 'file-text' | 'upload';
-      title: string;
-      caption: string;
-      tooltip: string;
-      primary?: boolean;
-      active?: boolean;
-      onClick: () => void;
-    }): HTMLButtonElement => {
-      const cls = [
-        'ciyu-vocab-tool-tile',
-        opts.primary ? 'ciyu-vocab-tool-tile--primary' : '',
-        opts.active ? 'ciyu-vocab-tool-tile--active' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const btn = el('button', cls);
-      btn.type = 'button';
-      btn.title = opts.tooltip;
-      if (opts.active !== undefined) {
-        btn.setAttribute('aria-pressed', String(opts.active));
+    const plusBtn = el(
+      'button',
+      editorMode?.type === 'add'
+        ? 'ciyu-apple-circle-btn ciyu-apple-circle-btn--active'
+        : 'ciyu-apple-circle-btn'
+    );
+    plusBtn.type = 'button';
+    plusBtn.title = callbacks.onOpenQuickImport ? '添加或批量导入生词' : '手动添加生词';
+    plusBtn.setAttribute('aria-label', '添加生词');
+    plusBtn.setAttribute('aria-haspopup', callbacks.onOpenQuickImport ? 'menu' : 'false');
+    plusBtn.appendChild(createIcon('plus', 'sm'));
+    plusBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (!callbacks.onOpenQuickImport) {
+        editorMode = editorMode?.type === 'add' ? null : { type: 'add' };
+        confirmingDeleteId = null;
+        renderSummary();
+        renderEditor();
+        return;
       }
-      const topLine = el('span', 'ciyu-vocab-tool-title');
-      if (opts.icon) topLine.appendChild(createIcon(opts.icon, 'sm'));
-      topLine.appendChild(el('span', undefined, opts.title));
-      btn.append(topLine, el('span', 'ciyu-vocab-tool-desc', opts.caption));
-      btn.addEventListener('click', opts.onClick);
-      return btn;
-    };
-
-    if (callbacks.onOpenQuickImport) {
-      actions.appendChild(
-        makeToolTile({
+      const addItems: AppleMenuItem[] = [
+        {
+          label: '批量导词',
+          subtitle: '粘贴词单、TXT/CSV/Anki 或从笔记提取',
           icon: 'download',
-          title: '批量导词',
-          caption: '词单 · 笔记提取',
-          tooltip: '批量粘贴单词表、导入 TXT/CSV/Anki 文件，或从当前库内笔记一键提取生词并自动补全释义',
-          primary: true,
-          onClick: () => callbacks.onOpenQuickImport?.(),
-        })
-      );
-    }
-
-    actions.appendChild(
-      makeToolTile({
-        icon: 'plus',
-        title: '手动添加',
-        caption: '新建单个生词',
-        tooltip: '展开表单手动录入 1 个新单词与释义',
-        primary: !callbacks.onOpenQuickImport,
-        active: editorMode?.type === 'add',
-        onClick: () => {
-          editorMode = editorMode?.type === 'add' ? null : { type: 'add' };
-          confirmingDeleteId = null;
-          renderSummary();
-          renderEditor();
+          onSelect: () => callbacks.onOpenQuickImport?.(),
         },
-      })
-    );
-
-    actions.appendChild(
-      makeToolTile({
-        icon: 'file-text',
-        title: '文档互导',
-        caption: 'PDF · Word · PPT',
-        tooltip: '将生词本导出为可打印 PDF / Word (.docx) / PPTX，或从文档/PPT 照片导入',
-        active: activeToolDrawer === 'doc',
-        onClick: () => {
-          activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
-          renderSummary();
+        {
+          label: '手动添加',
+          subtitle: '新建单个生词与释义',
+          icon: 'plus',
+          checked: editorMode?.type === 'add',
+          onSelect: () => {
+            editorMode = editorMode?.type === 'add' ? null : { type: 'add' };
+            confirmingDeleteId = null;
+            renderSummary();
+            renderEditor();
+          },
         },
-      })
-    );
+      ];
+      toggleAppleMenu(plusBtn, addItems, { align: 'right', minWidth: 230, ariaLabel: '添加生词选项' });
+    });
 
-    actions.appendChild(
-      makeToolTile({
-        title: '排版 Aa',
-        caption: '字体 · 字号行距',
-        tooltip: '切换生词本字体预设或自由调整字号与行距（导出文档时同步生效）',
-        active: activeToolDrawer === 'typo',
-        onClick: () => {
-          activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
-          renderSummary();
+    const moreBtn = el(
+      'button',
+      activeToolDrawer
+        ? 'ciyu-apple-circle-btn ciyu-apple-circle-btn--active'
+        : 'ciyu-apple-circle-btn'
+    );
+    moreBtn.type = 'button';
+    moreBtn.title = '文档互导 · 排版 Aa · 导出 Anki';
+    moreBtn.setAttribute('aria-label', '生词本更多操作');
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const moreItems: AppleMenuItem[] = [
+        {
+          label: '文档互导',
+          subtitle: '导出或导入 PDF · Word · PPT',
+          icon: 'file-text',
+          checked: activeToolDrawer === 'doc',
+          onSelect: () => {
+            activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+            renderSummary();
+          },
         },
-      })
-    );
+        {
+          label: '排版 Aa',
+          subtitle: '切换字体预设、字号与行距',
+          icon: 'sliders',
+          checked: activeToolDrawer === 'typo',
+          onSelect: () => {
+            activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
+            renderSummary();
+          },
+        },
+        { type: 'separator' },
+        {
+          label: '导出 Anki',
+          subtitle: '生成 .tsv 牌组导入 Anki 记忆',
+          icon: 'upload',
+          onSelect: () => callbacks.onExportAnki?.(),
+        },
+      ];
+      toggleAppleMenu(moreBtn, moreItems, { align: 'right', minWidth: 232, ariaLabel: '生词本工具菜单' });
+    });
 
-    actions.appendChild(
-      makeToolTile({
-        icon: 'upload',
-        title: '导出 Anki',
-        caption: '生成 .tsv 牌组',
-        tooltip: '一键导出整个生词本为 UTF-8 .tsv 文件，可直接导入 Anki 记忆软件',
-        onClick: () => callbacks.onExportAnki?.(),
-      })
-    );
-
-    strip.append(headRow, actions);
-    summaryHost.appendChild(strip);
+    rightCluster.append(plusBtn, moreBtn);
+    subbar.append(leftCluster, rightCluster);
+    summaryHost.appendChild(subbar);
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
       summaryHost.appendChild(

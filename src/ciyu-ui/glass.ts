@@ -94,8 +94,6 @@ export function ensureLiquidGlassFilter(doc: Document = document): void {
     })
   );
   defs.appendChild(filter);
-
-  defs.appendChild(filter);
   svg.appendChild(defs);
   (doc.body || doc.documentElement)?.appendChild(svg);
 }

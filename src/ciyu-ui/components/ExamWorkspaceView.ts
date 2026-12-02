@@ -1,5 +1,6 @@
 import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens } from './LiquidSegmented';
 import type {
   Cet6AudioAvailability,
@@ -253,75 +254,103 @@ export function createExamWorkspaceView(
   }
 
   function renderIndex(): void {
-    const topBar = el('div', 'ciyu-glass ciyu-vault-bar');
-    const leftMeta = el('div', 'ciyu-vault-meta');
-    if (callbacks.onBackToBank) {
-      const backBtn = el('button', 'ciyu-mini-btn');
-      backBtn.type = 'button';
-      backBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '返回题库'));
-      backBtn.addEventListener('click', () => callbacks.onBackToBank?.());
-      leftMeta.appendChild(backBtn);
-    }
-    const chip = el('span', 'ciyu-vault-chip', `真题索引.md · ${props.vaultName}`);
-    const targetSpan = el(
-      'span',
-      'ciyu-folder-path',
-      props.indexNotePath ?? '词屿/六级题库/真题索引.md'
+    const allPapers = props.sessions.flatMap((s) => s.papers);
+    const importedCount = allPapers.filter((p) => p.status === 'downloaded').length;
+
+    // 苹果无框副顶栏：已导入进度 + 右侧「•••」UIMenu
+    const topBar = el('div', 'ciyu-apple-subbar');
+    const leftMeta = el('div', 'ciyu-apple-subbar-left');
+    leftMeta.appendChild(
+      el('span', 'ciyu-apple-subbar-meta', `已导入 ${importedCount} / ${allPapers.length} 套真题`)
     );
-    leftMeta.append(chip, targetSpan);
 
-    const topActions = el('div', 'ciyu-toolbar-actions');
-    if (props.indexNotePath) {
-      const openIdxBtn = el('button', 'ciyu-mini-btn');
-      openIdxBtn.type = 'button';
-      openIdxBtn.append(createIcon('file-text', 'sm'), el('span', undefined, '打开索引笔记'));
-      openIdxBtn.addEventListener('click', () =>
-        callbacks.onOpenIndexNote?.(props.indexNotePath!)
-      );
-      topActions.appendChild(openIdxBtn);
-    }
-    if (callbacks.onOpenMistakeBook) {
-      const misBtn = el('button', 'ciyu-mini-btn');
-      misBtn.type = 'button';
-      misBtn.append(createIcon('flag', 'sm'), el('span', undefined, '六级错题索引'));
-      misBtn.addEventListener('click', () => callbacks.onOpenMistakeBook?.());
-      topActions.appendChild(misBtn);
-    }
-
-    topBar.append(leftMeta, topActions);
+    const rightMeta = el('div', 'ciyu-apple-subbar-right');
+    const idxMoreBtn = el('button', 'ciyu-apple-circle-btn');
+    idxMoreBtn.type = 'button';
+    idxMoreBtn.title = '索引笔记 · 错题本';
+    idxMoreBtn.setAttribute('aria-haspopup', 'menu');
+    idxMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    idxMoreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menuItems: AppleMenuItem[] = [];
+      if (props.indexNotePath) {
+        menuItems.push({
+          label: '打开真题索引笔记',
+          subtitle: props.indexNotePath,
+          icon: 'file-text',
+          onSelect: () => callbacks.onOpenIndexNote?.(props.indexNotePath!),
+        });
+      }
+      if (callbacks.onOpenMistakeBook) {
+        menuItems.push({
+          label: '打开错题本',
+          subtitle: '查看与复盘全部已收集错题',
+          icon: 'flag',
+          onSelect: () => callbacks.onOpenMistakeBook?.(),
+        });
+      }
+      if (callbacks.onBackToBank) {
+        menuItems.push({
+          label: '返回题库选卷',
+          subtitle: '下载或管理更多历年真题',
+          icon: 'arrow-left',
+          onSelect: () => callbacks.onBackToBank?.(),
+        });
+      }
+      if (menuItems.length > 0) {
+        toggleAppleMenu(idxMoreBtn, menuItems, { align: 'right', minWidth: 244 });
+      }
+    });
+    rightMeta.appendChild(idxMoreBtn);
+    topBar.append(leftMeta, rightMeta);
     host.appendChild(topBar);
 
     const filterBar = el('div', 'ciyu-index-filter-bar');
-    const filterPills = el('div', 'ciyu-filter-pills');
+    const filterNav = el('div', 'ciyu-apple-segmented');
+    filterNav.setAttribute('role', 'tablist');
     const filters: Array<{ id: ExamIndexFilter; label: string }> = [
-      { id: 'all', label: '全部套卷' },
+      { id: 'all', label: '全部' },
       { id: 'downloaded', label: '已导入' },
       { id: 'with_audio', label: '含听力' },
       { id: 'pending', label: '未导入' },
     ];
-    for (const f of filters) {
+    const filterBtns: HTMLButtonElement[] = [];
+    let activeFilterIdx = 0;
+    filters.forEach((f, idx) => {
+      const active = props.filter === f.id;
+      if (active) activeFilterIdx = idx;
       const btn = el(
         'button',
-        props.filter === f.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
         f.label
       );
       btn.type = 'button';
-      btn.setAttribute('aria-pressed', String(props.filter === f.id));
-      btn.addEventListener('click', () => callbacks.onFilterChange?.(f.id));
-      filterPills.appendChild(btn);
-    }
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(active));
+      filterBtns.push(btn);
+      filterNav.appendChild(btn);
+    });
+    attachLiquidLens({
+      container: filterNav,
+      buttons: filterBtns,
+      activeIndex: activeFilterIdx,
+      cacheKey: 'cet6-index-filter',
+      onSelect: (idx) => {
+        const next = filters[idx]?.id;
+        if (next && next !== props.filter) callbacks.onFilterChange?.(next);
+      },
+    });
+
     if (root.ownerDocument.activeElement !== searchInput && searchInput.value !== props.searchQuery) {
       searchInput.value = props.searchQuery;
     }
-    filterBar.append(filterPills, searchCapsule);
+    filterBar.append(filterNav, searchCapsule);
     host.appendChild(filterBar);
 
-    const table = el('div', 'ciyu-index-table');
+    const table = el('ul', 'ciyu-surface ciyu-apple-inset-list');
     table.setAttribute('role', 'list');
-    table.setAttribute('aria-label', '可点击真题索引列表');
 
     const q = props.searchQuery.trim().toLowerCase();
-    const allPapers = props.sessions.flatMap((s) => s.papers);
     const filtered = allPapers.filter((p) => {
       if (props.filter === 'downloaded' && p.status !== 'downloaded') return false;
       if (
@@ -339,44 +368,43 @@ export function createExamWorkspaceView(
     });
 
     for (const paper of filtered) {
-      const row = el('div', 'ciyu-surface ciyu-index-row');
+      const row = el('li', 'ciyu-apple-paper-row');
       row.setAttribute('role', 'listitem');
 
-      const main = el('div', 'ciyu-index-row-main');
+      const main = el('div', 'ciyu-apple-paper-row-text');
       main.appendChild(
-        el('span', 'ciyu-index-row-title', `${paper.session} · 第 ${paper.setNumber} 套`)
+        el('span', 'ciyu-apple-paper-row-title', `${paper.session} · 第 ${paper.setNumber} 套`)
       );
-
-      const badges = el('div', 'ciyu-index-row-badges');
       const st = statusTag(paper.status);
       const au = audioTag(paper.audioStatus);
-      badges.append(el('span', st.cls, st.label), el('span', au.cls, au.label));
-      if (paper.notePath) {
-        badges.appendChild(el('span', 'ciyu-next-review-tag', paper.notePath));
-      }
-      main.appendChild(badges);
+      main.appendChild(
+        el('span', 'ciyu-apple-paper-row-sub', `${st.label} · ${au.label}`)
+      );
 
-      const actions = el('div', 'ciyu-paper-actions');
+      const actions = el('div', 'ciyu-apple-paper-row-actions');
       if (paper.status === 'downloaded') {
-        const readBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '打开试卷');
+        const readBtn = el('button', 'ciyu-apple-row-pill', '原卷');
         readBtn.type = 'button';
         readBtn.addEventListener('click', () => callbacks.onSelectPaper?.(paper.id));
 
-        const listenBtn = el('button', 'ciyu-mini-btn');
+        const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
         listenBtn.type = 'button';
-        listenBtn.append(createIcon('headphones', 'sm'), el('span', undefined, '逐段精听'));
+        listenBtn.title = '逐段精听与原文对照';
+        listenBtn.appendChild(createIcon('headphones', 'sm'));
         listenBtn.addEventListener('click', () => callbacks.onOpenPaperListening?.(paper.id));
 
         actions.append(readBtn, listenBtn);
 
         if (paper.notePath) {
-          const noteBtn = el('button', 'ciyu-mini-btn', '笔记文件');
+          const noteBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
           noteBtn.type = 'button';
+          noteBtn.title = '打开 Markdown 笔记';
+          noteBtn.appendChild(createIcon('file-text', 'sm'));
           noteBtn.addEventListener('click', () => callbacks.onOpenLocalNote?.(paper.notePath!));
           actions.appendChild(noteBtn);
         }
       } else {
-        const dlBtn = el('button', 'ciyu-mini-btn', '回题库导入');
+        const dlBtn = el('button', 'ciyu-apple-row-pill', '去导入');
         dlBtn.type = 'button';
         dlBtn.addEventListener('click', () =>
           callbacks.onBackToBank ? callbacks.onBackToBank() : callbacks.onOpenBatchDownloadModal?.()
@@ -398,42 +426,88 @@ export function createExamWorkspaceView(
       return;
     }
 
-    // 1. 卷首导航栏
-    const header = el('header', 'ciyu-topbar-nav');
-    const left = el('div', 'ciyu-paper-info');
-    const backIdx = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+    const allObjQuestions = [
+      ...paper.listening.groups.flatMap((g) => g.questions),
+      ...paper.bankedCloze.questions,
+      ...paper.matching.questions,
+      ...paper.carefulReading.passages.flatMap((p) => p.questions),
+    ];
+    const answered = allObjQuestions.filter((q) => Boolean(q.selectedKey));
+    const wrongAnswered = answered.filter((q) => q.selectedKey !== q.answerKey);
+
+    // 1. 苹果原生无框原卷单行顶栏（左返回+标题，右进度+判分+「•••」UIMenu）
+    const header = el('header', 'ciyu-apple-paper-head');
+    const left = el('div', 'ciyu-apple-subbar-left');
+    const backIdx = el('button', 'ciyu-nav-back-btn');
     backIdx.type = 'button';
-    backIdx.append(createIcon('arrow-left', 'sm'), el('span', undefined, '真题索引'));
+    backIdx.append(createIcon('arrow-left', 'sm'), el('span', undefined, '索引'));
     backIdx.addEventListener('click', () => callbacks.onChangeMode?.('index'));
-    left.append(backIdx, el('strong', 'ciyu-settings-title', paper.title));
+    left.append(backIdx, el('strong', 'ciyu-apple-paper-head-title', paper.title));
 
-    const right = el('div', 'ciyu-toolbar-actions');
-    const listenBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
-    listenBtn.type = 'button';
-    listenBtn.append(createIcon('headphones', 'sm'), el('span', undefined, '选段精听'));
-    listenBtn.addEventListener('click', () => callbacks.onOpenPaperListening?.(paper.paperId));
-    right.appendChild(listenBtn);
+    const right = el('div', 'ciyu-apple-subbar-right');
+    right.appendChild(
+      el('span', 'ciyu-apple-subbar-meta', `${answered.length}/${allObjQuestions.length}`)
+    );
 
-    if (callbacks.onOpenMistakeBook) {
-      const misBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
-      misBtn.type = 'button';
-      misBtn.append(createIcon('flag', 'sm'), el('span', undefined, '错题本'));
-      misBtn.addEventListener('click', () => callbacks.onOpenMistakeBook?.());
-      right.appendChild(misBtn);
-    }
+    const submitBtn = el(
+      'button',
+      props.graded ? 'ciyu-apple-wide-pill' : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+      props.graded ? '重判' : '交卷判分'
+    );
+    submitBtn.type = 'button';
+    submitBtn.addEventListener('click', () => callbacks.onSubmitGrading?.());
+    right.appendChild(submitBtn);
 
-    if (paper.notePath) {
-      const noteBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
-      noteBtn.type = 'button';
-      noteBtn.append(createIcon('file-text', 'sm'), el('span', undefined, 'Markdown 笔记'));
-      noteBtn.addEventListener('click', () => callbacks.onOpenLocalNote?.(paper.notePath!));
-      right.appendChild(noteBtn);
-    }
+    const paperMoreBtn = el('button', 'ciyu-apple-circle-btn');
+    paperMoreBtn.type = 'button';
+    paperMoreBtn.title = '精听 · 错题本 · Markdown 笔记';
+    paperMoreBtn.setAttribute('aria-haspopup', 'menu');
+    paperMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    paperMoreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menuItems: AppleMenuItem[] = [
+        {
+          label: '逐段听力精听',
+          subtitle: '进入双栏听力自查与中英原文对照',
+          icon: 'headphones',
+          onSelect: () => callbacks.onOpenPaperListening?.(paper.paperId),
+        },
+      ];
+      if (props.graded && wrongAnswered.length > 0) {
+        menuItems.push({
+          label: `归集本次错题 (${wrongAnswered.length})`,
+          subtitle: '一键写入四六级错题本与双链索引',
+          icon: 'flag',
+          onSelect: () => callbacks.onAddAllWrongToMistakes?.(),
+        });
+      }
+      if (callbacks.onOpenMistakeBook) {
+        menuItems.push({
+          label: '打开错题本',
+          subtitle: '查看已收集的四六级错题记录',
+          icon: 'flag',
+          onSelect: () => callbacks.onOpenMistakeBook?.(),
+        });
+      }
+      if (paper.notePath) {
+        menuItems.push(
+          { type: 'separator' },
+          {
+            label: '打开 Markdown 原卷笔记',
+            subtitle: paper.notePath,
+            icon: 'file-text',
+            onSelect: () => callbacks.onOpenLocalNote?.(paper.notePath!),
+          }
+        );
+      }
+      toggleAppleMenu(paperMoreBtn, menuItems, { align: 'right', minWidth: 244 });
+    });
+    right.appendChild(paperMoreBtn);
 
     header.append(left, right);
     host.appendChild(header);
 
-    // 2. 卷首可跳转目录（Sticky TOC · 悬浮液态玻璃透镜）
+    // 2. 卷首可跳转目录（Sticky TOC · 真光学液态玻璃水滴）
     const toc = el('nav', 'ciyu-glass ciyu-glass-refract ciyu-paper-jumper');
     toc.setAttribute('aria-label', '卷首分节目录');
     const tocBtns: HTMLButtonElement[] = [];
@@ -462,49 +536,30 @@ export function createExamWorkspaceView(
     });
     host.appendChild(toc);
 
-    // 交卷自动判分与批量错题收集栏
-    const allObjQuestions = [
-      ...paper.listening.groups.flatMap((g) => g.questions),
-      ...paper.bankedCloze.questions,
-      ...paper.matching.questions,
-      ...paper.carefulReading.passages.flatMap((p) => p.questions),
-    ];
-    const answered = allObjQuestions.filter((q) => Boolean(q.selectedKey));
-    const wrongAnswered = answered.filter((q) => q.selectedKey !== q.answerKey);
-
-    const gradeStrip = el('div', 'ciyu-banner');
-    const gradeLeft = el('div', 'ciyu-banner-main');
-    gradeLeft.appendChild(
-      el(
-        'span',
-        undefined,
-        props.graded
-          ? `已判分：已作答 ${answered.length} 题，答错 ${wrongAnswered.length} 题（正文英文支持划词查词与加生词）。`
-          : `做题进度：已作答 ${answered.length} / ${allObjQuestions.length} 道示例题 · 点击题旁「加入错题」或交卷自动汇总错题。`
-      )
-    );
-    const gradeActions = el('div', 'ciyu-toolbar-actions');
-    const submitBtn = el(
-      'button',
-      props.graded ? 'ciyu-btn ciyu-btn--glass ciyu-btn--sm' : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-      props.graded ? '重新判分' : '交卷自动判分'
-    );
-    submitBtn.type = 'button';
-    submitBtn.addEventListener('click', () => callbacks.onSubmitGrading?.());
-    gradeActions.appendChild(submitBtn);
-
-    if (props.graded && wrongAnswered.length > 0) {
-      const batchWrongBtn = el(
-        'button',
-        'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-        `将本次错题加入错题本 (${wrongAnswered.length})`
+    // 仅在交卷判分后呈现简洁成绩单，平时释放首屏视野
+    if (props.graded) {
+      const gradeStrip = el('div', 'ciyu-banner ciyu-banner--ok');
+      const gradeLeft = el('div', 'ciyu-banner-main');
+      gradeLeft.appendChild(
+        el(
+          'span',
+          undefined,
+          `已判分：作答 ${answered.length} 题，答错 ${wrongAnswered.length} 题`
+        )
       );
-      batchWrongBtn.type = 'button';
-      batchWrongBtn.addEventListener('click', () => callbacks.onAddAllWrongToMistakes?.());
-      gradeActions.appendChild(batchWrongBtn);
+      gradeStrip.appendChild(gradeLeft);
+      if (wrongAnswered.length > 0) {
+        const batchWrongBtn = el(
+          'button',
+          'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+          `归集 ${wrongAnswered.length} 道错题`
+        );
+        batchWrongBtn.type = 'button';
+        batchWrongBtn.addEventListener('click', () => callbacks.onAddAllWrongToMistakes?.());
+        gradeStrip.appendChild(batchWrongBtn);
+      }
+      host.appendChild(gradeStrip);
     }
-    gradeStrip.append(gradeLeft, gradeActions);
-    host.appendChild(gradeStrip);
 
     // 3. Part I · 写作
     const writingSec = el('section', 'ciyu-surface ciyu-paper-section');
@@ -526,18 +581,33 @@ export function createExamWorkspaceView(
     const lActions = el('div', 'ciyu-toolbar-actions');
     const dlTextBtn = el(
       'button',
-      paper.listening.transcriptSaved
+      paper.listening.transcriptSaved || paper.transcriptNotePath
         ? 'ciyu-mini-btn ciyu-mini-btn--accent'
         : 'ciyu-mini-btn'
     );
     dlTextBtn.type = 'button';
     dlTextBtn.append(
-      createIcon(paper.listening.transcriptSaved ? 'check' : 'download', 'sm'),
-      el('span', undefined, paper.listening.transcriptSaved ? '已下载全文' : '下载全文')
+      createIcon(paper.transcriptNotePath ? 'file-text' : paper.listening.transcriptSaved ? 'check' : 'download', 'sm'),
+      el('span', undefined, paper.transcriptNotePath ? '全文笔记' : paper.listening.transcriptSaved ? '已存全文' : '下载全文')
     );
-    dlTextBtn.addEventListener('click', () =>
-      callbacks.onDownloadTranscriptMarkdown?.(paper.paperId)
-    );
+    dlTextBtn.addEventListener('click', () => {
+      if (paper.transcriptNotePath) {
+        callbacks.onOpenLocalNote?.(paper.transcriptNotePath);
+      } else {
+        callbacks.onDownloadTranscriptMarkdown?.(paper.paperId);
+      }
+    });
+
+    if (paper.sharedListeningNotePath && !paper.transcriptNotePath) {
+      const sharedBtn = el('button', 'ciyu-mini-btn');
+      sharedBtn.type = 'button';
+      sharedBtn.title = `共用同考次听力原文：${paper.sharedListeningNotePath}`;
+      sharedBtn.append(createIcon('link', 'sm'), el('span', undefined, '共用原文'));
+      sharedBtn.addEventListener('click', () =>
+        callbacks.onOpenLocalNote?.(paper.sharedListeningNotePath!)
+      );
+      lActions.appendChild(sharedBtn);
+    }
 
     const dlAudioBtn = el(
       'button',
@@ -556,86 +626,66 @@ export function createExamWorkspaceView(
     lHead.appendChild(lActions);
     listeningSec.appendChild(lHead);
 
-    // 试卷内跳转至听力原文 Markdown 的链接（点击「下载全文」后自动出现，或共用同考次原文）
-    if (paper.transcriptNotePath || paper.sharedListeningNotePath) {
-      const linkRow = el('div', 'ciyu-toolbar-actions');
-      if (paper.transcriptNotePath) {
-        const trNoteBtn = el('button', 'ciyu-note-link');
-        trNoteBtn.type = 'button';
-        trNoteBtn.append(
-          createIcon('file-text', 'sm'),
-          el('span', undefined, `听力全文笔记：[[${paper.transcriptNotePath}|打开对照全文]]`)
-        );
-        trNoteBtn.addEventListener('click', () =>
-          callbacks.onOpenLocalNote?.(paper.transcriptNotePath!)
-        );
-        linkRow.appendChild(trNoteBtn);
-      }
-      if (paper.sharedListeningNotePath) {
-        const sharedBtn = el('button', 'ciyu-note-link');
-        sharedBtn.type = 'button';
-        sharedBtn.append(
-          createIcon('link', 'sm'),
-          el('span', undefined, `本套与同考次共用听力：[[${paper.sharedListeningNotePath}]]`)
-        );
-        sharedBtn.addEventListener('click', () =>
-          callbacks.onOpenLocalNote?.(paper.sharedListeningNotePath!)
-        );
-        linkRow.appendChild(sharedBtn);
-      }
-      listeningSec.appendChild(linkRow);
-    }
+    // 内嵌苹果轻量化双排播放栏（严格自适应分屏窄宽，零文字遮挡、零卡片套娃）
+    const embedPlayer = el('div', 'ciyu-paper-audio-bar');
+    const pTop = el('div', 'ciyu-paper-audio-top');
 
-    // 内嵌在线音频控制栏（播放/暂停/进度/倍速/前后跳转）
-    const embedPlayer = el('div', 'ciyu-glass ciyu-audio-bar');
-    const pRow = el('div', 'ciyu-audio-main');
-
-    const backStepBtn = el('button', 'ciyu-icon-btn');
+    const transport = el('div', 'ciyu-paper-audio-controls');
+    const backStepBtn = el('button', 'ciyu-paper-audio-step');
     backStepBtn.type = 'button';
     backStepBtn.title = '后退 5 秒';
-    backStepBtn.setAttribute('aria-label', '后退 5 秒');
     backStepBtn.appendChild(createIcon('skip-back', 'sm'));
     backStepBtn.addEventListener('click', () => callbacks.onStepEmbeddedAudio?.(-5));
 
-    const playBtn = el('button', 'ciyu-play-btn');
+    const playBtn = el('button', 'ciyu-paper-audio-play');
     playBtn.type = 'button';
-    playBtn.setAttribute('aria-label', paper.listening.playing ? '暂停听力' : '播放听力');
+    playBtn.title = paper.listening.playing ? '暂停听力' : '播放听力';
     playBtn.appendChild(createIcon(paper.listening.playing ? 'pause' : 'play', 'sm'));
     playBtn.addEventListener('click', () => callbacks.onToggleEmbeddedPlay?.());
 
-    const fwdStepBtn = el('button', 'ciyu-icon-btn');
+    const fwdStepBtn = el('button', 'ciyu-paper-audio-step');
     fwdStepBtn.type = 'button';
     fwdStepBtn.title = '前进 5 秒';
-    fwdStepBtn.setAttribute('aria-label', '前进 5 秒');
     fwdStepBtn.appendChild(createIcon('skip-forward', 'sm'));
     fwdStepBtn.addEventListener('click', () => callbacks.onStepEmbeddedAudio?.(5));
+    transport.append(backStepBtn, playBtn, fwdStepBtn);
 
-    const curSec = paper.listening.currentTimeSec ?? 16;
-    const totSec = paper.listening.durationSec ?? 49;
-    const scrub = el('div', 'ciyu-scrubber-wrap');
+    const curSec = paper.listening.currentTimeSec ?? 0;
+    const totSec = paper.listening.durationSec ?? 0;
+    const scrub = el('div', 'ciyu-paper-audio-scrub');
     const track = el('div', 'ciyu-progress-track');
     const fill = el('div', 'ciyu-progress-fill');
-    fill.style.width = `${Math.min(100, (curSec / Math.max(1, totSec)) * 100)}%`;
+    fill.style.width = `${totSec > 0 ? Math.min(100, (curSec / totSec) * 100) : 0}%`;
     track.appendChild(fill);
-    const timeMeta = el('div', 'ciyu-time-row');
-    timeMeta.append(
-      el('span', undefined, `${formatClock(curSec)} / ${formatClock(totSec)}`),
-      el('span', undefined, `倍速 ${paper.listening.playbackRate ?? 1}× · 在线/本地自适应`)
+    const timeRow = el('div', 'ciyu-paper-audio-times');
+    timeRow.append(
+      el('span', undefined, formatClock(curSec)),
+      el('span', undefined, totSec > 0 ? formatClock(totSec) : '--:--')
     );
-    scrub.append(track, timeMeta);
+    scrub.append(track, timeRow);
 
-    const intensiveJumpBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+    pTop.append(transport, scrub);
+
+    const pFoot = el('div', 'ciyu-paper-audio-foot');
+    const rateVal = paper.listening.playbackRate ?? 1;
+    const sourceLabel = paper.listening.audioSaved ? '离线音频' : '在线播放';
+    pFoot.appendChild(
+      el('span', 'ciyu-paper-audio-meta', `${rateVal}× 倍速 · ${sourceLabel}`)
+    );
+
+    const intensiveJumpBtn = el('button', 'ciyu-paper-audio-jump');
     intensiveJumpBtn.type = 'button';
+    intensiveJumpBtn.title = '进入逐段精听与中英原文对照模式';
     intensiveJumpBtn.append(
       createIcon('headphones', 'sm'),
-      el('span', undefined, '逐段精听与原文对照')
+      el('span', undefined, '逐段精听')
     );
     intensiveJumpBtn.addEventListener('click', () =>
       callbacks.onOpenPaperListening?.(paper.paperId)
     );
+    pFoot.appendChild(intensiveJumpBtn);
 
-    pRow.append(backStepBtn, playBtn, fwdStepBtn, scrub, intensiveJumpBtn);
-    embedPlayer.appendChild(pRow);
+    embedPlayer.append(pTop, pFoot);
     listeningSec.appendChild(embedPlayer);
 
     listeningSec.appendChild(

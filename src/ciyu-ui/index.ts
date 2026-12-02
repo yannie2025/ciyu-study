@@ -15,6 +15,8 @@ export { ensureLiquidGlassFilter, applyGlassPreferences } from './glass';
 export { applyProMotionToRoot, attachAdaptiveProMotion, getProMotionState, probeDisplayRefreshRate, normalizeDragVelocity, type ProMotionState, type RefreshTier } from './promotion';
 export { showCiyuToast, destroyCiyuToasts, type CiyuToastTone, type CiyuToastOptions, type CiyuToastHandle } from './toast';
 export { createSegmentedNav, type SegmentedNavProps, type SegmentedNavCallbacks } from './components/SegmentedNav';
+export { attachLiquidLens } from './components/LiquidSegmented';
+export { toggleAppleMenu, closeActiveAppleMenu, type AppleMenuItem, type AppleMenuOptions } from './components/AppleMenu';
 export { createResultCard } from './components/ResultCard';
 export { createLookupView } from './components/LookupView';
 export { createSelectionPopover } from './components/SelectionPopover';

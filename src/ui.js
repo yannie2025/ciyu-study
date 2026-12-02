@@ -1590,6 +1590,33 @@ class StudyView extends ItemView {
           draft.settings.sidebarWidthPx = Math.round(widthPx);
         }, []);
       }),
+      onCollapseSidebar: () => safeUi(() => {
+        this.plugin.ipadPencil?.hidePeekCard?.();
+        this.plugin.ipadPencil?.hideRangeActionBar?.();
+        this.plugin.ipadPencil?.hideWordHighlight?.();
+        const ws = this.app?.workspace;
+        const leafRoot = this.leaf?.getRoot?.();
+        const targetSplit =
+          leafRoot && (leafRoot === ws?.rightSplit || leafRoot === ws?.leftSplit)
+            ? leafRoot
+            : ws?.rightSplit;
+        if (targetSplit) {
+          if (typeof targetSplit.collapse === 'function') {
+            try { targetSplit.collapse(); } catch {}
+          }
+          // iPadOS 分屏常驻（pinned）状态下若单次 collapse 未折叠，先取消固定再一键收起
+          if (targetSplit.collapsed === false) {
+            if (typeof targetSplit.setPinned === 'function') {
+              try { targetSplit.setPinned(false); } catch {}
+            }
+            if (typeof targetSplit.collapse === 'function') {
+              try { targetSplit.collapse(); } catch {}
+            }
+          }
+          if (targetSplit.collapsed !== false) return;
+        }
+        this.app?.commands?.executeCommandById?.('app:toggle-right-sidebar');
+      }),
       onReloadApp: () => safeUi(() => this.plugin.modelUi?.reloadPlugin?.()),
       ...(this.plugin.cet6Controller ? {
         onExamSubViewChange: subView => {

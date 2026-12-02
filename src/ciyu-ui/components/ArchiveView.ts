@@ -1,4 +1,5 @@
 import { el, runAsync } from '../dom';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { createIcon } from '../icons';
 import {
   applyStudyTypographyVars,
@@ -103,66 +104,56 @@ export function createArchiveView(
     applyStudyTypographyVars(root, props.typography);
     root.replaceChildren();
 
-    // 顶部工具条：与生词本统一的带注释双卡网格（文档互导 + 排版 Aa）
-    const topStrip = el('div', 'ciyu-surface ciyu-summary-strip ciyu-vocab-summary-card ciyu-archive-toolbar');
+    // 苹果原生极简单行工具栏：左统计信息，右「•••」弹出带注释 UIMenu
     const totalCount = props.groups.reduce((sum, g) => sum + g.entries.length, 0);
-    const headRow = el('div', 'ciyu-vocab-summary-head');
-    headRow.append(
-      el('span', 'ciyu-archive-toolbar-title', '每日归档'),
-      el('span', 'ciyu-badge ciyu-badge--neutral', `${props.groups.length} 天 · ${totalCount} 词`)
+    const subbar = el('div', 'ciyu-apple-subbar ciyu-archive-toolbar');
+    const leftCluster = el('div', 'ciyu-apple-subbar-left');
+    leftCluster.append(
+      el('span', 'ciyu-apple-subbar-meta', `${props.groups.length} 天 · 共 ${totalCount} 词`)
     );
 
-    const rightTools = el('div', 'ciyu-vocab-action-grid');
-
-    const makeToolTile = (opts: {
-      icon?: 'file-text';
-      title: string;
-      caption: string;
-      tooltip: string;
-      active: boolean;
-      onClick: () => void;
-    }): HTMLButtonElement => {
-      const btn = el(
-        'button',
-        opts.active ? 'ciyu-vocab-tool-tile ciyu-vocab-tool-tile--active' : 'ciyu-vocab-tool-tile'
-      );
-      btn.type = 'button';
-      btn.title = opts.tooltip;
-      btn.setAttribute('aria-pressed', String(opts.active));
-      const topLine = el('span', 'ciyu-vocab-tool-title');
-      if (opts.icon) topLine.appendChild(createIcon(opts.icon, 'sm'));
-      topLine.appendChild(el('span', undefined, opts.title));
-      btn.append(topLine, el('span', 'ciyu-vocab-tool-desc', opts.caption));
-      btn.addEventListener('click', opts.onClick);
-      return btn;
-    };
-
-    rightTools.append(
-      makeToolTile({
-        icon: 'file-text',
-        title: '文档互导',
-        caption: 'PDF · Word · PPT',
-        tooltip: '将每日归档导出为可打印 PDF / Word (.docx) / PPTX，或从文档导入',
-        active: activeToolDrawer === 'doc',
-        onClick: () => {
-          activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
-          render();
-        },
-      }),
-      makeToolTile({
-        title: '排版 Aa',
-        caption: '字体 · 字号行距',
-        tooltip: '切换归档字体预设或自由调整字号与行距（导出文档时同步生效）',
-        active: activeToolDrawer === 'typo',
-        onClick: () => {
-          activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
-          render();
-        },
-      })
+    const rightCluster = el('div', 'ciyu-apple-subbar-right');
+    const moreBtn = el(
+      'button',
+      activeToolDrawer
+        ? 'ciyu-apple-circle-btn ciyu-apple-circle-btn--active'
+        : 'ciyu-apple-circle-btn'
     );
+    moreBtn.type = 'button';
+    moreBtn.title = '文档互导 · 排版 Aa';
+    moreBtn.setAttribute('aria-label', '归档工具菜单');
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const items: AppleMenuItem[] = [
+        {
+          label: '文档互导',
+          subtitle: '导出或导入 PDF · Word · PPT',
+          icon: 'file-text',
+          checked: activeToolDrawer === 'doc',
+          onSelect: () => {
+            activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+            render();
+          },
+        },
+        {
+          label: '排版 Aa',
+          subtitle: '切换字体预设、字号与行距',
+          icon: 'sliders',
+          checked: activeToolDrawer === 'typo',
+          onSelect: () => {
+            activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
+            render();
+          },
+        },
+      ];
+      toggleAppleMenu(moreBtn, items, { align: 'right', minWidth: 224, ariaLabel: '归档工具菜单' });
+    });
 
-    topStrip.append(headRow, rightTools);
-    root.appendChild(topStrip);
+    rightCluster.appendChild(moreBtn);
+    subbar.append(leftCluster, rightCluster);
+    root.appendChild(subbar);
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
       root.appendChild(

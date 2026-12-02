@@ -1,5 +1,6 @@
 import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
 import type {
@@ -911,36 +912,22 @@ export function createListeningIntensiveView(
       return;
     }
 
-    // 1. 顶部标题栏 + 套卷快速切换器 + 宽屏自查 / 下载全文 / 下载音频（切换 Section/题组时原位保留，实现 120fps 无感丝滑滑移）
+    // 1. 苹果原生单行卷首栏：无框大字切卷选择器 + 四/六级轻胶囊 + 右侧仅「宽屏」与「•••」UIMenu
     if (!reuseShell) {
-    const topbar = el('header', 'ciyu-topbar-nav');
-    const leftNav = el('div', 'ciyu-paper-info');
+    const topbar = el('header', 'ciyu-topbar-nav ciyu-apple-listening-hero');
+    const leftNav = el('div', 'ciyu-paper-info ciyu-apple-paper-bar');
 
-    if (callbacks.onBackToBank) {
-      const backBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+    if (callbacks.onBackToBank && !props.isWideOpen) {
+      const backBtn = el('button', 'ciyu-nav-back-btn');
       backBtn.type = 'button';
       backBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '题库'));
       backBtn.addEventListener('click', () => callbacks.onBackToBank?.());
       leftNav.appendChild(backBtn);
     }
 
-    if (callbacks.onSwitchExamLevel) {
-      const currentLevel = props.examLevel === 'cet4' ? 'cet4' : 'cet6';
-      const levelBtn = el(
-        'button',
-        'ciyu-mini-btn ciyu-mini-btn--accent',
-        currentLevel === 'cet4' ? '四级 ⇄' : '六级 ⇄'
-      );
-      levelBtn.type = 'button';
-      levelBtn.title = currentLevel === 'cet4' ? '点击切换到六级真题听力' : '点击切换到四级真题听力';
-      levelBtn.addEventListener('click', () => {
-        callbacks.onSwitchExamLevel?.(currentLevel === 'cet4' ? 'cet6' : 'cet4');
-      });
-      leftNav.appendChild(levelBtn);
-    }
-
     if (props.availablePapers && props.availablePapers.length > 0 && callbacks.onSelectPaper) {
-      const select = el('select', 'ciyu-select ciyu-select--compact');
+      const selectWrap = el('div', 'ciyu-apple-select-wrap');
+      const select = el('select', 'ciyu-select ciyu-apple-paper-select');
       select.setAttribute('aria-label', '切换听力自查真题套卷');
       const formatShortPaperLabel = (p: { id: string; title: string }): string => {
         const cnNums = ['', '一', '二', '三', '四', '五'];
@@ -949,13 +936,12 @@ export function createListeningIntensiveView(
         const m = p.id.match(/^(?:cet4-)?(\d{4})(\d{2})-(\d+)$/);
         if (m) {
           const monthNum = Number(m[2]);
-          // 使用半角空格 U+2002（macOS 菜单字体实测与「12月」宽度仅差 0.4px），让「月 · 卷一」严格纵向对齐
           const monthTag = monthNum < 10 ? `${monthNum}\u2002月` : `${monthNum}月`;
           const setIdx = Number(m[3]);
           const setTag = cnNums[setIdx] ? `卷${cnNums[setIdx]}` : `卷${m[3]}`;
-          return `「${lvTag}」${m[1]}年${monthTag} · ${setTag}`;
+          return `${lvTag} · ${m[1]}年${monthTag} ${setTag}`;
         }
-        return `「${lvTag}」${p.title.replace(/\s+/g, '').replace(/[四六]级真题·第(\d+)套/u, (_, n) => ` · 卷${cnNums[Number(n)] || n}`)}`;
+        return `${lvTag} · ${p.title.replace(/\s+/g, '').replace(/[四六]级真题·第(\d+)套/u, (_, n) => ` 卷${cnNums[Number(n)] || n}`)}`;
       };
       for (const p of props.availablePapers) {
         const opt = el('option', undefined, formatShortPaperLabel(p));
@@ -968,110 +954,32 @@ export function createListeningIntensiveView(
           callbacks.onSelectPaper?.(select.value);
         }
       });
-      leftNav.appendChild(select);
+      selectWrap.append(select, createIcon('chevron-down', 'sm'));
+      leftNav.appendChild(selectWrap);
     } else {
-      leftNav.appendChild(el('strong', 'ciyu-settings-title', props.paperTitle));
+      leftNav.appendChild(el('strong', 'ciyu-apple-paper-title', props.paperTitle));
+    }
+
+    if (callbacks.onSwitchExamLevel) {
+      const currentLevel = props.examLevel === 'cet4' ? 'cet4' : 'cet6';
+      const levelBtn = el(
+        'button',
+        'ciyu-apple-level-chip',
+        currentLevel === 'cet4' ? '切六级' : '切四级'
+      );
+      levelBtn.type = 'button';
+      levelBtn.title = currentLevel === 'cet4' ? '切换到六级真题听力' : '切换到四级真题听力';
+      levelBtn.addEventListener('click', () => {
+        callbacks.onSwitchExamLevel?.(currentLevel === 'cet4' ? 'cet6' : 'cet4');
+      });
+      leftNav.appendChild(levelBtn);
     }
 
     const rightTools = el('div', 'ciyu-toolbar-actions ciyu-listening-top-actions');
 
-    const dlTextBtn = el(
-      'button',
-      props.transcriptDownloadStatus === 'saved'
-        ? 'ciyu-btn ciyu-btn--saved ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
-    );
-    dlTextBtn.type = 'button';
-    dlTextBtn.disabled = Boolean(props.loadingPaper) || props.transcriptDownloadStatus === 'saving';
-    dlTextBtn.title = '把完整听力题组、英文原文、对照译文与来源保存为独立 Markdown 笔记';
-    dlTextBtn.append(
-      createIcon(props.transcriptDownloadStatus === 'saved' ? 'check' : 'download', 'sm'),
-      el(
-        'span',
-        undefined,
-        props.transcriptDownloadStatus === 'saving'
-          ? '保存全文中…'
-          : props.transcriptDownloadStatus === 'saved'
-          ? '已存全文'
-          : '下载全文'
-      )
-    );
-    dlTextBtn.addEventListener('click', () =>
-      props.transcriptDownloadStatus === 'saved' && props.transcriptSavedPath
-        ? callbacks.onOpenSavedTranscriptNote?.(props.transcriptSavedPath)
-        : callbacks.onDownloadTranscriptMarkdown?.(props.paperId)
-    );
-    rightTools.appendChild(dlTextBtn);
-
-    const dlAudioBtn = el(
-      'button',
-      props.audioDownloadStatus === 'saved'
-        ? 'ciyu-btn ciyu-btn--saved ciyu-btn--sm'
-        : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
-    );
-    dlAudioBtn.type = 'button';
-    dlAudioBtn.disabled = Boolean(props.loadingPaper) || props.audioDownloadStatus === 'downloading';
-    dlAudioBtn.title = `下载音频至 词屿/${props.examLevel === 'cet4' ? '四级' : '六级'}题库/听力音频/ 供离线播放`;
-    dlAudioBtn.append(
-      createIcon(props.audioDownloadStatus === 'saved' ? 'check' : 'download', 'sm'),
-      el(
-        'span',
-        undefined,
-        props.audioDownloadStatus === 'downloading'
-          ? `下载音频 ${props.audioDownloadPercent ?? 45}%`
-          : props.audioDownloadStatus === 'saved'
-          ? '音频已离线'
-          : '下载音频'
-      )
-    );
-    dlAudioBtn.addEventListener('click', () =>
-      callbacks.onDownloadAudioOffline?.(props.paperId)
-    );
-    rightTools.appendChild(dlAudioBtn);
-
-    if (props.audioDownloadStatus === 'saved' && callbacks.onRemoveAudioOffline) {
-      const rmAudioBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
-      rmAudioBtn.type = 'button';
-      rmAudioBtn.title = '卸载本套离线音频以释放空间（自动切换为在线播放）';
-      rmAudioBtn.append(createIcon('trash-2', 'sm'), el('span', undefined, '卸载音频'));
-      rmAudioBtn.addEventListener('click', () =>
-        callbacks.onRemoveAudioOffline?.(props.paperId)
-      );
-      rightTools.appendChild(rmAudioBtn);
-    }
-
-    const scoreCalcBtn = el(
-      'button',
-      scoreCalcOpen ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm' : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
-    );
-    scoreCalcBtn.type = 'button';
-    scoreCalcBtn.title = '打开纸质版听力算分器（按四六级官方权重精确算分）';
-    scoreCalcBtn.setAttribute('aria-pressed', String(scoreCalcOpen));
-    scoreCalcBtn.append(
-      createIcon('sliders', 'sm'),
-      el('span', undefined, scoreCalcWrongs.size > 0 ? `算分 (${scoreCalcWrongs.size}错)` : '听力算分')
-    );
-    scoreCalcBtn.addEventListener('click', () => {
-      scoreCalcOpen = !scoreCalcOpen;
-      render();
-    });
-    rightTools.appendChild(scoreCalcBtn);
-
-    if (callbacks.onOpenReader) {
-      const readerBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '整卷');
-      readerBtn.type = 'button';
-      readerBtn.addEventListener('click', () => callbacks.onOpenReader?.(props.paperId));
-      rightTools.appendChild(readerBtn);
-    }
-
     if (callbacks.onOpenInWideWorkspace) {
       const isWide = Boolean(props.isWideOpen);
-      const wideBtn = el(
-        'button',
-        isWide
-          ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm ciyu-wide-toggle-btn'
-          : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm ciyu-wide-toggle-btn'
-      );
+      const wideBtn = el('button', 'ciyu-apple-wide-pill');
       wideBtn.type = 'button';
       wideBtn.title = isWide
         ? '关闭宽屏工作区并回到侧栏'
@@ -1079,13 +987,126 @@ export function createListeningIntensiveView(
       wideBtn.setAttribute('aria-pressed', String(isWide));
       wideBtn.append(
         createIcon(isWide ? 'arrow-left' : 'arrow-up-right', 'sm'),
-        el('span', undefined, isWide ? '收起宽屏' : '宽屏自查')
+        el('span', undefined, isWide ? '收起宽屏' : '宽屏')
       );
       wideBtn.addEventListener('click', () =>
         callbacks.onOpenInWideWorkspace?.(props.paperId)
       );
       rightTools.appendChild(wideBtn);
     }
+
+    // 全部次要工具优雅收纳进 iOS 原生 UIMenu，每项带清晰中文注释
+    const moreBtn = el(
+      'button',
+      scoreCalcOpen
+        ? 'ciyu-apple-circle-btn ciyu-apple-circle-btn--active'
+        : 'ciyu-apple-circle-btn'
+    );
+    moreBtn.type = 'button';
+    moreBtn.title = '全文笔记 · 离线音频 · 算分器 · 整卷';
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const savedBaseName = props.transcriptSavedPath
+        ? props.transcriptSavedPath.split('/').pop()?.replace(/\.md$/i, '') || '听力原文'
+        : '';
+      const audioSaved = props.audioDownloadStatus === 'saved';
+      const audioDownloading = props.audioDownloadStatus === 'downloading';
+      const menuItems: AppleMenuItem[] = [
+        {
+          label:
+            props.transcriptDownloadStatus === 'saving'
+              ? '正在保存全文…'
+              : props.transcriptDownloadStatus === 'saved'
+              ? '打开已存听力全文'
+              : '保存听力全文到笔记',
+          subtitle:
+            props.transcriptDownloadStatus === 'saved' && savedBaseName
+              ? savedBaseName
+              : '导出完整题组与中英对照原文 Markdown',
+          icon: props.transcriptDownloadStatus === 'saved' ? 'file-text' : 'download',
+          checked: props.transcriptDownloadStatus === 'saved',
+          disabled: Boolean(props.loadingPaper) || props.transcriptDownloadStatus === 'saving',
+          onSelect: () => {
+            if (props.transcriptDownloadStatus === 'saved' && props.transcriptSavedPath) {
+              callbacks.onOpenSavedTranscriptNote?.(props.transcriptSavedPath);
+            } else {
+              callbacks.onDownloadTranscriptMarkdown?.(props.paperId);
+            }
+          },
+        },
+      ];
+
+      if (props.sharedTranscriptInfo) {
+        menuItems.push({
+          label: '打开共用听力原文',
+          subtitle: `与「${props.sharedTranscriptInfo.sourcePaperTitle}」共用同一套音频`,
+          icon: 'link',
+          onSelect: () =>
+            callbacks.onOpenSavedTranscriptNote?.(props.sharedTranscriptInfo!.notePath),
+        });
+      }
+
+      menuItems.push({
+        label: audioDownloading
+          ? `正在下载音频 (${props.audioDownloadPercent ?? 45}%)`
+          : audioSaved
+          ? '音频已离线缓存'
+          : '下载离线音频',
+        subtitle: audioSaved
+          ? `已存于 词屿/${props.examLevel === 'cet4' ? '四级' : '六级'}题库/听力音频/`
+          : '离线流畅播放，断网可用',
+        icon: 'download',
+        checked: audioSaved,
+        disabled: Boolean(props.loadingPaper) || audioDownloading,
+        onSelect: () => callbacks.onDownloadAudioOffline?.(props.paperId),
+      });
+
+      if (audioSaved && callbacks.onRemoveAudioOffline) {
+        menuItems.push({
+          label: '卸载本套离线音频',
+          subtitle: '释放存储空间，自动切回在线播放',
+          icon: 'trash-2',
+          destructive: true,
+          onSelect: () => callbacks.onRemoveAudioOffline?.(props.paperId),
+        });
+      }
+
+      menuItems.push({ type: 'separator' });
+
+      menuItems.push({
+        label: scoreCalcWrongs.size > 0 ? `听力算分器（${scoreCalcWrongs.size} 错）` : '听力算分器',
+        subtitle: '按四六级官方权重精确换算听力分值',
+        icon: 'sliders',
+        checked: scoreCalcOpen,
+        onSelect: () => {
+          scoreCalcOpen = !scoreCalcOpen;
+          render();
+        },
+      });
+
+      if (callbacks.onOpenReader) {
+        menuItems.push({
+          label: '打开完整原卷',
+          subtitle: '切换到整套真题阅读与做题视图',
+          icon: 'book-open',
+          onSelect: () => callbacks.onOpenReader?.(props.paperId),
+        });
+      }
+
+      if (callbacks.onBackToBank && props.isWideOpen) {
+        menuItems.push({
+          label: '返回题库选卷',
+          subtitle: '浏览全部四六级历年真题',
+          icon: 'arrow-left',
+          onSelect: () => callbacks.onBackToBank?.(),
+        });
+      }
+
+      toggleAppleMenu(moreBtn, menuItems, { align: 'right', minWidth: 252 });
+    });
+    rightTools.appendChild(moreBtn);
 
     topbar.append(leftNav, rightTools);
     root.appendChild(topbar);
@@ -1146,38 +1167,7 @@ export function createListeningIntensiveView(
       return;
     }
 
-    if (props.transcriptSavedPath || props.sharedTranscriptInfo) {
-      const linkStrip = el('div', 'ciyu-toolbar-actions');
-      if (props.transcriptSavedPath) {
-        const savedChip = el('button', 'ciyu-note-link');
-        savedChip.type = 'button';
-        savedChip.append(
-          createIcon('file-text', 'sm'),
-          el('span', undefined, `已保存全文：[[${props.transcriptSavedPath}|打开听力原文 Markdown]]`)
-        );
-        savedChip.addEventListener('click', () =>
-          callbacks.onOpenSavedTranscriptNote?.(props.transcriptSavedPath!)
-        );
-        linkStrip.appendChild(savedChip);
-      }
-      if (props.sharedTranscriptInfo) {
-        const sharedChip = el('button', 'ciyu-note-link');
-        sharedChip.type = 'button';
-        sharedChip.append(
-          createIcon('link', 'sm'),
-          el(
-            'span',
-            undefined,
-            `与「${props.sharedTranscriptInfo.sourcePaperTitle}」共用听力 → 打开同一份原文`
-          )
-        );
-        sharedChip.addEventListener('click', () =>
-          callbacks.onOpenSavedTranscriptNote?.(props.sharedTranscriptInfo!.notePath)
-        );
-        linkStrip.appendChild(sharedChip);
-      }
-      root.appendChild(linkStrip);
-    }
+    // 已保存全文与共用原文入口已收纳至顶栏「•••」原生菜单，保持卷首干净零路径条干扰
 
     // 2. Section A / B / C 切换 + 题组片段选择（带精确起止时间戳如 00:33–02:45，统一 iOS 27 悬浮液态玻璃透镜）
     const secTabs = el('div', 'ciyu-glass ciyu-section-tabs');
@@ -1496,27 +1486,35 @@ export function createListeningIntensiveView(
       scrubWrap.append(bar, timeRow);
       mainRow.append(prevBtn, playBtn, nextBtn, scrubWrap);
 
-      const toolsRow = el('div', 'ciyu-audio-tools');
-      const rateGroup = el('div', 'ciyu-rate-group');
-      for (const r of RATES) {
-        const rBtn = el(
-          'button',
-          props.playbackRate === r ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-          `${r}×`
-        );
-        rBtn.type = 'button';
-        rBtn.setAttribute('aria-pressed', String(props.playbackRate === r));
-        rBtn.addEventListener('click', () => callbacks.onChangeRate?.(r));
-        rateGroup.appendChild(rBtn);
-      }
-      toolsRow.appendChild(rateGroup);
+      // Apple Podcasts 风格极简底排控制：单一倍速菜单胶囊 + 截取/重播/循环轻按钮
+      const toolsRow = el('div', 'ciyu-audio-tools ciyu-apple-audio-tools');
 
-      const segActions = el('div', 'ciyu-toolbar-actions');
+      const rateMenuBtn = el('button', 'ciyu-apple-audio-pill ciyu-apple-rate-trigger');
+      rateMenuBtn.type = 'button';
+      rateMenuBtn.title = '切换播放倍速';
+      rateMenuBtn.setAttribute('aria-haspopup', 'menu');
+      rateMenuBtn.append(
+        el('span', undefined, `${props.playbackRate}×`),
+        createIcon('chevron-down', 'sm')
+      );
+      rateMenuBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const rateItems: AppleMenuItem[] = RATES.map((r) => ({
+          label: `${r}× 倍速`,
+          subtitle: r === 1 ? '原速播放' : r < 1 ? '慢速精听细节' : '快速泛听训练',
+          checked: props.playbackRate === r,
+          onSelect: () => callbacks.onChangeRate?.(r),
+        }));
+        toggleAppleMenu(rateMenuBtn, rateItems, { align: 'left', minWidth: 176 });
+      });
+      toolsRow.appendChild(rateMenuBtn);
+
+      const segActions = el('div', 'ciyu-toolbar-actions ciyu-apple-audio-right');
       if (clip.hasGroupClip && callbacks.onToggleClipMode) {
         const clipToggleBtn = el(
           'button',
-          clip.clipActive ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-          clip.clipActive ? '已截取本段' : '截取本段'
+          clip.clipActive ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active' : 'ciyu-apple-audio-pill',
+          clip.clipActive ? '仅播本段' : '整轨播放'
         );
         clipToggleBtn.type = 'button';
         clipToggleBtn.title = clip.clipActive
@@ -1534,13 +1532,12 @@ export function createListeningIntensiveView(
           activeGroup.segments[0];
         const loopTargetId = currentSeg?.id ?? activeGroup.id;
 
-        const replayBtn = el('button', 'ciyu-mini-btn');
+        const replayBtn = el('button', 'ciyu-apple-audio-pill');
         replayBtn.type = 'button';
         replayBtn.title = '按 R 键重听当前题组';
         replayBtn.append(
           createIcon('rotate-ccw', 'sm'),
-          el('span', undefined, '重播本段'),
-          el('kbd', 'ciyu-kbd', 'R')
+          el('span', undefined, '重播')
         );
         replayBtn.addEventListener('click', () => {
           if (clip.hasGroupClip && callbacks.onPlayGroupClip) {
@@ -1554,14 +1551,14 @@ export function createListeningIntensiveView(
         const loopBtn = el(
           'button',
           looping
-            ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
-            : 'ciyu-mini-btn ciyu-toggle-stable-btn--md'
+            ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active'
+            : 'ciyu-apple-audio-pill'
         );
         loopBtn.type = 'button';
         loopBtn.setAttribute('aria-pressed', String(looping));
         loopBtn.append(
           createIcon('repeat', 'sm'),
-          el('span', undefined, looping ? '单段循环' : '循环本段')
+          el('span', undefined, looping ? '循环中' : '循环')
         );
         loopBtn.addEventListener('click', () =>
           callbacks.onToggleLoopSegment?.(loopTargetId)
@@ -1665,61 +1662,48 @@ export function createListeningIntensiveView(
       );
       qHeadRight.appendChild(grpTransBtn);
     }
-    qHeadRight.appendChild(
-      el(
-        'span',
-        isGroupChecked ? 'ciyu-badge ciyu-badge--ok' : 'ciyu-badge ciyu-badge--accent',
-        isGroupChecked
-          ? '已核对答案'
-          : `已答 ${groupAnswered} / ${activeGroup.questions.length}`
-      )
-    );
-    qHead.append(
-      el('h4', 'ciyu-session-title', `${activeGroup.title} · ${activeGroup.questionRange}`),
-      qHeadRight
-    );
-    questionCol.appendChild(qHead);
-
-    const selfCheckBar = el(
-      'div',
-      isGroupChecked
-        ? 'ciyu-selfcheck-bar ciyu-selfcheck-bar--graded'
-        : 'ciyu-selfcheck-bar'
-    );
-
     if (!isGroupChecked) {
-      const leftHint = el(
-        'span',
-        'ciyu-toggle-desc',
-        `选项文字支持拖选划词查词；作答后可即刻核对本组（全卷已答 ${totalAnswered}/${allQuestions.length} 题）。`
-      );
-      const barActions = el('div', 'ciyu-toolbar-actions');
-
       if (callbacks.onSubmitGroupSelfCheck) {
         const checkGrpBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
         checkGrpBtn.type = 'button';
         checkGrpBtn.append(
           createIcon('check-circle-2', 'sm'),
-          el('span', undefined, '核对本组答案')
+          el('span', undefined, '核对本组')
         );
         checkGrpBtn.addEventListener('click', () =>
           callbacks.onSubmitGroupSelfCheck?.(activeGroup.id)
         );
-        barActions.appendChild(checkGrpBtn);
+        qHeadRight.appendChild(checkGrpBtn);
       }
 
       if (callbacks.onSubmitFullSelfCheck && allQuestions.length > activeGroup.questions.length) {
         const checkAllBtn = el(
           'button',
-          'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
-          `提交整套自查 (${totalAnswered}/${allQuestions.length})`
+          'ciyu-apple-text-btn ciyu-apple-submit-all-btn',
+          `交全卷 (${totalAnswered}/${allQuestions.length})`
         );
         checkAllBtn.type = 'button';
         checkAllBtn.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
-        barActions.appendChild(checkAllBtn);
+        qHeadRight.appendChild(checkAllBtn);
       }
-      selfCheckBar.append(leftHint, barActions);
-    } else {
+    }
+
+    const qTitleWrap = el('div', 'ciyu-apple-qhead-left');
+    qTitleWrap.append(
+      el('h4', 'ciyu-session-title', `${activeGroup.title} · ${activeGroup.questionRange}`),
+      el(
+        'span',
+        'ciyu-apple-subbar-meta',
+        isGroupChecked
+          ? '已核对'
+          : `${groupAnswered}/${activeGroup.questions.length}`
+      )
+    );
+    qHead.append(qTitleWrap, qHeadRight);
+    questionCol.appendChild(qHead);
+
+    if (isGroupChecked) {
+    const selfCheckBar = el('div', 'ciyu-selfcheck-bar ciyu-selfcheck-bar--graded');
       const scopeQuestions: ExamChoiceQuestion[] = fullSubmitted
         ? allQuestions
         : activeGroup.questions;
@@ -1739,8 +1723,8 @@ export function createListeningIntensiveView(
           'strong',
           undefined,
           fullSubmitted
-            ? `整套听力自查得分：${correctCount} / ${scopeQuestions.length}（正确率 ${accuracy}%）`
-            : `本组自查得分：${correctCount} / ${scopeQuestions.length}（正确率 ${accuracy}%）`
+            ? `整套听力得分 ${correctCount}/${scopeQuestions.length}（${accuracy}%）`
+            : `本组得分 ${correctCount}/${scopeQuestions.length}（${accuracy}%）`
         )
       );
 
@@ -1775,13 +1759,6 @@ export function createListeningIntensiveView(
       }
 
       selfCheckBar.append(scoreSummary, barActions);
-    }
-
-    if (
-      callbacks.onSubmitGroupSelfCheck ||
-      callbacks.onSubmitFullSelfCheck ||
-      isGroupChecked
-    ) {
       questionCol.appendChild(selfCheckBar);
     }
 

@@ -935,6 +935,28 @@ class IpadPencilController {
     }, ms);
   }
 
+  isCompactDrawerViewport() {
+    if (typeof window === 'undefined') return false;
+    return (window.innerWidth || 0) < 768 || Boolean(document.body?.classList?.contains('is-phone'));
+  }
+
+  clearAllOverlays() {
+    this.hideWordHighlight();
+    this.hidePeek();
+    this.hideRangeBar();
+    this.hideDock();
+  }
+
+  clearOverlaysOnLookup() {
+    // 手机/窄屏抽屉会滑出盖住正文，查词瞬间必须立即清空正文高亮与浮条，避免蓝框浮在抽屉上
+    if (this.isCompactDrawerViewport()) {
+      this.clearAllOverlays();
+    } else {
+      this.hidePeek();
+      this.hideRangeBar();
+    }
+  }
+
   hideWordHighlight() {
     this.clearHighlightHold();
     if (this.highlightEl) {
@@ -1114,6 +1136,7 @@ class IpadPencilController {
     lookupBtn.addEventListener('click', e => {
       e.stopPropagation();
       this.hidePeek();
+      this.hideWordHighlight();
       void this.plugin.lookupFromSelection?.(hit.word, hit.sentence);
     });
 
@@ -1129,6 +1152,7 @@ class IpadPencilController {
       if (sRange) {
         this.commitSweptRange(sRange, 'mouse', { immediateLookup: true });
       } else if (hit.sentence) {
+        this.hideWordHighlight();
         void this.plugin.lookupFromSelection?.(hit.sentence, hit.sentence);
       }
     });
@@ -1156,6 +1180,7 @@ class IpadPencilController {
         new Notice(`已加入生词本：${hit.word}`, 2400);
       } catch {}
       this.hidePeek();
+      this.hideWordHighlight();
     });
 
     actions.append(lookupBtn, sentenceBtn, speakBtn, saveBtn);
@@ -1214,7 +1239,11 @@ class IpadPencilController {
     lookupBtn.addEventListener('click', ev => {
       ev.stopPropagation();
       this.hideRangeBar();
-      this.holdHighlightFor(3800);
+      if (this.isCompactDrawerViewport()) {
+        this.hideWordHighlight();
+      } else {
+        this.holdHighlightFor(3800);
+      }
       void this.plugin.lookupFromSelection?.(text, para);
     });
 
@@ -1238,6 +1267,7 @@ class IpadPencilController {
         new Notice('已复制选区文本', 1800);
       } catch {}
       this.hideRangeBar();
+      this.hideWordHighlight();
     });
 
     const closeBtn = document.createElement('button');
@@ -1306,6 +1336,10 @@ class IpadPencilController {
       this.hidePeek();
       this.hideWordHighlight();
     }
+    // 只要在词屿侧栏/手机抽屉内交互，且之前有正文残留的蓝框高亮，立刻收起避免盖住词屿界面
+    if (targetEl && targetEl.closest('.ciyu-sidebar, .workspace-drawer.mod-right')) {
+      this.hideWordHighlight();
+    }
     if (!this.readingLock) return;
     if (!this.isInsideReadableArea(e.target)) return;
 
@@ -1364,7 +1398,11 @@ class IpadPencilController {
       this.hideDock();
       if (immediateLookup) {
         this.hideRangeBar();
-        this.holdHighlightFor(4500);
+        if (this.isCompactDrawerViewport()) {
+          this.hideWordHighlight();
+        } else {
+          this.holdHighlightFor(4500);
+        }
         void this.plugin.lookupFromSelection?.(sweptText, para);
       } else {
         // 拖选/微调手柄松手后：保留高亮与起止圆点，紧贴选区弹出极简纯白玻璃确认胶囊，不浪费 AI 请求
@@ -1558,18 +1596,5 @@ function applySavedRightSidebarWidth(app, widthPx) {
       el.style.width = `${clamped}px`;
       el.style.flexBasis = `${clamped}px`;
     }
-  } catch {}
-}
-
-function pinRightSidebarOnIpad(plugin) {
-  try {
-    const ws = plugin.app?.workspace;
-    const rightSplit = ws?.rightSplit;
-    if (rightSplit && (window.innerWidth || 0) >= 768) {
-      if (rightSplit.collapsed && typeof rightSplit.expand === 'function') rightSplit.expand();
-      if (typeof rightSplit.setPinned === 'function') rightSplit.setPinned(true);
-    }
-    const savedW = Number(plugin.settings?.sidebarWidthPx || 0);
-    if (savedW >= 280) applySavedRightSidebarWidth(plugin.app, savedW);
   } catch {}
 }

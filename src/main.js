@@ -289,7 +289,11 @@ module.exports = class CiyuPlugin extends Plugin {
 
   refreshWideCet6Views() {
     for (const leaf of this.app.workspace.getLeavesOfType(CET6_WIDE_VIEW) || []) {
-      leaf.view.render?.();
+      try {
+        leaf.view.render?.();
+      } catch (err) {
+        console.error('[ciyu-study] wide view render failed:', err);
+      }
     }
   }
 
@@ -345,6 +349,7 @@ module.exports = class CiyuPlugin extends Plugin {
   async lookupFromSelection(term, sentence = '') {
     const cleanTerm = normalizeStructuredSelection(term, MAX_SELECTION);
     if (!cleanTerm) return;
+    this.ipadPencil?.clearOverlaysOnLookup?.();
     const session = new LookupSession(this, cleanTerm, clean(sentence, 420));
     await this.showStudy('lookup', session);
     await session.search(cleanTerm, false, false, isSentenceQuery(cleanTerm));

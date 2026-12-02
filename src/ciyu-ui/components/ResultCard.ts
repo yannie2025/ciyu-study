@@ -1,5 +1,6 @@
 import { appendHighlightedText, el } from '../dom';
-import { nativeLookupButtons, speechButton } from './LookupTools';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
+import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
 import type {
   ResultCardCallbacks,
@@ -9,7 +10,7 @@ import type {
 
 /**
  * 查词结果卡（同时用于「查词」侧栏与「划词」浮窗）
- * 包含高对比正文阅读层 + 折叠详情 + 内联编辑 + 液态玻璃悬浮操作条。
+ * 采用 Apple Dictionary 无框纯纸面阅读排版 + 顶部精简图标 + 右上角 ••• UIMenu + 贴底轻操作条。
  */
 export function createResultCard(
   initialProps: ResultCardProps,
@@ -18,7 +19,6 @@ export function createResultCard(
   let props = initialProps;
   let editing = false;
   let detailsExpanded = initialProps.detailsExpanded ?? true;
-  let showSentenceExtraTools = false;
   let copiedFeedback = false;
   let copiedTimer: number | null = null;
 
@@ -76,8 +76,8 @@ export function createResultCard(
     root.replaceChildren();
     const { entry, targetNotePath, isSpeaking } = props;
 
-    // 1. 稳定高对比阅读层
-    const reading = el('div', 'ciyu-surface ciyu-result-reading');
+    // 1. Apple Dictionary 风格无框纯阅读纸面
+    const reading = el('div', 'ciyu-surface ciyu-result-reading ciyu-result-reading--apple-paper');
     const isSentenceCard = entry.kind === 'sentence';
     const fullMeaningZh = entry.senses.map((s) => s.meaningZh).filter(Boolean).join('\n');
     const bilingualRows =
@@ -147,21 +147,73 @@ export function createResultCard(
       tools.appendChild(copyBtn);
     }
 
-    const editBtn = el(
+    const moreBtn = el(
       'button',
       editing ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
     );
-    editBtn.type = 'button';
-    editBtn.title = editing ? '取消编辑' : '编辑释义与笔记';
-    editBtn.setAttribute('aria-label', editing ? '取消编辑' : '编辑词条');
-    editBtn.setAttribute('aria-pressed', String(editing));
-    editBtn.appendChild(createIcon('pencil', 'sm'));
-    editBtn.addEventListener('click', () => {
-      editing = !editing;
-      render();
-      root.querySelector<HTMLElement>(editing ? 'textarea' : '[aria-label="编辑词条"]')?.focus();
+    moreBtn.type = 'button';
+    moreBtn.title = '更多词条操作（编辑 · AI 解析 · 外部词典）';
+    moreBtn.setAttribute('aria-label', '更多词条操作');
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menuItems: AppleMenuItem[] = [
+        {
+          label: editing ? '退出编辑模式' : '编辑释义与笔记',
+          subtitle: isSentenceCard ? '自定义中文译文或批注' : '修改释义、词根词缀或派生词',
+          icon: 'pencil',
+          checked: editing,
+          onSelect: () => {
+            editing = !editing;
+            render();
+            root.querySelector<HTMLElement>(editing ? 'textarea' : '[aria-label="更多词条操作"]')?.focus();
+          },
+        },
+      ];
+
+      if (!isSentenceCard && callbacks.onEditEntry && !editing) {
+        menuItems.push({
+          label: '补充词根与派生词',
+          subtitle: '手动记录词根拆解与同源词',
+          icon: 'plus',
+          onSelect: () => {
+            editing = true;
+            render();
+            root.querySelector<HTMLInputElement>('input[placeholder*="词根"], input[placeholder*="re-"]')?.focus();
+          },
+        });
+      }
+
+      if (callbacks.onEnrich && entry.lookupProvider && entry.lookupProvider !== '本地 AI' && !entry.lookupProvider.includes('生成中')) {
+        menuItems.push({
+          label: 'AI 深度补充解析',
+          subtitle: '调用当前模型生成语境释义、搭配与词根',
+          icon: 'sparkles',
+          onSelect: () => callbacks.onEnrich?.(entry),
+        });
+      }
+
+      if (callbacks.onNativeLookup) {
+        menuItems.push({ type: 'separator' });
+        const nativeList: Array<{ id: 'youdao' | 'easydict' | 'apple'; label: string; sub: string }> = [
+          { id: 'youdao', label: '有道桌面', sub: '在有道词典中查该词' },
+          { id: 'easydict', label: 'Easydict', sub: '在 Easydict 中查该词' },
+          { id: 'apple', label: '系统词典', sub: '调用 macOS 原生词典' },
+        ];
+        for (const item of nativeList) {
+          menuItems.push({
+            label: item.label,
+            subtitle: item.sub,
+            icon: 'external-link',
+            onSelect: () => callbacks.onNativeLookup?.(entry.term, item.id),
+          });
+        }
+      }
+
+      toggleAppleMenu(moreBtn, menuItems, { align: 'right', minWidth: 224, ariaLabel: '词条更多操作' });
     });
-    tools.appendChild(editBtn);
+    tools.appendChild(moreBtn);
 
     header.append(titleWrap, tools);
     reading.appendChild(header);
@@ -630,47 +682,16 @@ export function createResultCard(
     }
 
     if (entry.forms?.length) {
-      const forms = el('p', 'ciyu-toggle-desc', '词形变化：' + entry.forms.join(' · '));
+      const forms = el('p', 'ciyu-toggle-desc ciyu-apple-forms', '词形：' + entry.forms.join(' · '));
       reading.appendChild(forms);
     }
-    if (entry.lookupProvider || callbacks.onNativeLookup || callbacks.onEnrich || callbacks.onEditEntry) {
-      const shortcuts = el('div', 'ciyu-quick-picks');
-      if (entry.lookupProvider) shortcuts.appendChild(el('span', 'ciyu-toggle-desc', entry.lookupProvider));
-      const addShortcut = (label: string, click: () => void) => {
-        const button = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', label);
-        button.type = 'button';
-        button.addEventListener('click', click);
-        shortcuts.appendChild(button);
-      };
-      if (!isSentenceCard && callbacks.onEditEntry && !editing) {
-        addShortcut('+ 词根/派生词', () => {
-          editing = true;
-          render();
-          root.querySelector<HTMLInputElement>('input[placeholder*="词根"], input[placeholder*="re-"]')?.focus();
-        });
-      }
-      if (callbacks.onEnrich && entry.lookupProvider && entry.lookupProvider !== '本地 AI' && !entry.lookupProvider.includes('生成中')) {
-        addShortcut('AI 补充解析', () => callbacks.onEnrich?.(entry));
-      }
-      if (isSentenceCard) {
-        if (callbacks.onNativeLookup) {
-          addShortcut(showSentenceExtraTools ? '收起外部词典' : '···', () => {
-            showSentenceExtraTools = !showSentenceExtraTools;
-            render();
-          });
-          if (showSentenceExtraTools) {
-            nativeLookupButtons(shortcuts, () => entry.term, callbacks.onNativeLookup);
-          }
-        }
-      } else {
-        nativeLookupButtons(shortcuts, () => entry.term, callbacks.onNativeLookup);
-      }
-      reading.appendChild(shortcuts);
+    if (entry.lookupProvider) {
+      reading.appendChild(el('p', 'ciyu-apple-provider-note', `来源 · ${entry.lookupProvider}`));
     }
     root.appendChild(reading);
 
-    // 2. 液态玻璃悬浮操作条（Floating Action Bar）
-    const actionBar = el('footer', 'ciyu-glass ciyu-glass-refract ciyu-floating-bar');
+    // 2. 极简苹果底栏：仅 1 颗填色主按钮（插入笔记），其余为无框蓝色文字动作
+    const actionBar = el('footer', 'ciyu-apple-result-footer');
     actionBar.setAttribute('role', 'toolbar');
     actionBar.setAttribute('aria-label', '词条快捷操作');
 
@@ -692,7 +713,7 @@ export function createResultCard(
     );
     targetRow.appendChild(targetBtn);
 
-    const actionRow = el('div', 'ciyu-action-row');
+    const actionRow = el('div', 'ciyu-action-row ciyu-apple-action-row');
 
     const insertBtn = el(
       'button',
@@ -708,8 +729,8 @@ export function createResultCard(
     const vocabBtn = el(
       'button',
       entry.inVocabulary
-        ? 'ciyu-btn ciyu-btn--saved ciyu-action-btn'
-        : 'ciyu-btn ciyu-btn--glass ciyu-action-btn'
+        ? 'ciyu-apple-text-btn ciyu-apple-text-btn--saved'
+        : 'ciyu-apple-text-btn'
     );
     vocabBtn.type = 'button';
     vocabBtn.disabled = Boolean(entry.inVocabulary);
@@ -718,15 +739,15 @@ export function createResultCard(
       createIcon(entry.inVocabulary ? 'bookmark-check' : 'bookmark', 'sm')
     );
     vocabBtn.appendChild(
-      el('span', undefined, entry.inVocabulary ? '已在生词本' : '加入生词本')
+      el('span', undefined, entry.inVocabulary ? '已收藏' : '生词本')
     );
     vocabBtn.addEventListener('click', () => callbacks.onAddToVocabulary?.(entry));
 
     const todayBtn = el(
       'button',
       entry.savedToday
-        ? 'ciyu-btn ciyu-btn--saved ciyu-action-btn'
-        : 'ciyu-btn ciyu-btn--glass ciyu-action-btn'
+        ? 'ciyu-apple-text-btn ciyu-apple-text-btn--saved'
+        : 'ciyu-apple-text-btn'
     );
     todayBtn.type = 'button';
     todayBtn.disabled = Boolean(entry.savedToday);
@@ -735,7 +756,7 @@ export function createResultCard(
       createIcon(entry.savedToday ? 'calendar-check' : 'calendar-plus', 'sm')
     );
     todayBtn.appendChild(
-      el('span', undefined, entry.savedToday ? '已存今日' : '保存到今日')
+      el('span', undefined, entry.savedToday ? '已归档' : '存今日')
     );
     todayBtn.addEventListener('click', () => callbacks.onSaveToToday?.(entry));
 

@@ -38,9 +38,32 @@ export function createSegmentedNav(
   nav.setAttribute('role', 'tablist');
   nav.setAttribute('aria-label', '词屿主导航');
 
-  // 悬浮液态玻璃透镜层（独立于按钮，支持按住拖动实时折射形变与弹簧吸附）
+  // 悬浮液态玻璃透镜层（iOS 26 真光学凸透镜水滴：中心清晰放大 + 左右曲壁青蓝/紫红弯曲色散）
   const lens = el('div', 'ciyu-seg-lens');
   lens.setAttribute('aria-hidden', 'true');
+
+  const refractClip = el('div', 'ciyu-seg-refract-clip');
+  // 每条折射通道外包一层与水滴等宽（100%）的遮罩视窗，确保遮罩始终锁定在透镜左右曲壁而非整条导航栏
+  const buildRefractLayer = (variant: 'center' | 'cyan' | 'magenta') => {
+    const zone = el('div', `ciyu-seg-refract-zone ciyu-seg-refract-zone--${variant}`);
+    const stage = el('div', `ciyu-seg-refract-stage ciyu-seg-refract-stage--${variant}`);
+    for (const item of NAV_ITEMS) {
+      const cell = el('div', 'ciyu-seg-refract-item');
+      cell.append(createIcon(item.icon, 'sm'), el('span', undefined, item.label));
+      stage.appendChild(cell);
+    }
+    zone.appendChild(stage);
+    return { zone, stage };
+  };
+  const layerCenter = buildRefractLayer('center');
+  const layerCyan = buildRefractLayer('cyan');
+  const layerMagenta = buildRefractLayer('magenta');
+  const stageCenter = layerCenter.stage;
+  const stageCyan = layerCyan.stage;
+  const stageMagenta = layerMagenta.stage;
+  const refractGloss = el('div', 'ciyu-seg-refract-gloss');
+  refractClip.append(layerCyan.zone, layerMagenta.zone, layerCenter.zone, refractGloss);
+  lens.appendChild(refractClip);
   nav.appendChild(lens);
 
   const buttons: HTMLButtonElement[] = [];
@@ -151,6 +174,8 @@ export function createSegmentedNav(
 
   let cachedNavRect: DOMRect | null = null;
   let cachedBtnRects: Array<{ left: number; width: number }> = [];
+  let cachedStageW = '';
+  let cachedReducedTransparency = false;
 
   function cacheNavGeometry(): void {
     cachedNavRect = nav.getBoundingClientRect();
@@ -158,6 +183,18 @@ export function createSegmentedNav(
       const r = b.getBoundingClientRect();
       return { left: r.left - cachedNavRect!.left, width: r.width };
     });
+    cachedReducedTransparency = Boolean(
+      nav.closest('.ciyu-reduced-transparency, [data-reduced-transparency="true"]')
+    );
+    if (cachedNavRect.width > 0) {
+      const wPx = `${cachedNavRect.width.toFixed(1)}px`;
+      if (wPx !== cachedStageW) {
+        cachedStageW = wPx;
+        stageCenter.style.width = wPx;
+        stageCyan.style.width = wPx;
+        stageMagenta.style.width = wPx;
+      }
+    }
   }
 
   function enterDragMode(clientX: number): void {
@@ -177,16 +214,48 @@ export function createSegmentedNav(
     return Math.max(0, Math.min(NAV_ITEMS.length - 1, idx));
   }
 
+  function syncRefractStages(bubbleLeft: number, bubbleW: number, navW: number, stretchDelta: number): void {
+    if (cachedReducedTransparency) return;
+    const wPx = `${navW.toFixed(1)}px`;
+    if (wPx !== cachedStageW) {
+      cachedStageW = wPx;
+      stageCenter.style.width = wPx;
+      stageCyan.style.width = wPx;
+      stageMagenta.style.width = wPx;
+    }
+    const cx = bubbleLeft + bubbleW * 0.5;
+    const origin = `${cx.toFixed(1)}px 50%`;
+    // 物理凸透镜径向色散（左右曲壁 100% 对称：中心锐利蓝 → 紫红分光 → 外沿青蓝分光）
+    const centerSx = 1.12 + stretchDelta * 0.04;
+    const centerSy = 1.12;
+    const magSx = 1.26 + stretchDelta * 0.07;
+    const magSy = 1.12;
+    const cyanSx = 1.4 + stretchDelta * 0.1;
+    const cyanSy = 1.18;
+
+    stageCenter.style.transformOrigin = origin;
+    stageCenter.style.transform = `translate3d(${(-bubbleLeft).toFixed(1)}px, 0, 0) scale(${centerSx.toFixed(3)}, ${centerSy.toFixed(3)})`;
+
+    stageMagenta.style.transformOrigin = origin;
+    stageMagenta.style.transform = `translate3d(${(-bubbleLeft).toFixed(1)}px, 0.35px, 0) scale(${magSx.toFixed(3)}, ${magSy.toFixed(3)})`;
+
+    stageCyan.style.transformOrigin = origin;
+    stageCyan.style.transform = `translate3d(${(-bubbleLeft).toFixed(1)}px, -0.35px, 0) scale(${cyanSx.toFixed(3)}, ${cyanSy.toFixed(3)})`;
+  }
+
   function updateDragLens(clientX: number, velocityX: number): void {
     const navRect = cachedNavRect ?? nav.getBoundingClientRect();
     if (navRect.width <= 0) return;
-    const pad = 3;
+    const pad = 4;
     const firstCached = cachedBtnRects[0];
-    const lensW = firstCached ? firstCached.width : (navRect.width - pad * 2) / NAV_ITEMS.length;
-    const minLeft = firstCached ? firstCached.left : pad;
-    const lastCached = cachedBtnRects[cachedBtnRects.length - 1];
-    const maxLeft = lastCached ? lastCached.left : Math.max(minLeft, navRect.width - lensW - pad);
-    const rawLeft = clientX - navRect.left - lensW / 2;
+    const baseBtnW = firstCached ? firstCached.width : (navRect.width - pad * 2) / NAV_ITEMS.length;
+    // iOS 26 饱满水滴尺寸：横向略宽于单个页签，滑过两图标之间时左右曲壁同时捕获双侧图标色散折射
+    const speed = Math.min(28, Math.abs(velocityX));
+    const stretchDelta = speed / 28;
+    const bubbleW = Math.min(navRect.width * 0.44, baseBtnW * (1.38 + stretchDelta * 0.08));
+    const minLeft = -4;
+    const maxLeft = Math.max(minLeft, navRect.width - bubbleW + 4);
+    const rawLeft = clientX - navRect.left - bubbleW / 2;
 
     // 边缘橡皮筋弹性阻尼
     let clampedLeft = rawLeft;
@@ -196,15 +265,12 @@ export function createSegmentedNav(
       clampedLeft = maxLeft + Math.min(8, (rawLeft - maxLeft) * 0.22);
     }
 
-    // 速度驱动液态玻璃拉伸/回弹形变（快拖微拉长、慢拖如水滴饱满隆起）
-    const speed = Math.min(28, Math.abs(velocityX));
-    const scaleX = 1.07 + speed * 0.0055;
-    const scaleY = 1.13 - speed * 0.0022;
     const sheenPct = Math.max(15, Math.min(85, ((clientX - navRect.left) / navRect.width) * 100));
 
-    lens.style.width = `${lensW}px`;
+    lens.style.width = `${bubbleW.toFixed(1)}px`;
     lens.style.setProperty('--ciyu-lens-sheen-x', `${sheenPct.toFixed(1)}%`);
-    lens.style.transform = `translate3d(${clampedLeft.toFixed(1)}px, 0, 0) scale(${scaleX.toFixed(3)}, ${scaleY.toFixed(3)})`;
+    lens.style.transform = `translate3d(${clampedLeft.toFixed(1)}px, 0, 0)`;
+    syncRefractStages(clampedLeft, bubbleW, navRect.width, stretchDelta);
 
     const nextHover = indexFromClientX(clientX);
     if (nextHover !== hoveredIdx) {

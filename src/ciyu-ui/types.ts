@@ -1434,6 +1434,7 @@ export interface CiyuSidebarCallbacks {
   onTogglePenOnlyLock?: (enabled: boolean) => void;
   onOpenModelSettings?: () => void;
   onResizeSidebarWidth?: (widthPx: number) => void;
+  onCollapseSidebar?: () => void;
   onReloadApp?: () => void;
   lookup: LookupViewCallbacks;
   vocabulary: VocabularyViewCallbacks;

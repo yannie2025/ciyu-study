@@ -4,6 +4,7 @@ import { createBrandLogo, createIcon, type IconName } from '../icons';
 import { getProMotionState, probeDisplayRefreshRate, subscribeProMotion } from '../promotion';
 import { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, normalizeHexColor } from '../themes';
 import { showCiyuToast } from '../toast';
+import { attachLiquidLens } from './LiquidSegmented';
 import type {
   CiyuCustomThemeColors,
   OllamaConnectionStatus,
@@ -73,9 +74,6 @@ function createAppleGroup(
   return group;
 }
 
-const prevAppleSegIndex = new Map<string, number>();
-const cachedAppleSegGeom = new Map<string, Array<{ left: number; width: number }>>();
-
 function createAppleSegmented<T extends string>(
   options: ReadonlyArray<{ id: T; label: string }>,
   activeId: T,
@@ -86,14 +84,8 @@ function createAppleSegmented<T extends string>(
   wrap.setAttribute('role', 'group');
   wrap.setAttribute('aria-label', ariaLabel);
 
-  const lens = el('div', 'ciyu-apple-seg-lens');
-  lens.setAttribute('aria-hidden', 'true');
-  wrap.appendChild(lens);
-
   const buttons: HTMLButtonElement[] = [];
   const activeIdx = Math.max(0, options.findIndex((o) => o.id === activeId));
-  const prevIdx = prevAppleSegIndex.get(ariaLabel);
-  prevAppleSegIndex.set(ariaLabel, activeIdx);
 
   options.forEach((opt, idx) => {
     const active = idx === activeIdx;
@@ -104,243 +96,22 @@ function createAppleSegmented<T extends string>(
     );
     btn.type = 'button';
     btn.setAttribute('aria-pressed', String(active));
-    btn.addEventListener('click', (e) => {
-      // 键盘或辅助工具直接触发 click
-      if (e.detail === 0 && idx !== activeIdx) onSelect(opt.id);
-    });
     buttons.push(btn);
     wrap.appendChild(btn);
   });
 
-  function applyLensGeom(left: number, width: number, instant = false): void {
-    if (width <= 0) return;
-    lens.style.transition = instant ? 'none' : '';
-    lens.style.width = `${width}px`;
-    lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
-  }
-
-  function positionLens(index: number, instant = false): void {
-    const btn = buttons[index];
-    if (!btn) return;
-    const left = btn.offsetLeft;
-    const width = btn.offsetWidth;
-    if (width <= 0) return;
-    const allGeom = buttons.map((b) => ({ left: b.offsetLeft, width: b.offsetWidth }));
-    if (allGeom.every((b) => b.width > 0)) {
-      cachedAppleSegGeom.set(ariaLabel, allGeom);
-    }
-    applyLensGeom(left, width, instant);
-  }
-
-  function indexFromClientX(clientX: number): number {
-    const rect = wrap.getBoundingClientRect();
-    if (rect.width <= 0 || buttons.length === 0) return 0;
-    const rel = Math.max(0, Math.min(rect.width - 1, clientX - rect.left));
-    let best = 0;
-    let bestDist = Infinity;
-    buttons.forEach((b, i) => {
-      const center = b.offsetLeft + b.offsetWidth / 2;
-      const d = Math.abs(rel - center);
-      if (d < bestDist) {
-        bestDist = d;
-        best = i;
+  attachLiquidLens({
+    container: wrap,
+    buttons,
+    activeIndex: activeIdx,
+    cacheKey: `apple-seg-${ariaLabel}`,
+    onSelect: (idx) => {
+      const picked = options[idx];
+      if (picked && picked.id !== activeId) {
+        onSelect(picked.id);
       }
-    });
-    return best;
-  }
-
-  let pointerDown = false;
-  let isDragging = false;
-  let activePointerId = -1;
-  let startX = 0;
-  let startY = 0;
-  let lastX = 0;
-  let hoveredIdx = activeIdx;
-  let holdTimer: number | null = null;
-  let dragRaf: number | null = null;
-  let downIdx = activeIdx;
-  let cachedRect: DOMRect | null = null;
-  let cachedBtns: Array<{ left: number; width: number; center: number }> = [];
-
-  function cacheGeometry(): void {
-    cachedRect = wrap.getBoundingClientRect();
-    cachedBtns = buttons.map((b) => ({
-      left: b.offsetLeft,
-      width: b.offsetWidth,
-      center: b.offsetLeft + b.offsetWidth / 2,
-    }));
-  }
-
-  function indexFromClientXCached(clientX: number): number {
-    const rect = cachedRect ?? wrap.getBoundingClientRect();
-    if (rect.width <= 0 || cachedBtns.length === 0) return indexFromClientX(clientX);
-    const rel = Math.max(0, Math.min(rect.width - 1, clientX - rect.left));
-    let best = 0;
-    let bestDist = Infinity;
-    for (let i = 0; i < cachedBtns.length; i++) {
-      const d = Math.abs(rel - cachedBtns[i].center);
-      if (d < bestDist) {
-        bestDist = d;
-        best = i;
-      }
-    }
-    return best;
-  }
-
-  function updateDragLens(clientX: number, vx: number): void {
-    const rect = cachedRect ?? wrap.getBoundingClientRect();
-    const ref = cachedBtns[hoveredIdx] ?? cachedBtns[0];
-    if (!ref || rect.width <= 0) return;
-    const lensW = ref.width;
-    const minLeft = cachedBtns[0]?.left ?? 3;
-    const lastBtn = cachedBtns[cachedBtns.length - 1];
-    const maxLeft = lastBtn ? lastBtn.left : Math.max(minLeft, rect.width - lensW - 3);
-    let rawLeft = clientX - rect.left - lensW / 2;
-    if (rawLeft < minLeft) rawLeft = minLeft - Math.min(6, (minLeft - rawLeft) * 0.2);
-    else if (rawLeft > maxLeft) rawLeft = maxLeft + Math.min(6, (rawLeft - maxLeft) * 0.2);
-
-    const speed = Math.min(20, Math.abs(vx));
-    const sx = 1.05 + speed * 0.005;
-    const sy = 1.1 - speed * 0.002;
-    lens.style.width = `${lensW}px`;
-    lens.style.transform = `translate3d(${rawLeft.toFixed(1)}px, 0, 0) scale(${sx.toFixed(3)}, ${sy.toFixed(3)})`;
-
-    const idx = indexFromClientXCached(clientX);
-    if (idx !== hoveredIdx) {
-      hoveredIdx = idx;
-      buttons.forEach((b, i) => {
-        if (i === hoveredIdx) b.dataset.dragHover = 'true';
-        else delete b.dataset.dragHover;
-      });
-    }
-  }
-
-  function enterDrag(clientX: number): void {
-    if (isDragging) return;
-    isDragging = true;
-    wrap.dataset.dragging = 'true';
-    hoveredIdx = indexFromClientXCached(clientX);
-    updateDragLens(clientX, 0);
-  }
-
-  const onWinMove = (e: PointerEvent) => {
-    if (!pointerDown || e.pointerId !== activePointerId) return;
-    if (e.pointerType === 'mouse' && e.buttons === 0) {
-      finishPointer(e, true);
-      return;
-    }
-    const vx = e.clientX - lastX;
-    lastX = e.clientX;
-    if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 4) {
-      if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-      enterDrag(e.clientX);
-    }
-    if (isDragging) {
-      if (dragRaf) cancelAnimationFrame(dragRaf);
-      const cx = e.clientX;
-      dragRaf = window.requestAnimationFrame(() => {
-        dragRaf = null;
-        if (isDragging) updateDragLens(cx, vx);
-      });
-    }
-  };
-
-  const onWinUp = (e: PointerEvent) => finishPointer(e, true);
-  const onWinCancel = (e: PointerEvent) => finishPointer(e, false);
-
-  function attachWin(): void {
-    window.addEventListener('pointermove', onWinMove, true);
-    window.addEventListener('pointerup', onWinUp, true);
-    window.addEventListener('pointercancel', onWinCancel, true);
-  }
-
-  function detachWin(): void {
-    window.removeEventListener('pointermove', onWinMove, true);
-    window.removeEventListener('pointerup', onWinUp, true);
-    window.removeEventListener('pointercancel', onWinCancel, true);
-  }
-
-  function finishPointer(e: PointerEvent, commit: boolean): void {
-    if (!pointerDown || e.pointerId !== activePointerId) return;
-    detachWin();
-    pointerDown = false;
-    if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-    if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
-    try {
-      if (wrap.hasPointerCapture?.(e.pointerId)) wrap.releasePointerCapture(e.pointerId);
-    } catch (err) { void err; }
-    const wasDrag = isDragging;
-    isDragging = false;
-    delete wrap.dataset.dragging;
-    buttons.forEach((b) => delete b.dataset.dragHover);
-
-    const targetIdx = commit ? (wasDrag ? indexFromClientXCached(e.clientX) : downIdx) : activeIdx;
-    cachedRect = null;
-    positionLens(targetIdx, false);
-    if (commit && targetIdx !== activeIdx && options[targetIdx]) {
-      onSelect(options[targetIdx].id);
-    }
-  }
-
-  wrap.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0) return;
-    cacheGeometry();
-    pointerDown = true;
-    isDragging = false;
-    activePointerId = e.pointerId;
-    startX = e.clientX;
-    startY = e.clientY;
-    lastX = e.clientX;
-    downIdx = indexFromClientXCached(e.clientX);
-    hoveredIdx = downIdx;
-    try { wrap.setPointerCapture(e.pointerId); } catch (err) { void err; }
-    attachWin();
-    if (holdTimer) window.clearTimeout(holdTimer);
-    holdTimer = window.setTimeout(() => {
-      if (pointerDown && !isDragging) enterDrag(lastX);
-    }, 150);
+    },
   });
-
-  // 初次挂载或重绘时：若刚从另一个选项切换过来，则从旧位置弹簧滑移到新位置
-  const cachedList = cachedAppleSegGeom.get(ariaLabel);
-  const hasCached = Boolean(cachedList && cachedList.length === buttons.length);
-  const glideFromIdx =
-    prevIdx !== undefined && prevIdx !== activeIdx && Boolean(buttons[prevIdx]) ? prevIdx : null;
-  if (hasCached && cachedList) {
-    const initGeom = cachedList[glideFromIdx !== null ? glideFromIdx : activeIdx];
-    if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
-  }
-
-  window.requestAnimationFrame(() => {
-    if (!wrap.isConnected) return;
-    if (glideFromIdx !== null) {
-      if (!hasCached) {
-        positionLens(glideFromIdx, true);
-        window.requestAnimationFrame(() => {
-          if (wrap.isConnected) positionLens(activeIdx, false);
-        });
-      } else {
-        positionLens(activeIdx, false);
-      }
-    } else {
-      positionLens(activeIdx, true);
-    }
-  });
-  if (typeof ResizeObserver !== 'undefined') {
-    let roReady = false;
-    const ro = new ResizeObserver(() => {
-      if (!wrap.isConnected) {
-        ro.disconnect();
-        return;
-      }
-      if (!roReady) {
-        roReady = true;
-        return;
-      }
-      if (!isDragging) positionLens(activeIdx, true);
-    });
-    ro.observe(wrap);
-  }
 
   return wrap;
 }

@@ -1,5 +1,7 @@
-import { el, applyCssProps } from '../dom';
+import { el } from '../dom';
 import { createIcon } from '../icons';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
+import { attachLiquidLens } from './LiquidSegmented';
 import type {
   MistakeBookCallbacks,
   MistakeBookProps,
@@ -9,24 +11,21 @@ import type {
 } from '../types';
 
 const TYPE_OPTIONS: ReadonlyArray<{ id: 'all' | MistakeQuestionType; label: string }> = [
-  { id: 'all', label: '全部题型' },
+  { id: 'all', label: '全部' },
   { id: 'listening', label: '听力' },
-  { id: 'banked_cloze', label: '选词填空' },
-  { id: 'matching', label: '段落匹配' },
-  { id: 'careful_reading', label: '仔细阅读' },
+  { id: 'banked_cloze', label: '选词' },
+  { id: 'matching', label: '匹配' },
+  { id: 'careful_reading', label: '阅读' },
 ];
 
-const STATUS_OPTIONS: ReadonlyArray<{ id: 'all' | MistakeReviewStatus; label: string }> = [
-  { id: 'all', label: '全部状态' },
-  { id: 'reviewing', label: '待复习' },
-  { id: 'mastered', label: '已掌握' },
-];
+const STATUS_LABELS: Record<'all' | MistakeReviewStatus, string> = {
+  all: '全部状态',
+  reviewing: '仅待复习',
+  mastered: '仅已掌握',
+};
 
 /**
- * 四、错题本与双向块级跳转（MistakeBookView）
- * - 自动维护错题索引（词屿/错题本/六级错题索引.md），支持按考次、题型、复习状态筛选；
- * - 展示考次、套卷、题号、题型、我的答案、正确答案、可编辑备注；支持切换「待复习 / 已掌握」；
- * - 每条记录绑定稳定块 ID（#^mistakeBlockId）与原题块链接（[[试卷名#^questionBlockId|回到原题]]），实现精确到题目的双向跳转。
+ * 四、错题本与双向块级跳转（Apple Reminders / iOS 26 原生极简重构）
  */
 export function createMistakeBookView(
   initialProps: MistakeBookProps,
@@ -45,82 +44,116 @@ export function createMistakeBookView(
     const reviewingCount = props.items.filter((i) => i.status === 'reviewing').length;
     const masteredCount = props.items.filter((i) => i.status === 'mastered').length;
 
-    // 1. 顶部索引信息栏
-    const topBar = el('div', 'ciyu-glass ciyu-vault-bar');
-    const leftMeta = el('div', 'ciyu-vault-meta');
-    if (callbacks.onBackToBank) {
-      const backBtn = el('button', 'ciyu-mini-btn');
-      backBtn.type = 'button';
-      backBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '返回题库'));
-      backBtn.addEventListener('click', () => callbacks.onBackToBank?.());
-      leftMeta.appendChild(backBtn);
-    }
-    const chip = el('span', 'ciyu-vault-chip');
-    chip.append(createIcon('flag', 'sm'), el('span', undefined, '四六级错题本'));
+    // 1. 苹果原生无框副顶栏：左统计，右考次切换 + 「•••」UIMenu（状态筛选 & 错题索引笔记）
+    const topBar = el('div', 'ciyu-apple-subbar');
+    const leftMeta = el('div', 'ciyu-apple-subbar-left');
     leftMeta.append(
-      chip,
-      el('span', 'ciyu-folder-path', props.indexNotePath),
-      el('span', 'ciyu-badge ciyu-badge--warn', `待复习 ${reviewingCount}`),
-      el('span', 'ciyu-badge ciyu-badge--ok', `已掌握 ${masteredCount}`)
+      el('span', 'ciyu-apple-subbar-meta', `待复习 ${reviewingCount}`),
+      el('span', 'ciyu-apple-subbar-dot', '·'),
+      el('span', 'ciyu-apple-subbar-meta', `已掌握 ${masteredCount}`)
     );
 
-    const openIdxBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
-    openIdxBtn.type = 'button';
-    openIdxBtn.append(createIcon('file-text', 'sm'), el('span', undefined, '打开错题索引笔记'));
-    openIdxBtn.addEventListener('click', () =>
-      callbacks.onOpenMistakeIndexNote?.(props.indexNotePath)
+    const rightMeta = el('div', 'ciyu-apple-subbar-right');
+
+    if (props.availableSessions.length > 0) {
+      const selWrap = el('div', 'ciyu-apple-select-wrap ciyu-apple-select-wrap--sm');
+      const sessionSelect = el('select', 'ciyu-apple-inline-select');
+      sessionSelect.title = '按考次筛选错题';
+      const allSessionOpt = el('option', undefined, '全部考次');
+      allSessionOpt.value = 'all';
+      allSessionOpt.selected = props.sessionFilter === 'all';
+      sessionSelect.appendChild(allSessionOpt);
+      for (const s of props.availableSessions) {
+        const opt = el('option', undefined, s);
+        opt.value = s;
+        opt.selected = props.sessionFilter === s;
+        sessionSelect.appendChild(opt);
+      }
+      sessionSelect.addEventListener('change', () =>
+        callbacks.onSessionFilterChange?.(sessionSelect.value)
+      );
+      selWrap.append(sessionSelect, createIcon('chevron-down', 'sm'));
+      rightMeta.appendChild(selWrap);
+    }
+
+    const moreBtn = el(
+      'button',
+      props.statusFilter !== 'all'
+        ? 'ciyu-apple-circle-btn ciyu-apple-circle-btn--active'
+        : 'ciyu-apple-circle-btn'
     );
-    topBar.append(leftMeta, openIdxBtn);
+    moreBtn.type = 'button';
+    moreBtn.title = '状态筛选 · 打开错题索引笔记';
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const statusKeys: Array<'all' | MistakeReviewStatus> = ['all', 'reviewing', 'mastered'];
+      const items: AppleMenuItem[] = statusKeys.map((st) => ({
+        label: STATUS_LABELS[st],
+        subtitle:
+          st === 'all'
+            ? `共 ${props.items.length} 道错题`
+            : st === 'reviewing'
+            ? `${reviewingCount} 道仍需巩固`
+            : `${masteredCount} 道已熟练掌握`,
+        checked: props.statusFilter === st,
+        onSelect: () => callbacks.onStatusFilterChange?.(st),
+      }));
+      items.push(
+        { type: 'separator' },
+        {
+          label: '打开错题索引笔记',
+          subtitle: props.indexNotePath,
+          icon: 'file-text',
+          onSelect: () => callbacks.onOpenMistakeIndexNote?.(props.indexNotePath),
+        }
+      );
+      if (callbacks.onBackToBank) {
+        items.push({
+          label: '返回题库选卷',
+          subtitle: '浏览四六级历年真题',
+          icon: 'arrow-left',
+          onSelect: () => callbacks.onBackToBank?.(),
+        });
+      }
+      toggleAppleMenu(moreBtn, items, { align: 'right', minWidth: 240 });
+    });
+
+    rightMeta.appendChild(moreBtn);
+    topBar.append(leftMeta, rightMeta);
     root.appendChild(topBar);
 
-    // 2. 多维筛选栏：考次 / 题型 / 复习状态
-    const filterCard = el('div', 'ciyu-surface ciyu-mistake-filters');
-
-    const sessionSelect = el('select', 'ciyu-select');
-    applyCssProps(sessionSelect, { 'width': 'auto' });
-    sessionSelect.setAttribute('aria-label', '按考次筛选错题');
-    const allSessionOpt = el('option', undefined, '全部考次');
-    allSessionOpt.value = 'all';
-    allSessionOpt.selected = props.sessionFilter === 'all';
-    sessionSelect.appendChild(allSessionOpt);
-    for (const s of props.availableSessions) {
-      const opt = el('option', undefined, s);
-      opt.value = s;
-      opt.selected = props.sessionFilter === s;
-      sessionSelect.appendChild(opt);
-    }
-    sessionSelect.addEventListener('change', () =>
-      callbacks.onSessionFilterChange?.(sessionSelect.value)
-    );
-
-    const typePills = el('div', 'ciyu-filter-pills');
-    for (const t of TYPE_OPTIONS) {
+    // 2. 题型液态玻璃拖拽分段胶囊（iOS 26 真光学水滴）
+    const typeNav = el('div', 'ciyu-apple-segmented ciyu-apple-year-seg');
+    typeNav.setAttribute('role', 'tablist');
+    const typeBtns: HTMLButtonElement[] = [];
+    let activeTypeIdx = 0;
+    TYPE_OPTIONS.forEach((t, idx) => {
+      const active = props.typeFilter === t.id;
+      if (active) activeTypeIdx = idx;
       const btn = el(
         'button',
-        props.typeFilter === t.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
         t.label
       );
       btn.type = 'button';
-      btn.setAttribute('aria-pressed', String(props.typeFilter === t.id));
-      btn.addEventListener('click', () => callbacks.onTypeFilterChange?.(t.id));
-      typePills.appendChild(btn);
-    }
-
-    const statusPills = el('div', 'ciyu-filter-pills');
-    for (const st of STATUS_OPTIONS) {
-      const btn = el(
-        'button',
-        props.statusFilter === st.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-        st.label
-      );
-      btn.type = 'button';
-      btn.setAttribute('aria-pressed', String(props.statusFilter === st.id));
-      btn.addEventListener('click', () => callbacks.onStatusFilterChange?.(st.id));
-      statusPills.appendChild(btn);
-    }
-
-    filterCard.append(sessionSelect, typePills, statusPills);
-    root.appendChild(filterCard);
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(active));
+      typeBtns.push(btn);
+      typeNav.appendChild(btn);
+    });
+    attachLiquidLens({
+      container: typeNav,
+      buttons: typeBtns,
+      activeIndex: activeTypeIdx,
+      cacheKey: 'cet6-mistake-type-filter',
+      onSelect: (idx) => {
+        const next = TYPE_OPTIONS[idx]?.id;
+        if (next && next !== props.typeFilter) callbacks.onTypeFilterChange?.(next);
+      },
+    });
+    root.appendChild(typeNav);
 
     // 3. 过滤后的错题列表
     const filtered = props.items.filter((item) => {
@@ -140,78 +173,117 @@ export function createMistakeBookView(
         el(
           'p',
           'ciyu-state-desc',
-          '在试卷做题或听力精听时点击任意题旁的「加入错题」，或交卷后一键归集错题即可在此复盘。'
+          '做题或听力自查时点击「加入错题」，或交卷后一键归集即可在此复盘。'
         )
       );
       root.appendChild(empty);
       return;
     }
 
-    const list = el('ul', 'ciyu-session-list');
+    const list = el('ul', 'ciyu-surface ciyu-apple-inset-list ciyu-apple-mistake-list');
     list.setAttribute('aria-label', '四六级错题条目列表');
 
     for (const item of filtered) {
       const isHighlighted = props.highlightedMistakeBlockId === item.mistakeBlockId;
-      const card = el(
+      const row = el(
         'li',
-        isHighlighted ? 'ciyu-surface ciyu-session-card ciyu-block-highlight' : 'ciyu-surface ciyu-session-card'
+        isHighlighted
+          ? 'ciyu-apple-mistake-row ciyu-block-highlight'
+          : 'ciyu-apple-mistake-row'
       );
-      card.dataset.mistakeBlockId = item.mistakeBlockId;
-      card.id = item.mistakeBlockId;
+      row.dataset.mistakeBlockId = item.mistakeBlockId;
+      row.id = item.mistakeBlockId;
 
-      const head = el('div', 'ciyu-question-head-row');
-      const metaLeft = el('div', 'ciyu-paper-info');
+      const head = el('div', 'ciyu-apple-mistake-head');
+      const metaLeft = el('div', 'ciyu-apple-mistake-meta');
       metaLeft.append(
-        el('strong', 'ciyu-session-title', `${item.session} · ${item.setLabel} · 第 ${item.questionNumber} 题`),
-        el('span', 'ciyu-badge ciyu-badge--accent', item.questionTypeLabel),
-        el('code', 'ciyu-block-id-tag', `#^${item.mistakeBlockId}`)
+        el(
+          'strong',
+          'ciyu-apple-mistake-title',
+          `${item.session} · ${item.setLabel} · 第 ${item.questionNumber} 题`
+        ),
+        el('span', 'ciyu-apple-mistake-kind', item.questionTypeLabel)
       );
 
-      const headActions = el('div', 'ciyu-paper-actions');
+      const headActions = el('div', 'ciyu-apple-paper-row-actions');
+      const backToQBtn = el('button', 'ciyu-apple-text-action');
+      backToQBtn.type = 'button';
+      backToQBtn.title = `跳回原题：${item.backToQuestionWikiLink}`;
+      backToQBtn.append(el('span', undefined, '原题'), createIcon('arrow-up-right', 'sm'));
+      backToQBtn.addEventListener('click', () => callbacks.onJumpToOriginalQuestion?.(item));
 
-      // 复习状态切换：待复习 / 已掌握
-      const statusBtn = el(
+      const rowMoreBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
+      rowMoreBtn.type = 'button';
+      rowMoreBtn.title = '状态 · 备注 · 移除';
+      rowMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+      rowMoreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const rowItems: AppleMenuItem[] = [
+          {
+            label: item.status === 'mastered' ? '重新标记为待复习' : '标记为已掌握',
+            subtitle: item.status === 'mastered' ? '移回待复习清单' : '巩固完成后减少干扰',
+            icon: 'check-circle-2',
+            checked: item.status === 'mastered',
+            onSelect: () =>
+              callbacks.onToggleMistakeStatus?.(
+                item.id,
+                item.status === 'mastered' ? 'reviewing' : 'mastered'
+              ),
+          },
+          {
+            label: item.note ? '编辑错因备注' : '添加错因备注',
+            subtitle: item.note || '记录易错点或干扰项陷阱',
+            icon: 'pencil',
+            onSelect: () => {
+              editingNoteId = item.id;
+              render();
+            },
+          },
+          { type: 'separator' },
+          {
+            label: '移除此条错题',
+            subtitle: '从错题本中删除记录',
+            icon: 'trash-2',
+            destructive: true,
+            onSelect: () => callbacks.onRemoveMistake?.(item.id),
+          },
+        ];
+        toggleAppleMenu(rowMoreBtn, rowItems, { align: 'right', minWidth: 224 });
+      });
+
+      headActions.append(backToQBtn, rowMoreBtn);
+      head.append(metaLeft, headActions);
+      row.appendChild(head);
+
+      if (item.stemPreview) {
+        row.appendChild(el('p', 'ciyu-apple-mistake-stem ciyu-selectable-prose', item.stemPreview));
+      }
+
+      // 精简语义对照行（我选 vs 正解 + 状态轻点切换）
+      const compareRow = el('div', 'ciyu-apple-mistake-compare');
+      const statusPill = el(
         'button',
         item.status === 'mastered'
-          ? 'ciyu-badge ciyu-badge--ok'
-          : 'ciyu-badge ciyu-badge--warn',
-        item.status === 'mastered' ? '已掌握（点击设为待复习）' : '待复习（点击标为已掌握）'
+          ? 'ciyu-apple-status-dot-pill ciyu-apple-status-dot-pill--ok'
+          : 'ciyu-apple-status-dot-pill ciyu-apple-status-dot-pill--warn',
+        item.status === 'mastered' ? '已掌握' : '待复习'
       );
-      statusBtn.type = 'button';
-      applyCssProps(statusBtn, { 'cursor': 'pointer' });
-      statusBtn.addEventListener('click', () =>
+      statusPill.type = 'button';
+      statusPill.title = '点击切换复习状态';
+      statusPill.addEventListener('click', () =>
         callbacks.onToggleMistakeStatus?.(
           item.id,
           item.status === 'mastered' ? 'reviewing' : 'mastered'
         )
       );
 
-      // 核心双向跳转按钮：精确跳回原题 #^questionBlockId
-      const backToQBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
-      backToQBtn.type = 'button';
-      backToQBtn.title = `精确段落链接：${item.backToQuestionWikiLink}`;
-      backToQBtn.append(
-        el('span', undefined, '回到原题'),
-        createIcon('arrow-up-right', 'sm')
-      );
-      backToQBtn.addEventListener('click', () =>
-        callbacks.onJumpToOriginalQuestion?.(item)
-      );
-
-      headActions.append(statusBtn, backToQBtn);
-      head.append(metaLeft, headActions);
-      card.appendChild(head);
-
-      card.appendChild(el('p', 'ciyu-question-stem ciyu-selectable-prose', item.stemPreview));
-
-      // 我的答案 vs 正确答案对比条 + Obsidian 双链预览
-      const compareRow = el('div', 'ciyu-mistake-compare');
       compareRow.append(
-        el('span', 'ciyu-badge ciyu-badge--error', `我的答案：${item.myAnswer}`),
-        el('span', 'ciyu-badge ciyu-badge--ok', `正确答案：${item.correctAnswer}`),
-        el('code', 'ciyu-wikilink-pill', item.backToQuestionWikiLink)
+        statusPill,
+        el('span', 'ciyu-apple-ans-wrong', `我选 ${item.myAnswer}`),
+        el('span', 'ciyu-apple-subbar-dot', '·'),
+        el('span', 'ciyu-apple-ans-right', `正解 ${item.correctAnswer}`)
       );
-      card.appendChild(compareRow);
+      row.appendChild(compareRow);
 
       // 备注展示与内联编辑
       if (editingNoteId === item.id) {
@@ -237,35 +309,18 @@ export function createMistakeBookView(
           editingNoteId = null;
           render();
         });
-        card.appendChild(noteForm);
-      } else {
-        const noteRow = el('div', 'ciyu-vocab-meta');
-        noteRow.appendChild(
-          el(
-            'span',
-            'ciyu-toggle-desc',
-            item.note ? `错因备注：${item.note}` : '错因备注：点击右侧按钮补充复盘笔记'
-          )
-        );
-        const tools = el('div', 'ciyu-card-tools');
-        const editBtn = el('button', 'ciyu-mini-btn', '编辑备注');
-        editBtn.type = 'button';
-        editBtn.addEventListener('click', () => {
+        row.appendChild(noteForm);
+      } else if (item.note) {
+        const noteEl = el('p', 'ciyu-apple-mistake-note', item.note);
+        noteEl.title = '点击编辑错因备注';
+        noteEl.addEventListener('click', () => {
           editingNoteId = item.id;
           render();
         });
-        const rmBtn = el('button', 'ciyu-icon-btn');
-        rmBtn.type = 'button';
-        rmBtn.title = '移除该条错题';
-        rmBtn.setAttribute('aria-label', '移除错题');
-        rmBtn.appendChild(createIcon('trash-2', 'sm'));
-        rmBtn.addEventListener('click', () => callbacks.onRemoveMistake?.(item.id));
-        tools.append(editBtn, rmBtn);
-        noteRow.appendChild(tools);
-        card.appendChild(noteRow);
+        row.appendChild(noteEl);
       }
 
-      list.appendChild(card);
+      list.appendChild(row);
     }
 
     root.appendChild(list);

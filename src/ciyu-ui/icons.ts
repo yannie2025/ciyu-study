@@ -53,7 +53,9 @@ export type IconName =
   | 'undo-2'
   | 'check-circle-2'
   | 'database'
-  | 'scan-text';
+  | 'scan-text'
+  | 'more-horizontal'
+  | 'panel-right-close';
 
 const ICON_PATHS: Record<IconName, string> = {
   search:
@@ -156,6 +158,10 @@ const ICON_PATHS: Record<IconName, string> = {
     '<ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5V19A9 3 0 0 0 21 19V5"/><path d="M3 12A9 3 0 0 0 21 12"/>',
   'scan-text':
     '<path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8h8"/><path d="M7 12h10"/><path d="M7 16h6"/>',
+  'more-horizontal':
+    '<circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
+  'panel-right-close':
+    '<rect width="18" height="18" x="3" y="3" rx="3"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/>',
 };
 
 /**

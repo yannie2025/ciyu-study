@@ -1,7 +1,7 @@
 import { CIYU_VERSION } from '../changelog';
 import { el, applyCssProps } from '../dom';
 import { applyGlassPreferences } from '../glass';
-import { createBrandLogo, createIcon } from '../icons';
+import { createIcon } from '../icons';
 import { attachAdaptiveProMotion } from '../promotion';
 import type {
   CiyuSidebarCallbacks,
@@ -9,6 +9,7 @@ import type {
   ExamSubViewId,
   UIComponentHandle,
 } from '../types';
+import { closeActiveAppleMenu, toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { createArchiveView } from './ArchiveView';
 import { createExamBankView } from './ExamBankView';
 import { createExamWorkspaceView } from './ExamWorkspaceView';
@@ -123,73 +124,33 @@ export function createCiyuSidebar(
   const header = el('header', 'ciyu-sidebar-header');
   const brandRow = el('div', 'ciyu-brand-row');
 
-  const brand = el('div', 'ciyu-brand');
-  const brandMark = el('span', 'ciyu-brand-mark');
-  brandMark.appendChild(createBrandLogo());
-  brand.append(
-    brandMark,
-    el('span', 'ciyu-brand-title', '词屿')
-  );
-
-  const rightTools = el('div', 'ciyu-brand-tools');
-
-  const glassToggleBtn = el('button', 'ciyu-settings-top-btn ciyu-glass-quick-toggle');
-  glassToggleBtn.type = 'button';
-  glassToggleBtn.title = '一键开关 Liquid Glass 液态玻璃材质';
-  glassToggleBtn.setAttribute('aria-label', '开关 Liquid Glass 材质');
-  glassToggleBtn.append(createIcon('sparkles', 'sm'));
-  glassToggleBtn.addEventListener('click', () => {
-    const currentOn =
-      props.preferences.liquidGlass && !props.preferences.reducedTransparency;
-    const nextOn = !currentOn;
-    // 0ms 乐观立即切换视觉材质，不等 iCloud 磁盘写入完成
-    props = {
-      ...props,
-      preferences: {
-        ...props.preferences,
-        liquidGlass: nextOn,
-        reducedTransparency: !nextOn,
-      },
-    };
-    applyGlassPreferences(root, props.preferences);
-    glassToggleBtn.setAttribute('aria-pressed', String(nextOn));
-    callbacks.onToggleLiquidGlass?.(nextOn);
-  });
-
-  const metaPill = el('button', 'ciyu-brand-meta ciyu-brand-meta--btn');
-  metaPill.type = 'button';
-  const statusDot = el('span', 'ciyu-status-dot');
-  const modelText = el('span');
-  metaPill.append(statusDot, modelText);
-  metaPill.addEventListener('click', () => {
-    const isDisconnected =
-      props.connectionStatus !== 'connected'
-      && props.connectionStatus !== 'checking'
-      && !props.settings.inference;
-    if (isDisconnected && !props.settings.isMobile && callbacks.settings.onInstallOllama) {
-      callbacks.settings.onInstallOllama();
-    } else {
-      callbacks.onOpenModelSettings?.();
-    }
-  });
-
-  const versionBadge = el('span', 'ciyu-version-pill');
-  versionBadge.title = `当前版本 v${props.appVersion || CIYU_VERSION}（完整更新日志请见「设置 → 关于词屿」）`;
-  const versionLabel = el('span', 'ciyu-version-text', `v${props.appVersion || CIYU_VERSION}`);
-  versionBadge.appendChild(versionLabel);
+  const NAV_TITLES: Record<string, string> = {
+    lookup: '查词',
+    vocabulary: '生词本',
+    review: '复习',
+    archive: '归档',
+    exams: '题库',
+    settings: '设置',
+    dictionaries: '词库',
+  };
 
   let lastStudyTab: CiyuSidebarProps['activeTab'] =
     props.activeTab === 'settings' || props.activeTab === 'dictionaries' ? 'lookup' : props.activeTab;
 
-  const settingsTopBtn = el('button', 'ciyu-settings-top-btn');
-  settingsTopBtn.type = 'button';
-  settingsTopBtn.title = '设置与离线词库';
-  settingsTopBtn.setAttribute('aria-label', '设置');
-  settingsTopBtn.appendChild(createIcon('sliders', 'sm'));
-  settingsTopBtn.addEventListener('click', () => {
-    const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
-    callbacks.onTabChange?.(inSettings ? lastStudyTab : 'settings');
+  const titleGroup = el('div', 'ciyu-nav-title-group');
+  const backFromSettingsBtn = el('button', 'ciyu-nav-back-btn');
+  backFromSettingsBtn.type = 'button';
+  backFromSettingsBtn.setAttribute('aria-label', '返回上一页面');
+  backFromSettingsBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '返回'));
+  backFromSettingsBtn.hidden = true;
+  backFromSettingsBtn.addEventListener('click', () => {
+    callbacks.onTabChange?.(lastStudyTab);
   });
+
+  const navTitleEl = el('h1', 'ciyu-nav-large-title', NAV_TITLES[props.activeTab] ?? '词屿');
+  titleGroup.append(backFromSettingsBtn, navTitleEl);
+
+  const rightTools = el('div', 'ciyu-brand-tools');
 
   const readingLockBtn = el('button', 'ciyu-glass-quick-toggle ciyu-reading-lock-btn');
   readingLockBtn.type = 'button';
@@ -217,16 +178,125 @@ export function createCiyuSidebar(
     callbacks.onToggleReadingLock?.(next);
   });
 
-  const reloadTopBtn = el('button', 'ciyu-settings-top-btn ciyu-reload-top-btn');
-  reloadTopBtn.type = 'button';
-  reloadTopBtn.title = '一键重载 Obsidian（方便 iPad 调试与刷新插件）';
-  reloadTopBtn.setAttribute('aria-label', '一键重载');
-  reloadTopBtn.appendChild(createIcon('refresh-cw', 'sm'));
-  reloadTopBtn.addEventListener('click', () => callbacks.onReloadApp?.());
+  const moreMenuBtn = el('button', 'ciyu-nav-more-btn');
+  moreMenuBtn.type = 'button';
+  moreMenuBtn.title = '更多选项（AI 模型 · 液态玻璃 · 设置）';
+  moreMenuBtn.setAttribute('aria-label', '更多选项');
+  moreMenuBtn.setAttribute('aria-haspopup', 'menu');
+  moreMenuBtn.setAttribute('aria-expanded', 'false');
+  moreMenuBtn.appendChild(createIcon('more-horizontal', 'md'));
+  const moreStatusDot = el('span', 'ciyu-nav-more-dot');
+  moreStatusDot.hidden = true;
+  moreMenuBtn.appendChild(moreStatusDot);
 
-  // 极简顶栏：只保留「精读/编辑」「模型状态」「玻璃」「重载」「设置」（版本号收纳于设置→关于词屿，留白更清爽）
-  rightTools.append(readingLockBtn, metaPill, glassToggleBtn, reloadTopBtn, settingsTopBtn);
-  brandRow.append(brand, rightTools);
+  moreMenuBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    const cloudActive = Boolean(
+      props.settings.cloudApi?.enabled
+      && props.settings.cloudApi.apiKey
+      && props.settings.cloudApi.model
+    );
+    const isDisconnected =
+      !cloudActive
+      && props.connectionStatus !== 'connected'
+      && props.connectionStatus !== 'checking'
+      && !props.settings.inference;
+    const rawCloudName = String(props.settings.cloudApi?.model || '').split('/').pop() || '云端模型';
+    const shortCloudName = rawCloudName.replace(/-(?:Instruct|Chat|Preview|Latest)$/iu, '');
+    const modelLabel = cloudActive
+      ? `云端 · ${shortCloudName}`
+      : props.connectionStatus === 'connected' || props.settings.inference
+      ? props.activeModelName
+      : props.connectionStatus === 'checking'
+      ? '正在检测模型…'
+      : !props.settings.isMobile
+      ? '安装或启动 Ollama'
+      : '配置云端 AI 模型';
+    const modelSub = cloudActive
+      ? '云端 API 已连接 · 点此管理'
+      : isDisconnected
+      ? '未检测到本地模型 · 点击一键配置'
+      : '本地模型已就绪 · 点击切换';
+    const modelDot: 'ok' | 'warn' | 'error' =
+      cloudActive || props.connectionStatus === 'connected'
+        ? 'ok'
+        : props.connectionStatus === 'checking'
+        ? 'warn'
+        : 'error';
+    const glassOn =
+      props.preferences.liquidGlass && !props.preferences.reducedTransparency;
+    const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
+
+    const items: AppleMenuItem[] = [
+      {
+        label: modelLabel,
+        subtitle: modelSub,
+        statusDot: modelDot,
+        icon: 'cpu',
+        onSelect: () => {
+          if (isDisconnected && !props.settings.isMobile && callbacks.settings.onInstallOllama) {
+            callbacks.settings.onInstallOllama();
+          } else {
+            callbacks.onOpenModelSettings?.();
+          }
+        },
+      },
+      { type: 'separator' },
+      {
+        label: inSettings ? '返回学习页' : '设置与词库',
+        subtitle: `词屿 v${props.appVersion || CIYU_VERSION} · 外观 · 词库 · 快捷键`,
+        icon: 'sliders',
+        checked: inSettings,
+        onSelect: () => {
+          callbacks.onTabChange?.(inSettings ? lastStudyTab : 'settings');
+        },
+      },
+      {
+        label: '液态玻璃材质',
+        subtitle: glassOn ? '已开启悬浮折射玻璃' : '已切换为纯哑光界面',
+        checked: glassOn,
+        icon: 'sparkles',
+        onSelect: () => {
+          const nextOn = !glassOn;
+          props = {
+            ...props,
+            preferences: {
+              ...props.preferences,
+              liquidGlass: nextOn,
+              reducedTransparency: !nextOn,
+            },
+          };
+          applyGlassPreferences(root, props.preferences);
+          callbacks.onToggleLiquidGlass?.(nextOn);
+        },
+      },
+      { type: 'separator' },
+      {
+        label: '重新加载插件',
+        subtitle: '刷新视图与最新配置',
+        icon: 'refresh-cw',
+        onSelect: () => callbacks.onReloadApp?.(),
+      },
+    ];
+    toggleAppleMenu(moreMenuBtn, items, { align: 'right', minWidth: 232, ariaLabel: '词屿菜单' });
+  });
+
+  // 苹果原生极简顶栏：左大标题 + 右「精读」「•••」与「收起侧栏」轻控件
+  rightTools.append(readingLockBtn, moreMenuBtn);
+  if (callbacks.onCollapseSidebar) {
+    const collapseSidebarBtn = el('button', 'ciyu-nav-collapse-btn');
+    collapseSidebarBtn.type = 'button';
+    collapseSidebarBtn.title = '收起侧边栏';
+    collapseSidebarBtn.appendChild(createIcon('panel-right-close', 'md'));
+    collapseSidebarBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeActiveAppleMenu();
+      callbacks.onCollapseSidebar?.();
+    });
+    rightTools.appendChild(collapseSidebarBtn);
+  }
+  brandRow.append(titleGroup, rightTools);
+  header.appendChild(brandRow);
 
   const navHandle = createSegmentedNav(
     {
@@ -238,7 +308,9 @@ export function createCiyuSidebar(
     }
   );
 
-  header.append(brandRow, navHandle.element);
+  // iOS 26 标志性底部悬浮 Liquid Glass 胶囊导航栏
+  const bottomDock = el('div', 'ciyu-floating-tab-dock');
+  bottomDock.appendChild(navHandle.element);
 
   const body = el('main', 'ciyu-sidebar-body');
 
@@ -531,25 +603,16 @@ export function createCiyuSidebar(
     window.removeEventListener('touchcancel', onWindowTouchEnd, captureNonPassive);
   };
 
-  root.append(touchResizer, header, body);
+  root.append(touchResizer, header, body, bottomDock);
 
   function sync(previous?: CiyuSidebarProps): void {
     applyGlassPreferences(root, props.preferences);
 
-    const glassOn =
-      props.preferences.liquidGlass && !props.preferences.reducedTransparency;
-    glassToggleBtn.setAttribute('aria-pressed', String(glassOn));
-    glassToggleBtn.setAttribute(
-      'aria-label',
-      glassOn ? '关闭 Liquid Glass 效果' : '开启 Liquid Glass 效果'
-    );
-    glassToggleBtn.title = glassOn ? 'Liquid Glass：已开启（点击关闭）' : 'Liquid Glass：已关闭（点击开启）';
     const lockOn = Boolean(props.readingLock);
     readingLockBtn.setAttribute('aria-pressed', String(lockOn));
     readingLockBtn.title = formatReadingLockTitle(lockOn);
     setReadingLockIcon(lockOn);
     readingLockText.textContent = formatReadingLockLabel(lockOn);
-    versionLabel.textContent = `v${props.appVersion || CIYU_VERSION}`;
 
     const cloudActive = Boolean(
       props.settings.cloudApi?.enabled
@@ -562,40 +625,15 @@ export function createCiyuSidebar(
       && props.connectionStatus !== 'checking'
       && !props.settings.inference;
 
-    statusDot.className =
-      cloudActive || props.connectionStatus === 'connected'
-        ? 'ciyu-status-dot ciyu-status-dot--ok'
-        : props.connectionStatus === 'checking'
-        ? 'ciyu-status-dot ciyu-status-dot--warn'
-        : 'ciyu-status-dot ciyu-status-dot--error';
-
-    metaPill.dataset.disconnected = String(isDisconnected);
-    if (cloudActive) {
-      metaPill.title = `当前已启用云端 API：${props.settings.cloudApi?.model}（点此管理模型）`;
-    } else if (isDisconnected) {
-      metaPill.title = !props.settings.isMobile
-        ? '点击打开傻瓜式一键安装 / 启动 Ollama 向导'
-        : '点击配置免 Ollama 云端 API 或局域网 Ollama';
-    } else {
-      metaPill.title = '点击打开模型设置';
-    }
-
-    const rawCloudName = String(props.settings.cloudApi?.model || '').split('/').pop() || '云端模型';
-    const shortCloudName = rawCloudName.replace(/-(?:Instruct|Chat|Preview|Latest)$/iu, '');
-    modelText.textContent = cloudActive
-      ? `云端·${shortCloudName}`
-      : props.connectionStatus === 'connected' || props.settings.inference
-      ? props.activeModelName
-      : props.connectionStatus === 'checking'
-      ? '检测中…'
-      : !props.settings.isMobile
-      ? '安装 Ollama'
-      : '配置 AI';
+    moreStatusDot.hidden = !isDisconnected;
+    moreMenuBtn.title = isDisconnected
+      ? '更多选项（AI 模型未连接 · 点击配置）'
+      : '更多选项（AI 模型 · 液态玻璃 · 设置）';
 
     const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
     if (!inSettings) lastStudyTab = props.activeTab;
-    settingsTopBtn.classList.toggle('ciyu-settings-top-btn--active', inSettings);
-    settingsTopBtn.setAttribute('aria-pressed', String(inSettings));
+    backFromSettingsBtn.hidden = !inSettings;
+    navTitleEl.textContent = NAV_TITLES[props.activeTab] ?? '词屿';
 
     if (!previous || previous.activeTab !== props.activeTab || previous.dueTodayCount !== props.dueTodayCount) {
       const navFocused = navHandle.element.contains(root.ownerDocument.activeElement);
@@ -814,6 +852,7 @@ export function createCiyuSidebar(
       sync(previous);
     },
     destroy() {
+      closeActiveAppleMenu();
       detachResizerShield();
       detachProMotion();
       navHandle.destroy();
