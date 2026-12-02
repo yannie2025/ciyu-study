@@ -82,7 +82,6 @@ function createAppleSegmented<T extends string>(
 ): HTMLDivElement {
   const wrap = el('div', 'ciyu-apple-segmented');
   wrap.setAttribute('role', 'group');
-  wrap.setAttribute('aria-label', ariaLabel);
 
   const buttons: HTMLButtonElement[] = [];
   const activeIdx = Math.max(0, options.findIndex((o) => o.id === activeId));
@@ -232,7 +231,6 @@ export function createSettingsView(
   });
 
   const root = el('section', 'ciyu-settings-view ciyu-apple-settings');
-  root.setAttribute('aria-label', '模型与外观设置');
 
   function createToggleRow(options: {
     title: string;
@@ -324,7 +322,6 @@ export function createSettingsView(
     // 2. 宽屏左侧 Apple System Settings 分类导航栏（>= 560px 显示，与顶部导航一致的 iOS 27 悬浮液态玻璃透镜）
     const layout = el('div', 'ciyu-apple-settings-shell');
     const sideNav = el('nav', 'ciyu-glass ciyu-glass-refract ciyu-apple-settings-nav');
-    sideNav.setAttribute('aria-label', '设置分类');
 
     const navLens = el('div', 'ciyu-apple-nav-lens');
     navLens.setAttribute('aria-hidden', 'true');
@@ -787,7 +784,6 @@ export function createSettingsView(
         : 'ciyu-apple-theme-card ciyu-apple-theme-card--split'
     );
     appleCard.setAttribute('role', 'group');
-    appleCard.setAttribute('aria-label', 'Apple 玻璃黑白模式');
     appleCard.dataset.cardStyle = 'apple';
 
     const appleWin = el('div', 'ciyu-mini-win');
@@ -981,7 +977,6 @@ export function createSettingsView(
         hexInput.defaultValue = currentVal;
         hexInput.value = currentVal;
         hexInput.maxLength = 7;
-        hexInput.setAttribute('aria-label', `${f.label}色值`);
 
         const commitColor = (nextHex: string) => {
           const safe = normalizeHexColor(nextHex, currentVal);
@@ -1033,7 +1028,6 @@ export function createSettingsView(
       const importInput = el('input', 'ciyu-input');
       importInput.type = 'text';
       importInput.placeholder = '粘贴配色 JSON 或 4 个 #hex 色值…';
-      importInput.setAttribute('aria-label', '导入配色代码');
       const applyImportBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '应用');
       applyImportBtn.type = 'submit';
       importForm.append(importInput, applyImportBtn);
@@ -1443,19 +1437,16 @@ export function createSettingsView(
       keyInput.type = 'password';
       keyInput.defaultValue = cloud.apiKey || '';
       keyInput.placeholder = '粘贴 API Key（如 sk-...）';
-      keyInput.setAttribute('aria-label', '云端 API Key');
 
       const modelInput = el('input', 'ciyu-input');
       modelInput.type = 'text';
       modelInput.defaultValue = cloud.model || '';
       modelInput.placeholder = '模型名（如 Qwen/Qwen2.5-7B-Instruct）';
-      modelInput.setAttribute('aria-label', '云端模型名');
 
       const urlInput = el('input', 'ciyu-input');
       urlInput.type = 'url';
       urlInput.defaultValue = cloud.baseUrl || '';
       urlInput.placeholder = '接口地址（如 https://api.siliconflow.cn/v1）';
-      urlInput.setAttribute('aria-label', '云端接口地址');
 
       const cloudBtnRow = el('div', 'ciyu-toolbar-actions');
       if (activePreset.keyUrl) {
@@ -1537,7 +1528,6 @@ export function createSettingsView(
     epInput.type = 'url';
     epInput.defaultValue = props.endpoint;
     epInput.placeholder = 'http://127.0.0.1:11434';
-    epInput.setAttribute('aria-label', 'Ollama 服务地址');
 
     const checkBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
     checkBtn.type = 'button';
@@ -1704,7 +1694,6 @@ export function createSettingsView(
       const form = el('form', 'ciyu-endpoint-row');
       const custom = el('input', 'ciyu-input');
       custom.placeholder = '输入本地模型名称（如 qwen2.5:1.5b）';
-      custom.setAttribute('aria-label', '本地模型名称');
       custom.required = true;
       custom.maxLength = 200;
       const add = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '选择');
@@ -1900,7 +1889,6 @@ export function createSettingsView(
       const form = el('form', 'ciyu-endpoint-row');
       const folder = el('input', 'ciyu-input');
       folder.defaultValue = props.archiveFolder;
-      folder.setAttribute('aria-label', '每日归档目录');
       folder.required = true;
       const save = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存目录');
       save.type = 'submit';
@@ -2053,7 +2041,6 @@ export function createSettingsView(
     repoInput.type = 'text';
     repoInput.value = upd.repo;
     repoInput.placeholder = 'GitHub 仓库（如 username/ciyu-study 或完整链接）';
-    repoInput.setAttribute('aria-label', 'GitHub 仓库地址');
     const repoSaveBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存');
     repoSaveBtn.type = 'submit';
     repoForm.append(repoInput, repoSaveBtn);

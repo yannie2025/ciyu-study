@@ -1,5 +1,6 @@
 import { el, applyCssProps, runAsync } from '../dom';
 import { createIcon } from '../icons';
+import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import type {
   StudyNotesManagerCallbacks,
   StudyNotesManagerProps,
@@ -7,8 +8,8 @@ import type {
 } from '../types';
 
 /**
- * 词屿笔记管理组件（重绘版 · Apple System Settings Inset Grouped 风格）
- * 支持内联快速新建 Markdown 笔记、撤销最近一次笔记操作、点击打开笔记及二次确认移入回收站。
+ * 词屿笔记管理组件（Apple System Settings Inset Grouped 风格）
+ * 极简单行副顶栏 + 「新建」轻胶囊 + 「•••」UIMenu（撤销 / 清空回收站），删除均安全移入词屿回收站。
  */
 export function createStudyNotesManagerView(
   initialProps: StudyNotesManagerProps,
@@ -23,90 +24,30 @@ export function createStudyNotesManagerView(
   let emptyingTrash = false;
 
   const root = el('section', 'ciyu-surface ciyu-inset-group ciyu-notes-manager-card');
-  root.setAttribute('aria-label', '管理词屿笔记');
 
   function render(): void {
     root.replaceChildren();
 
-    const head = el('div', 'ciyu-session-head');
-    const titleWrap = el('div', 'ciyu-paper-info');
-    const badgeIcon = el('span', 'ciyu-pack-icon ciyu-pack-icon--accent');
-    badgeIcon.appendChild(createIcon('file-text', 'sm'));
-    const txt = el('div');
-    txt.append(
-      el('h3', 'ciyu-session-title', '词屿笔记工作台'),
-      el('span', 'ciyu-toggle-desc', '管理「词屿/笔记」与每日归档，删除文件会安全移入词屿回收站。')
-    );
-    titleWrap.append(badgeIcon, txt);
-
-    const tools = el('div', 'ciyu-toolbar-actions');
-    const undoBtn = el('button', 'ciyu-mini-btn');
-    undoBtn.type = 'button';
-    undoBtn.disabled = !props.canUndo;
-    undoBtn.title = props.undoHint ?? '撤销本次会话内的最近一次笔记写入、新建或删除';
-    undoBtn.append(createIcon('undo-2', 'sm'), el('span', undefined, '撤销'));
-    undoBtn.addEventListener('click', () => callbacks.onUndoLastAction?.());
-
     const trashCount = Math.max(0, props.trashCount ?? 0);
-    if (callbacks.onEmptyTrash) {
-      const emptyTrashBtn = el(
-        'button',
-        confirmingEmptyTrash
-          ? 'ciyu-mini-btn ciyu-mini-btn--danger'
-          : 'ciyu-mini-btn'
-      );
-      emptyTrashBtn.type = 'button';
-      emptyTrashBtn.disabled = trashCount === 0 || emptyingTrash;
-      emptyTrashBtn.title =
-        trashCount > 0
-          ? confirmingEmptyTrash
-            ? '再次点击立即彻底清空词屿回收站'
-            : `一键清空「词屿/回收站」（当前 ${trashCount} 个文件）`
-          : '词屿回收站当前为空';
-      emptyTrashBtn.append(
-        createIcon('trash-2', 'sm'),
-        el(
-          'span',
-          undefined,
-          emptyingTrash
-            ? '清理中…'
-            : trashCount > 0
-              ? `清空回收站 (${trashCount})`
-              : '回收站已空'
-        )
-      );
-      emptyTrashBtn.addEventListener('click', runAsync(async () => {
-        if (trashCount === 0 || emptyingTrash) return;
-        if (!confirmingEmptyTrash) {
-          confirmingEmptyTrash = true;
-          creating = false;
-          render();
-          return;
-        }
-        emptyingTrash = true;
-        render();
-        try {
-          await callbacks.onEmptyTrash?.();
-        } finally {
-          emptyingTrash = false;
-          confirmingEmptyTrash = false;
-          render();
-        }
-      }));
-      tools.appendChild(emptyTrashBtn);
-    }
+    const head = el('div', 'ciyu-apple-subbar');
+    const leftMeta = el('div', 'ciyu-apple-subbar-left');
+    leftMeta.append(
+      el('strong', 'ciyu-session-title', '词屿笔记'),
+      el('span', 'ciyu-apple-subbar-dot', '·'),
+      el('span', 'ciyu-apple-subbar-meta', `${props.notes.length} 篇`)
+    );
+
+    const tools = el('div', 'ciyu-apple-subbar-right');
 
     const newBtn = el(
       'button',
-      creating
-        ? 'ciyu-btn ciyu-btn--glass ciyu-btn--sm ciyu-toggle-stable-btn--md'
-        : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm ciyu-toggle-stable-btn--md'
+      creating ? 'ciyu-apple-wide-pill' : 'ciyu-apple-bank-cta'
     );
     newBtn.type = 'button';
     newBtn.setAttribute('aria-expanded', String(creating));
     newBtn.append(
-      createIcon(creating ? 'x' : 'file-plus', 'sm'),
-      el('span', undefined, creating ? '收起新建' : '新建笔记')
+      createIcon(creating ? 'x' : 'plus', 'sm'),
+      el('span', undefined, creating ? '收起' : '新建笔记')
     );
     newBtn.addEventListener('click', () => {
       creating = !creating;
@@ -115,8 +56,47 @@ export function createStudyNotesManagerView(
       render();
     });
 
-    tools.append(undoBtn, newBtn);
-    head.append(titleWrap, tools);
+    const moreBtn = el('button', 'ciyu-apple-circle-btn');
+    moreBtn.type = 'button';
+    moreBtn.title = '更多笔记操作（撤销 · 回收站）';
+    moreBtn.setAttribute('aria-haspopup', 'menu');
+    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const items: AppleMenuItem[] = [
+        {
+          label: '撤销最近一次操作',
+          subtitle: props.canUndo
+            ? (props.undoHint ?? '恢复上次笔记写入、新建或删除')
+            : '当前会话暂无可撤销记录',
+          icon: 'undo-2',
+          disabled: !props.canUndo,
+          onSelect: () => callbacks.onUndoLastAction?.(),
+        },
+      ];
+      if (callbacks.onEmptyTrash) {
+        items.push({ type: 'separator' });
+        items.push({
+          label: trashCount > 0 ? `清空词屿回收站 (${trashCount})` : '词屿回收站已空',
+          subtitle:
+            trashCount > 0
+              ? '彻底删除「词屿/回收站」内的已移除笔记'
+              : '删除笔记时会先移入词屿回收站以便恢复',
+          icon: 'trash-2',
+          destructive: trashCount > 0,
+          disabled: trashCount === 0 || emptyingTrash,
+          onSelect: () => {
+            confirmingEmptyTrash = true;
+            creating = false;
+            render();
+          },
+        });
+      }
+      toggleAppleMenu(moreBtn, items, { align: 'right', minWidth: 232 });
+    });
+
+    tools.append(newBtn, moreBtn);
+    head.append(leftMeta, tools);
     root.appendChild(head);
 
     if (confirmingEmptyTrash && trashCount > 0) {

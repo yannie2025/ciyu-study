@@ -84,7 +84,6 @@ export function createExamWorkspaceView(
   const searchInput = el('input', 'ciyu-search-input');
   searchInput.type = 'search';
   searchInput.placeholder = '按年份、月份或套卷筛选…';
-  searchInput.setAttribute('aria-label', '筛选真题索引');
   searchInput.addEventListener('input', () => callbacks.onSearchChange?.(searchInput.value));
   searchCapsule.append(sIcon, searchInput);
 
@@ -509,7 +508,6 @@ export function createExamWorkspaceView(
 
     // 2. 卷首可跳转目录（Sticky TOC · 真光学液态玻璃水滴）
     const toc = el('nav', 'ciyu-glass ciyu-glass-refract ciyu-paper-jumper');
-    toc.setAttribute('aria-label', '卷首分节目录');
     const tocBtns: HTMLButtonElement[] = [];
     let activeTocIdx = 0;
     TOC_ITEMS.forEach((item, idx) => {
@@ -733,7 +731,6 @@ export function createExamWorkspaceView(
     }
 
     const wbBox = el('div', 'ciyu-wordbank-grid ciyu-selectable-prose');
-    wbBox.setAttribute('aria-label', '选词填空备选词库 A–O');
     for (const item of paper.bankedCloze.wordBank) {
       const cell = el('span', 'ciyu-wordbank-cell');
       cell.append(

@@ -168,7 +168,6 @@ export function createExamDeleteConfirmModal(
     // 删除方式选择（Apple 分组单选卡片）
     const modeSection = el('div', 'ciyu-delete-mode-group');
     modeSection.setAttribute('role', 'radiogroup');
-    modeSection.setAttribute('aria-label', '选择真题删除方式');
     modeSection.appendChild(el('span', 'ciyu-section-label', '删除方式'));
 
     const modes: Array<{

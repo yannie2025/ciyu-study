@@ -3,6 +3,7 @@ import { normalizeDragVelocity } from '../promotion';
 
 const prevLensIndexMap = new Map<string, number>();
 const cachedGeometryMap = new Map<string, Array<{ left: number; width: number }>>();
+const recentGlideMap = new Map<string, { fromIdx: number; toIdx: number; ts: number }>();
 
 export interface AttachLiquidLensOptions {
   container: HTMLElement;
@@ -14,6 +15,7 @@ export interface AttachLiquidLensOptions {
 
 export interface LiquidLensHandle {
   setActive: (index: number, instant?: boolean) => void;
+  syncLabels?: () => void;
   destroy?: () => void;
 }
 
@@ -194,13 +196,17 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     const speed = Math.min(28, Math.abs(vx));
     const stretchDelta = speed / 28;
     // 饱满凸透镜水滴宽度：略宽于当前胶囊，拖动跨项时左右曲壁同时捕获邻项色散折射
-    const targetW = ref.width * (1.24 + stretchDelta * 0.08);
-    const bubbleW = Math.min(stageW * 0.56, Math.max(ref.width + 10, targetW));
+    const isBinarySwitch = buttons.length <= 2;
+    const widthFactor = isBinarySwitch ? 1.32 : 1.36;
+    const maxStageRatio = isBinarySwitch ? 0.68 : 0.48;
+    const edgePad = isBinarySwitch ? 6 : 5;
+    const targetW = ref.width * (widthFactor + stretchDelta * 0.08);
+    const bubbleW = Math.min(stageW * maxStageRatio, Math.max(ref.width + 14, targetW));
     const firstBtn = cachedBtns[0];
     const lastBtn = cachedBtns[cachedBtns.length - 1];
-    const minLeft = (firstBtn?.left ?? 3) - 4;
+    const minLeft = (firstBtn?.left ?? 3) - edgePad;
     const maxRight = lastBtn ? lastBtn.left + lastBtn.width : stageW - 3;
-    const maxLeft = Math.max(minLeft, maxRight - bubbleW + 4);
+    const maxLeft = Math.max(minLeft, maxRight - bubbleW + edgePad);
     const pointerX = clientX - rect.left + (container.scrollLeft || 0);
     let rawLeft = pointerX - bubbleW / 2;
     if (rawLeft < minLeft) rawLeft = minLeft - Math.min(8, (minLeft - rawLeft) * 0.22);
@@ -338,19 +344,24 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
 
     const targetIdx = commit ? (wasDrag ? indexFromClientX(e.clientX) : downIdx) : currentActive;
     cachedRect = null;
-    const changed = commit && targetIdx !== currentActive;
+    const prevActive = currentActive;
+    const changed = commit && targetIdx !== prevActive;
     if (changed) {
       currentActive = targetIdx;
       prevLensIndexMap.set(cacheKey, targetIdx);
       buttons.forEach((b, i) => {
         if (b.hasAttribute('aria-selected')) b.setAttribute('aria-selected', String(i === targetIdx));
+        if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(i === targetIdx));
       });
       if (!wasDrag) {
+        recentGlideMap.set(cacheKey, { fromIdx: prevActive, toIdx: targetIdx, ts: Date.now() });
         container.dataset.gliding = 'true';
         if (glideTimer) window.clearTimeout(glideTimer);
         glideTimer = window.setTimeout(() => {
           delete container.dataset.gliding;
         }, 170);
+      } else {
+        recentGlideMap.delete(cacheKey);
       }
     }
     positionLens(targetIdx, false);
@@ -368,7 +379,10 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   }, { passive: true });
   container.addEventListener('touchmove', (e) => {
     e.stopPropagation();
-  }, { passive: true });
+    if (isDragging || pointerDown) {
+      if (e.cancelable) e.preventDefault();
+    }
+  }, { passive: false });
   container.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
     e.stopPropagation();
@@ -395,19 +409,33 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   buttons.forEach((btn, idx) => {
     btn.addEventListener('click', (e) => {
       if (e.detail === 0 && idx !== currentActive) {
+        const prevActive = currentActive;
         currentActive = idx;
         prevLensIndexMap.set(cacheKey, idx);
+        recentGlideMap.set(cacheKey, { fromIdx: prevActive, toIdx: idx, ts: Date.now() });
         positionLens(idx, false);
         onSelect(idx);
       }
     });
   });
 
-  // 首帧同步定位（使用上次缓存的像素几何，0 回流、0 白块闪烁、0 延迟）
+  // 首帧同步定位（使用上次缓存的像素几何，0 回流、0 白块闪烁、0 延迟；并承接父组件重建时的跨项滑移）
   const cachedList = cachedGeometryMap.get(cacheKey);
   const hasCachedMatch = Boolean(cachedList && cachedList.length === buttons.length);
-  const glideFromIdx =
+  const recentGlide = recentGlideMap.get(cacheKey);
+  let glideFromIdx: number | null =
     prevIdx !== undefined && prevIdx !== currentActive && Boolean(buttons[prevIdx]) ? prevIdx : null;
+  if (
+    glideFromIdx === null &&
+    recentGlide &&
+    recentGlide.toIdx === currentActive &&
+    recentGlide.fromIdx !== currentActive &&
+    Date.now() - recentGlide.ts <= 240 &&
+    Boolean(buttons[recentGlide.fromIdx])
+  ) {
+    glideFromIdx = recentGlide.fromIdx;
+    recentGlideMap.delete(cacheKey);
+  }
 
   if (hasCachedMatch && cachedList) {
     const initialIdx = glideFromIdx !== null ? glideFromIdx : currentActive;
@@ -459,6 +487,23 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     ro.observe(container);
   }
 
+  function syncLabels(): void {
+    const layers = [layerCenter, layerCyan, layerMagenta];
+    for (const layer of layers) {
+      layer.items.forEach((clone, i) => {
+        const btn = buttons[i];
+        if (!btn) return;
+        clone.replaceChildren();
+        for (const child of Array.from(btn.childNodes)) {
+          clone.appendChild(child.cloneNode(true));
+        }
+      });
+    }
+    if (!isDragging && container.isConnected) {
+      positionLens(currentActive, true);
+    }
+  }
+
   return {
     setActive(nextIndex: number, instant = false) {
       const clamped = Math.max(0, Math.min(buttons.length - 1, nextIndex));
@@ -467,6 +512,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       prevLensIndexMap.set(cacheKey, clamped);
       buttons.forEach((b, i) => {
         if (b.hasAttribute('aria-selected')) b.setAttribute('aria-selected', String(i === clamped));
+        if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(i === clamped));
       });
       if (changed && !instant) {
         container.dataset.gliding = 'true';
@@ -477,6 +523,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       }
       positionLens(clamped, instant);
     },
+    syncLabels,
     destroy() {
       detachWin();
       if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }

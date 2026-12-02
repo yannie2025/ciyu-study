@@ -1,5 +1,6 @@
 import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
+import { attachLiquidLens } from './LiquidSegmented';
 import type {
   StudyDocFormat,
   StudyTypographyPresetId,
@@ -110,28 +111,52 @@ export function buildTypographyPanel(
   const panel = el('div', 'ciyu-surface ciyu-study-tool-drawer');
 
   const presetRow = el('div', 'ciyu-study-tool-row');
-  presetRow.appendChild(el('span', 'ciyu-study-tool-label', '排版预设'));
-  const presetBtns = el('div', 'ciyu-study-tool-pills');
+  const presetHead = el('div', 'ciyu-apple-subbar');
+  presetHead.appendChild(el('span', 'ciyu-study-tool-label', '排版预设'));
+  const resetBtn = el('button', 'ciyu-apple-text-btn', '恢复默认');
+  resetBtn.type = 'button';
+  resetBtn.addEventListener('click', () => onChange({ ...DEFAULT_UI_TYPOGRAPHY }));
+  presetHead.appendChild(resetBtn);
+  presetRow.appendChild(presetHead);
+
+  const presetSeg = el('div', 'ciyu-apple-segmented ciyu-study-seg');
+  presetSeg.setAttribute('role', 'radiogroup');
+  const presetBtns: HTMLButtonElement[] = [];
   for (const p of UI_STUDY_TYPOGRAPHY_PRESETS) {
+    const active = current.preset === p.id;
     const btn = el(
       'button',
-      current.preset === p.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+      active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
       p.label
     );
     btn.type = 'button';
     btn.title = p.hint;
-    btn.setAttribute('aria-pressed', String(current.preset === p.id));
-    btn.addEventListener('click', () => {
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(active));
+    presetSeg.appendChild(btn);
+    presetBtns.push(btn);
+  }
+  const activePresetIdx = Math.max(
+    0,
+    UI_STUDY_TYPOGRAPHY_PRESETS.findIndex((p) => p.id === current.preset)
+  );
+  attachLiquidLens({
+    container: presetSeg,
+    buttons: presetBtns,
+    activeIndex: activePresetIdx,
+    cacheKey: 'ciyu-study-typo-preset',
+    onSelect: (idx) => {
+      const p = UI_STUDY_TYPOGRAPHY_PRESETS[idx];
+      if (!p) return;
       onChange({
         preset: p.id,
         termSize: p.termSize,
         bodySize: p.bodySize,
         lineHeight: p.lineHeight,
       });
-    });
-    presetBtns.appendChild(btn);
-  }
-  presetRow.appendChild(presetBtns);
+    },
+  });
+  presetRow.appendChild(presetSeg);
 
   const sizeRow = el('div', 'ciyu-study-tool-row');
   sizeRow.appendChild(el('span', 'ciyu-study-tool-label', '字号微调'));
@@ -174,27 +199,40 @@ export function buildTypographyPanel(
 
   const lhRow = el('div', 'ciyu-study-tool-row');
   lhRow.appendChild(el('span', 'ciyu-study-tool-label', '行距密度'));
-  const lhPills = el('div', 'ciyu-study-tool-pills');
-  for (const opt of [
+  const lhOpts = [
     { label: '紧凑', value: 1.45 },
-    { label: '舒适（推荐）', value: 1.65 },
+    { label: '舒适', value: 1.65 },
     { label: '宽松', value: 1.85 },
-  ]) {
+  ];
+  const lhSeg = el('div', 'ciyu-apple-segmented ciyu-study-seg');
+  lhSeg.setAttribute('role', 'radiogroup');
+  const lhBtns: HTMLButtonElement[] = [];
+  let activeLhIdx = 1;
+  lhOpts.forEach((opt, idx) => {
     const active = Math.abs(current.lineHeight - opt.value) < 0.08;
+    if (active) activeLhIdx = idx;
     const btn = el(
       'button',
-      active ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+      active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
       opt.label
     );
     btn.type = 'button';
-    btn.addEventListener('click', () => onChange({ ...current, lineHeight: opt.value }));
-    lhPills.appendChild(btn);
-  }
-  const resetBtn = el('button', 'ciyu-mini-btn', '恢复默认');
-  resetBtn.type = 'button';
-  resetBtn.addEventListener('click', () => onChange({ ...DEFAULT_UI_TYPOGRAPHY }));
-  lhPills.appendChild(resetBtn);
-  lhRow.appendChild(lhPills);
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', String(active));
+    lhSeg.appendChild(btn);
+    lhBtns.push(btn);
+  });
+  attachLiquidLens({
+    container: lhSeg,
+    buttons: lhBtns,
+    activeIndex: activeLhIdx,
+    cacheKey: 'ciyu-study-typo-lh',
+    onSelect: (idx) => {
+      const opt = lhOpts[idx];
+      if (opt) onChange({ ...current, lineHeight: opt.value });
+    },
+  });
+  lhRow.appendChild(lhSeg);
 
   panel.append(presetRow, sizeRow, lhRow);
   return panel;

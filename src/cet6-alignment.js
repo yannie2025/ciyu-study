@@ -175,7 +175,7 @@ function applyExactSentenceTimingsForGroup(paperId, grp, groupIndex) {
 
   if (appliedCount === 0 || !Number.isFinite(firstStart)) return false;
 
-  // 若题组默认切片范围未覆盖真实语音频段（例如含 2 分钟试音/导语），或四级无原生时间戳导致默认均分窗越界，自动修正题组播放窗口
+  // 若题组默认切片范围未覆盖真实语音频段（例如含 2 分钟试音/导语），或旧源切口把上一组提问划进本组开头，自动修正题组播放窗口
   grp.speechStartSec = firstStart;
   grp.speechEndSec = lastEnd;
   let nextGroupFirstStart = Infinity;
@@ -190,8 +190,44 @@ function applyExactSentenceTimingsForGroup(paperId, grp, groupIndex) {
       }
     }
   }
-  if (typeof grp.startSec !== 'number' || grp.startSec > firstStart - 0.5 || firstStart - grp.startSec > 45) {
-    grp.startSec = Math.max(0, Math.round((firstStart - 2.0) * 10) / 10);
+  grp._nextGroupSpeechStartSec = Number.isFinite(nextGroupFirstStart) ? nextGroupFirstStart : undefined;
+
+  // 查询上一题组最后一道原声提问结束时间，防止在线源错切把上一篇提问带入本篇开头
+  let prevGroupLastQEnd = -Infinity;
+  const qMapAll = typeof CET6_QUESTION_TIMINGS !== 'undefined' ? CET6_QUESTION_TIMINGS?.[paperId] : null;
+  if (groupIndex > 0 && qMapAll) {
+    const firstQNum = grp.spokenQuestions?.[0]?.number ?? grp.questions?.[0]?.number;
+    if (typeof firstQNum === 'number' && firstQNum > 1) {
+      const prevPair = qMapAll[String(firstQNum - 1)];
+      if (Array.isArray(prevPair) && prevPair.length >= 2 && Number.isFinite(Number(prevPair[1]))) {
+        prevGroupLastQEnd = Math.round(Number(prevPair[1])) / 1000;
+      }
+    }
+    if (!Number.isFinite(prevGroupLastQEnd)) {
+      for (const pair of Object.values(qMapAll)) {
+        if (Array.isArray(pair) && pair.length >= 2) {
+          const qe = Math.round(Number(pair[1])) / 1000;
+          if (Number.isFinite(qe) && qe < firstStart - 0.3 && qe > prevGroupLastQEnd) {
+            prevGroupLastQEnd = qe;
+          }
+        }
+      }
+    }
+  }
+
+  const minSafeStart = Number.isFinite(prevGroupLastQEnd)
+    ? prevGroupLastQEnd + (firstStart - prevGroupLastQEnd > 4.0 ? 2.0 : 0.3)
+    : 0;
+  if (
+    typeof grp.startSec !== 'number' ||
+    grp.startSec > firstStart - 0.5 ||
+    firstStart - grp.startSec > 45 ||
+    (Number.isFinite(prevGroupLastQEnd) && grp.startSec < prevGroupLastQEnd + 1.0)
+  ) {
+    const idealStart = Number.isFinite(prevGroupLastQEnd)
+      ? Math.max(minSafeStart, firstStart - 5.0)
+      : Math.max(0, firstStart - 2.0);
+    grp.startSec = Math.max(0, Math.round(Math.min(firstStart - 0.4, idealStart) * 10) / 10);
   }
   const maxAllowedEnd = Number.isFinite(nextGroupFirstStart) && nextGroupFirstStart > lastEnd + 2
     ? Math.round((nextGroupFirstStart - 1.5) * 10) / 10
@@ -428,6 +464,75 @@ function alignGroupSentencesWithPcm(grp, samples, sampleRate, audioDuration) {
   grp.timestampLevel = 'sentence';
   grp.hasTimestamps = true;
   return true;
+}
+
+function applySpokenQuestionTimingsForGroup(paperId, grp) {
+  if (!grp || !Array.isArray(grp.spokenQuestions) || !grp.spokenQuestions.length) return false;
+  const grpStart = typeof grp.startSec === 'number' ? grp.startSec : 0;
+  const exactMap = typeof CET6_QUESTION_TIMINGS !== 'undefined' ? CET6_QUESTION_TIMINGS?.[paperId] : null;
+  let anyTimed = false;
+  let firstQStart = Infinity;
+  let lastQEnd = -Infinity;
+
+  for (const sq of grp.spokenQuestions) {
+    const pair = exactMap?.[String(sq.number)];
+    if (Array.isArray(pair) && pair.length >= 2) {
+      const s = Math.round(Number(pair[0])) / 1000;
+      const e = Math.round(Number(pair[1])) / 1000;
+      if (Number.isFinite(s) && Number.isFinite(e) && e > s) {
+        sq.startSec = s;
+        sq.endSec = e;
+        sq.timeLabel = formatClockMs(Math.max(0, s - grpStart));
+        if (s < firstQStart) firstQStart = s;
+        if (e > lastQEnd) lastQEnd = e;
+        anyTimed = true;
+      }
+    }
+  }
+
+  // 若暂无离线毫秒表，按原声读题窗口均匀兜底估算每题起止时间
+  if (!anyTimed && typeof grp.questionsAudioStartSec === 'number' && typeof grp.endSec === 'number' && grp.endSec > grp.questionsAudioStartSec + 3) {
+    const span = grp.endSec - grp.questionsAudioStartSec;
+    const step = span / grp.spokenQuestions.length;
+    grp.spokenQuestions.forEach((sq, idx) => {
+      const s = Math.round((grp.questionsAudioStartSec + idx * step) * 1000) / 1000;
+      const e = Math.round((grp.questionsAudioStartSec + (idx + 1) * step - 0.5) * 1000) / 1000;
+      sq.startSec = s;
+      sq.endSec = Math.max(s + 1.5, e);
+      sq.timeLabel = formatClockMs(Math.max(0, s - grpStart));
+    });
+    anyTimed = true;
+  }
+
+  if (Number.isFinite(firstQStart)) {
+    grp.questionsAudioStartSec = firstQStart;
+  }
+  const nextStart = typeof grp._nextGroupSpeechStartSec === 'number' ? grp._nextGroupSpeechStartSec : Infinity;
+  const maxSafeEnd = Number.isFinite(nextStart) ? Math.round((nextStart - 0.5) * 10) / 10 : Infinity;
+  if (Number.isFinite(lastQEnd)) {
+    const minSafeEnd = Number.isFinite(maxSafeEnd)
+      ? Math.min(Math.round((lastQEnd + 1.2) * 10) / 10, maxSafeEnd)
+      : Math.round((lastQEnd + 1.2) * 10) / 10;
+    let endChanged = false;
+    if (typeof grp.endSec !== 'number' || grp.endSec < lastQEnd + 1.2) {
+      const targetEnd = Math.round((lastQEnd + 6.0) * 10) / 10;
+      grp.endSec = Number.isFinite(maxSafeEnd)
+        ? Math.max(minSafeEnd, Math.min(maxSafeEnd, targetEnd))
+        : targetEnd;
+      endChanged = true;
+    } else if (Number.isFinite(maxSafeEnd) && grp.endSec > maxSafeEnd) {
+      grp.endSec = Math.max(minSafeEnd, maxSafeEnd);
+      endChanged = true;
+    }
+    if (endChanged && typeof grp.startSec === 'number' && grp.endSec > grp.startSec) {
+      const fmtClock = sec => {
+        const s = Math.max(0, Math.round(Number(sec) || 0));
+        return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+      };
+      grp.timeRangeLabel = `${fmtClock(grp.startSec)}-${fmtClock(grp.endSec)}`;
+    }
+  }
+  return anyTimed;
 }
 
 function estimateSegmentTimingsForGroup(grp, groupIndex = -1) {

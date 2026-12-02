@@ -1,3 +1,65 @@
+// 补全在线题源（eol.nju.edu.cn）中 2025 年 6 月六级三套缺失的 Part I 写作参考与 Part IV 翻译参考译文
+// 严格沿用其余 30 套真题的版式（题目原文 + 参考译文 + 翻译要点 / 题目回顾 + 写作思路 + 参考范文）
+const CET6_202506_GBA_TRANSLATION_REF = [
+  'Part IV Translation',
+  '题目原文：',
+  '粤港澳大湾区（Guangdong-Hong Kong-Macao Greater Bay Area）具有得天独厚的地理位置，拥有完善的交通基础设施和丰富的产业资源。大湾区是中国开放程度最高、经济活力最强的区域之一，在国家经济发展中具有重要的战略地位。大湾区不仅将建成充满活力的世界级城市群和具有全球影响力的国际科技创新中心，还将打造成适合工作、购物、旅游的优质生活圈。随着改革开放的不断深入，大湾区的建设将进一步推动区域经济发展。到2035年，大湾区将实现成为国际一流湾区的目标。',
+  '参考译文：',
+  "The Guangdong-Hong Kong-Macao Greater Bay Area enjoys a uniquely advantageous geographical location, well-developed transportation infrastructure, and abundant industrial resources. As one of the most open and economically vibrant regions in China, the Greater Bay Area holds an important strategic position in the nation's economic development. The Greater Bay Area will not only be built into a dynamic world-class city cluster and an international center of scientific and technological innovation with global influence, but also be developed into a quality living circle ideal for working, shopping, and tourism. With the continuous deepening of reform and opening-up, the development of the Greater Bay Area will further promote regional economic growth. By 2035, the Greater Bay Area will achieve its goal of becoming a world-class bay area.",
+  '翻译要点： 得天独厚的地理位置 “a uniquely advantageous geographical location”；完善的交通基础设施 “well-developed transportation infrastructure”；丰富的产业资源 “abundant industrial resources”；开放程度最高、经济活力最强 “most open and economically vibrant”；重要的战略地位 “important strategic position”；世界级城市群 “world-class city cluster”；国际科技创新中心 “international center of scientific and technological innovation”；优质生活圈 “quality living circle”；改革开放的不断深入 “continuous deepening of reform and opening-up”；国际一流湾区 “world-class bay area”。',
+  '全真试题整理 · 答案解析 · 仅供学习参考',
+].join('\n');
+
+const CET6_REFERENCE_FALLBACKS = {
+  '202506-1': {
+    writing: [
+      '题目回顾：',
+      'As requirements for job applications are getting increasingly higher, college students ought to be better prepared for their future career.',
+      '写作思路：',
+      '开篇：直接抄写给定句子，点明就业门槛提高的现实背景。',
+      '主体：从夯实专业基础、参加实习实践积累经验、培养沟通协作与学习能力等维度展开论证，并结合具体实例。',
+      '结尾：总结主动规划与持续提升对职业发展的关键意义，呼吁大学生尽早行动。',
+      '参考范文：',
+      "As requirements for job applications are getting increasingly higher, college students ought to be better prepared for their future career. With rapid technological change and fierce competition in the labor market, a diploma alone is no longer sufficient to guarantee an ideal position. Therefore, undergraduates need to take proactive steps well before graduation. First and foremost, students should build a solid academic foundation while developing practical skills relevant to their target industries, such as data analysis or cross-cultural communication. Equally important is gaining hands-on experience through internships, research projects, and part-time jobs, which bridges the gap between classroom theory and workplace reality. For example, many graduates who secure desirable offers have completed at least one internship that helped them clarify their career goals and expand professional networks. In addition, cultivating adaptability and lifelong learning habits enables young people to respond calmly to emerging challenges. In short, early planning, continuous self-improvement, and real-world practice are essential for college students to stand out and thrive in their future careers.",
+    ].join('\n'),
+    translation: [
+      'Part IV Translation',
+      '题目原文：',
+      '天宫空间站（Tiangong Space Station）是中国首个太空实验室，拥有110多立方米使用空间，可驻留三名宇航员，在距地球表面400-450公里的轨道上运行。天宫空间站已实施180多个科学研究与应用项目，涉及空间生命科学、太空医学、空间材料科学等领域。天宫空间站的研究成果在我国得到了广泛应用，产生了显著的经济效益。例如，太空育种创造的直接经济效益高达数千亿元。这不仅标志中国在航天技术上取得了巨大进步，也表明中国为全球的太空研究和应用做出了重大贡献。',
+      '参考译文：',
+      "The Tiangong Space Station is China's first space laboratory, boasting more than 110 cubic meters of usable space, capable of accommodating three astronauts, and orbiting at an altitude of 400 to 450 kilometers above the Earth's surface. It has carried out over 180 scientific research and application projects covering fields such as space life science, space medicine, and space materials science. The research findings from the Tiangong Space Station have been widely applied in China, generating remarkable economic benefits. For instance, space breeding has generated hundreds of billions of yuan in direct economic benefits. This not only marks China's tremendous progress in aerospace technology, but also demonstrates China's significant contributions to global space research and applications.",
+      '翻译要点： 太空实验室 “space laboratory”；使用空间 “usable space”；驻留 “accommodate”；在……轨道上运行 “orbit at an altitude of...”；科学研究与应用项目 “scientific research and application projects”；空间生命科学 “space life science”；显著的经济效益 “remarkable economic benefits”；太空育种 “space breeding”；数千亿元 “hundreds of billions of yuan”；航天技术 “aerospace technology”；重大贡献 “significant contributions”。',
+      '全真试题整理 · 答案解析 · 仅供学习参考',
+    ].join('\n'),
+  },
+  '202506-2': {
+    writing: [
+      '题目回顾：',
+      'As social media is used more and more extensively, there is a growing awareness of the importance of using it properly and responsibly.',
+      '写作思路：',
+      '开篇：直接抄写给定句子，点明社交媒体普及与理性使用的重要性。',
+      '主体：客观肯定社交媒体带来的信息便利与社交联结，同时指出谣言传播、隐私泄露与沉迷等隐患，并提出核实信息、文明发言、控制使用时长等具体做法。',
+      '结尾：重申每位用户自律与担当对共建清朗网络空间的价值。',
+      '参考范文：',
+      'As social media is used more and more extensively, there is a growing awareness of the importance of using it properly and responsibly. Undeniably, platforms such as WeChat and Weibo have made communication instantaneous and broadened our access to knowledge and diverse perspectives. However, their misuse can also breed misinformation, cyberbullying, and digital addiction, harming both individuals and society. To make social media a force for good, users should first cultivate critical thinking and verify the authenticity of news before sharing it, rather than blindly amplifying rumors. Moreover, protecting personal privacy and respecting others in online discussions are essential for maintaining a healthy digital environment. Personally, I set daily screen-time limits and follow credible educational accounts so that social media enriches my studies instead of distracting me. In conclusion, only by combining digital literacy with self-discipline and social responsibility can we enjoy the convenience of social media while minimizing its negative effects.',
+    ].join('\n'),
+    translation: CET6_202506_GBA_TRANSLATION_REF,
+  },
+  '202506-3': {
+    writing: [
+      '题目回顾：',
+      'With the increasing application of AI technology, there is a growing concern that it may negatively impact human creativity.',
+      '写作思路：',
+      '开篇：直接抄写给定句子，引出人工智能与人类创造力关系的讨论。',
+      '主体：分析过度依赖 AI 生成内容可能导致独立思考能力退化与表达同质化，同时指出若将 AI 作为辅助工具（处理重复性工作、激发灵感），反而能释放人类更高的创造潜能。',
+      '结尾：强调以人为本、理性善用 AI，才能让技术赋能而非取代人类创造力。',
+      '参考范文：',
+      'With the increasing application of AI technology, there is a growing concern that it may negatively impact human creativity. Today, generative AI can write articles, compose music, and design visuals within seconds, leading some to worry that people will gradually lose the motivation to think independently. Indeed, over-reliance on ready-made answers may encourage intellectual laziness and produce homogeneous works lacking genuine emotion or personal insight. Nevertheless, technology itself is a double-edged sword whose effect depends on how we use it. When treated as an assistant rather than a substitute, AI can take over repetitive tasks, organize vast amounts of information, and even spark unexpected ideas, freeing humans to focus on originality, empathy, and critical judgment. For example, designers often use AI tools to test rough concepts quickly before crafting refined, meaningful creations of their own. Therefore, instead of fearing AI, we should maintain curiosity and independent thinking so that technology amplifies rather than diminishes human creativity.',
+    ].join('\n'),
+    translation: CET6_202506_GBA_TRANSLATION_REF,
+  },
+};
+
 function cet6Text(value) {
   return (value || '').trim().replace(/\s+/gu, ' ').replace(/[&<]/g, char => char === '&' ? '&amp;' : '&lt;')
     .replace(/[\\`*_\[\]]/g, '\\$&');
@@ -295,8 +357,9 @@ function parseCet6PaperStructured(paper, html) {
     throw new Error(`来源只提供了 ${answers.size} 道可核验的客观题，已保留下载入口。`);
   }
 
-  const writingRef = writing.querySelector('pre.rubrictxt')?.textContent.trim() || undefined;
-  const translationRef = translation.querySelector('pre.rubrictxt')?.textContent.trim() || undefined;
+  const fallbackRef = CET6_REFERENCE_FALLBACKS[paper.id];
+  const writingRef = writing.querySelector('pre.rubrictxt')?.textContent.trim() || fallbackRef?.writing || undefined;
+  const translationRef = translation.querySelector('pre.rubrictxt')?.textContent.trim() || fallbackRef?.translation || undefined;
 
   const answerRanges = [
     [1, 25, '听力'],
@@ -527,6 +590,8 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
   const blocks = cleaned.split(/\n\s*\n+/u).map(b => b.trim()).filter(Boolean);
   const segments = [];
   const groupedSegments = new Map();
+  const spokenQuestions = [];
+  const groupedQuestions = new Map();
   let currentGroupIdx = -1;
   let hasExplicitGroups = false;
   let hasParagraphTs = false;
@@ -579,6 +644,43 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
       timeLabel = `${tsMatch[1].padStart(2, '0')}:${tsMatch[2]}`;
       first = tsMatch[3];
       hasParagraphTs = true;
+    }
+
+    // 识别每组末尾原声读题区块：**Question 1：** ... / **Q1：** ...（独立归入 spokenQuestions，不扰动正文句级对齐索引）
+    const spokenQMatch = first.match(
+      /^(?:\*\*|__)?\s*(?:Question|Q)\s*(\d{1,2})\s*(?:\*\*|__)?\s*[:：]\s*(?:\*\*|__)?\s*(.+)$/iu
+    );
+    if (spokenQMatch) {
+      const qNum = Number(spokenQMatch[1]);
+      const qEnLines = [spokenQMatch[2].trim()];
+      const qZhLines = [];
+      for (let i = 1; i < rawLines.length; i++) {
+        const line = rawLines[i].replace(/^>\s*/u, '').trim();
+        if (!line) continue;
+        const hanCount = (line.match(/[\p{Script=Han}]/gu) || []).length;
+        if (/^(?:译文?|中文)[:：]/u.test(line) || hanCount >= 3) {
+          qZhLines.push(line.replace(/^(?:译文?|中文)[:：]\s*/u, '').trim());
+        } else {
+          qEnLines.push(line);
+        }
+      }
+      const qEn = qEnLines.join(' ').trim();
+      if (qEn && qNum >= 1 && qNum <= 30) {
+        const qObj = {
+          id: `${paperId}-sq-${qNum}`,
+          number: qNum,
+          en: qEn,
+          zh: qZhLines.length ? qZhLines.join(' ') : undefined,
+          startSec,
+          timeLabel,
+        };
+        spokenQuestions.push(qObj);
+        if (currentGroupIdx >= 0) {
+          if (!groupedQuestions.has(currentGroupIdx)) groupedQuestions.set(currentGroupIdx, []);
+          groupedQuestions.get(currentGroupIdx).push(qObj);
+        }
+      }
+      return;
     }
 
     const nextGroupIdx = groupSegSeq + 1;
@@ -651,6 +753,8 @@ function parseTranscriptMarkdownIntoSegments(rawMarkdown, paperId, questionRange
   return {
     segments,
     groupedSegments: hasExplicitGroups ? groupedSegments : null,
+    spokenQuestions,
+    groupedQuestions: hasExplicitGroups ? groupedQuestions : null,
     timestampLevel: hasParagraphTs ? 'paragraph' : 'none',
   };
 }

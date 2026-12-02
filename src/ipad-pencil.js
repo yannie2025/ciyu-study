@@ -1468,9 +1468,15 @@ class IpadPencilController {
     if (moved < 10 && elapsed < 360) {
       const now = Date.now();
       const prev = this.lastTap;
-      // 双击正文：瞬间解锁进入编辑模式并弹出键盘
+      // 双击笔记正文：瞬间解锁进入编辑模式并弹出键盘（听力原文与题目选项不触发解锁切源码）
+      const tappedEditableNote = Boolean(
+        start.target instanceof Element
+        && start.target.closest('.cm-content, .markdown-preview-view, .markdown-reading-view')
+        && !start.target.closest('.ciyu-segment-en, .ciyu-option-text, .ciyu-ui')
+      );
       if (
-        prev
+        tappedEditableNote
+        && prev
         && now - prev.time < 380
         && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 32
       ) {

@@ -46,7 +46,6 @@ export function createVocabularyView(
   }
 
   const root = el('section', 'ciyu-vocab-view');
-  root.setAttribute('aria-label', '生词本');
 
   // 持久胶囊搜索框，避免输入时丢失焦点
   const searchWrap = el('div', 'ciyu-glass ciyu-glass-refract ciyu-search-capsule');
@@ -57,12 +56,11 @@ export function createVocabularyView(
   const searchInput = el('input', 'ciyu-search-input');
   searchInput.type = 'search';
   searchInput.placeholder = '搜索单词、释义或来源笔记…';
-  searchInput.setAttribute('aria-label', '搜索生词本');
   searchInput.value = initialProps.searchQuery;
 
   const clearBtn = el('button', 'ciyu-icon-btn');
   clearBtn.type = 'button';
-  clearBtn.setAttribute('aria-label', '清除搜索');
+  clearBtn.title = '清除搜索';
   clearBtn.appendChild(createIcon('x', 'sm'));
   clearBtn.hidden = initialProps.searchQuery.length === 0;
   clearBtn.addEventListener('click', () => {

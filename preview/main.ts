@@ -1819,4 +1819,22 @@ function syncAll(): void {
 const initPreset = params.get('preset');
 if (initPreset) applyPreset(initPreset);
 
+const initTab = params.get('tab');
+if (
+  initTab === 'lookup' ||
+  initTab === 'vocabulary' ||
+  initTab === 'review' ||
+  initTab === 'archive' ||
+  initTab === 'exams' ||
+  initTab === 'settings' ||
+  initTab === 'dictionaries'
+) {
+  sidebarState.activeTab = initTab;
+}
+
+if (params.get('clean') === '1') {
+  toolbar.style.display = 'none';
+  eventBar.style.display = 'none';
+}
+
 syncAll();

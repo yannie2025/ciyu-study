@@ -360,7 +360,6 @@ export function createCiyuSidebar(
 
   const examSubNav = el('div', 'ciyu-exam-subnav');
   examSubNav.setAttribute('role', 'navigation');
-  examSubNav.setAttribute('aria-label', '四六级闭环子页面切换');
 
   const wideCompanionCard = el('div', 'ciyu-surface ciyu-state-card');
   wideCompanionCard.hidden = true;

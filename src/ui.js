@@ -52,15 +52,75 @@ class LookupSession {
     this.status = 'empty';
     this.expanded = true;
     this.runningActions = new Set();
+    this.suggestions = [];
+    this.suggestionsKind = 'prefix';
+    this.suggestionsTotalCount = 0;
+    this.reverseResult = null;
+    this.lastReverseResult = null;
+    this._suggestSeq = 0;
+    this._suggestTimer = null;
   }
 
   update() {
     this.onUpdate?.();
   }
 
+  clearPendingSuggestions() {
+    if (this._suggestTimer) {
+      clearTimeout(this._suggestTimer);
+      this._suggestTimer = null;
+    }
+    this._suggestSeq++;
+  }
+
+  scheduleLiveSuggestions(rawQuery) {
+    this.clearPendingSuggestions();
+    const trimmed = String(rawQuery || '').trim();
+    const isZh = typeof isChineseLookupQuery === 'function' && isChineseLookupQuery(trimmed);
+    const isEn = trimmed.length >= 2 && trimmed.length <= 40 && /^[a-zA-Z][a-zA-Z'-]*$/u.test(trimmed);
+    if (!isZh && !isEn) {
+      if (this.suggestions.length || this.suggestionsTotalCount) {
+        this.suggestions = [];
+        this.suggestionsKind = 'prefix';
+        this.suggestionsTotalCount = 0;
+      }
+      return;
+    }
+    const seq = this._suggestSeq;
+    this._suggestTimer = setTimeout(async () => {
+      this._suggestTimer = null;
+      if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+      try {
+        if (isZh) {
+          const res = await this.plugin.dictionaries?.searchByChinese(trimmed, { limit: 8 });
+          if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+          this.suggestions = (res?.items || []).map(it => ({
+            word: it.word,
+            phonetic: it.phonetic || undefined,
+            meaningZh: it.meaningZh,
+            matchKind: 'reverse',
+          }));
+          this.suggestionsKind = 'reverse';
+          this.suggestionsTotalCount = res?.totalCount || 0;
+          this.update();
+          return;
+        }
+        const res = await this.plugin.dictionaries?.suggest(trimmed, { mode: 'live', limit: 6 });
+        if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+        this.suggestions = res?.items || [];
+        this.suggestionsKind = res?.kind || 'prefix';
+        this.suggestionsTotalCount = 0;
+        this.update();
+      } catch {}
+    }, isZh ? 60 : 75);
+  }
+
   setQuery(query) {
     if (this.query === query) return;
-    if (this.status === 'success' && this.entry && query.trim() === this.query.trim()) {
+    if (
+      ((this.status === 'success' && this.entry) || (this.status === 'reverse' && this.reverseResult))
+      && query.trim() === this.query.trim()
+    ) {
       this.query = query;
       return;
     }
@@ -69,11 +129,17 @@ class LookupSession {
     this.query = query;
     this.status = 'empty';
     this.entry = null;
+    this.reverseResult = null;
+    this.lastReverseResult = null;
     this.enrichment = null;
     this.morphemeAssist = null;
     this.archivedMatch = null;
     this.nativeError = '';
     this.error = '';
+    this.suggestions = [];
+    this.suggestionsKind = 'prefix';
+    this.suggestionsTotalCount = 0;
+    this.scheduleLiveSuggestions(query);
     this.update();
   }
 
@@ -91,15 +157,25 @@ class LookupSession {
     this.update();
   }
 
-  async search(value, detailed = false, forceModel = false, forceSentence = false) {
+  async search(value, detailed = false, forceModel = false, forceSentence = false, keepReverseBack = false) {
     const term = normalizeStructuredSelection(value, MAX_SELECTION);
     if (!term) return;
+    this.clearPendingSuggestions();
+    this.suggestions = [];
+    this.suggestionsKind = 'prefix';
+    this.suggestionsTotalCount = 0;
+    this.reverseResult = null;
+    if (!keepReverseBack && !detailed) {
+      this.lastReverseResult = null;
+    }
     this.request?.abort();
     const request = new AbortController();
     this.request = request;
     this.query = term;
     this.status = 'loading';
-    const sentence = forceSentence || isSentenceQuery(term);
+    const isZhReverse = !detailed && !forceModel && !forceSentence
+      && typeof isChineseLookupQuery === 'function' && isChineseLookupQuery(term);
+    const sentence = forceSentence || (!isZhReverse && isSentenceQuery(term));
     this.sentenceTranslation = sentence && !detailed;
     this.checkingDictionary = !detailed && !forceModel && !forceSentence;
     this.nativeError = '';
@@ -116,12 +192,41 @@ class LookupSession {
     const context = term === this.initialTerm && this.plugin.settings.useContext ? this.context : '';
     this.update();
     try {
+      if (isZhReverse) {
+        const rev = await this.plugin.dictionaries?.searchByChinese(term);
+        if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
+        this.checkingDictionary = false;
+        if (rev && rev.items.length > 0) {
+          this.reverseResult = rev;
+          this.lastReverseResult = rev;
+          this.status = 'reverse';
+          this.plugin.recentQueries = [term, ...(this.plugin.recentQueries || []).filter(v => v !== term)].slice(0, 10);
+          this.update();
+          this.plugin.refresh(['lookup']);
+          return;
+        }
+        this.suggestions = [];
+        this.suggestionsKind = 'reverse';
+        this.status = 'miss';
+        this.update();
+        return;
+      }
+
       const match = this.checkingDictionary ? await this.plugin.dictionaries?.find(term, context) : null;
       if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
       if (match) {
         this.resultProvider = match.source;
         this.setEntry(match.entry);
       } else if (this.checkingDictionary && !sentence) {
+        try {
+          const sug = await this.plugin.dictionaries?.suggest(term, { mode: 'correction', limit: 6 });
+          if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
+          this.suggestions = sug?.items || [];
+          this.suggestionsKind = 'correction';
+        } catch {
+          this.suggestions = [];
+          this.suggestionsKind = 'correction';
+        }
         this.status = 'miss';
         this.update();
         return;
@@ -308,6 +413,19 @@ class LookupSession {
       || { roots: [], derivatives: [] };
     if (this.id !== entryId || req.signal.aborted || this.plugin.lifecycle?.signal.aborted) return;
 
+    // 移动端（iOS / iPadOS）若当前为本机回环 Ollama，跳过必定不可达的 127.0.0.1 请求，0ms 立即展示离线词库构词分析
+    const provider = settings.inference?.provider || 'ollama';
+    if (detectPlatform().isMobile && provider === 'ollama') {
+      this.plugin.morphemeCache.set(cacheKey, offline);
+      this.morphemeAssist = {
+        status: 'ready',
+        modelName: '离线词库构词分析',
+        items: this.buildMorphemeItems(offline.roots, offline.derivatives),
+      };
+      this.update();
+      return;
+    }
+
     const mergeUnique = (primary = [], fallback = [], maxCount = 6) => {
       const seen = new Set();
       const out = [];
@@ -410,12 +528,73 @@ class LookupSession {
     } catch {}
   }
 
+  inspectReverseWord(word) {
+    if (!word) return;
+    void this.search(word, false, false, false, true);
+  }
+
+  returnToReverse() {
+    if (!this.lastReverseResult) return;
+    this.request?.abort();
+    this.morphemeRequest?.abort();
+    this.entry = null;
+    this.enrichment = null;
+    this.morphemeAssist = null;
+    this.archivedMatch = null;
+    this.reverseResult = this.lastReverseResult;
+    this.query = this.lastReverseResult.query;
+    this.status = 'reverse';
+    this.update();
+  }
+
+  async quickAddReverseWord(word) {
+    const term = clean(word, 120);
+    if (!term) return;
+    const normTerm = dictionaryKey(term);
+    if (this.plugin.cards.some(card => dictionaryKey(card.term || '') === normTerm)) {
+      new Notice(`「${term}」已在生词本中。`);
+      return;
+    }
+    const match = await this.plugin.dictionaries?.findAnyPack(term, '');
+    let payload = match?.entry;
+    if (!payload) {
+      const revHit = this.reverseResult?.items?.find(it => it.word.toLowerCase() === term.toLowerCase());
+      if (!revHit) return;
+      payload = entryFields({
+        term: revHit.word,
+        pronunciation: revHit.phonetic || '',
+        partOfSpeech: revHit.pos || '',
+        translation: revHit.meaningZh || '',
+      });
+    }
+    await this.plugin.addCard(payload, this.source);
+    this.update();
+    new Notice(`已将「${payload.term}」加入生词本。`);
+  }
+
   props() {
     const key = this.entry ? duplicateKey(this.entry) : '';
+    let reverseResult = null;
+    if (this.reverseResult) {
+      const vocabTerms = new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')));
+      reverseResult = {
+        ...this.reverseResult,
+        items: this.reverseResult.items.map(it => ({
+          ...it,
+          inVocabulary: vocabTerms.has(dictionaryKey(it.word)),
+        })),
+      };
+    }
     return {
       query: this.query, status: this.status, errorDetail: this.error, nativeError: this.nativeError, checkingDictionary: this.checkingDictionary, sentenceTranslation: this.sentenceTranslation,
       detailsExpanded: this.expanded,
       recentQueries: this.plugin.recentQueries || [],
+      suggestions: this.suggestions || [],
+      suggestionsKind: this.suggestionsKind || 'prefix',
+      suggestionsTotalCount: this.suggestionsTotalCount || 0,
+      reverseResult,
+      reverseBackQuery: this.status === 'success' && this.lastReverseResult ? this.lastReverseResult.query : null,
+      reverseBackCount: this.status === 'success' && this.lastReverseResult ? this.lastReverseResult.totalCount : 0,
       activeModelName: this.plugin.settings.inference?.model || this.plugin.settings.model,
       targetNotePath: this.target?.file.path || '',
       isSpeaking: this.plugin.spokenTerm === (this.entry?.term || this.query) && Boolean(this.plugin.spokenTerm),
@@ -538,6 +717,9 @@ class LookupSession {
         new Notice('已清空全部搜索记录');
       },
       onSearch: query => this.search(query),
+      onInspectReverseWord: word => this.inspectReverseWord(word),
+      onReturnToReverse: () => this.returnToReverse(),
+      onQuickAddReverseWord: word => safeUi(() => this.quickAddReverseWord(word)),
       onCancelSearch: () => this.cancel(),
       onRetrySearch: query => this.search(query, false, true),
       onQuickTranslate: query => this.search(query, false, true),

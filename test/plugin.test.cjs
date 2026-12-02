@@ -1338,6 +1338,15 @@ test('offline ECDICT word-family analyzer finds curious/curiously for curiosity 
   assert.ok(family.derivatives.some(d => /^curious\s+—\s+adj\./.test(d)), 'should find curious (adj.)');
   assert.ok(family.derivatives.some(d => /^curiously\s+—\s+adv\./.test(d)), 'should find curiously (adv.)');
 
+  // Inflected forms like articulated / articulates / articulating must resolve lemma and expand -ion / in- family
+  for (const inflected of ['articulated', 'articulates', 'articulating']) {
+    const fam = await plugin.dictionaries.analyzeWordFamily(inflected);
+    assert.ok(fam.roots.some(r => r.includes('-ate')), `${inflected} should detect -ate via lemma`);
+    assert.ok(fam.derivatives.some(d => /^articulate\s+—/.test(d)), `${inflected} should include articulate`);
+    assert.ok(fam.derivatives.some(d => /^articulation\s+—/.test(d)), `${inflected} should include articulation`);
+    assert.ok(fam.derivatives.some(d => /^inarticulate\s+—/.test(d)), `${inflected} should include inarticulate`);
+  }
+
   const session = new runtime.LookupSession(plugin);
   await session.search('curiosity');
   for (let i = 0; i < 40 && session.props().result?.morphemeAssist?.status !== 'ready'; i++) {
@@ -1423,4 +1432,128 @@ test('study typography presets and DOCX/PPTX/PDF document import-export round-tr
   });
   assert.equal(secondImport.imported, 0);
   assert.equal(secondImport.skipped, 2);
+});
+
+test('offline fuzzy spell-checker ("猜你可能想搜") catches typos on miss and live typing without network', async () => {
+  const { instance } = await memoryVault();
+  const plugin = instance();
+  plugin.noteView = () => null;
+  plugin.settings.port = 1;
+  plugin.dictionaries = new runtime.Dictionaries(plugin);
+
+  // 1. Direct correction accuracy on common English typos (transpositions, dropped doubles, vowels, phonetic)
+  const typoCases = [
+    ['accomodate', 'accommodate'],
+    ['recieve', 'receive'],
+    ['definately', 'definitely'],
+    ['enviroment', 'environment'],
+    ['articualte', 'articulate'],
+    ['seperate', 'separate'],
+    ['fysiology', 'physiology'],
+    ['knolege', 'knowledge'],
+    ['teh', 'the'],
+  ];
+  for (const [typo, expected] of typoCases) {
+    const res = await plugin.dictionaries.suggest(typo, { mode: 'correction', limit: 5 });
+    assert.equal(res.kind, 'correction');
+    assert.equal(res.items[0]?.word, expected, `"${typo}" should suggest "${expected}" first (got: ${res.items.map(x => x.word).join(', ')})`);
+    assert.ok(res.items[0]?.meaningZh, `"${expected}" suggestion should include compact Chinese gloss`);
+  }
+
+  // 2. Garbage input yields zero false positives
+  const junk = await plugin.dictionaries.suggest('zzzzunrecordedwordzzzz', { mode: 'correction', limit: 5 });
+  assert.equal(junk.items.length, 0);
+
+  // 3. Live typing mode: clean prefix vs automatic mid-word fuzzy correction
+  const pref = await plugin.dictionaries.suggest('articul', { mode: 'live', limit: 5 });
+  assert.equal(pref.kind, 'prefix');
+  assert.ok(pref.items.some(i => i.word === 'articulate'));
+
+  const liveTypo = await plugin.dictionaries.suggest('accomod', { mode: 'live', limit: 5 });
+  assert.equal(liveTypo.kind, 'correction');
+  assert.equal(liveTypo.items[0]?.word, 'accommodate');
+
+  // 4. End-to-end LookupSession miss -> Did-You-Mean -> click suggestion -> instant success
+  const session = new runtime.LookupSession(plugin);
+  await session.search('accomodate');
+  const missProps = session.props();
+  assert.equal(missProps.status, 'miss');
+  assert.equal(missProps.suggestionsKind, 'correction');
+  assert.equal(missProps.suggestions[0]?.word, 'accommodate');
+
+  await session.search(missProps.suggestions[0].word);
+  const okProps = session.props();
+  assert.equal(okProps.status, 'success');
+  assert.equal(okProps.result?.term, 'accommodate');
+  assert.equal(okProps.suggestions.length, 0);
+});
+
+test('offline Chinese-to-English reverse lookup returns all matching English words ranked by relevance with round-trip inspection', async () => {
+  const { instance } = await memoryVault();
+  const plugin = instance();
+  plugin.noteView = () => null;
+  plugin.settings.port = 1;
+  plugin.dictionaries = new runtime.Dictionaries(plugin);
+
+  // 1. Direct reverse search covers all words with core exact meanings ranked at the very top
+  const importantRes = await plugin.dictionaries.searchByChinese('重要');
+  assert.ok(importantRes.totalCount >= 50, `expected >= 50 matches for 重要, got ${importantRes.totalCount}`);
+  assert.equal(importantRes.items.length, importantRes.totalCount, 'full reverse lookup must return ALL matching words');
+  assert.ok(importantRes.exactCount >= 10);
+  assert.ok(
+    importantRes.items.slice(0, 5).some(it => it.word === 'important'),
+    `expected "important" in top 5 for 重要, got: ${importantRes.items.slice(0, 8).map(x => x.word).join(', ')}`
+  );
+  assert.ok(importantRes.items.some(it => it.word === 'significant'));
+  assert.ok(importantRes.items.some(it => it.word === 'vital'));
+  assert.ok(importantRes.items.some(it => it.word === 'crucial'));
+
+  const appleRes = await plugin.dictionaries.searchByChinese('苹果');
+  assert.equal(appleRes.items[0]?.word, 'apple');
+  assert.ok(appleRes.totalCount >= 5);
+
+  const catRes = await plugin.dictionaries.searchByChinese('猫');
+  assert.equal(catRes.items[0]?.word, 'cat');
+  assert.ok(catRes.totalCount >= 10);
+
+  const persistRes = await plugin.dictionaries.searchByChinese('坚持');
+  assert.ok(persistRes.items.slice(0, 4).some(it => it.word === 'insist'));
+  assert.ok(persistRes.items.slice(0, 4).some(it => it.word === 'persist'));
+  assert.ok(persistRes.items.some(it => it.word === 'adhere'));
+
+  // Stem normalization: 重要的 still recalls important & all 重要 entries
+  const withDeRes = await plugin.dictionaries.searchByChinese('重要的');
+  assert.ok(withDeRes.totalCount >= 50);
+  assert.ok(withDeRes.items.slice(0, 5).some(it => it.word === 'important'));
+
+  // 2. End-to-end LookupSession: Chinese query -> reverse view -> inspect English word -> return to reverse -> quick add
+  const session = new runtime.LookupSession(plugin);
+  await session.search('影响');
+  const revProps = session.props();
+  assert.equal(revProps.status, 'reverse');
+  assert.equal(revProps.reverseResult?.query, '影响');
+  assert.ok((revProps.reverseResult?.totalCount || 0) >= 40);
+  assert.equal(revProps.reverseResult?.items.length, revProps.reverseResult?.totalCount);
+  assert.ok(revProps.reverseResult?.items.slice(0, 6).some(it => it.word === 'affect'));
+  assert.ok(revProps.recentQueries.includes('影响'));
+
+  // Inspect a word from reverse list and verify back link + round-trip return
+  await session.search('affect', false, false, false, true);
+  const inspected = session.props();
+  assert.equal(inspected.status, 'success');
+  assert.equal(inspected.result?.term, 'affect');
+  assert.equal(inspected.reverseBackQuery, '影响');
+  assert.equal(inspected.reverseBackCount, revProps.reverseResult?.totalCount);
+
+  session.returnToReverse();
+  const returned = session.props();
+  assert.equal(returned.status, 'reverse');
+  assert.equal(returned.query, '影响');
+  assert.equal(returned.reverseResult?.totalCount, revProps.reverseResult?.totalCount);
+
+  // Quick-add from reverse list updates inVocabulary live
+  await session.quickAddReverseWord('affect');
+  const afterAdd = session.props();
+  const affectRow = afterAdd.reverseResult?.items.find(it => it.word === 'affect');
+  assert.equal(affectRow?.inVocabulary, true);
 });

@@ -349,6 +349,11 @@ export function createListeningIntensiveView(
     for (const pair of Array.from(root.querySelectorAll<HTMLElement>('.ciyu-sentence-pair'))) {
       const isSentActive = pair.dataset.sentenceId === props.activeSentenceId;
       pair.dataset.active = String(isSentActive);
+      const playBtn = pair.querySelector<HTMLButtonElement>('.ciyu-sent-play-btn');
+      if (playBtn) {
+        playBtn.classList.toggle('ciyu-sent-play-btn--active', isSentActive);
+        playBtn.setAttribute('aria-pressed', String(isSentActive));
+      }
       if (isSentActive) activeSentEl = pair;
     }
 
@@ -725,17 +730,8 @@ export function createListeningIntensiveView(
               pair.dataset.sentenceId = sent.id;
 
               const pairBody = el('div', 'ciyu-sentence-pair-body');
-              const enLine = el('p', 'ciyu-segment-en ciyu-selectable-prose');
-              if (tsLevel === 'sentence' && typeof sent.startSec === 'number') {
-                enLine.classList.add('ciyu-sentence-clickable');
-                enLine.title = `点击从该句开始重听 (${sent.timeLabel ?? formatTime(sent.startSec)})`;
-                enLine.addEventListener('click', () => {
-                  const sel = root.ownerDocument.getSelection();
-                  if (sel && !sel.isCollapsed) return;
-                  callbacks.onSelectSentence?.(seg.id, sent.id, sent.startSec);
-                });
-              }
-              enLine.textContent = sent.en;
+              // 英文原文专用于阅读与划词/精读查词，不绑定跳音频点击事件，彻底避免与选词查词冲突
+              const enLine = el('p', 'ciyu-segment-en ciyu-selectable-prose', sent.en);
               pairBody.appendChild(enLine);
 
               if (effectiveMode === 'bilingual') {
@@ -743,10 +739,11 @@ export function createListeningIntensiveView(
                   const zhLine = el('p', 'ciyu-segment-zh', sent.zh);
                   if (tsLevel === 'sentence' && typeof sent.startSec === 'number') {
                     zhLine.classList.add('ciyu-sentence-clickable');
-                    zhLine.title = `点击从该句开始重听 (${sent.timeLabel ?? formatTime(sent.startSec)})`;
+                    zhLine.title = `点击中文译文从该句重听 (${sent.timeLabel ?? formatTime(sent.startSec)})`;
                     zhLine.addEventListener('click', () => {
                       const sel = root.ownerDocument.getSelection();
                       if (sel && !sel.isCollapsed) return;
+                      if (root.ownerDocument.body.classList.contains('ciyu-reading-lock')) return;
                       callbacks.onSelectSentence?.(seg.id, sent.id, sent.startSec);
                     });
                   }
@@ -760,28 +757,51 @@ export function createListeningIntensiveView(
 
               pair.appendChild(pairBody);
 
-              if (
+              const canJumpSent =
+                tsLevel === 'sentence' && typeof sent.startSec === 'number';
+              const canLoopSent = Boolean(
                 callbacks.onToggleLoopSentence &&
-                tsLevel === 'sentence' &&
-                typeof sent.startSec === 'number' &&
+                canJumpSent &&
                 typeof sent.endSec === 'number' &&
-                sent.endSec > sent.startSec
-              ) {
-                const loopSentBtn = el(
-                  'button',
-                  isSentLooping
-                    ? 'ciyu-sent-loop-btn ciyu-sent-loop-btn--active'
-                    : 'ciyu-sent-loop-btn'
-                );
-                loopSentBtn.type = 'button';
-                loopSentBtn.setAttribute('aria-pressed', String(isSentLooping));
-                loopSentBtn.title = isSentLooping ? '取消单句循环复读' : '单句循环复读本句';
-                loopSentBtn.appendChild(createIcon('repeat', 'sm'));
-                loopSentBtn.addEventListener('click', (e) => {
-                  e.stopPropagation();
-                  callbacks.onToggleLoopSentence?.(seg.id, sent.id, sent.startSec!, sent.endSec!);
-                });
-                pair.appendChild(loopSentBtn);
+                sent.endSec > sent.startSec!
+              );
+              if (canJumpSent || canLoopSent) {
+                const sentActions = el('div', 'ciyu-sent-actions');
+                if (canJumpSent) {
+                  const playSentBtn = el(
+                    'button',
+                    isSentActive
+                      ? 'ciyu-sent-play-btn ciyu-sent-play-btn--active'
+                      : 'ciyu-sent-play-btn'
+                  );
+                  playSentBtn.type = 'button';
+                  playSentBtn.setAttribute('aria-pressed', String(isSentActive));
+                  playSentBtn.title = `从本句开始播放 (${sent.timeLabel ?? formatTime(sent.startSec!)})`;
+                  playSentBtn.appendChild(createIcon('play', 'sm'));
+                  playSentBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    callbacks.onSelectSentence?.(seg.id, sent.id, sent.startSec);
+                  });
+                  sentActions.appendChild(playSentBtn);
+                }
+                if (canLoopSent) {
+                  const loopSentBtn = el(
+                    'button',
+                    isSentLooping
+                      ? 'ciyu-sent-loop-btn ciyu-sent-loop-btn--active'
+                      : 'ciyu-sent-loop-btn'
+                  );
+                  loopSentBtn.type = 'button';
+                  loopSentBtn.setAttribute('aria-pressed', String(isSentLooping));
+                  loopSentBtn.title = isSentLooping ? '取消单句循环复读' : '单句循环复读本句';
+                  loopSentBtn.appendChild(createIcon('repeat', 'sm'));
+                  loopSentBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    callbacks.onToggleLoopSentence?.(seg.id, sent.id, sent.startSec!, sent.endSec!);
+                  });
+                  sentActions.appendChild(loopSentBtn);
+                }
+                pair.appendChild(sentActions);
               }
               sentWrap.appendChild(pair);
             }
@@ -802,31 +822,125 @@ export function createListeningIntensiveView(
           segList.appendChild(item);
         }
 
-        if (
+        const spokenQs = Array.isArray(activeGroup.spokenQuestions) ? activeGroup.spokenQuestions : [];
+        const hasQuestionsAudio =
           typeof activeGroup.questionsAudioStartSec === 'number' &&
           typeof activeGroup.startSec === 'number' &&
-          activeGroup.questionsAudioStartSec > activeGroup.startSec
-        ) {
-          const qAudioItem = el('li', 'ciyu-segment-item');
+          activeGroup.questionsAudioStartSec > activeGroup.startSec;
+
+        if (spokenQs.length > 0 || hasQuestionsAudio) {
+          const spokenSegId = `${activeGroup.id}-spoken-questions`;
+          const qAudioItem = el('li', 'ciyu-segment-item ciyu-spoken-q-card');
           qAudioItem.dataset.role = 'narrator';
+          qAudioItem.dataset.segmentId = spokenSegId;
+          qAudioItem.dataset.active = String(props.activeSegmentId === spokenSegId);
+
           const qTop = el('div', 'ciyu-segment-top');
           const qBadge = el('span', 'ciyu-speaker-badge', `原声读题 · ${activeGroup.questionRange || activeGroup.title}`);
           qBadge.dataset.role = 'narrator';
           const qRight = el('div', 'ciyu-paper-actions');
-          const qRelSec = Math.max(0, activeGroup.questionsAudioStartSec - activeGroup.startSec);
-          const qTimeBtn = el('button', 'ciyu-time-jump-btn', `~${formatTime(qRelSec)}`);
-          qTimeBtn.type = 'button';
-          qTimeBtn.title = '跳转到本题组原声提问起点（保持当前播放/暂停状态）';
-          qTimeBtn.addEventListener('click', () => callbacks.onSeek?.(activeGroup.questionsAudioStartSec!));
-          const qJumpBtn = el('button', 'ciyu-mini-btn', '跳到提问音频');
-          qJumpBtn.type = 'button';
-          qJumpBtn.addEventListener('click', () => callbacks.onSeek?.(activeGroup.questionsAudioStartSec!));
-          qRight.append(qTimeBtn, qJumpBtn);
+          if (hasQuestionsAudio) {
+            const qRelSec = Math.max(0, activeGroup.questionsAudioStartSec! - activeGroup.startSec!);
+            const qTimeBtn = el('button', 'ciyu-time-jump-btn', `~${formatTime(qRelSec)}`);
+            qTimeBtn.type = 'button';
+            qTimeBtn.title = '跳转到本题组原声提问起点（保持当前播放/暂停状态）';
+            qTimeBtn.addEventListener('click', () => callbacks.onSeek?.(activeGroup.questionsAudioStartSec!));
+            const qJumpBtn = el('button', 'ciyu-mini-btn', '跳到提问音频');
+            qJumpBtn.type = 'button';
+            qJumpBtn.addEventListener('click', () => callbacks.onSeek?.(activeGroup.questionsAudioStartSec!));
+            qRight.append(qTimeBtn, qJumpBtn);
+          }
           qTop.append(qBadge, qRight);
-          qAudioItem.append(
-            qTop,
-            el('p', 'ciyu-toggle-desc', `本题组切片已完整包含 ${activeGroup.questionRange || activeGroup.title} 的原声提问与作答停顿，点击可直接定位到提问处。`)
-          );
+          qAudioItem.appendChild(qTop);
+
+          if (spokenQs.length > 0) {
+            const qStack = el('div', 'ciyu-sentence-stack ciyu-spoken-q-stack');
+            for (const sq of spokenQs) {
+              const isQActive = props.activeSentenceId === sq.id;
+              const isQLooping = props.loopSentenceId === sq.id;
+              const pair = el('div', 'ciyu-sentence-pair ciyu-spoken-q-pair');
+              pair.dataset.active = String(isQActive);
+              pair.dataset.looping = String(isQLooping);
+              pair.dataset.sentenceId = sq.id;
+
+              const pairBody = el('div', 'ciyu-sentence-pair-body');
+              const enLineWrap = el('div', 'ciyu-spoken-q-line');
+              enLineWrap.append(
+                el('span', 'ciyu-spoken-q-num', `Q${sq.number}`),
+                el('p', 'ciyu-segment-en ciyu-selectable-prose', sq.en)
+              );
+              pairBody.appendChild(enLineWrap);
+
+              if (effectiveMode === 'bilingual' && sq.zh) {
+                const zhLine = el('p', 'ciyu-segment-zh ciyu-spoken-q-zh', sq.zh);
+                if (typeof sq.startSec === 'number') {
+                  zhLine.classList.add('ciyu-sentence-clickable');
+                  zhLine.title = `点击中文译文重听第 ${sq.number} 题提问`;
+                  zhLine.addEventListener('click', () => {
+                    const sel = root.ownerDocument.getSelection();
+                    if (sel && !sel.isCollapsed) return;
+                    if (root.ownerDocument.body.classList.contains('ciyu-reading-lock')) return;
+                    callbacks.onSelectSentence?.(spokenSegId, sq.id, sq.startSec);
+                  });
+                }
+                pairBody.appendChild(zhLine);
+              }
+
+              pair.appendChild(pairBody);
+
+              const canJumpQ = typeof sq.startSec === 'number';
+              const canLoopQ = Boolean(
+                callbacks.onToggleLoopSentence &&
+                canJumpQ &&
+                typeof sq.endSec === 'number' &&
+                sq.endSec > sq.startSec!
+              );
+              if (canJumpQ || canLoopQ) {
+                const sentActions = el('div', 'ciyu-sent-actions');
+                if (canJumpQ) {
+                  const playQBtn = el(
+                    'button',
+                    isQActive
+                      ? 'ciyu-sent-play-btn ciyu-sent-play-btn--active'
+                      : 'ciyu-sent-play-btn'
+                  );
+                  playQBtn.type = 'button';
+                  playQBtn.setAttribute('aria-pressed', String(isQActive));
+                  playQBtn.title = `从第 ${sq.number} 题提问开始播放${sq.timeLabel ? ` (${sq.timeLabel})` : ''}`;
+                  playQBtn.appendChild(createIcon('play', 'sm'));
+                  playQBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    callbacks.onSelectSentence?.(spokenSegId, sq.id, sq.startSec);
+                  });
+                  sentActions.appendChild(playQBtn);
+                }
+                if (canLoopQ) {
+                  const loopQBtn = el(
+                    'button',
+                    isQLooping
+                      ? 'ciyu-sent-loop-btn ciyu-sent-loop-btn--active'
+                      : 'ciyu-sent-loop-btn'
+                  );
+                  loopQBtn.type = 'button';
+                  loopQBtn.setAttribute('aria-pressed', String(isQLooping));
+                  loopQBtn.title = isQLooping ? '取消单题循环复读' : `单题循环复读第 ${sq.number} 题`;
+                  loopQBtn.appendChild(createIcon('repeat', 'sm'));
+                  loopQBtn.addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    callbacks.onToggleLoopSentence?.(spokenSegId, sq.id, sq.startSec!, sq.endSec!);
+                  });
+                  sentActions.appendChild(loopQBtn);
+                }
+                pair.appendChild(sentActions);
+              }
+              qStack.appendChild(pair);
+            }
+            qAudioItem.appendChild(qStack);
+          } else {
+            qAudioItem.appendChild(
+              el('p', 'ciyu-toggle-desc', `本题组切片已完整包含 ${activeGroup.questionRange || activeGroup.title} 的原声提问与作答停顿，点击可直接定位到提问处。`)
+            );
+          }
           segList.appendChild(qAudioItem);
         }
 
@@ -926,36 +1040,68 @@ export function createListeningIntensiveView(
     }
 
     if (props.availablePapers && props.availablePapers.length > 0 && callbacks.onSelectPaper) {
-      const selectWrap = el('div', 'ciyu-apple-select-wrap');
-      const select = el('select', 'ciyu-select ciyu-apple-paper-select');
-      select.setAttribute('aria-label', '切换听力自查真题套卷');
-      const formatShortPaperLabel = (p: { id: string; title: string }): string => {
-        const cnNums = ['', '一', '二', '三', '四', '五'];
+      const cnNums = ['', '一', '二', '三', '四', '五'];
+      const parsePaperMeta = (p: { id: string; title: string }) => {
         const isCet4Paper = p.id.startsWith('cet4-') || props.examLevel === 'cet4';
         const lvTag = isCet4Paper ? '四级' : '六级';
         const m = p.id.match(/^(?:cet4-)?(\d{4})(\d{2})-(\d+)$/);
         if (m) {
           const monthNum = Number(m[2]);
-          const monthTag = monthNum < 10 ? `${monthNum}\u2002月` : `${monthNum}月`;
           const setIdx = Number(m[3]);
           const setTag = cnNums[setIdx] ? `卷${cnNums[setIdx]}` : `卷${m[3]}`;
-          return `${lvTag} · ${m[1]}年${monthTag} ${setTag}`;
+          return {
+            shortLabel: `${lvTag} · ${m[1]}年${monthNum}月 ${setTag}`,
+            sessionHeader: `${m[1]} 年 ${monthNum} 月${lvTag}`,
+            itemLabel: `第 ${setIdx} 套（${setTag}）`,
+          };
         }
-        return `${lvTag} · ${p.title.replace(/\s+/g, '').replace(/[四六]级真题·第(\d+)套/u, (_, n) => ` 卷${cnNums[Number(n)] || n}`)}`;
+        const cleaned = p.title
+          .replace(/\s+/g, '')
+          .replace(/[四六]级真题·第(\d+)套/u, (_, n) => ` 卷${cnNums[Number(n)] || n}`);
+        return {
+          shortLabel: `${lvTag} · ${cleaned}`,
+          sessionHeader: `${lvTag}真题`,
+          itemLabel: p.title,
+        };
       };
-      for (const p of props.availablePapers) {
-        const opt = el('option', undefined, formatShortPaperLabel(p));
-        opt.value = p.id;
-        opt.selected = p.id === props.paperId;
-        select.appendChild(opt);
-      }
-      select.addEventListener('change', () => {
-        if (select.value && select.value !== props.paperId) {
-          callbacks.onSelectPaper?.(select.value);
+
+      const activePaper =
+        props.availablePapers.find((p) => p.id === props.paperId) ?? props.availablePapers[0];
+      const pickerBtn = el('button', 'ciyu-apple-menu-picker');
+      pickerBtn.type = 'button';
+      pickerBtn.title = '切换听力自查真题套卷';
+      pickerBtn.setAttribute('aria-haspopup', 'menu');
+      pickerBtn.setAttribute('aria-expanded', 'false');
+      pickerBtn.append(
+        el('span', 'ciyu-apple-menu-picker-label', parsePaperMeta(activePaper).shortLabel),
+        createIcon('chevron-down', 'sm')
+      );
+      pickerBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const menuItems: AppleMenuItem[] = [];
+        let lastSession = '';
+        for (const p of props.availablePapers ?? []) {
+          const meta = parsePaperMeta(p);
+          if (meta.sessionHeader !== lastSession) {
+            if (menuItems.length > 0) menuItems.push({ type: 'separator' });
+            menuItems.push({ type: 'header', label: meta.sessionHeader });
+            lastSession = meta.sessionHeader;
+          }
+          menuItems.push({
+            label: meta.itemLabel,
+            checked: p.id === props.paperId,
+            onSelect: () => {
+              if (p.id !== props.paperId) callbacks.onSelectPaper?.(p.id);
+            },
+          });
         }
+        toggleAppleMenu(pickerBtn, menuItems, {
+          align: 'left',
+          minWidth: 216,
+          maxHeight: 380,
+        });
       });
-      selectWrap.append(select, createIcon('chevron-down', 'sm'));
-      leftNav.appendChild(selectWrap);
+      leftNav.appendChild(pickerBtn);
     } else {
       leftNav.appendChild(el('strong', 'ciyu-apple-paper-title', props.paperTitle));
     }
@@ -1115,6 +1261,7 @@ export function createListeningIntensiveView(
       root.appendChild(
         createListeningScoreCalculator({
           paperTitle: props.paperTitle,
+          initialLevel: props.examLevel,
           wrongSet: scoreCalcWrongs,
           getOnlineWrongNumbers: () => {
             const wrongs: number[] = [];

@@ -1,5 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
   UIComponentHandle,
   VocabImportTab,
@@ -20,6 +21,7 @@ export function createVocabularyQuickImportModal(
   let props = initialProps;
   let wasOpen = false;
   let lastTriggerEl: HTMLElement | null = null;
+  let tabLensHandle: LiquidLensHandle | null = null;
 
   const backdrop = el('div', 'ciyu-ui ciyu-modal-backdrop');
   backdrop.hidden = !props.open;
@@ -187,47 +189,66 @@ export function createVocabularyQuickImportModal(
     dialog.replaceChildren();
     const busy = Boolean(props.busy);
 
-    // 1. 头部 + 三合一导入方式分段导航
+    // 1. 头部 + 三合一液态玻璃分段导航
+    tabLensHandle?.destroy?.();
+    tabLensHandle = null;
+
     const header = el('header', 'ciyu-modal-header');
     const titleRow = el('div', 'ciyu-modal-title-row');
-    const titleGroup = el('div', 'ciyu-paper-info');
-    const iconBadge = el('span', 'ciyu-pack-icon ciyu-pack-icon--accent');
-    iconBadge.appendChild(createIcon('download', 'sm'));
     const titleEl = el('h3', 'ciyu-modal-title', '快捷批量导入生词本');
     titleEl.id = titleId;
-    titleGroup.append(iconBadge, titleEl);
 
     const closeBtn = el('button', 'ciyu-icon-btn');
     closeBtn.type = 'button';
     closeBtn.disabled = busy;
+    closeBtn.title = '关闭弹窗 (Esc)';
     closeBtn.setAttribute('aria-label', '关闭快捷导入弹窗');
     closeBtn.appendChild(createIcon('x', 'sm'));
     closeBtn.addEventListener('click', closeModal);
 
-    titleRow.append(titleGroup, closeBtn);
+    titleRow.append(titleEl, closeBtn);
 
-    const tabs = el('div', 'ciyu-modal-tabs ciyu-modal-tabs--3col');
+    const tabs = el('div', 'ciyu-apple-segmented ciyu-modal-seg');
     tabs.setAttribute('role', 'tablist');
-    tabs.setAttribute('aria-label', '生词本导入来源');
     const tabDefs: Array<{ id: VocabImportTab; label: string }> = [
-      { id: 'paste_list', label: '1. 粘贴词单自动补全' },
-      { id: 'import_file', label: '2. 导入词表/Anki 文件' },
-      { id: 'from_notes', label: '3. 从库内笔记提取' },
+      { id: 'paste_list', label: '粘贴词单' },
+      { id: 'import_file', label: '导入词表' },
+      { id: 'from_notes', label: '笔记提取' },
     ];
+    const tabBtns: HTMLButtonElement[] = [];
     for (const t of tabDefs) {
-      const btn = el('button', 'ciyu-modal-tab', t.label);
+      const active = props.activeTab === t.id;
+      const btn = el(
+        'button',
+        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+        t.label
+      );
       btn.type = 'button';
       btn.disabled = busy;
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(props.activeTab === t.id));
-      btn.addEventListener('click', () => {
-        if (props.activeTab !== t.id) callbacks.onTabChange?.(t.id);
-      });
+      btn.setAttribute('aria-selected', String(active));
       tabs.appendChild(btn);
+      tabBtns.push(btn);
     }
 
     header.append(titleRow, tabs);
     dialog.appendChild(header);
+
+    const activeTabIdx = Math.max(
+      0,
+      tabDefs.findIndex((t) => t.id === props.activeTab)
+    );
+    tabLensHandle = attachLiquidLens({
+      container: tabs,
+      buttons: tabBtns,
+      activeIndex: activeTabIdx,
+      cacheKey: 'ciyu-vocab-import-tabs',
+      onSelect: (idx) => {
+        if (busy) return;
+        const chosen = tabDefs[idx]?.id;
+        if (chosen && chosen !== props.activeTab) callbacks.onTabChange?.(chosen);
+      },
+    });
 
     // 2. 主体
     const body = el('div', 'ciyu-modal-body');
@@ -492,7 +513,7 @@ export function createVocabularyQuickImportModal(
       queueMicrotask(() => {
         const firstFocus =
           dialog.querySelector<HTMLElement>('textarea:not([disabled])') ??
-          dialog.querySelector<HTMLElement>('.ciyu-modal-tab[aria-selected="true"]');
+          dialog.querySelector<HTMLElement>('.ciyu-apple-seg-btn[aria-selected="true"]');
         firstFocus?.focus();
       });
     }
@@ -507,6 +528,8 @@ export function createVocabularyQuickImportModal(
       render();
     },
     destroy() {
+      tabLensHandle?.destroy?.();
+      tabLensHandle = null;
       document.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
     },

@@ -36,7 +36,6 @@ export function createMistakeBookView(
   let lastScrolledMistakeBlock: string | null = null;
 
   const root = el('section', 'ciyu-mistake-view');
-  root.setAttribute('aria-label', '四六级错题本与双向跳转');
 
   function render(): void {
     root.replaceChildren();
@@ -44,7 +43,7 @@ export function createMistakeBookView(
     const reviewingCount = props.items.filter((i) => i.status === 'reviewing').length;
     const masteredCount = props.items.filter((i) => i.status === 'mastered').length;
 
-    // 1. 苹果原生无框副顶栏：左统计，右考次切换 + 「•••」UIMenu（状态筛选 & 错题索引笔记）
+    // 1. 苹果原生无框副顶栏：左统计，右考次毛玻璃菜单 + 「•••」UIMenu（状态筛选 & 错题索引笔记）
     const topBar = el('div', 'ciyu-apple-subbar');
     const leftMeta = el('div', 'ciyu-apple-subbar-left');
     leftMeta.append(
@@ -56,24 +55,42 @@ export function createMistakeBookView(
     const rightMeta = el('div', 'ciyu-apple-subbar-right');
 
     if (props.availableSessions.length > 0) {
-      const selWrap = el('div', 'ciyu-apple-select-wrap ciyu-apple-select-wrap--sm');
-      const sessionSelect = el('select', 'ciyu-apple-inline-select');
-      sessionSelect.title = '按考次筛选错题';
-      const allSessionOpt = el('option', undefined, '全部考次');
-      allSessionOpt.value = 'all';
-      allSessionOpt.selected = props.sessionFilter === 'all';
-      sessionSelect.appendChild(allSessionOpt);
-      for (const s of props.availableSessions) {
-        const opt = el('option', undefined, s);
-        opt.value = s;
-        opt.selected = props.sessionFilter === s;
-        sessionSelect.appendChild(opt);
-      }
-      sessionSelect.addEventListener('change', () =>
-        callbacks.onSessionFilterChange?.(sessionSelect.value)
+      const sessionBtn = el('button', 'ciyu-apple-menu-picker ciyu-apple-menu-picker--sm');
+      sessionBtn.type = 'button';
+      sessionBtn.title = '按考次筛选错题';
+      sessionBtn.setAttribute('aria-haspopup', 'menu');
+      sessionBtn.setAttribute('aria-expanded', 'false');
+      sessionBtn.append(
+        el(
+          'span',
+          'ciyu-apple-menu-picker-label',
+          props.sessionFilter === 'all' ? '全部考次' : props.sessionFilter
+        ),
+        createIcon('chevron-down', 'sm')
       );
-      selWrap.append(sessionSelect, createIcon('chevron-down', 'sm'));
-      rightMeta.appendChild(selWrap);
+      sessionBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const items: AppleMenuItem[] = [
+          {
+            label: '全部考次',
+            subtitle: `共 ${props.items.length} 道错题`,
+            checked: props.sessionFilter === 'all',
+            onSelect: () => callbacks.onSessionFilterChange?.('all'),
+          },
+          { type: 'separator' },
+          ...props.availableSessions.map((s) => {
+            const count = props.items.filter((it) => it.session === s).length;
+            return {
+              label: s,
+              subtitle: `${count} 道错题`,
+              checked: props.sessionFilter === s,
+              onSelect: () => callbacks.onSessionFilterChange?.(s),
+            };
+          }),
+        ];
+        toggleAppleMenu(sessionBtn, items, { align: 'right', minWidth: 196, maxHeight: 340 });
+      });
+      rightMeta.appendChild(sessionBtn);
     }
 
     const moreBtn = el(
@@ -181,7 +198,6 @@ export function createMistakeBookView(
     }
 
     const list = el('ul', 'ciyu-surface ciyu-apple-inset-list ciyu-apple-mistake-list');
-    list.setAttribute('aria-label', '四六级错题条目列表');
 
     for (const item of filtered) {
       const isHighlighted = props.highlightedMistakeBlockId === item.mistakeBlockId;

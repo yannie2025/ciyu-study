@@ -1,16 +1,57 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
 import type {
+  LookupSuggestion,
   LookupViewCallbacks,
   LookupViewProps,
+  ReverseLookupItem,
+  ReverseLookupResult,
+  ReversePosBucket,
   UIComponentHandle,
 } from '../types';
 import { nativeLookupButtons, speechButton, updateSpeechButton } from './LookupTools';
 import { createResultCard } from './ResultCard';
 
+type ReverseFilterKey = 'all' | 'exact' | ReversePosBucket;
+
+const REVERSE_PAGE_SIZE = 80;
+
+function appendHighlightedChinese(parent: HTMLElement, text: string, tokens: string[]): void {
+  const expanded: string[] = [];
+  for (const raw of tokens) {
+    const t = raw.trim();
+    if (!t) continue;
+    expanded.push(t);
+    if (t.length >= 2 && /[的地]$/u.test(t)) {
+      const stem = t.replace(/[的地]$/u, '');
+      if (stem) expanded.push(stem);
+    }
+  }
+  const uniq = Array.from(new Set(expanded)).sort((a, b) => b.length - a.length);
+  if (!uniq.length || !text) {
+    parent.textContent = text;
+    return;
+  }
+  const escaped = uniq.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const re = new RegExp(escaped.join('|'), 'gu');
+  let cursor = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > cursor) {
+      parent.appendChild(document.createTextNode(text.slice(cursor, m.index)));
+    }
+    parent.appendChild(el('mark', 'ciyu-zh-hl', m[0]));
+    cursor = m.index + m[0].length;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  if (cursor < text.length) {
+    parent.appendChild(document.createTextNode(text.slice(cursor)));
+  }
+}
+
 /**
  * 视图 1：「查词」侧栏
- * 支持单词、短语或句子主动输入，Enter 查询；完整覆盖空白、加载中、错误重试和成功态。
+ * 支持英译汉、汉译英全量反查、短语或句子主动输入，Enter 查询；完整覆盖空白、加载中、错误重试、反查列表与成功态。
  */
 export function createLookupView(
   initialProps: LookupViewProps,
@@ -18,6 +59,11 @@ export function createLookupView(
 ): UIComponentHandle<LookupViewProps> {
   let props = initialProps;
   let resultCardHandle: ReturnType<typeof createResultCard> | null = null;
+  let activeSuggestionIndex = -1;
+  let lastSuggestionsSig = '';
+  let lastReverseQuery = '';
+  let reverseFilter: ReverseFilterKey = 'all';
+  let reverseVisibleLimit = REVERSE_PAGE_SIZE;
 
   const root = el('section', 'ciyu-lookup-view');
 
@@ -32,16 +78,14 @@ export function createLookupView(
 
   const input = el('input', 'ciyu-search-input');
   input.type = 'text';
-  input.placeholder = '输入或划选词句…';
+  input.placeholder = '输入中英文词句或划选查询…';
   input.maxLength = 1000;
   input.autocomplete = 'off';
   input.spellcheck = false;
-  input.setAttribute('aria-label', '查词输入框');
 
   const clearBtn = el('button', 'ciyu-icon-btn');
   clearBtn.type = 'button';
   clearBtn.title = '清空输入';
-  clearBtn.setAttribute('aria-label', '清空输入');
   clearBtn.appendChild(createIcon('x', 'sm'));
   clearBtn.addEventListener('click', () => {
     input.value = '';
@@ -51,15 +95,13 @@ export function createLookupView(
 
   const ocrBtn = el('button', 'ciyu-icon-btn ciyu-ocr-trigger-btn');
   ocrBtn.type = 'button';
-  ocrBtn.title = '截图识别图片中的单词（也可在输入框直接 ⌘V 粘贴图片）';
-  ocrBtn.setAttribute('aria-label', '截图识词');
+  ocrBtn.title = '截图识词（也支持 ⌘V 粘贴图片）';
   ocrBtn.appendChild(createIcon('scan-text', 'sm'));
   ocrBtn.addEventListener('click', () => callbacks.onCaptureImageOcr?.());
 
   const submitBtn = el('button', 'ciyu-search-submit');
   submitBtn.type = 'submit';
   submitBtn.title = '查词（Enter）';
-  submitBtn.setAttribute('aria-label', '查词');
   submitBtn.appendChild(createIcon('corner-down-left', 'sm'));
 
   capsule.append(searchIcon, input, clearBtn, ocrBtn, submitBtn);
@@ -82,9 +124,87 @@ export function createLookupView(
     }
   });
 
+  function pickSuggestion(word: string): void {
+    activeSuggestionIndex = -1;
+    input.value = word;
+    clearBtn.hidden = false;
+    callbacks.onSearch?.(word);
+  }
+
+  function syncActiveSuggestionDom(): void {
+    const buttons = stage.querySelectorAll<HTMLButtonElement>('.ciyu-suggest-item[data-suggest-idx]');
+    buttons.forEach((btn) => {
+      const idx = Number(btn.dataset.suggestIdx);
+      const isAct = idx === activeSuggestionIndex;
+      btn.classList.toggle('ciyu-suggest-item--active', isAct);
+      btn.setAttribute('aria-selected', String(isAct));
+      if (isAct) btn.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function buildSuggestionRow(item: LookupSuggestion, idx?: number, highlightTokens?: string[]): HTMLLIElement {
+    const li = el('li', 'ciyu-suggest-row');
+    const btn = el(
+      'button',
+      typeof idx === 'number' && idx === activeSuggestionIndex
+        ? 'ciyu-suggest-item ciyu-suggest-item--active'
+        : 'ciyu-suggest-item'
+    );
+    btn.type = 'button';
+    btn.setAttribute('role', 'option');
+    if (typeof idx === 'number') {
+      btn.dataset.suggestIdx = String(idx);
+      btn.setAttribute('aria-selected', String(idx === activeSuggestionIndex));
+    }
+    const main = el('div', 'ciyu-suggest-main');
+    const topLine = el('div', 'ciyu-suggest-top');
+    topLine.appendChild(el('span', 'ciyu-suggest-word', item.word));
+    if (item.phonetic) {
+      topLine.appendChild(el('span', 'ciyu-suggest-phonetic', `/${item.phonetic}/`));
+    }
+    main.appendChild(topLine);
+    if (item.meaningZh) {
+      const glossEl = el('span', 'ciyu-suggest-gloss');
+      if (highlightTokens && highlightTokens.length > 0) {
+        appendHighlightedChinese(glossEl, item.meaningZh, highlightTokens);
+      } else {
+        glossEl.textContent = item.meaningZh;
+      }
+      main.appendChild(glossEl);
+    }
+    const arrow = createIcon('arrow-up-right', 'sm');
+    arrow.classList.add('ciyu-suggest-arrow');
+    btn.append(main, arrow);
+    btn.addEventListener('click', () => pickSuggestion(item.word));
+    li.appendChild(btn);
+    return li;
+  }
+
+  input.addEventListener('keydown', (e: KeyboardEvent) => {
+    const sugs = props.status === 'empty' ? (props.suggestions ?? []) : [];
+    if (!sugs.length) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      activeSuggestionIndex = (activeSuggestionIndex + 1) % sugs.length;
+      syncActiveSuggestionDom();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      activeSuggestionIndex = activeSuggestionIndex <= 0 ? sugs.length - 1 : activeSuggestionIndex - 1;
+      syncActiveSuggestionDom();
+    } else if (e.key === 'Escape' && activeSuggestionIndex >= 0) {
+      e.preventDefault();
+      activeSuggestionIndex = -1;
+      syncActiveSuggestionDom();
+    } else if (e.key === 'Enter' && activeSuggestionIndex >= 0 && sugs[activeSuggestionIndex]) {
+      e.preventDefault();
+      pickSuggestion(sugs[activeSuggestionIndex].word);
+    }
+  });
+
   input.addEventListener('input', () => {
     const empty = input.value.length === 0;
     clearBtn.hidden = empty;
+    activeSuggestionIndex = -1;
     callbacks.onQueryChange?.(input.value);
   });
 
@@ -114,7 +234,11 @@ export function createLookupView(
 
   const nativeStatus = el('p', 'ciyu-toggle-desc');
   nativeStatus.setAttribute('role', 'status');
-  root.append(form, shortcuts, ocrPanel, nativeStatus, stage);
+
+  const reverseBackBar = el('div', 'ciyu-reverse-back-bar');
+  reverseBackBar.hidden = true;
+
+  root.append(form, shortcuts, ocrPanel, nativeStatus, reverseBackBar, stage);
 
   function renderOcrPanel(): void {
     ocrBtn.hidden = !callbacks.onCaptureImageOcr;
@@ -194,20 +318,250 @@ export function createLookupView(
     ocrPanel.appendChild(card);
   }
 
+  function renderReverseBackBar(): void {
+    const backQuery = props.status === 'success' ? props.reverseBackQuery : null;
+    if (!backQuery || !callbacks.onReturnToReverse) {
+      reverseBackBar.hidden = true;
+      reverseBackBar.replaceChildren();
+      return;
+    }
+    reverseBackBar.hidden = false;
+    reverseBackBar.replaceChildren();
+    const backBtn = el('button', 'ciyu-reverse-back-btn');
+    backBtn.type = 'button';
+    const countLabel = props.reverseBackCount ? `（共 ${props.reverseBackCount} 词）` : '';
+    backBtn.append(
+      createIcon('arrow-left', 'sm'),
+      el('span', undefined, `返回「${backQuery}」全部英文${countLabel}`)
+    );
+    backBtn.addEventListener('click', () => callbacks.onReturnToReverse?.());
+    reverseBackBar.appendChild(backBtn);
+  }
+
+  function renderReverseStage(rev: ReverseLookupResult): void {
+    if (lastReverseQuery !== rev.query) {
+      lastReverseQuery = rev.query;
+      reverseFilter = 'all';
+      reverseVisibleLimit = REVERSE_PAGE_SIZE;
+    }
+
+    const card = el('div', 'ciyu-surface ciyu-reverse-card');
+
+    // 1. 头部：中文关键词 + 命中总数 + 可选 AI 译句
+    const head = el('div', 'ciyu-reverse-head');
+    const titleWrap = el('div', 'ciyu-reverse-title-wrap');
+    const langIcon = createIcon('languages', 'sm');
+    langIcon.classList.add('ciyu-suggest-head-icon');
+    titleWrap.append(
+      langIcon,
+      el('span', 'ciyu-reverse-title', `「${rev.query}」对应英文`),
+      el('span', 'ciyu-badge ciyu-badge--accent', `共 ${rev.totalCount} 词`)
+    );
+    head.appendChild(titleWrap);
+
+    if (callbacks.onTranslateSentence) {
+      const aiBtn = el('button', 'ciyu-reverse-ai-btn', 'AI 译句');
+      aiBtn.type = 'button';
+      aiBtn.title = '调用 AI 生成地道英文表达或整句翻译';
+      aiBtn.addEventListener('click', () => callbacks.onTranslateSentence?.(rev.query));
+      head.appendChild(aiBtn);
+    }
+    card.appendChild(head);
+
+    // 2. 词性与精准度筛选条（仅在有多类结果时出现，方便快速定位动词/形容词/名词等）
+    const posCounts: Record<ReversePosBucket, number> = {
+      'n.': 0,
+      'v.': 0,
+      'adj.': 0,
+      'adv.': 0,
+      other: 0,
+    };
+    for (const item of rev.items) {
+      posCounts[item.posBucket] = (posCounts[item.posBucket] || 0) + 1;
+    }
+
+    const filterDefs: Array<{ key: ReverseFilterKey; label: string; count: number }> = [
+      { key: 'all', label: '全部', count: rev.totalCount },
+    ];
+    if (rev.exactCount > 0 && rev.exactCount < rev.totalCount) {
+      filterDefs.push({ key: 'exact', label: '精准义项', count: rev.exactCount });
+    }
+    const posLabels: ReadonlyArray<[ReversePosBucket, string]> = [
+      ['v.', '动词 v.'],
+      ['n.', '名词 n.'],
+      ['adj.', '形容词 adj.'],
+      ['adv.', '副词 adv.'],
+      ['other', '其他'],
+    ];
+    for (const [bucket, label] of posLabels) {
+      if (posCounts[bucket] > 0 && posCounts[bucket] < rev.totalCount) {
+        filterDefs.push({ key: bucket, label, count: posCounts[bucket] });
+      }
+    }
+
+    if (!filterDefs.some((f) => f.key === reverseFilter)) {
+      reverseFilter = 'all';
+    }
+
+    if (filterDefs.length > 1) {
+      const filterBar = el('div', 'ciyu-reverse-filters');
+      for (const f of filterDefs) {
+        const isActive = reverseFilter === f.key;
+        const btn = el(
+          'button',
+          isActive ? 'ciyu-reverse-filter-btn ciyu-reverse-filter-btn--active' : 'ciyu-reverse-filter-btn'
+        );
+        btn.type = 'button';
+        btn.append(
+          el('span', undefined, f.label),
+          el('span', 'ciyu-reverse-filter-count', String(f.count))
+        );
+        btn.addEventListener('click', () => {
+          if (reverseFilter === f.key) return;
+          reverseFilter = f.key;
+          reverseVisibleLimit = REVERSE_PAGE_SIZE;
+          stage.replaceChildren();
+          renderReverseStage(rev);
+        });
+        filterBar.appendChild(btn);
+      }
+      card.appendChild(filterBar);
+    }
+
+    // 3. 过滤并展示所有对应英文词条
+    const filtered: ReverseLookupItem[] = rev.items.filter((item) => {
+      if (reverseFilter === 'all') return true;
+      if (reverseFilter === 'exact') return item.matchTier === 'exact';
+      return item.posBucket === reverseFilter;
+    });
+
+    const visibleItems = filtered.slice(0, reverseVisibleLimit);
+    const list = el('ul', 'ciyu-reverse-list');
+    list.setAttribute('role', 'list');
+
+    for (const item of visibleItems) {
+      const li = el('li', 'ciyu-reverse-row');
+      const mainBtn = el('button', 'ciyu-reverse-item-main');
+      mainBtn.type = 'button';
+
+      const topLine = el('div', 'ciyu-reverse-top');
+      topLine.appendChild(el('span', 'ciyu-reverse-word', item.word));
+      if (item.phonetic) {
+        topLine.appendChild(el('span', 'ciyu-suggest-phonetic', `/${item.phonetic}/`));
+      }
+      if (item.pos) {
+        topLine.appendChild(el('span', 'ciyu-reverse-pos', item.pos));
+      }
+      if (item.matchTier === 'exact') {
+        topLine.appendChild(el('span', 'ciyu-reverse-exact-tag', '精准'));
+      }
+      if (item.inVocabulary) {
+        topLine.appendChild(el('span', 'ciyu-reverse-saved-tag', '已收'));
+      }
+      mainBtn.appendChild(topLine);
+
+      const glossEl = el('div', 'ciyu-reverse-gloss');
+      appendHighlightedChinese(glossEl, item.meaningZh, rev.tokens);
+      mainBtn.appendChild(glossEl);
+
+      mainBtn.addEventListener('click', () => {
+        if (callbacks.onInspectReverseWord) {
+          callbacks.onInspectReverseWord(item.word);
+        } else {
+          pickSuggestion(item.word);
+        }
+      });
+
+      li.appendChild(mainBtn);
+
+      const rowActions = el('div', 'ciyu-reverse-item-actions');
+      if (callbacks.onSpeakQuery) {
+        const speakBtn = el('button', 'ciyu-reverse-action-btn');
+        speakBtn.type = 'button';
+        speakBtn.title = `朗读 ${item.word}`;
+        speakBtn.appendChild(createIcon('volume-2', 'sm'));
+        speakBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onSpeakQuery?.(item.word);
+        });
+        rowActions.appendChild(speakBtn);
+      }
+      if (callbacks.onQuickAddReverseWord) {
+        const addBtn = el(
+          'button',
+          item.inVocabulary
+            ? 'ciyu-reverse-action-btn ciyu-reverse-action-btn--saved'
+            : 'ciyu-reverse-action-btn'
+        );
+        addBtn.type = 'button';
+        addBtn.title = item.inVocabulary ? `「${item.word}」已在生词本` : `将「${item.word}」加入生词本`;
+        addBtn.appendChild(createIcon(item.inVocabulary ? 'check' : 'plus', 'sm'));
+        addBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onQuickAddReverseWord?.(item.word);
+        });
+        rowActions.appendChild(addBtn);
+      }
+      if (rowActions.childElementCount > 0) {
+        li.appendChild(rowActions);
+      }
+      list.appendChild(li);
+    }
+    card.appendChild(list);
+
+    // 4. 大结果集渐进展开（保证单字查出数百词时 120fps，同时支持一键展开全部）
+    if (filtered.length > visibleItems.length) {
+      const remaining = filtered.length - visibleItems.length;
+      const moreBar = el('div', 'ciyu-reverse-more-bar');
+      moreBar.appendChild(
+        el('span', 'ciyu-reverse-more-meta', `已显示 ${visibleItems.length} / ${filtered.length} 词`)
+      );
+      const moreActions = el('div', 'ciyu-reverse-more-actions');
+      const nextStep = Math.min(REVERSE_PAGE_SIZE, remaining);
+      const loadMoreBtn = el('button', 'ciyu-reverse-more-btn', `再展开 ${nextStep} 词`);
+      loadMoreBtn.type = 'button';
+      loadMoreBtn.addEventListener('click', () => {
+        reverseVisibleLimit += REVERSE_PAGE_SIZE;
+        stage.replaceChildren();
+        renderReverseStage(rev);
+      });
+      const showAllBtn = el('button', 'ciyu-reverse-more-btn ciyu-reverse-more-btn--accent', `展开全部 (${filtered.length})`);
+      showAllBtn.type = 'button';
+      showAllBtn.addEventListener('click', () => {
+        reverseVisibleLimit = filtered.length;
+        stage.replaceChildren();
+        renderReverseStage(rev);
+      });
+      moreActions.append(loadMoreBtn, showAllBtn);
+      moreBar.appendChild(moreActions);
+      card.appendChild(moreBar);
+    }
+
+    stage.appendChild(card);
+  }
+
   function renderStage(): void {
     renderOcrPanel();
+    renderReverseBackBar();
     const isLongSelection =
       (props.query.includes('\n') || props.query.length > 70) &&
       (props.status === 'success' || props.status === 'loading');
     if (isLongSelection && document.activeElement !== input) {
       if (input.value !== '') input.value = '';
-      input.placeholder = '已翻译选中内容 · 输入新词查询…';
+      input.placeholder = '已翻译选中内容 · 输入中英文查询…';
     } else {
-      input.placeholder = '输入或划选词句…';
+      input.placeholder = '输入中英文词句或划选查询…';
       if (input.value !== props.query) input.value = props.query;
     }
     clearBtn.hidden = input.value.length === 0;
-    shortcuts.hidden = !input.value.trim() || props.status === 'success' || shortcuts.children.length === 0;
+    const sugs = props.suggestions ?? [];
+    const showingLiveSuggest = props.status === 'empty' && sugs.length > 0 && input.value.trim().length > 0;
+    shortcuts.hidden =
+      !input.value.trim() ||
+      props.status === 'success' ||
+      props.status === 'reverse' ||
+      showingLiveSuggest ||
+      shortcuts.children.length === 0;
     if (callbacks.onSpeakQuery) updateSpeechButton(readInput, props.query, Boolean(props.isSpeaking));
     submitBtn.disabled = props.status === 'loading';
     nativeStatus.hidden = !props.nativeError;
@@ -223,13 +577,77 @@ export function createLookupView(
     }
     stage.replaceChildren();
 
+    const nextSugSig = `${props.status}::${props.suggestionsKind ?? ''}::${sugs.map((s) => s.word).join('|')}`;
+    if (nextSugSig !== lastSuggestionsSig) {
+      lastSuggestionsSig = nextSugSig;
+      activeSuggestionIndex = -1;
+    }
+
+    if (props.status === 'reverse' && props.reverseResult) {
+      renderReverseStage(props.reverseResult);
+      return;
+    }
+
     if (props.status === 'empty') {
+      if (sugs.length > 0 && input.value.trim().length > 0) {
+        const isCorrection = props.suggestionsKind === 'correction';
+        const isReverseLive = props.suggestionsKind === 'reverse';
+        const trimmedInput = input.value.trim();
+        const highlightTokens = isReverseLive ? trimmedInput.split(/\s+/u).filter(Boolean) : undefined;
+        const card = el('div', 'ciyu-surface ciyu-suggest-card');
+        const head = el('div', 'ciyu-suggest-head');
+        const headLeft = el('div', 'ciyu-suggest-head-left');
+        const headIcon = createIcon(isReverseLive ? 'languages' : isCorrection ? 'sparkles' : 'search', 'sm');
+        headIcon.classList.add('ciyu-suggest-head-icon');
+        headLeft.append(
+          headIcon,
+          el(
+            'span',
+            isCorrection || isReverseLive ? 'ciyu-badge ciyu-badge--accent' : 'ciyu-section-label',
+            isReverseLive ? '汉译英反查' : isCorrection ? '猜你可能想搜' : '词库联想'
+          )
+        );
+        const totalReverse = props.suggestionsTotalCount || sugs.length;
+        head.append(
+          headLeft,
+          el(
+            'span',
+            'ciyu-suggest-hint',
+            isReverseLive ? `共 ${totalReverse} 词 · 回车查全部` : '点击或 ↑↓ 选择'
+          )
+        );
+        card.appendChild(head);
+
+        const list = el('ul', 'ciyu-suggest-list');
+        list.setAttribute('role', 'listbox');
+        sugs.forEach((item, idx) => {
+          list.appendChild(buildSuggestionRow(item, idx, highlightTokens));
+        });
+        card.appendChild(list);
+
+        if (isReverseLive) {
+          const viewAllBtn = el('button', 'ciyu-suggest-viewall-btn');
+          viewAllBtn.type = 'button';
+          viewAllBtn.append(
+            el('span', undefined, `查看「${trimmedInput}」全部 ${totalReverse} 个英文词`),
+            createIcon('arrow-up-right', 'sm')
+          );
+          viewAllBtn.addEventListener('click', () => callbacks.onSearch?.(trimmedInput));
+          card.appendChild(viewAllBtn);
+        }
+
+        stage.appendChild(card);
+        return;
+      }
+
       const card = el('div', 'ciyu-surface ciyu-state-card ciyu-state-card--quiet');
-      const quietHead = el('div', 'ciyu-quiet-empty-head');
-      const iconBox = el('span', 'ciyu-quiet-empty-glyph');
-      iconBox.appendChild(createIcon('search', 'sm'));
-      quietHead.append(iconBox, el('span', 'ciyu-quiet-empty-hint', '输入或划选词句开始查词'));
-      card.appendChild(quietHead);
+      if (props.recentQueries.length === 0) {
+        const quietHead = el('div', 'ciyu-quiet-empty-head');
+        const iconBox = el('span', 'ciyu-quiet-empty-glyph');
+        iconBox.appendChild(createIcon('search', 'sm'));
+        quietHead.append(iconBox, el('span', 'ciyu-quiet-empty-hint', '划选笔记词句，或在上方输入开始查词'));
+        card.appendChild(quietHead);
+      }
 
       if (props.recentQueries.length > 0) {
         const recentSection = el('div', 'ciyu-recent-section');
@@ -238,14 +656,12 @@ export function createLookupView(
         if (callbacks.onClearRecentQueries) {
           const clearAllBtn = el('button', 'ciyu-recent-clear-btn', '清空全部');
           clearAllBtn.type = 'button';
-          clearAllBtn.setAttribute('aria-label', '清空全部搜索记录');
           clearAllBtn.addEventListener('click', () => callbacks.onClearRecentQueries?.());
           recentHead.appendChild(clearAllBtn);
         }
         recentSection.appendChild(recentHead);
 
         const chips = el('div', 'ciyu-quick-picks');
-        chips.setAttribute('aria-label', '最近搜索记录');
         for (const item of props.recentQueries) {
           const wrap = el('span', 'ciyu-recent-chip-wrap');
           const chip = el('button', 'ciyu-quick-chip', item);
@@ -262,7 +678,6 @@ export function createLookupView(
             const delBtn = el('button', 'ciyu-quick-chip-del');
             delBtn.type = 'button';
             delBtn.title = `删除「${item}」`;
-            delBtn.setAttribute('aria-label', `删除搜索记录 ${item}`);
             delBtn.appendChild(createIcon('x', 'sm'));
             delBtn.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -313,19 +728,91 @@ export function createLookupView(
     }
 
     if (props.status === 'miss') {
-      const card = el('div', 'ciyu-surface ciyu-state-card');
-      card.append(el('h3', 'ciyu-state-title', '离线词库未收录'),
-        el('p', 'ciyu-state-desc', '可以用上面的桌面词典，或点击下方按钮调用本地 AI。'));
-      const actions = el('div', 'ciyu-quick-picks');
-      const translate = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '用本地 AI 翻译');
-      translate.type = 'button';
-      translate.addEventListener('click', () => callbacks.onQuickTranslate?.(props.query));
-      if (callbacks.onQuickTranslate) actions.appendChild(translate);
-      const manual = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '手动填写');
-      manual.type = 'button';
-      manual.addEventListener('click', () => callbacks.onManualEntry?.());
-      if (callbacks.onManualEntry) actions.appendChild(manual);
-      card.appendChild(actions);
+      const card = el('div', sugs.length > 0 ? 'ciyu-surface ciyu-dym-card' : 'ciyu-surface ciyu-state-card');
+
+      if (sugs.length > 0) {
+        const top = sugs[0];
+        const hero = el('div', 'ciyu-dym-hero');
+        const eyebrow = el('div', 'ciyu-dym-eyebrow');
+        const spark = createIcon('sparkles', 'sm');
+        spark.classList.add('ciyu-suggest-head-icon');
+        eyebrow.append(spark, el('span', undefined, '猜你可能想搜'));
+
+        const heroBtn = el('button', 'ciyu-dym-hero-btn');
+        heroBtn.type = 'button';
+        const heroLeft = el('div', 'ciyu-dym-hero-main');
+        const heroTop = el('div', 'ciyu-suggest-top');
+        heroTop.appendChild(el('strong', 'ciyu-dym-hero-word', top.word));
+        if (top.phonetic) {
+          heroTop.appendChild(el('span', 'ciyu-suggest-phonetic', `/${top.phonetic}/`));
+        }
+        heroLeft.appendChild(heroTop);
+        if (top.meaningZh) {
+          heroLeft.appendChild(el('span', 'ciyu-dym-hero-gloss', top.meaningZh));
+        }
+        const heroRight = el('span', 'ciyu-dym-hero-cta');
+        heroRight.append(el('span', undefined, '直查'), createIcon('arrow-up-right', 'sm'));
+        heroBtn.append(heroLeft, heroRight);
+        heroBtn.addEventListener('click', () => pickSuggestion(top.word));
+
+        hero.append(eyebrow, heroBtn);
+        card.appendChild(hero);
+
+        if (sugs.length > 1) {
+          const moreWrap = el('div', 'ciyu-dym-more');
+          moreWrap.appendChild(el('span', 'ciyu-section-label', '其他相近词条'));
+          const list = el('ul', 'ciyu-suggest-list');
+          list.setAttribute('role', 'listbox');
+          for (const item of sugs.slice(1)) {
+            list.appendChild(buildSuggestionRow(item));
+          }
+          moreWrap.appendChild(list);
+          card.appendChild(moreWrap);
+        }
+
+        const fallback = el('div', 'ciyu-dym-fallback');
+        fallback.appendChild(
+          el('p', 'ciyu-dym-miss-note', `离线词库未收录「${props.query}」，如需查询原词可继续：`)
+        );
+        const actions = el('div', 'ciyu-quick-picks');
+        const translate = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '用本地 AI 翻译');
+        translate.type = 'button';
+        translate.addEventListener('click', () => callbacks.onQuickTranslate?.(props.query));
+        if (callbacks.onQuickTranslate) actions.appendChild(translate);
+        const manual = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '手动填写');
+        manual.type = 'button';
+        manual.addEventListener('click', () => callbacks.onManualEntry?.());
+        if (callbacks.onManualEntry) actions.appendChild(manual);
+        fallback.appendChild(actions);
+        card.appendChild(fallback);
+      } else {
+        const isReverseMiss = props.suggestionsKind === 'reverse';
+        card.append(
+          el('h3', 'ciyu-state-title', isReverseMiss ? '离线词库暂未收录该中文含义' : '离线词库未收录'),
+          el(
+            'p',
+            'ciyu-state-desc',
+            isReverseMiss
+              ? '可以简化为更核心的中文词（如“重要”“坚持”），或点击下方按钮调用 AI 翻译成英文。'
+              : '可以用上面的桌面词典，或点击下方按钮调用本地 AI。'
+          )
+        );
+        const actions = el('div', 'ciyu-quick-picks');
+        const translate = el(
+          'button',
+          'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+          isReverseMiss ? '用 AI 翻译成英文' : '用本地 AI 翻译'
+        );
+        translate.type = 'button';
+        translate.addEventListener('click', () => callbacks.onQuickTranslate?.(props.query));
+        if (callbacks.onQuickTranslate) actions.appendChild(translate);
+        const manual = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '手动填写');
+        manual.type = 'button';
+        manual.addEventListener('click', () => callbacks.onManualEntry?.());
+        if (callbacks.onManualEntry) actions.appendChild(manual);
+        card.appendChild(actions);
+      }
+
       stage.appendChild(card);
       return;
     }

@@ -36,7 +36,6 @@ export function createSegmentedNav(
   let props = initialProps;
   const nav = el('nav', 'ciyu-glass ciyu-glass-refract ciyu-segmented');
   nav.setAttribute('role', 'tablist');
-  nav.setAttribute('aria-label', '词屿主导航');
 
   // 悬浮液态玻璃透镜层（iOS 26 真光学凸透镜水滴：中心清晰放大 + 左右曲壁青蓝/紫红弯曲色散）
   const lens = el('div', 'ciyu-seg-lens');

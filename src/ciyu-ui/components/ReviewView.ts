@@ -32,7 +32,6 @@ export function createReviewView(
   let props = initialProps;
 
   const root = el('section', 'ciyu-review-view');
-  root.setAttribute('aria-label', '今日复习');
 
   function render(): void {
     root.replaceChildren();

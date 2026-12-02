@@ -643,14 +643,30 @@ class Cet6StudyController {
       if (rawTranscriptText) {
         try {
           const parsed = parseTranscriptMarkdownIntoSegments(rawTranscriptText, paper.id);
+          // 若库内用户旧版听力原文尚无原声题目，则自动从内置最新原文包补入本卷原声题目与同步译文
+          let fallbackGroupedQuestions = null;
+          if (!parsed.spokenQuestions?.length && transcriptFile instanceof TFile) {
+            try {
+              const bundledMd = await this.getBundledTranscriptMarkdown(paper);
+              if (bundledMd) {
+                const bundledParsed = parseTranscriptMarkdownIntoSegments(bundledMd, paper.id);
+                if (bundledParsed.groupedQuestions?.size) {
+                  fallbackGroupedQuestions = bundledParsed.groupedQuestions;
+                }
+              }
+            } catch {}
+          }
           if (parsed.segments.length > 0 && doc.listening.groups.length > 0) {
             if (parsed.groupedSegments && parsed.groupedSegments.size > 0) {
               doc.listening.groups.forEach((grp, idx) => {
                 const matchedSegs = parsed.groupedSegments.get(idx) || [];
                 grp.segments = matchedSegs;
+                const matchedQs = parsed.groupedQuestions?.get(idx) || fallbackGroupedQuestions?.get(idx) || [];
+                grp.spokenQuestions = matchedQs;
                 estimateSegmentTimingsForGroup(grp, idx);
                 ensureGroupSentenceUnits(grp);
                 applyExactSentenceTimingsForGroup(paper.id, grp, idx);
+                applySpokenQuestionTimingsForGroup(paper.id, grp);
                 grp.timestampLevel = grp.timestampLevel === 'sentence'
                   ? 'sentence'
                   : parsed.timestampLevel !== 'none'
@@ -663,9 +679,12 @@ class Cet6StudyController {
               doc.listening.groups.forEach((grp, idx) => {
                 const slice = parsed.segments.slice(idx * perGroup, (idx + 1) * perGroup);
                 grp.segments = slice.length ? slice : idx === 0 ? parsed.segments : [];
+                const matchedQs = parsed.groupedQuestions?.get(idx) || fallbackGroupedQuestions?.get(idx) || [];
+                grp.spokenQuestions = matchedQs;
                 estimateSegmentTimingsForGroup(grp, idx);
                 ensureGroupSentenceUnits(grp);
                 applyExactSentenceTimingsForGroup(paper.id, grp, idx);
+                applySpokenQuestionTimingsForGroup(paper.id, grp);
                 grp.timestampLevel = grp.timestampLevel === 'sentence'
                   ? 'sentence'
                   : parsed.timestampLevel !== 'none'
@@ -1184,7 +1203,9 @@ class Cet6StudyController {
       const segs = Array.isArray(grp.segments) ? grp.segments : [];
       if (!segs.length) continue;
 
-      // 优先精确匹配到毫秒级单句（若相邻句存在微小重叠，优先切到已开始的下一句）
+      // 优先精确匹配到毫秒级单句（包含末尾原声读题单句；若相邻句存在微小重叠，优先切到已开始的下一句）
+      const spokenSegId = `${grp.id}-spoken-questions`;
+      const spokenQs = Array.isArray(grp.spokenQuestions) ? grp.spokenQuestions : [];
       for (const seg of segs) {
         const sents = Array.isArray(seg.sentences) ? seg.sentences : [];
         for (const s of sents) {
@@ -1194,6 +1215,14 @@ class Cet6StudyController {
             matchedSeg = seg;
             matchedSent = s;
           }
+        }
+      }
+      for (const sq of spokenQs) {
+        if (typeof sq.startSec !== 'number') continue;
+        const sEnd = typeof sq.endSec === 'number' ? sq.endSec : Infinity;
+        if (effectiveTime >= sq.startSec && effectiveTime < sEnd) {
+          matchedSeg = { id: spokenSegId };
+          matchedSent = sq;
         }
       }
 
@@ -1210,7 +1239,14 @@ class Cet6StudyController {
             }
           }
         }
-        if (lastStartedSent && typeof lastStartedSent.endSec === 'number' && effectiveTime <= lastStartedSent.endSec + 2.5) {
+        for (const sq of spokenQs) {
+          if (typeof sq.startSec === 'number' && effectiveTime >= sq.startSec) {
+            lastStartedSeg = { id: spokenSegId };
+            lastStartedSent = sq;
+          }
+        }
+        const holdWindow = lastStartedSeg?.id === spokenSegId ? 14 : 2.5;
+        if (lastStartedSent && typeof lastStartedSent.endSec === 'number' && effectiveTime <= lastStartedSent.endSec + holdWindow) {
           matchedSeg = lastStartedSeg;
           matchedSent = lastStartedSent;
         }
@@ -1624,6 +1660,12 @@ class Cet6StudyController {
           }
         } else {
           out.push('_（当前在线题源未内置独立听力文字稿，你可以在此文件中补充英文/双语原文，词屿会自动识别并用于精听对照。）_');
+        }
+        if (Array.isArray(grp.spokenQuestions) && grp.spokenQuestions.length > 0) {
+          out.push('### 原声提问');
+          for (const sq of grp.spokenQuestions) {
+            out.push(`**Question ${sq.number}：** ${sq.en}${sq.zh ? `\n> 译文：${sq.zh}` : ''}`);
+          }
         }
         out.push(
           '### 对应自查题目',
@@ -3114,6 +3156,9 @@ class CiyuCet6WorkspaceView extends ItemView {
   async onClose() {
     this._wideLensHandle?.destroy?.();
     this._wideLensHandle = null;
+    this._wideTitleEl = null;
+    this._wideNavHost = null;
+    this._wideNavBtns = null;
     this.detachProMotion?.();
     this.detachProMotion = null;
     this.destroyHandles();
@@ -3124,6 +3169,11 @@ class CiyuCet6WorkspaceView extends ItemView {
   }
 
   destroyHandles() {
+    this._wideLensHandle?.destroy?.();
+    this._wideLensHandle = null;
+    this._wideTitleEl = null;
+    this._wideNavHost = null;
+    this._wideNavBtns = null;
     this.bankHandle?.destroy();
     this.workspaceHandle?.destroy();
     this.listeningHandle?.destroy();
@@ -3149,32 +3199,36 @@ class CiyuCet6WorkspaceView extends ItemView {
 
     const mistakeCount = ctrl.mistakes().length;
     const examLevel = ctrl.examLevel === 'cet4' ? '四级' : '六级';
+    const tabs = [
+      ['bank', '题库'],
+      ['index', '索引'],
+      ['paper', '原卷'],
+      ['listening', '听力'],
+      ['mistakes', mistakeCount ? `错题 ${mistakeCount}` : '错题'],
+    ];
+    let activeIdx = tabs.findIndex(([id]) => ctrl.subView === id);
+    if (activeIdx < 0) activeIdx = 0;
+
     const headerSig = `${ctrl.subView}::${mistakeCount}::${examLevel}`;
-    if (this._lastHeaderSig !== headerSig) {
+    if (!this._wideNavHost || !this._wideNavHost.isConnected) {
       this._lastHeaderSig = headerSig;
       this._wideLensHandle?.destroy?.();
       this._wideLensHandle = null;
       this.header.empty();
 
       const titleWrap = this.header.createDiv({ cls: 'ciyu-wide-title-group' });
-      titleWrap.createEl('h1', { cls: 'ciyu-wide-large-title', text: `${examLevel}真题` });
+      this._wideTitleEl = titleWrap.createEl('h1', {
+        cls: 'ciyu-wide-large-title',
+        text: `${examLevel}真题`,
+      });
 
       const navHost = this.header.createDiv({
         cls: 'ciyu-wide-seg-nav ciyu-liquid-seg-host',
-        attr: { role: 'tablist', 'aria-label': '四六级功能切换' },
+        attr: { role: 'tablist' },
       });
-      const tabs = [
-        ['bank', '题库'],
-        ['index', '索引'],
-        ['paper', '原卷'],
-        ['listening', '听力'],
-        ['mistakes', mistakeCount ? `错题 ${mistakeCount}` : '错题'],
-      ];
       const navBtns = [];
-      let activeIdx = 0;
       tabs.forEach(([id, label], idx) => {
-        const isActive = ctrl.subView === id;
-        if (isActive) activeIdx = idx;
+        const isActive = idx === activeIdx;
         const btn = navHost.createEl('button', {
           cls: isActive ? 'ciyu-wide-seg-btn ciyu-wide-seg-btn--active' : 'ciyu-wide-seg-btn',
           text: label,
@@ -3182,6 +3236,8 @@ class CiyuCet6WorkspaceView extends ItemView {
         });
         navBtns.push(btn);
       });
+      this._wideNavHost = navHost;
+      this._wideNavBtns = navBtns;
       if (typeof CiyuUI !== 'undefined' && CiyuUI?.attachLiquidLens) {
         this._wideLensHandle = CiyuUI.attachLiquidLens({
           container: navHost,
@@ -3202,6 +3258,24 @@ class CiyuCet6WorkspaceView extends ItemView {
           },
         });
       }
+    } else if (this._lastHeaderSig !== headerSig) {
+      this._lastHeaderSig = headerSig;
+      if (this._wideTitleEl) this._wideTitleEl.textContent = `${examLevel}真题`;
+      let labelsChanged = false;
+      (this._wideNavBtns || []).forEach((btn, idx) => {
+        const nextLabel = tabs[idx]?.[1] || '';
+        if (btn.textContent !== nextLabel) {
+          btn.textContent = nextLabel;
+          labelsChanged = true;
+        }
+        const isActive = idx === activeIdx;
+        btn.classList.toggle('ciyu-wide-seg-btn--active', isActive);
+        btn.setAttribute('aria-selected', String(isActive));
+      });
+      if (labelsChanged) {
+        this._wideLensHandle?.syncLabels?.();
+      }
+      this._wideLensHandle?.setActive?.(activeIdx);
     }
 
     const activeView = ctrl.subView;

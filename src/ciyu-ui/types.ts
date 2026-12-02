@@ -5,7 +5,7 @@
 
 export type CiyuTabId = 'lookup' | 'vocabulary' | 'review' | 'archive' | 'dictionaries' | 'exams' | 'settings';
 
-export type LookupStatus = 'empty' | 'loading' | 'miss' | 'error' | 'success';
+export type LookupStatus = 'empty' | 'loading' | 'miss' | 'error' | 'success' | 'reverse';
 export type LookupQueryKind = 'word' | 'phrase' | 'sentence';
 
 export interface WordSense {
@@ -131,16 +131,51 @@ export interface LookupOcrResult {
   sourceLabel?: string;
 }
 
+export type ReversePosBucket = 'n.' | 'v.' | 'adj.' | 'adv.' | 'other';
+
+export interface ReverseLookupItem {
+  word: string;
+  phonetic?: string;
+  pos?: string;
+  posBucket: ReversePosBucket;
+  meaningZh: string;
+  matchedSegment?: string;
+  matchTier: 'exact' | 'core' | 'related' | 'domain';
+  inExamPack?: boolean;
+  inVocabulary?: boolean;
+}
+
+export interface ReverseLookupResult {
+  query: string;
+  tokens: string[];
+  totalCount: number;
+  exactCount: number;
+  items: ReverseLookupItem[];
+}
+
+export interface LookupSuggestion {
+  word: string;
+  phonetic?: string;
+  meaningZh?: string;
+  matchKind?: 'exact' | 'prefix' | 'correction' | 'reverse';
+}
+
 export interface LookupViewProps {
   query: string;
   status: LookupStatus;
   result?: WordEntry | null;
+  reverseResult?: ReverseLookupResult | null;
+  reverseBackQuery?: string | null;
+  reverseBackCount?: number;
   errorMessage?: string;
   errorDetail?: string;
   checkingDictionary?: boolean;
   sentenceTranslation?: boolean;
   nativeError?: string;
   recentQueries: string[];
+  suggestions?: LookupSuggestion[];
+  suggestionsKind?: 'prefix' | 'correction' | 'reverse';
+  suggestionsTotalCount?: number;
   targetNotePath: string;
   detailsExpanded?: boolean;
   isSpeaking?: boolean;
@@ -152,6 +187,9 @@ export interface LookupViewProps {
 export interface LookupViewCallbacks extends ResultCardCallbacks {
   onQueryChange?: (query: string) => void;
   onSearch?: (query: string) => void;
+  onInspectReverseWord?: (word: string) => void;
+  onReturnToReverse?: () => void;
+  onQuickAddReverseWord?: (word: string) => void;
   onClearQuery?: () => void;
   onRemoveRecentQuery?: (query: string) => void;
   onClearRecentQueries?: () => void;
@@ -909,6 +947,16 @@ export interface ExamChoiceQuestion {
 
 export type ListeningQuestionItem = ExamChoiceQuestion;
 
+export interface ListeningSpokenQuestion {
+  id: string;
+  number: number;
+  en: string;
+  zh?: string;
+  startSec?: number;
+  endSec?: number;
+  timeLabel?: string;
+}
+
 export interface ListeningQuestionGroup {
   id: string;
   section: ListeningSectionId;
@@ -927,6 +975,8 @@ export interface ListeningQuestionGroup {
   timestampLevel: ListeningTimestampLevel;
   hasTimestamps: boolean;
   segments: ListeningTranscriptSegment[];
+  /** 本题组末尾原声读题的英文题干与同步中文译文（含毫秒级时间戳） */
+  spokenQuestions?: ListeningSpokenQuestion[];
   questions: ExamChoiceQuestion[];
 }
 

@@ -30,7 +30,7 @@ const rawCss = bundled('.css') + '\n' + readFileSync(join(project, 'styles.css')
 const minCss = transformSync(rawCss, { loader: 'css', minify: true, legalComments: 'none', target: ['chrome116', 'safari16.4'] }).code;
 writeFileSync(join(output, 'main.js'), minJs);
 writeFileSync(join(output, 'styles.css'), minCss);
-for (const file of ['manifest.json', 'LICENSE', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(project, file), join(output, file));
+for (const file of ['manifest.json', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(project, file), join(output, file));
 
 // 仅内置核心离线词库（common + cet6）并 gzip 预压缩；其余考试词库支持在设置内按需下载并本地缓存
 const dictOut = join(output, 'dictionaries');

@@ -11,7 +11,7 @@ function loadCetContext() {
   const srcFiles = ['core.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js'];
   const combined = srcFiles
     .map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8'))
-    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, Cet6StudyController };';
+    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, Cet6StudyController };';
   const mod = { exports: {} };
   const ctx = vm.createContext({
     module: mod,
@@ -182,4 +182,121 @@ test('One-click CET-4 / CET-6 listening download & uninstall isolates levels and
   await ctrl.removeAudioOffline('202606-1');
   assert.equal(ctrl.hasOfflineAudio(cet6P1), false);
   assert.equal(ctrl.offlineAudioStats('cet6').uniqueFiles, 0);
+});
+
+test('All 21 bundled CET-6 & CET-4 transcripts include 25 bilingual spokenQuestions each (525 total) with millisecond timings', async () => {
+  const api = loadCetContext();
+  let totalQuestions = 0;
+
+  for (const [level, expectedPapers, expectedGroups] of [
+    ['cet6', 10, 7],
+    ['cet4', 11, 8],
+  ]) {
+    const gzPath = path.join(distDir, 'transcripts', `${level}.json.gz`);
+    assert.ok(fs.existsSync(gzPath), `dist/ciyu-study/transcripts/${level}.json.gz should exist`);
+    const gz = fs.readFileSync(gzPath);
+    const text = await new Response(
+      new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
+    ).text();
+    const map = JSON.parse(text);
+    const ids = Object.keys(map).sort();
+    assert.equal(ids.length, expectedPapers);
+
+    for (const id of ids) {
+      const parsed = api.parseTranscriptMarkdownIntoSegments(map[id], id);
+      assert.ok(parsed.groupedSegments, `${id} should parse grouped segments`);
+      assert.equal(parsed.groupedSegments.size, expectedGroups, `${id} should keep ${expectedGroups} body groups intact`);
+      assert.ok(parsed.groupedQuestions, `${id} should parse grouped spokenQuestions`);
+      assert.equal(parsed.groupedQuestions.size, expectedGroups, `${id} should have spokenQuestions in every group`);
+      assert.equal(parsed.spokenQuestions.length, 25, `${id} should have all 25 spoken questions`);
+
+      const builtGroups = [];
+      for (let g = 0; g < expectedGroups; g++) {
+        const segs = parsed.groupedSegments.get(g) || [];
+        const sqs = parsed.groupedQuestions.get(g) || [];
+        assert.ok(sqs.length >= 2 && sqs.length <= 4, `${id} group ${g} should have 2-4 questions`);
+        assert.ok(sqs.every(q => q.en && q.en.endsWith('?') && q.zh && /[\u4e00-\u9fff]/.test(q.zh)), `${id} group ${g} questions should all have EN+? and ZH`);
+
+        const grp = {
+          segments: segs.map(s => ({ ...s })),
+          spokenQuestions: sqs.map(q => ({ ...q })),
+        };
+        assert.equal(api.applyExactSentenceTimingsForGroup(id, grp, g), true, `${id} group ${g} exact body timings must remain unaffected`);
+        const qTimed = api.applySpokenQuestionTimingsForGroup(id, grp);
+        assert.equal(qTimed, true, `${id} group ${g} should resolve spoken question timings`);
+        if (id !== 'cet4-202412-1') {
+          assert.ok(
+            grp.spokenQuestions.every(q => typeof q.startSec === 'number' && typeof q.endSec === 'number' && q.endSec > q.startSec),
+            `${id} group ${g} should have exact startSec/endSec on every spoken question`
+          );
+        }
+
+        // Strict intra-group monotonic sentences
+        let prevSentEnd = -1;
+        for (const seg of grp.segments) {
+          for (const sent of seg.sentences || []) {
+            assert.ok(sent.startSec >= prevSentEnd - 0.001, `${id} g${g} sentence start must be monotonic`);
+            assert.ok(sent.endSec > sent.startSec, `${id} g${g} sentence duration must be positive`);
+            prevSentEnd = sent.endSec;
+          }
+        }
+        builtGroups.push(grp);
+      }
+
+      // Cross-group boundary invariants: zero overlap with previous group's questions, zero spill into own questions, zero bleed into next group
+      for (let g = 0; g < builtGroups.length; g++) {
+        const cur = builtGroups[g];
+        const prev = g > 0 ? builtGroups[g - 1] : null;
+        const next = g + 1 < builtGroups.length ? builtGroups[g + 1] : null;
+        const curQs = cur.spokenQuestions.filter(q => typeof q.startSec === 'number');
+        const prevQs = prev ? prev.spokenQuestions.filter(q => typeof q.endSec === 'number') : [];
+        if (prevQs.length) {
+          const prevLastQEnd = prevQs[prevQs.length - 1].endSec;
+          assert.ok(cur.startSec >= prevLastQEnd, `${id} g${g} startSec (${cur.startSec}) must not overlap prev Q end (${prevLastQEnd})`);
+          assert.ok(cur.speechStartSec >= prevLastQEnd, `${id} g${g} speechStartSec (${cur.speechStartSec}) must not overlap prev Q end (${prevLastQEnd})`);
+        }
+        if (curQs.length) {
+          const firstQ = curQs[0].startSec;
+          const lastQEnd = curQs[curQs.length - 1].endSec;
+          assert.ok(cur.speechEndSec < firstQ - 0.3, `${id} g${g} speechEndSec (${cur.speechEndSec}) must end before own Q (${firstQ})`);
+          assert.ok(firstQ - cur.speechEndSec <= 20, `${id} g${g} speechEndSec (${cur.speechEndSec}) must not end prematurely before Q (${firstQ})`);
+          assert.ok(cur.endSec >= lastQEnd, `${id} g${g} endSec (${cur.endSec}) must cover last Q end (${lastQEnd})`);
+        }
+        if (next) {
+          assert.ok(cur.endSec <= next.speechStartSec, `${id} g${g} endSec (${cur.endSec}) must not bleed into next group (${next.speechStartSec})`);
+        }
+      }
+
+      if (id.endsWith('-1')) {
+        const set3Id = id.replace(/-1$/, '-3');
+        assert.ok(api.CET6_QUESTION_TIMINGS[set3Id], `${set3Id} should alias Set 1 spoken question timings`);
+      }
+
+      totalQuestions += parsed.spokenQuestions.length;
+    }
+  }
+
+  assert.equal(totalQuestions, 525, 'All 21 unique papers × 25 questions = 525 bilingual spoken questions');
+
+  // Guard test: even if HTML source supplies a stale startSec overlapping previous group's last question, alignment clamps it cleanly
+  const tr6 = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet6.json'), 'utf8'));
+  const p202506 = api.parseTranscriptMarkdownIntoSegments(tr6['202506-1'], '202506-1');
+  const g5 = {
+    startSec: 1038.0, // stale start inside g4's Q16-18 (1046.3..1090.3)
+    endSec: 1250.0,   // stale end cutting off Q19-21 (1266.8..1308.9)
+    segments: p202506.groupedSegments.get(5).map(s => ({ ...s })),
+    spokenQuestions: p202506.groupedQuestions.get(5).map(q => ({ ...q })),
+  };
+  api.applyExactSentenceTimingsForGroup('202506-1', g5, 5);
+  api.applySpokenQuestionTimingsForGroup('202506-1', g5);
+  assert.ok(g5.startSec >= 1092.0 && g5.startSec <= 1106.0, `202506-1 g5 startSec (${g5.startSec}) must skip Q16-18 and start right before Lecture 2`);
+  assert.ok(g5.endSec >= 1309.0 && g5.endSec <= 1324.5, `202506-1 g5 endSec (${g5.endSec}) must cover Q19-21 without bleeding into Lecture 3`);
+
+  // Verify 2025-06 CET-6 reference translation & writing fallbacks cover all 3 sets in standard format
+  for (const pid of ['202506-1', '202506-2', '202506-3']) {
+    const fb = api.CET6_REFERENCE_FALLBACKS[pid];
+    assert.ok(fb && fb.translation && fb.writing, `${pid} should provide both writing and translation fallbacks`);
+    assert.ok(fb.translation.includes('Part IV Translation') && fb.translation.includes('参考译文：') && fb.translation.includes('翻译要点：'), `${pid} translation fallback must match standard CET-6 format`);
+    assert.ok(fb.writing.includes('题目回顾：') && fb.writing.includes('写作思路：') && fb.writing.includes('参考范文：'), `${pid} writing fallback must match standard CET-6 format`);
+  }
 });

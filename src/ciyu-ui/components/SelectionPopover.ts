@@ -23,7 +23,6 @@ export function createSelectionPopover(
   shell.dataset.reducedTransparency = 'true';
   shell.setAttribute('role', 'dialog');
   shell.setAttribute('aria-modal', 'false');
-  shell.setAttribute('aria-label', '词屿划词释义浮窗');
 
   const header = el('header', 'ciyu-popover-header');
   header.title = '按住顶栏可拖动浮窗位置';

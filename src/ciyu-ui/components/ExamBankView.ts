@@ -39,7 +39,6 @@ export function createExamBankView(
   let yearFilter: string = 'all';
 
   const root = el('section', 'ciyu-exam-bank');
-  root.setAttribute('aria-label', '四六级真题题库与一键下载');
 
   function render(): void {
     root.replaceChildren();

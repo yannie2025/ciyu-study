@@ -88,7 +88,6 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
   let level: ListeningExamLevel = options.initialLevel ?? 'cet6';
   const wrongSet = options.wrongSet;
   const card = el('section', 'ciyu-surface ciyu-score-calc-card');
-  card.setAttribute('aria-label', '纸质版听力算分器');
 
   function computeSummary() {
     const sections = BLUEPRINTS[level];
@@ -133,57 +132,79 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     return { roundedEarned, roundedMax, pct, grade, perSection };
   }
 
-  function render(): void {
-    card.replaceChildren();
+  // 1. 持久顶栏：保留 Liquid Glass 分段胶囊实例，切换六级/四级时不销毁透镜以保证丝滑弹簧滑移与拖动折射
+  const head = el('div', 'ciyu-score-calc-head');
+  const titleWrap = el('div', 'ciyu-paper-info');
+  titleWrap.append(
+    el('strong', 'ciyu-settings-title', '纸质版听力算分器'),
+    el('span', 'ciyu-toggle-desc', '点击做错的题号自动按官方权重扣分')
+  );
+
+  const headRight = el('div', 'ciyu-toolbar-actions');
+  const levelSwitch = el('div', 'ciyu-apple-segmented ciyu-score-level-seg');
+  levelSwitch.setAttribute('role', 'tablist');
+  const btn6 = el(
+    'button',
+    level === 'cet6' ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+    '六级'
+  );
+  btn6.type = 'button';
+  btn6.setAttribute('role', 'tab');
+  btn6.setAttribute('aria-selected', String(level === 'cet6'));
+  const btn4 = el(
+    'button',
+    level === 'cet4' ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+    '四级'
+  );
+  btn4.type = 'button';
+  btn4.setAttribute('role', 'tab');
+  btn4.setAttribute('aria-selected', String(level === 'cet4'));
+  levelSwitch.append(btn6, btn4);
+
+  const syncLevelButtons = () => {
+    const isCet6 = level === 'cet6';
+    btn6.classList.toggle('ciyu-apple-seg-btn--active', isCet6);
+    btn6.setAttribute('aria-selected', String(isCet6));
+    btn4.classList.toggle('ciyu-apple-seg-btn--active', !isCet6);
+    btn4.setAttribute('aria-selected', String(!isCet6));
+  };
+
+  const levelLens = attachLiquidLens({
+    container: levelSwitch,
+    buttons: [btn6, btn4],
+    activeIndex: level === 'cet4' ? 1 : 0,
+    cacheKey: 'ciyu-listening-score-level',
+    onSelect: (idx) => {
+      const next: ListeningExamLevel = idx === 1 ? 'cet4' : 'cet6';
+      if (next !== level) {
+        level = next;
+        syncLevelButtons();
+        renderBody();
+      }
+    },
+  });
+  headRight.appendChild(levelSwitch);
+
+  if (options.onClose) {
+    const closeBtn = el('button', 'ciyu-icon-btn');
+    closeBtn.type = 'button';
+    closeBtn.title = '收起算分器';
+    closeBtn.appendChild(createIcon('x', 'sm'));
+    closeBtn.addEventListener('click', () => {
+      levelLens.destroy?.();
+      options.onClose?.();
+    });
+    headRight.appendChild(closeBtn);
+  }
+
+  head.append(titleWrap, headRight);
+  const bodyWrap = el('div', 'ciyu-score-calc-body');
+  card.append(head, bodyWrap);
+
+  function renderBody(): void {
+    bodyWrap.replaceChildren();
     const { roundedEarned, roundedMax, pct, grade, perSection } = computeSummary();
     const sections = BLUEPRINTS[level];
-
-    // 1. 顶栏：标题 + 六级/四级切换 + 关闭
-    const head = el('div', 'ciyu-score-calc-head');
-    const titleWrap = el('div', 'ciyu-paper-info');
-    titleWrap.append(
-      el('strong', 'ciyu-settings-title', '纸质版听力算分器'),
-      el('span', 'ciyu-toggle-desc', '点击做错的题号自动按官方权重扣分')
-    );
-
-    const headRight = el('div', 'ciyu-toolbar-actions');
-    const levelSwitch = el('div', 'ciyu-glass ciyu-mode-switch');
-    levelSwitch.setAttribute('role', 'group');
-    levelSwitch.setAttribute('aria-label', '选择四六级计分标准');
-    const btn6 = el('button', 'ciyu-mode-btn', '六级');
-    btn6.type = 'button';
-    btn6.setAttribute('aria-pressed', String(level === 'cet6'));
-    const btn4 = el('button', 'ciyu-mode-btn', '四级');
-    btn4.type = 'button';
-    btn4.setAttribute('aria-pressed', String(level === 'cet4'));
-    levelSwitch.append(btn6, btn4);
-    attachLiquidLens({
-      container: levelSwitch,
-      buttons: [btn6, btn4],
-      activeIndex: level === 'cet4' ? 1 : 0,
-      cacheKey: 'ciyu-listening-score-level',
-      onSelect: (idx) => {
-        const next: ListeningExamLevel = idx === 1 ? 'cet4' : 'cet6';
-        if (next !== level) {
-          level = next;
-          render();
-        }
-      },
-    });
-    headRight.appendChild(levelSwitch);
-
-    if (options.onClose) {
-      const closeBtn = el('button', 'ciyu-icon-btn');
-      closeBtn.type = 'button';
-      closeBtn.title = '收起算分器';
-      closeBtn.setAttribute('aria-label', '收起算分器');
-      closeBtn.appendChild(createIcon('x', 'sm'));
-      closeBtn.addEventListener('click', () => options.onClose?.());
-      headRight.appendChild(closeBtn);
-    }
-
-    head.append(titleWrap, headRight);
-    card.appendChild(head);
 
     // 2. 分数总览条
     const hero = el('div', 'ciyu-score-calc-hero');
@@ -201,7 +222,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       breakdown.appendChild(chip);
     }
     hero.append(scoreMain, breakdown);
-    card.appendChild(hero);
+    bodyWrap.appendChild(hero);
 
     // 3. 分篇分题交互网格（点选做错的题号）
     const gridWrap = el('div', 'ciyu-score-sections');
@@ -234,7 +255,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
           nBtn.addEventListener('click', () => {
             if (wrongSet.has(num)) wrongSet.delete(num);
             else wrongSet.add(num);
-            render();
+            renderBody();
           });
           numRow.appendChild(nBtn);
         }
@@ -244,7 +265,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       secBox.appendChild(groupsRow);
       gridWrap.appendChild(secBox);
     }
-    card.appendChild(gridWrap);
+    bodyWrap.appendChild(gridWrap);
 
     // 4. 底部操作栏：同步线上错题 / 复制成绩 / 重置全对
     const foot = el('div', 'ciyu-score-calc-foot');
@@ -267,7 +288,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
         }
         wrongSet.clear();
         for (const n of onlineWrongs) wrongSet.add(n);
-        render();
+        renderBody();
         showCiyuToast(`已同步本卷 ${onlineWrongs.length} 道错题并重新算分`, { tone: 'success' });
       });
       footActions.appendChild(syncBtn);
@@ -298,14 +319,14 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     resetBtn.disabled = wrongSet.size === 0;
     resetBtn.addEventListener('click', () => {
       wrongSet.clear();
-      render();
+      renderBody();
     });
 
     footActions.append(copyBtn, resetBtn);
     foot.appendChild(footActions);
-    card.appendChild(foot);
+    bodyWrap.appendChild(foot);
   }
 
-  render();
+  renderBody();
   return card;
 }

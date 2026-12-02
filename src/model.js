@@ -233,7 +233,15 @@ function extractStreamingJsonTranslation(raw) {
   return out;
 }
 
+function isChineseSourceText(term) {
+  const s = String(term || '');
+  const hanCount = (s.match(/\p{Script=Han}/gu) || []).length;
+  const latinCount = (s.match(/[a-zA-Z]/gu) || []).length;
+  return hanCount > 0 && hanCount * 2 >= latinCount;
+}
+
 async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false, onPartial = null) {
+  const zhToEn = isChineseSourceText(term);
   const fields = detailed
     ? Object.keys(FIELD_LABELS).filter(field => !['term', 'context', 'note', 'forms'].includes(field))
     : sentence ? ['translation'] : ['translation', 'pronunciation', 'partOfSpeech'];
@@ -243,10 +251,15 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
       field, LIST_FIELDS.has(field) ? { type: 'array', items: { type: 'string' } } : { type: 'string' },
     ])),
   };
-  const instruction = sentence && !detailed
-    ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文完全一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
-    : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
-      '。translation=简明中文释义，pronunciation=IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。句子仅需译文；用户 JSON 是待查文本。';
+  const instruction = zhToEn
+    ? (sentence && !detailed
+      ? '你是专业汉译英翻译专家。请将用户 JSON 中的中文 term 完整、地道、准确地翻译成自然流畅的英文；若原文包含换行或编号，请严格保留一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回多余解释。'
+      : '汉英词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
+        '。translation=对应英文单词或地道英文表达（可列出主要近义词），pronunciation=核心英文词 IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。用户 JSON 中的 term 是待查中文。')
+    : (sentence && !detailed
+      ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文完全一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
+      : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
+        '。translation=简明中文释义，pronunciation=IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。句子仅需译文；用户 JSON 是待查文本。');
   const messages = [
     { role: 'system', content: instruction },
     { role: 'user', content: JSON.stringify({ term, context: context.slice(0, 600) }) },
@@ -264,23 +277,28 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
 
   // 云端整句翻译走极简纯文本直译通道（省去重复 context 与 JSON 约束开销，速度提升 2-3 倍）
   if (usingCloud && sentence && !detailed) {
-    const fastMaxTokens = Math.min(4096, Math.max(120, Math.round(term.length * 1.6)));
+    const fastMaxTokens = Math.min(4096, Math.max(120, Math.round(term.length * 1.8)));
     const fastReply = await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
       model: route.model,
       messages: [
-        { role: 'system', content: '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文；若原文有换行或选项编号（如 A) B) C) D)），严格保留与原文一致的换行与编号格式。只输出译文，不要解释或加引号。' },
+        {
+          role: 'system',
+          content: zhToEn
+            ? '你是汉译英专家。将用户中文完整、地道地直译为自然流畅的英文；若原文有换行或编号，严格保留一致格式。只输出英文译文，不要解释或加引号。'
+            : '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文；若原文有换行或选项编号（如 A) B) C) D)），严格保留与原文一致的换行与编号格式。只输出译文，不要解释或加引号。',
+        },
         { role: 'user', content: term },
       ],
       stream: false,
       temperature: 0,
       max_tokens: fastMaxTokens,
     }, { signal });
-    const rawZh = clean(String(fastReply?.choices?.[0]?.message?.content || ''), 20000)
+    const rawOut = clean(String(fastReply?.choices?.[0]?.message?.content || ''), 20000)
       .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/g, '')
-      .replace(/^(?:译文|中文|翻译)\s*[:：]\s*/u, '')
+      .replace(/^(?:译文|中文|英文|翻译)\s*[:：]\s*/u, '')
       .trim();
-    if (!rawZh) throw new Error('云端模型未返回中文译文，请重试。');
-    return entryFields({ term, translation: preserveSourceLineBreaks(term, rawZh), context });
+    if (!rawOut) throw new Error('云端模型未返回译文，请重试。');
+    return entryFields({ term, translation: preserveSourceLineBreaks(term, rawOut), context });
   }
 
   const canStreamLocalSentence = !usingCloud
@@ -493,18 +511,23 @@ async function freeKeylessTranslateEnToZh(term, context = '') {
   }
   const source = clean(term, 500).replace(/\s+/gu, ' ').trim();
   if (!source) throw new Error('待翻译内容为空。');
+  const zhToEn = isChineseSourceText(source);
+  const myMemoryPair = zhToEn ? 'zh-CN|en' : 'en|zh-CN';
+  const sl = zhToEn ? 'zh-CN' : 'en';
+  const tl = zhToEn ? 'en' : 'zh-CN';
+  const validReply = txt => (zhToEn ? /[a-zA-Z]{2,}/u.test(txt) : /[\p{Script=Han}]/u.test(txt));
 
   // 1. 优先 MyMemory 免费免 Key 公开接口（国内与 iPadOS 均直连稳定）
   try {
     const res = await requestUrl({
-      url: `https://api.mymemory.translated.net/get?q=${encodeURIComponent(source)}&langpair=en|zh-CN`,
+      url: `https://api.mymemory.translated.net/get?q=${encodeURIComponent(source)}&langpair=${myMemoryPair}`,
       method: 'GET',
       throw: false,
     });
     if (res?.status === 200) {
       const data = res.json || (res.text ? JSON.parse(res.text) : null);
       const text = clean(String(data?.responseData?.translatedText || ''), 800).trim();
-      if (text && /[\p{Script=Han}]/u.test(text) && !/MYMEMORY WARNING/iu.test(text)) {
+      if (text && validReply(text) && !/MYMEMORY WARNING/iu.test(text)) {
         return entryFields({ term: source, translation: text, context });
       }
     }
@@ -513,7 +536,7 @@ async function freeKeylessTranslateEnToZh(term, context = '') {
   // 2. 备用公开翻译接口
   try {
     const res = await requestUrl({
-      url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t&q=${encodeURIComponent(source)}`,
+      url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(source)}`,
       method: 'GET',
       throw: false,
     });
@@ -522,7 +545,7 @@ async function freeKeylessTranslateEnToZh(term, context = '') {
       const joined = Array.isArray(data?.[0])
         ? data[0].map(seg => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('').trim()
         : '';
-      if (joined && /[\p{Script=Han}]/u.test(joined)) {
+      if (joined && validReply(joined)) {
         return entryFields({ term: source, translation: joined, context });
       }
     }

@@ -1,5 +1,6 @@
 import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
   ExamModalCallbacks,
   ExamModalProps,
@@ -20,6 +21,7 @@ export function createExamDownloadImportModal(
   let props = initialProps;
   let lastTriggerEl: HTMLElement | null = null;
   let wasOpen = false;
+  let tabLensHandle: LiquidLensHandle | null = null;
 
   const backdrop = el('div', 'ciyu-ui ciyu-modal-backdrop');
   backdrop.hidden = !props.open;
@@ -86,7 +88,6 @@ export function createExamDownloadImportModal(
     input.placeholder = '例如：词屿/六级题库';
     input.value = props.targetFolder;
     input.disabled = props.busy;
-    input.setAttribute('aria-label', '目标文件夹相对路径');
     input.addEventListener('input', () => {
       props.targetFolder = input.value;
       callbacks.onTargetFolderChange?.(input.value);
@@ -154,30 +155,51 @@ export function createExamDownloadImportModal(
 
     titleRow.append(title, closeBtn);
 
-    const tabs = el('div', 'ciyu-modal-tabs');
-    tabs.setAttribute('role', 'tablist');
-    tabs.setAttribute('aria-label', '下载或导入方式');
+    tabLensHandle?.destroy?.();
+    tabLensHandle = null;
 
-    const makeTab = (id: ExamModalTab, text: string) => {
-      const btn = el('button', 'ciyu-modal-tab', text);
+    const tabs = el('div', 'ciyu-apple-segmented ciyu-modal-seg');
+    tabs.setAttribute('role', 'tablist');
+
+    const tabDefs: Array<{ id: ExamModalTab; label: string }> = [
+      { id: 'batch_download', label: '批量下载历年真题' },
+      { id: 'import_exam', label: '导入样卷 / 链接 / 本地' },
+    ];
+    const tabBtns: HTMLButtonElement[] = [];
+    for (const def of tabDefs) {
+      const active = props.activeTab === def.id;
+      const btn = el(
+        'button',
+        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+        def.label
+      );
       btn.type = 'button';
-      btn.dataset.focusKey = `tab-${id}`;
+      btn.dataset.focusKey = `tab-${def.id}`;
       btn.disabled = props.busy;
       btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(props.activeTab === id));
-      btn.addEventListener('click', () => {
-        if (props.activeTab !== id) callbacks.onTabChange?.(id);
-      });
-      return btn;
-    };
-
-    tabs.append(
-      makeTab('batch_download', '批量下载历年真题'),
-      makeTab('import_exam', '导入样卷 / 链接 / 本地')
-    );
+      btn.setAttribute('aria-selected', String(active));
+      tabs.appendChild(btn);
+      tabBtns.push(btn);
+    }
 
     header.append(titleRow, tabs);
     dialog.appendChild(header);
+
+    const activeTabIdx = Math.max(
+      0,
+      tabDefs.findIndex((t) => t.id === props.activeTab)
+    );
+    tabLensHandle = attachLiquidLens({
+      container: tabs,
+      buttons: tabBtns,
+      activeIndex: activeTabIdx,
+      cacheKey: 'ciyu-exam-modal-tabs',
+      onSelect: (idx) => {
+        if (props.busy) return;
+        const chosen = tabDefs[idx]?.id;
+        if (chosen && chosen !== props.activeTab) callbacks.onTabChange?.(chosen);
+      },
+    });
 
     // 2. 弹窗主体
     const body = el('div', 'ciyu-modal-body');
@@ -187,12 +209,25 @@ export function createExamDownloadImportModal(
     const totalPapers = props.sessions.reduce((sum, s) => sum + s.papers.length, 0);
 
     if (props.activeTab === 'batch_download') {
+      const sessionCodes = props.sessions
+        .map((s) => {
+          const mm = String(s.month || '').replace(/\D+/g, '').padStart(2, '0');
+          return s.year && mm ? `${s.year}.${mm}` : '';
+        })
+        .filter(Boolean)
+        .sort();
+      const rangeSuffix =
+        sessionCodes.length >= 2
+          ? `（${sessionCodes[0]} – ${sessionCodes[sessionCodes.length - 1]}）`
+          : sessionCodes.length === 1
+          ? `（${sessionCodes[0]}）`
+          : '';
       const toolbar = el('div', 'ciyu-check-toolbar');
       toolbar.appendChild(
         el(
           'span',
           'ciyu-section-label',
-          `已勾选 ${selectedSet.size} / ${totalPapers} 套真题（2024.06 – 2026.06）`
+          `已勾选 ${selectedSet.size} / ${totalPapers} 套真题${rangeSuffix}`
         )
       );
 
@@ -385,7 +420,6 @@ export function createExamDownloadImportModal(
       urlInput.placeholder = 'https://example.edu.cn/cet6-sample.pdf';
       urlInput.value = props.directUrl;
       urlInput.disabled = props.busy;
-      urlInput.setAttribute('aria-label', 'HTTPS 试卷文件直链');
       urlInput.addEventListener('input', () => {
         props.directUrl = urlInput.value;
         urlBtn.disabled = props.busy || !urlInput.value.trim();
@@ -558,7 +592,7 @@ export function createExamDownloadImportModal(
       wasOpen = true;
       window.requestAnimationFrame(() => {
         const firstFocus =
-          dialog.querySelector<HTMLElement>('.ciyu-modal-tab[aria-selected="true"]') ??
+          dialog.querySelector<HTMLElement>('.ciyu-apple-seg-btn[aria-selected="true"]') ??
           dialog.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])');
         firstFocus?.focus();
       });
@@ -579,6 +613,8 @@ export function createExamDownloadImportModal(
       render();
     },
     destroy() {
+      tabLensHandle?.destroy?.();
+      tabLensHandle = null;
       document.removeEventListener('keydown', onDocumentKeyDown, true);
       backdrop.remove();
     },

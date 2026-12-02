@@ -37,7 +37,6 @@ export function createDictionaryPacksView(
   let props = initialProps;
 
   const root = el('section', 'ciyu-dict-packs-view');
-  root.setAttribute('aria-label', '离线词库管理');
 
   function renderPackRow(pack: DictionaryPackItem): HTMLDivElement {
     const metaInfo = PACK_META[pack.id] ?? { group: 'base', tone: 'blue', icon: 'book-open' };
@@ -98,38 +97,24 @@ export function createDictionaryPacksView(
     const primaryPack = props.packs.find((p) => p.isPrimary);
     const totalActiveCount = enabledPacks.reduce((acc, p) => acc + p.count, 0);
 
-    // 1. 顶部概览卡片
-    const hero = el('div', 'ciyu-surface ciyu-dict-hero');
-    const heroHead = el('div', 'ciyu-session-head');
-    const titleGroup = el('div', 'ciyu-paper-info');
-    titleGroup.appendChild(createSquircle('database', 'blue'));
-    const textWrap = el('div');
-    textWrap.append(
-      el('h3', 'ciyu-exam-hero-title', '本地离线词库'),
-      el(
-        'p',
-        'ciyu-exam-hero-sub',
-        '基于 MIT 协议 ECDICT 官方词源，离线毫秒级返回音标、中文释义、词形变化与词族拆解。'
-      )
+    // 1. 苹果无框极简概览副顶栏
+    const subbar = el('div', 'ciyu-apple-subbar');
+    const leftMeta = el('div', 'ciyu-apple-subbar-left');
+    leftMeta.append(
+      el('span', 'ciyu-apple-subbar-meta', `已启用 ${enabledPacks.length} / ${props.packs.length} 套`),
+      el('span', 'ciyu-apple-subbar-dot', '·'),
+      el('span', 'ciyu-apple-subbar-meta', `共 ${totalActiveCount.toLocaleString('zh-CN')} 词条`)
     );
-    titleGroup.appendChild(textWrap);
-
-    heroHead.append(
-      titleGroup,
+    const rightMeta = el('div', 'ciyu-apple-subbar-right');
+    rightMeta.appendChild(
       el(
         'span',
-        enabledPacks.length > 0 ? 'ciyu-badge ciyu-badge--ok' : 'ciyu-badge ciyu-badge--neutral',
-        `已启用 ${enabledPacks.length} / ${props.packs.length}`
+        'ciyu-apple-subbar-meta',
+        primaryPack ? `首选：${primaryPack.label}` : '请至少启用一套离线词库'
       )
     );
-    hero.appendChild(heroHead);
-
-    const metaStrip = el('div', 'ciyu-next-review-tag');
-    metaStrip.textContent = primaryPack
-      ? `首选词库：${primaryPack.label} · 已加载约 ${totalActiveCount.toLocaleString('zh-CN')} 词条（未命中时按序检索其余已启用词库）`
-      : '请至少启用一套离线词库以获得毫秒级离线查词体验';
-    hero.appendChild(metaStrip);
-    root.appendChild(hero);
+    subbar.append(leftMeta, rightMeta);
+    root.appendChild(subbar);
 
     // 2. Apple Inset Grouped 分组列表
     const sections: Array<{ key: 'base' | 'domestic' | 'abroad'; title: string; footer?: string }> = [

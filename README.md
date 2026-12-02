@@ -1,20 +1,20 @@
 # 词屿 · Ciyu Study
 
-> **免费开源 · ~1.5 MB 轻量 · 离线开箱即用 · 全平台支持（macOS / Windows / Linux / iPadOS）**
+> **免费开源 · ~1.8 MB 轻量 · 离线开箱即用 · 全平台支持（macOS / Windows / Linux / iPadOS / iOS）**
 
-用于 Obsidian 的划词翻译、词根词族拆解、每日词汇归档、间隔复习与六级真题听力精听插件。提供 Apple 黑白液态玻璃（Liquid Glass）界面、28 天学习热力图，以及一键导出高清 PDF / Word / PPT 幻灯片照片。
+用于 Obsidian 的划词与精读长文翻译、词根词族拆解、每日词汇归档、间隔复习与**大学英语四六级（CET-4 / CET-6）真题听力精听**插件。采用 **Apple iOS 26 / iPadOS 26 液态玻璃（Liquid Glass）** 与 Inset Grouped 原生界面，内置 28 天学习热力图、错题本双向跳转，以及一键导出高清 PDF / Word / PPT 幻灯片照片。
 
 ---
 
 ## 核心界面预览
 
-| 划词查词与词根词族拆解 | 六级宽屏精听与音柱波形 | 学习笔记与多格式导出 |
+| 四六级双语精听与 Apple 查词侧栏 | 原卷精读、紧凑播放条与分组题库 | 错题本双向跳转与 28 天学习热力图 |
 | :---: | :---: | :---: |
-| ![划词查词与词根拆解](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v06-redrawn-dict-notes-light.png) | ![六级宽屏精听与音柱](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/cet6-listening-light.png) | ![学习笔记与卡片排版](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v06-redrawn-notes-light.png) |
+| ![四六级双语精听与查词](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v15-lookup-listening-light.png) | ![原卷精读与分组题库](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v15-exam-bank-paper-light.png) | ![错题本与每日归档](https://raw.githubusercontent.com/yannie2025/ciyu-study/main/docs/screenshots/v15-mistakes-archive-light.png) |
 
 ---
 
-## 安装
+## 安装 (Installation)
 
 > [!IMPORTANT]
 > **安装须知：Obsidian 插件按笔记库（Vault）独立存放与启用**
@@ -53,22 +53,22 @@
 3. 在 Obsidian 打开「设置 → 第三方插件」，开启第三方插件，刷新列表后启用 **Ciyu Study**。
 4. 更新插件时，请保留插件目录下的 `data.json`（存储生词本与复习记录）。插件设置中也提供**手动触发**的「检查更新 / 一键更新」按钮。
 
-### 方式四：iPad / iPadOS 同步使用
+### 方式四：iPad / iPadOS 与 iPhone 同步使用
 
-- 在 iPadOS App Store 下载官方 Obsidian 后，登录同一 Apple ID 并通过 iCloud Drive 打开同一笔记库，即可直接同步笔记、生词本（`data.json`）、每日归档与词屿插件。
-- 已支持离线查词、词根拆解、生词本、间隔复习、28 天热力图、排版预设与字号调整、六级真题精听及纯前端文档导出。
+- 在 App Store 下载官方 Obsidian 后，登录同一 Apple ID 并通过 iCloud Drive 打开同一笔记库，即可直接同步笔记、生词本（`data.json`）、每日归档与词屿插件。
+- 已全面适配 iPadOS / iOS 触屏交互：支持底部悬浮液态玻璃导航栏、顶栏一键收起侧边栏、弹窗底部抽屉（Bottom Sheet）、离线查词与词根拆解、精读无限长文划译、四六级真题与离线双语精听、28 天热力图及纯前端 PDF / Word / PPT 导出。
 
 ---
 
-## 核心功能
+## 核心功能与用法 (Features & Usage)
 
-- **离线优先查词与词根词族拆解**：内置常用英汉与 CET-6 离线词库（~1.5 MB），查词秒出音标、释义与词族关联（词根/词缀/派生词）；支持在「设置 → 离线词库」按需下载 CET-4、考研、雅思、托福、GRE 词库。
-- **本机 AI 增强（可选）**：支持接入本机 Ollama、LM Studio 或兼容 OpenAI 接口的本地模型，用于整句翻译、语境例句与 AI 补充解析；不依赖任何云端商业 API Key。
-- **macOS 原生联动**：macOS 桌面端支持调用「有道桌面」「Easydict」或系统词典，以及本地 Vision OCR 识别 PDF 试卷文字。
-- **每日词汇归档与笔记插入**：支持编辑模式右键/划词浮窗、阅读模式划词、主动搜词；同词多次插入自动合并释义，支持写入 `词屿/每日词汇/YYYY-MM-DD.md` 并一键撤销。
-- **独立生词本与间隔复习**：支持原句挖空、忘记 10 分钟重练、按天间隔调度、28 天学习热力图与错题本。
-- **六级真题题库与宽屏精听**：支持批量导入历年六级真题，提供带音柱波形的听力精听视图、原文/译文切换与自测评分。
-- **多格式导入导出**：支持一键导出高清 A4 PDF、Word（`.docx`）、PPT 幻灯片照片集（16:9 `.png`）与 `.pptx`（纯 JS `Uint8Array` 构建，桌面与 iPadOS 均可运行），以及 Anki UTF-8 TSV 导出。
+- **离线优先双向查词、拼写纠错与词根词族拆解**：内置常用英汉与 CET-6 离线词库，查词秒出音标、释义与词族关联（词根/词缀/派生词）；支持**离线「猜你可能想搜」拼写纠错**与**「中文查英语」全量反查**（输入中文调出所有对应英文词并按精准度与词性筛选）；支持在「设置 → 离线词库」按需下载 CET-4、考研、雅思、托福、GRE 词库。
+- **精读模式与无限制长文框选翻译**：支持单点单词速览微卡、一键扩选整句、无锯齿连续外轮廓高亮与 20,000 字长文/多题框选流式逐行双语对照翻译，自动保留段落与 `A) / B) / C) / D)` 选项换行。
+- **本机 AI 增强（可选）**：支持接入本机 Ollama、LM Studio 或兼容 OpenAI 接口的本地模型（流式出字 + 按行缓存 + 动态上下文扩容），不依赖任何云端商业 API Key。
+- **四六级 33 套历年真题与宽屏精听**：内置 2023.12–2026.06 四级 18 套 + 2024.06–2026.06 六级 15 套历年真题与离线压缩双语听力原文（含毫秒级句对齐），支持四/六级目录隔离、一键下载/卸载离线 MP3、双栏宽屏精听、自测判分与纸质版算分器。
+- **每日词汇归档、生词本、错题本与间隔复习**：同词多次插入自动合并释义，支持原句挖空闪卡、28 天学习热力图、快捷批量导词（粘贴/文件/笔记提取）与错题本一键回跳原题。
+- **Apple iOS 26 液态玻璃原生界面**：全站统一真光学凸透镜彩虹色散水滴分段栏、原生毛玻璃 `UIMenu` 菜单、Apple Inset Grouped 列表与深浅色自适应主题（支持一键切换纯哑光模式）。
+- **macOS 原生联动与多格式导入导出**：macOS 桌面端支持调用「有道桌面」「Easydict」或系统词典及本地 Vision OCR；全平台（含 iPadOS）支持纯前端一键导出/导入高清 A4 PDF、Word（`.docx`）、PPT 幻灯片照片集（16:9 `.png`）、`.pptx` 与 Anki UTF-8 TSV。
 
 ---
 
@@ -80,7 +80,7 @@
 - **仅在明确功能触发时的网络请求**：
   1. **本机模型推理（默认仅回环地址）**：当用户启用并调用本机 AI 翻译时，请求仅发送至本机 `127.0.0.1`（Ollama / LM Studio / 本地 OpenAI 兼容端口）。
   2. **可选离线词库下载 & 手动检查更新**：仅当用户在设置中手动点击下载扩展词库（CET-4 / 考研 / 雅思 / 托福 / GRE）或检查插件更新时，向 `github.com` / `api.github.com` / `raw.githubusercontent.com` 发起只读请求。
-  3. **六级真题与真人发音（按需触发）**：仅当用户在「题库」中主动点击下载六级真题时访问公开真题来源页；仅当用户主动点击单词发音且选择在线真人音频时请求有道公开音频接口（其余情况使用系统本地语音 `say` 或 Web Speech）。
+  3. **四六级真题与真人发音（按需触发）**：仅当用户在「题库」中主动点击下载四六级真题或离线音频时访问公开真题来源页；仅当用户主动点击单词发音且选择在线真人音频时请求有道公开音频接口（其余情况使用系统本地语音 `say` 或 Web Speech）。
 
 ---
 
@@ -102,3 +102,18 @@ npm test
 - 项目源码采用 [MIT 许可证](LICENSE)。
 - 第三方组件、词库与配色声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。
 - 试卷、听力原文与音频来自对应公开来源，版权归相关权利人；本仓库与发布包仅提供插件程序与词库。
+
+---
+
+## English Overview (For Obsidian Community Plugin Review)
+
+**Ciyu Study** is an offline-first English vocabulary, morphological analysis, intensive reading, and CET-4 / CET-6 listening plugin for Obsidian (`isDesktopOnly: false`, `minAppVersion: 1.7.0`).
+
+### Installation
+1. Search for **Ciyu Study** in Obsidian *Settings → Community plugins* (or install via **BRAT** with `yannie2025/ciyu-study`), then enable it.
+2. Bundled compressed dictionaries (`common` and `cet6`) work offline immediately. Optional exam packs can be downloaded on demand in plugin settings.
+
+### Usage
+- **Lookup & Insert**: Select text in Reading or Live Preview mode (or open the lookup sidebar) to view phonetics, definitions, and word-family/root analysis, then insert into your note or daily archive.
+- **Spaced Repetition & Export**: Review saved cards with contextual cloze tests, track progress on the 28-day heatmap, and export to Anki TSV, PDF, DOCX, or PPTX.
+- **Optional Local AI**: Connect to local Ollama / LM Studio on `127.0.0.1` for sentence translation. No cloud API keys or telemetry are used.

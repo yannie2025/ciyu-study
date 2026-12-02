@@ -223,7 +223,6 @@ export function createArchiveView(
 
     const heatGrid = el('div', 'ciyu-heatmap-grid');
     heatGrid.setAttribute('role', 'list');
-    heatGrid.setAttribute('aria-label', '最近 28 天每日查词热力图');
     for (const cell of days) {
       const btn = el('button', 'ciyu-heatmap-cell');
       btn.type = 'button';
@@ -421,7 +420,6 @@ export function createArchiveView(
 
             confirmBarEl = el('div', 'ciyu-confirm-bar ciyu-archive-confirm-bar');
             confirmBarEl.setAttribute('role', 'alertdialog');
-            confirmBarEl.setAttribute('aria-label', `确认删除 ${entry.term}`);
             confirmBarEl.hidden = !isArmed;
             confirmBarEl.appendChild(
               el('span', undefined, `确认删除「${entry.term}」？`)

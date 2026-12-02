@@ -68,7 +68,6 @@ export function createResultCard(
   }
 
   const root = el('article', 'ciyu-result-card');
-  root.setAttribute('aria-label', '查词结果');
 
   const detailsId = `ciyu-details-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -115,7 +114,6 @@ export function createResultCard(
 
     const tools = el('div', 'ciyu-card-tools');
     tools.setAttribute('role', 'group');
-    tools.setAttribute('aria-label', '词条工具');
 
     const speakBtn = speechButton(entry.term, Boolean(isSpeaking), () => callbacks.onSpeak?.(entry));
     tools.appendChild(speakBtn);
@@ -250,10 +248,17 @@ export function createResultCard(
       reading.appendChild(dupBanner);
     }
 
+    const openDerivativesEditor = () => {
+      editing = true;
+      render();
+      const targetInput = root.querySelector<HTMLElement>('[data-ciyu-field="derivatives"]');
+      targetInput?.focus();
+      targetInput?.scrollIntoView?.({ block: 'nearest' });
+    };
+
     // 内联编辑模式
     if (editing) {
       const form = el('form', 'ciyu-inline-editor');
-      form.setAttribute('aria-label', '编辑查词结果');
 
       const meaningField = el('div', 'ciyu-field');
       const meaningLabel = el('label', undefined, '中文释义（每行一条）');
@@ -269,6 +274,7 @@ export function createResultCard(
       const rootsLabel = el('label', undefined, '词根词缀 / 词尾（多项用分号分隔）');
       const rootsInput = el('input', 'ciyu-input');
       rootsInput.type = 'text';
+      rootsInput.dataset.ciyuField = 'roots';
       rootsInput.placeholder = '例如：re-（回）+ sil-（跳）+ -ience（名词后缀）';
       rootsInput.value = entry.etymology?.explanation ?? '';
       rootsField.append(rootsLabel, rootsInput);
@@ -277,7 +283,8 @@ export function createResultCard(
       const derivLabel = el('label', undefined, '派生词（多项用分号分隔）');
       const derivInput = el('input', 'ciyu-input');
       derivInput.type = 'text';
-      derivInput.placeholder = '例如：resilient — 有韧性的；resiliently — 有弹性地';
+      derivInput.dataset.ciyuField = 'derivatives';
+      derivInput.placeholder = '例如：articulation — 清晰发音；inarticulate — 口齿不清的';
       derivInput.value = entry.derivatives
         .map((d) => (d.meaningZh ? `${d.word} — ${d.meaningZh}` : d.word))
         .join('；');
@@ -325,15 +332,19 @@ export function createResultCard(
             .split(/[；;\n\r]+/u)
             .map((v) => v.trim())
             .filter(Boolean);
+        const nextRoots = splitList(rootsInput.value);
+        const nextDerivs = splitList(derivInput.value);
+        if (nextRoots.length > 0 || nextDerivs.length > 0) {
+          detailsExpanded = true;
+        }
         callbacks.onEditEntry?.(entry.id, {
           meaningSummary: meaningInput.value.trim(),
           sourceSentence: sourceInput.value.trim(),
           note: noteInput.value.trim(),
-          roots: splitList(rootsInput.value),
-          derivatives: splitList(derivInput.value),
+          roots: nextRoots,
+          derivatives: nextDerivs,
         });
         render();
-        root.querySelector<HTMLElement>('[aria-label="编辑词条"]')?.focus();
       });
 
       form.append(meaningField, rootsField, derivField, sourceField, noteField, actions);
@@ -341,7 +352,6 @@ export function createResultCard(
     } else if (bilingualRows) {
       // 多行选项 / 段落：逐行双语对照排版（英文在上、译文紧跟在下，无需上下回找）
       const pairList = el('div', 'ciyu-bilingual-lines');
-      pairList.setAttribute('aria-label', '逐行双语对照');
       for (const row of bilingualRows) {
         const item = el('div', 'ciyu-bilingual-row');
         if (row.badge) {
@@ -379,7 +389,6 @@ export function createResultCard(
         return 'other';
       };
       const senseList = el('ul', 'ciyu-sense-list');
-      senseList.setAttribute('aria-label', entry.kind === 'sentence' ? '中文译文' : '中文释义');
       for (const sense of entry.senses) {
         const li = el('li', 'ciyu-sense-item');
         if (sense.partOfSpeech) {
@@ -404,7 +413,6 @@ export function createResultCard(
     // 来源句（带关键词高亮与来源跳转）
     if (entry.sourceSentence) {
       const sourceBox = el('section', 'ciyu-source-box');
-      sourceBox.setAttribute('aria-label', '来源句');
 
       const sourceTop = el('div', 'ciyu-target-file');
       const label = el('span', 'ciyu-section-label');
@@ -416,7 +424,11 @@ export function createResultCard(
         const srcBtn = el('button', 'ciyu-target-file-link');
         srcBtn.type = 'button';
         srcBtn.title = `打开来源笔记：${entry.sourceNotePath}`;
-        srcBtn.appendChild(el('span', 'ciyu-target-file-path', entry.sourceNotePath));
+        const shortSrcName = entry.sourceNotePath
+          .split('/')
+          .pop()
+          ?.replace(/\.md$/i, '') || entry.sourceNotePath;
+        srcBtn.appendChild(el('span', 'ciyu-target-file-path', shortSrcName));
         srcBtn.appendChild(createIcon('external-link', 'sm'));
         srcBtn.addEventListener('click', () =>
           callbacks.onOpenSourceNote?.(entry.sourceNotePath!)
@@ -460,6 +472,13 @@ export function createResultCard(
         headTools.appendChild(toggleAllBtn);
       }
       if (assist.status === 'ready' || assist.status === 'error') {
+        const manualAddBtn = el('button', 'ciyu-mini-btn');
+        manualAddBtn.type = 'button';
+        manualAddBtn.title = '手动补充或编辑词根与派生词';
+        manualAddBtn.append(createIcon('plus', 'sm'), el('span', undefined, '派生词'));
+        manualAddBtn.addEventListener('click', openDerivativesEditor);
+        headTools.appendChild(manualAddBtn);
+
         const retryBtn = el('button', 'ciyu-mini-btn');
         retryBtn.type = 'button';
         retryBtn.title = '重新调用本地模型解析词根词尾与派生词';
@@ -474,7 +493,7 @@ export function createResultCard(
         const loadingRow = el('div', 'ciyu-morpheme-loading');
         loadingRow.append(
           el('span', 'ciyu-spinner'),
-          el('span', undefined, '正在调用本地模型解析词根词尾与派生词…')
+          el('span', undefined, '正在分析词根词尾与派生词…')
         );
         assistBox.appendChild(loadingRow);
       } else if (assist.status === 'error') {
@@ -482,13 +501,27 @@ export function createResultCard(
           el(
             'p',
             'ciyu-toggle-desc',
-            assist.errorMessage || '本地模型暂未连接，启动 Ollama 后可点击「重析」自动拆解词根与派生词。'
+            assist.errorMessage || '本地模型暂未连接，可手动补充派生词，或启动 Ollama 后点击「重析」。'
           )
         );
+        const emptyActions = el('div', 'ciyu-morpheme-actions');
+        const addBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+        addBtn.type = 'button';
+        addBtn.append(createIcon('plus', 'sm'), el('span', undefined, '手动添加派生词'));
+        addBtn.addEventListener('click', openDerivativesEditor);
+        emptyActions.appendChild(addBtn);
+        assistBox.appendChild(emptyActions);
       } else if (assist.items.length === 0) {
         assistBox.appendChild(
-          el('p', 'ciyu-toggle-desc', '本地模型暂未拆解出该词的词根或派生词，可点击上方「+ 词根/派生词」手动补充。')
+          el('p', 'ciyu-toggle-desc', '暂未自动匹配到该词的词根或派生词，可手动添加或点击「重析」。')
         );
+        const emptyActions = el('div', 'ciyu-morpheme-actions');
+        const addBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+        addBtn.type = 'button';
+        addBtn.append(createIcon('plus', 'sm'), el('span', undefined, '手动添加派生词'));
+        addBtn.addEventListener('click', openDerivativesEditor);
+        emptyActions.appendChild(addBtn);
+        assistBox.appendChild(emptyActions);
       } else {
         const rootItems = assist.items.filter((item) => item.kind === 'root');
         const derivItems = assist.items.filter((item) => item.kind === 'derivative');
@@ -685,15 +718,36 @@ export function createResultCard(
       const forms = el('p', 'ciyu-toggle-desc ciyu-apple-forms', '词形：' + entry.forms.join(' · '));
       reading.appendChild(forms);
     }
-    if (entry.lookupProvider) {
-      reading.appendChild(el('p', 'ciyu-apple-provider-note', `来源 · ${entry.lookupProvider}`));
+    const showQuickDerivRow =
+      !isSentenceCard &&
+      !editing &&
+      (!entry.morphemeAssist || entry.morphemeAssist.status === 'idle');
+    if (entry.lookupProvider || showQuickDerivRow) {
+      const metaFoot = el('div', 'ciyu-apple-provider-row');
+      if (entry.lookupProvider) {
+        metaFoot.appendChild(el('span', 'ciyu-apple-provider-note', `来源 · ${entry.lookupProvider}`));
+      }
+      if (showQuickDerivRow) {
+        const quickActions = el('div', 'ciyu-apple-provider-actions');
+        if (callbacks.onRetryMorphemeAssist) {
+          const analyzeBtn = el('button', 'ciyu-apple-text-btn', '解析派生词');
+          analyzeBtn.type = 'button';
+          analyzeBtn.addEventListener('click', () => callbacks.onRetryMorphemeAssist?.(entry));
+          quickActions.appendChild(analyzeBtn);
+        }
+        const addDerivBtn = el('button', 'ciyu-apple-text-btn', '+ 加入派生词');
+        addDerivBtn.type = 'button';
+        addDerivBtn.addEventListener('click', openDerivativesEditor);
+        quickActions.appendChild(addDerivBtn);
+        metaFoot.appendChild(quickActions);
+      }
+      reading.appendChild(metaFoot);
     }
     root.appendChild(reading);
 
     // 2. 极简苹果底栏：仅 1 颗填色主按钮（插入笔记），其余为无框蓝色文字动作
     const actionBar = el('footer', 'ciyu-apple-result-footer');
     actionBar.setAttribute('role', 'toolbar');
-    actionBar.setAttribute('aria-label', '词条快捷操作');
 
     const targetRow = el('div', 'ciyu-target-file');
     const targetDisplay = targetNotePath

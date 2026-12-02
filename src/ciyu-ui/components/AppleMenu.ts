@@ -14,12 +14,17 @@ export type AppleMenuItem =
       onSelect?: () => void;
     }
   | {
+      type: 'header';
+      label: string;
+    }
+  | {
       type: 'separator';
     };
 
 export interface AppleMenuOptions {
   align?: 'right' | 'left';
   minWidth?: number;
+  maxHeight?: number;
   ariaLabel?: string;
 }
 
@@ -88,6 +93,12 @@ export function toggleAppleMenu(
       menu.appendChild(sep);
       continue;
     }
+    if (item.type === 'header') {
+      const hdr = el('div', 'ciyu-apple-menu-header', item.label);
+      hdr.setAttribute('role', 'presentation');
+      menu.appendChild(hdr);
+      continue;
+    }
 
     const cls = [
       'ciyu-apple-menu-item',
@@ -130,12 +141,15 @@ export function toggleAppleMenu(
 
   doc.body.appendChild(menu);
 
-  const anchorRect = anchor.getBoundingClientRect();
-  const menuRect = menu.getBoundingClientRect();
   const vw = doc.defaultView?.innerWidth || 1024;
   const vh = doc.defaultView?.innerHeight || 768;
   const gap = 8;
   const edgePad = 14;
+  const maxMenuHeight = Math.min(options.maxHeight ?? 440, Math.max(180, vh - edgePad * 2));
+  menu.style.maxHeight = `${Math.round(maxMenuHeight)}px`;
+
+  const anchorRect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
   const align = options.align ?? 'right';
 
   let left =
@@ -158,6 +172,12 @@ export function toggleAppleMenu(
   menu.style.transformOrigin = `${align === 'right' ? 'right' : 'left'} ${originY}`;
   anchor.setAttribute('aria-expanded', 'true');
 
+  // 长列表打开时自动将当前已勾选项滚动到可视区
+  const checkedItem = menu.querySelector<HTMLElement>('.ciyu-apple-menu-item--checked');
+  if (checkedItem && menu.scrollHeight > menu.clientHeight) {
+    checkedItem.scrollIntoView({ block: 'nearest' });
+  }
+
   const onPointerDown = (e: PointerEvent) => {
     const t = e.target;
     if (t instanceof Node && (menu.contains(t) || anchor.contains(t))) return;
@@ -170,14 +190,19 @@ export function toggleAppleMenu(
       anchor.focus();
     }
   };
-  const onDismiss = () => closeActiveAppleMenu();
+  const onResize = () => closeActiveAppleMenu();
+  const onScroll = (e: Event) => {
+    const t = e.target;
+    if (t instanceof Node && menu.contains(t)) return;
+    closeActiveAppleMenu();
+  };
 
   // 延迟到下一个事件循环绑定，避免触发点击立刻关闭
   const timer = window.setTimeout(() => {
     doc.addEventListener('pointerdown', onPointerDown, true);
     doc.addEventListener('keydown', onKeyDown, true);
-    doc.defaultView?.addEventListener('resize', onDismiss);
-    doc.addEventListener('scroll', onDismiss, true);
+    doc.defaultView?.addEventListener('resize', onResize);
+    doc.addEventListener('scroll', onScroll, true);
   }, 0);
 
   activeMenu = {
@@ -187,8 +212,8 @@ export function toggleAppleMenu(
       window.clearTimeout(timer);
       doc.removeEventListener('pointerdown', onPointerDown, true);
       doc.removeEventListener('keydown', onKeyDown, true);
-      doc.defaultView?.removeEventListener('resize', onDismiss);
-      doc.removeEventListener('scroll', onDismiss, true);
+      doc.defaultView?.removeEventListener('resize', onResize);
+      doc.removeEventListener('scroll', onScroll, true);
     },
   };
 }
