@@ -1,0 +1,108 @@
+name: Release Ciyu Study
+
+on:
+  push:
+    tags:
+      - '[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build and publish (e.g. 1.7.2)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref }}
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck, build, and test
+        run: |
+          npm run typecheck
+          npm run preview:build
+          npm test
+
+      - name: Prepare release assets
+        id: prep
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}"
+          MANIFEST_VER="$(node -p "require('./manifest.json').version")"
+          if [ "$TAG" != "$MANIFEST_VER" ]; then
+            echo "Tag ($TAG) does not match manifest.json version ($MANIFEST_VER)" >&2
+            exit 1
+          fi
+          cp LICENSE dist/ciyu-study/LICENSE
+          cp CHANGELOG.md dist/ciyu-study/CHANGELOG.md
+          mkdir -p release-assets
+          (cd dist && zip -rq ../release-assets/ciyu-study-plugin.zip ciyu-study)
+          cp dist/ciyu-study/main.js release-assets/main.js
+          cp dist/ciyu-study/manifest.json release-assets/manifest.json
+          cp dist/ciyu-study/styles.css release-assets/styles.css
+          cp CHANGELOG.md release-assets/CHANGELOG.md
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            release-assets/main.js
+            release-assets/styles.css
+            release-assets/manifest.json
+            release-assets/ciyu-study-plugin.zip
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          node -e "
+            const fs = require('node:fs');
+            const tag = process.env.TAG;
+            const md = fs.readFileSync('CHANGELOG.md', 'utf8');
+            const re = new RegExp('(^## v' + tag.replace(/\./g, '\\\\.') + '[\\\\s\\\\S]*?)(?=\\n## v|$)', 'm');
+            const m = md.match(re);
+            const body = m ? m[1].trim() : 'Release v' + tag;
+            fs.writeFileSync('release-notes.md', body + '\n');
+          "
+        env:
+          TAG: ${{ steps.prep.outputs.tag }}
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.prep.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-assets/ciyu-study-plugin.zip \
+              release-assets/main.js \
+              release-assets/manifest.json \
+              release-assets/styles.css \
+              release-assets/CHANGELOG.md \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release-assets/ciyu-study-plugin.zip \
+              release-assets/main.js \
+              release-assets/manifest.json \
+              release-assets/styles.css \
+              release-assets/CHANGELOG.md \
+              --latest \
+              --title "词屿 · Ciyu Study v${TAG}" \
+              --notes-file release-notes.md
+          fi
