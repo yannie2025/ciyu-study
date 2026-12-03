@@ -36,7 +36,7 @@ function loadPlugin(nativeOpen, platform = process.platform, options = {}) {
   };
   const module = { exports: {} };
   return new Function('require', 'module', 'process', source + `
-    return { Plugin: module.exports, entryFields, localDay, scheduleReview, clozeSentence, cardMemoryMetrics, resolveExamMaxIntervalDays, fsrsForgettingCurve,
+    return { Plugin: module.exports, CiyuUI, entryFields, localDay, scheduleReview, clozeSentence, cardMemoryMetrics, resolveExamMaxIntervalDays, fsrsForgettingCurve, isSentenceQuery, isChineseLookupQuery, segmentPinyinSyllables, formatPinyinDisplay,
       markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments, normalizeStudyTypography, buildStudyDocx, extractTextFromDocxBytes, extractTextFromDocxBytesAsync, buildPptxFromSlidePngs, extractFromPptxBytes, extractFromPptxBytesAsync, buildPdfFromJpegPages, parseImportedStudyLines, exportStudyDocument, importStudyDocument };
   `)(requireMock, module, { platform });
 }
@@ -1615,4 +1615,367 @@ test('offline Chinese-to-English reverse lookup returns all matching English wor
   const afterAdd = session.props();
   const affectRow = afterAdd.reverseResult?.items.find(it => it.word === 'affect');
   assert.equal(affectRow?.inVocabulary, true);
+});
+
+test('Chinese sentence queries route to ZH->EN sentence translation and auto-retry if local model echoes source text', async (t) => {
+  const zhSentence = '内容常涉及勤奋、诚信、节俭和待人处事';
+  assert.equal(runtime.isSentenceQuery(zhSentence), true);
+  assert.equal(runtime.isChineseLookupQuery(zhSentence), false);
+  assert.equal(runtime.isSentenceQuery('好奇心'), false);
+  assert.equal(runtime.isChineseLookupQuery('好奇心'), true);
+
+  let callCount = 0;
+  const server = http.createServer(async (request, response) => {
+    let body = '';
+    for await (const chunk of request) body += chunk;
+    callCount += 1;
+    const payload = JSON.parse(body);
+    if (callCount === 1) {
+      // Simulate small local model echoing original Chinese inside JSON schema
+      assert.ok(payload.format, 'first call uses structured JSON format');
+      response.end(JSON.stringify({ message: { content: JSON.stringify({ translation: zhSentence }) } }));
+      return;
+    }
+    // Second call is automatic plain-text retry without JSON schema
+    assert.equal(payload.format, undefined);
+    assert.equal(payload.messages[1].content, zhSentence);
+    response.end(JSON.stringify({
+      message: { content: 'The content often involves diligence, integrity, thrift, and interpersonal conduct.' },
+    }));
+  });
+  await new Promise((resolve, reject) => server.on('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+
+  const { instance } = await memoryVault();
+  const plugin = instance();
+  plugin.noteView = () => null;
+  plugin.settings.port = server.address().port;
+  plugin.settings.model = 'qwen2.5:1.5b';
+  plugin.dictionaries = new runtime.Dictionaries(plugin);
+
+  const session = new runtime.LookupSession(plugin);
+  await session.search(zhSentence);
+  const p = session.props();
+  assert.equal(callCount, 2, 'echoed Chinese output should trigger automatic plain-text retry');
+  assert.equal(p.status, 'success');
+  assert.equal(p.result?.kind, 'sentence');
+  assert.equal(p.result?.partsOfSpeech.length, 0);
+  assert.match(p.result?.senses?.[0]?.meaningZh || '', /diligence.*integrity/i);
+});
+
+test('offline Pinyin-to-English lookup guesses Chinese words (zeren -> 责任 -> responsibility/duty), supports homophones/polyphones/lv-lu, and never hijacks English words or typos', async () => {
+  // 1. Pinyin syllable segmenter accepts valid Mandarin Pinyin & rejects English typo clusters
+  assert.deepEqual(runtime.segmentPinyinSyllables('zeren'), ['ze', 'ren']);
+  assert.deepEqual(runtime.segmentPinyinSyllables("ze'ren"), ['ze', 'ren']);
+  assert.deepEqual(runtime.segmentPinyinSyllables('shijian'), ['shi', 'jian']);
+  assert.deepEqual(runtime.segmentPinyinSyllables('zhongyao'), ['zhong', 'yao']);
+  assert.equal(runtime.formatPinyinDisplay('zeren'), "ze'ren");
+  assert.equal(runtime.segmentPinyinSyllables('accomodate'), null);
+  assert.equal(runtime.segmentPinyinSyllables('enviroment'), null);
+
+  const { instance } = await memoryVault();
+  const plugin = instance();
+  plugin.noteView = () => null;
+  plugin.settings.port = 1;
+  plugin.dictionaries = new runtime.Dictionaries(plugin);
+
+  // 2. Direct Pinyin search: zeren -> 责任 -> responsibility / duty
+  const zerenRes = await plugin.dictionaries.searchByPinyin('zeren', { limit: 8 });
+  assert.ok(zerenRes, 'zeren should match 责任');
+  assert.equal(zerenRes.matchMode, 'exact');
+  assert.equal(zerenRes.selectedZh, '责任');
+  assert.equal(zerenRes.formattedPinyin, "ze'ren");
+  assert.ok(
+    zerenRes.reverseResult.items.some(it => it.word === 'responsibility' || it.word === 'duty'),
+    `expected responsibility/duty for zeren, got: ${zerenRes.reverseResult.items.map(i => i.word).join(', ')}`
+  );
+
+  // 3. Polyphone disambiguation & lv/lu aliasing
+  const bankRes = await plugin.dictionaries.searchByPinyin('yinhang');
+  assert.equal(bankRes?.selectedZh, '银行');
+  assert.ok(bankRes.reverseResult.items.some(it => it.word === 'bank'));
+
+  const musicRes = await plugin.dictionaries.searchByPinyin('yinyue');
+  assert.equal(musicRes?.selectedZh, '音乐');
+  assert.ok(musicRes.reverseResult.items.some(it => it.word === 'music'));
+
+  const greenV = await plugin.dictionaries.searchByPinyin('lvse');
+  const greenU = await plugin.dictionaries.searchByPinyin('luse');
+  assert.equal(greenV?.selectedZh, '绿色');
+  assert.equal(greenU?.selectedZh, '绿色');
+
+  const repeatRes = await plugin.dictionaries.searchByPinyin('chongfu');
+  assert.equal(repeatRes?.selectedZh, '重复');
+  assert.ok(repeatRes.reverseResult.items.some(it => it.word === 'repeat'));
+
+  // 4. Homophones: shijian returns 时间 / 事件 / 实践
+  const shijianRes = await plugin.dictionaries.searchByPinyin('shijian');
+  assert.ok(shijianRes?.candidates.some(c => c.zh === '时间'));
+  assert.ok(shijianRes?.candidates.some(c => c.zh === '事件'));
+  assert.ok(shijianRes?.candidates.some(c => c.zh === '实践'));
+
+  // 5. LookupSession live suggestions ("猜你想搜") while typing zeren & partial prefix zere
+  const session = new runtime.LookupSession(plugin);
+  session.setQuery('zeren');
+  await new Promise(resolve => setTimeout(resolve, 140));
+  const liveProps = session.props();
+  assert.equal(liveProps.status, 'empty');
+  assert.equal(liveProps.suggestionsKind, 'pinyin');
+  assert.equal(liveProps.suggestionsPinyinZh, '责任');
+  assert.ok(liveProps.suggestions.some(s => s.word === 'responsibility' || s.word === 'duty'));
+
+  // Prefix typing zhongy / shijia already hints 重要 / 时间 before finishing the last letters
+  session.setQuery('zhongy');
+  await new Promise(resolve => setTimeout(resolve, 140));
+  const prefixProps = session.props();
+  assert.equal(prefixProps.suggestionsKind, 'pinyin');
+  assert.equal(prefixProps.suggestionsPinyinZh, '重要');
+  assert.ok(prefixProps.suggestions.some(s => s.word === 'important'));
+
+  // 6. Pressing Enter on zeren opens full reverse view for 责任 with Pinyin metadata
+  await session.search('zeren');
+  const enterZeren = session.props();
+  assert.equal(enterZeren.status, 'reverse');
+  assert.equal(enterZeren.reverseResult?.query, '责任');
+  assert.equal(enterZeren.reverseResult?.pinyinSourceQuery, 'zeren');
+  assert.ok(enterZeren.reverseResult?.items.some(it => it.word === 'responsibility'));
+
+  // 7. Homophone switching in reverse view (shijian -> switch to 实践)
+  await session.search('shijian');
+  const enterShijian = session.props();
+  assert.equal(enterShijian.status, 'reverse');
+  assert.ok((enterShijian.reverseResult?.pinyinCandidates?.length || 0) >= 3);
+  await session.pickPinyinCandidate('实践', true);
+  const switched = session.props();
+  assert.equal(switched.status, 'reverse');
+  assert.equal(switched.reverseResult?.query, '实践');
+  assert.ok(switched.reverseResult?.items.some(it => it.word === 'practice'));
+  assert.ok((switched.reverseResult?.pinyinCandidates?.length || 0) >= 3, 'switcher persists after homophone switch');
+
+  // 8. Real English words that look like Pinyin (long, can, song, man) are NEVER hijacked!
+  for (const enWord of ['long', 'can', 'song', 'man']) {
+    session.setQuery(enWord);
+    await new Promise(resolve => setTimeout(resolve, 140));
+    const lp = session.props();
+    assert.equal(lp.suggestionsKind, 'prefix', `${enWord} live suggestions must stay English prefix`);
+    assert.equal(lp.suggestions[0]?.word, enWord);
+
+    await session.search(enWord);
+    const sp = session.props();
+    assert.equal(sp.status, 'success', `${enWord} Enter search must resolve as English word`);
+    assert.equal(sp.result?.term, enWord);
+  }
+
+  // 9. English typo correction (accomodate -> accommodate) stays intact with zero Pinyin interference
+  session.setQuery('accomodate');
+  await new Promise(resolve => setTimeout(resolve, 140));
+  const typoLive = session.props();
+  assert.equal(typoLive.suggestionsKind, 'correction');
+  assert.equal(typoLive.suggestions[0]?.word, 'accommodate');
+
+  await session.search('accomodate');
+  const typoMiss = session.props();
+  assert.equal(typoMiss.status, 'miss');
+  assert.equal(typoMiss.suggestionsKind, 'correction');
+  assert.equal(typoMiss.suggestions[0]?.word, 'accommodate');
+});
+
+test('word mind-map auto-expands offline CET-4/6/KY graph, supports breadcrumb hops, AI diverge, and selective list/Mermaid insertion without duplication', async (t) => {
+  const server = http.createServer(async (request, response) => {
+    for await (const _chunk of request) {}
+    response.end(JSON.stringify({
+      message: {
+        content: JSON.stringify({
+          syn: ['prying — 过度打探的'],
+          ant: ['uninterested — 毫无兴趣的'],
+          fam: ['curiously — adv. 好奇地'],
+          assoc: ['spark curiosity — 激发好奇心'],
+        }),
+      },
+    }));
+  });
+  await new Promise((resolve, reject) => server.on('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+
+  const store = await memoryVault();
+  const plugin = store.instance();
+  const noteFile = await store.app.vault.create('词网笔记.md', '# 词汇笔记\n');
+  plugin.noteView = () => null;
+  plugin.settings.port = server.address().port;
+  plugin.dictionaries = new runtime.Dictionaries(plugin);
+
+  // 1. Offline 4-branch word mind-map builds instantly for core words
+  const graph = await plugin.dictionaries.buildWordMindMap('curious');
+  assert.ok(graph, 'expected offline mind-map for curious');
+  assert.ok(graph.nodes.some(n => n.group === 'syn' && n.word === 'inquisitive'));
+  assert.ok(graph.nodes.some(n => n.group === 'ant' && n.word === 'indifferent'));
+  assert.ok(graph.nodes.some(n => n.group === 'fam' && n.word === 'curiosity'));
+  assert.ok(graph.nodes.some(n => n.group === 'assoc' && n.word === 'furious'));
+
+  // 2. LookupSession auto-loads mind-map & supports breadcrumb jump
+  const session = new runtime.LookupSession(plugin);
+  session.initialTarget = { file: noteFile };
+  session.target = { file: noteFile };
+  await session.search('curious');
+  await new Promise(resolve => setTimeout(resolve, 40));
+  const p1 = session.props();
+  assert.equal(p1.status, 'success');
+  assert.equal(p1.result?.wordMindMap?.status, 'ready');
+  assert.deepEqual(p1.result?.wordMindMap?.trail, ['curious']);
+
+  // Selective check: pick ONLY 1 synonym (inquisitive) and 1 antonym (indifferent)
+  const cbs = session.callbacks(() => {});
+  const synNode = p1.result.wordMindMap.nodes.find(n => n.group === 'syn' && n.word === 'inquisitive');
+  const antNode = p1.result.wordMindMap.nodes.find(n => n.group === 'ant' && n.word === 'indifferent');
+  assert.ok(synNode && antNode);
+  cbs.onToggleMindMapNode(p1.result.id, synNode.id);
+  cbs.onToggleMindMapNode(p1.result.id, antNode.id);
+
+  // 3. Selective list insertion writes ONLY checked nodes (not unchecked ones like nosy / furious)
+  await cbs.onInsertSelectedMindMap(session.props().result, 'note', 'list');
+  const mdList = store.contents.get(noteFile.path);
+  assert.match(mdList, /### curious/);
+  assert.match(mdList, /- \*\*近义辨析\*\*：/);
+  assert.match(mdList, /\*\*inquisitive\*\*/);
+  assert.match(mdList, /- \*\*反义对照\*\*：/);
+  assert.match(mdList, /\*\*indifferent\*\*/);
+  assert.ok(!mdList.includes('**furious**'), 'unchecked node furious must NOT be inserted');
+
+  // 4. Selective Mermaid insertion adds a valid mindmap fence and updates in place on re-selection without duplication
+  await cbs.onInsertSelectedMindMap(session.props().result, 'note', 'mermaid');
+  const mdMermaid1 = store.contents.get(noteFile.path);
+  assert.equal((mdMermaid1.match(/```mermaid/g) || []).length, 1);
+  assert.match(mdMermaid1, /mindmap\n  root\(\(curious\)\)/);
+  assert.match(mdMermaid1, /inquisitive/);
+  assert.match(mdMermaid1, /indifferent/);
+
+  const famNode = session.props().result.wordMindMap.nodes.find(n => n.group === 'fam' && n.word === 'curiosity');
+  assert.ok(famNode);
+  cbs.onToggleMindMapNode(session.props().result.id, famNode.id);
+  await cbs.onInsertSelectedMindMap(session.props().result, 'note', 'mermaid');
+  const mdMermaid2 = store.contents.get(noteFile.path);
+  assert.equal((mdMermaid2.match(/```mermaid/g) || []).length, 1, 're-inserting Mermaid updates in place without duplicating');
+  assert.match(mdMermaid2, /curiosity/);
+
+  // 5. Optional AI diverge merges new nodes while keeping existing selections
+  await session.divergeMindMapAi(session.props().result);
+  const afterAi = session.props().result.wordMindMap;
+  assert.equal(afterAi.aiEnhanced, true);
+  assert.ok(afterAi.nodes.some(n => n.word === 'prying'));
+  assert.ok(afterAi.nodes.some(n => n.word === 'spark curiosity'));
+  assert.equal(afterAi.nodes.find(n => n.id === synNode.id)?.selected, true);
+
+  // 6. Clicking a mind-map node jumps, exposes back-to-previous-mindmap props, and 1-tap Mermaid works even with 0 blue dots checked
+  cbs.onJumpMindMapWord('inquisitive');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const p2 = session.props();
+  assert.equal(p2.result?.term, 'inquisitive');
+  assert.deepEqual(p2.result?.wordMindMap?.trail, ['curious', 'inquisitive']);
+  assert.equal(p2.mindMapBackWord, 'curious');
+  assert.equal(p2.mindMapRootWord, 'curious');
+  await cbs.onInsertSelectedMindMap(p2.result, 'note', 'mermaid', ['syn', 'ant']);
+  const mdOneTap = store.contents.get(noteFile.path);
+  assert.match(mdOneTap, /### inquisitive/);
+  assert.match(mdOneTap, /root\(\(inquisitive\)\)/);
+
+  // Returning to curious restores curious mind-map and clears back bar
+  cbs.onJumpMindMapWord('curious');
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const pBack = session.props();
+  assert.equal(pBack.result?.term, 'curious');
+  assert.deepEqual(pBack.result?.wordMindMap?.trail, ['curious']);
+  assert.equal(pBack.mindMapBackWord, null);
+
+  // 6b. Clicking a star -> "添加到派生词" appends directly to entry.derivatives and writes cleanly into note on onInsertToNote without duplicating into synonyms
+  const eagerNode = pBack.result.wordMindMap.nodes.find(n => n.group === 'syn' && n.word === 'eager');
+  assert.ok(eagerNode);
+  cbs.onToggleMindMapDerivative(pBack.result.id, eagerNode.id);
+  const pAfterDeriv = session.props();
+  assert.equal(pAfterDeriv.result.wordMindMap.nodes.find(n => n.id === eagerNode.id)?.inDerivatives, true);
+  assert.ok(pAfterDeriv.result.derivatives.some(d => d.word === 'eager'));
+  await cbs.onInsertToNote(pAfterDeriv.result);
+  const mdAfterDeriv = store.contents.get(noteFile.path);
+  assert.match(mdAfterDeriv, /- \*\*派生词\*\*：[\s\S]*\*\*eager\*\*/);
+
+  // 7. Strict DOM smoke render of createLookupView + compact starfield card + fullscreen overlay (catches invalid classList.add tokens & SVG errors)
+  const makeStrictClassList = () => {
+    const set = new Set();
+    const check = tok => {
+      if (!tok || /\s/.test(tok)) {
+        throw new Error(`InvalidCharacterError: invalid classList token "${tok}"`);
+      }
+    };
+    return {
+      add(...tokens) { for (const t of tokens) { check(t); set.add(t); } },
+      remove(...tokens) { for (const t of tokens) { check(t); set.delete(t); } },
+      toggle(tok, force) { check(tok); const on = force === undefined ? !set.has(tok) : Boolean(force); if (on) set.add(tok); else set.delete(tok); return on; },
+      contains(tok) { return set.has(tok); },
+    };
+  };
+  const makeNode = tag => {
+    const listeners = new Map();
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      attributes: new Map(),
+      dataset: {},
+      className: '',
+      textContent: '',
+      hidden: false,
+      disabled: false,
+      classList: makeStrictClassList(),
+      appendChild(child) { this.children.push(child); return child; },
+      append(...items) { for (const it of items) this.children.push(it); },
+      replaceChildren(...items) { this.children = [...items]; },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      getAttribute(k) { return this.attributes.get(k) ?? null; },
+      addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+      removeEventListener() {},
+      dispatchClick() { for (const fn of (listeners.get('click') || [])) fn({ stopPropagation() {}, preventDefault() {} }); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      getBoundingClientRect() { return { width: 1080, height: 620, left: 0, top: 0 }; },
+      remove() {},
+    };
+    return node;
+  };
+  const findByClass = (root, cls) => {
+    if (!root || typeof root !== 'object') return null;
+    if (String(root.className || '').split(/\s+/).includes(cls)) return root;
+    for (const ch of (root.children || [])) {
+      const hit = findByClass(ch, cls);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const bodyEl = makeNode('body');
+  globalThis.document = {
+    body: bodyEl,
+    createElement: tag => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
+    addEventListener() {},
+    removeEventListener() {},
+    activeElement: null,
+  };
+  globalThis.window = { setTimeout, clearTimeout };
+  try {
+    const view = runtime.CiyuUI.createLookupView(p2, cbs);
+    const miniCanvas = findByClass(view.element, 'ciyu-og-mini-canvas');
+    assert.ok(miniCanvas, 'compact starfield card must render Obsidian Graph style mini canvas');
+    const fsTrigger = findByClass(view.element, 'ciyu-mm-fs-trigger');
+    assert.ok(fsTrigger, 'compact starfield card must render fullscreen trigger button');
+    fsTrigger.dispatchClick();
+    const overlay = bodyEl.children.find(c => String(c.className || '').includes('ciyu-og-fs-backdrop'));
+    assert.ok(overlay, 'clicking fullscreen trigger must mount fullscreen starfield overlay on document.body');
+    assert.ok(findByClass(overlay, 'ciyu-og-dock'), 'fullscreen overlay must render floating bottom glass dock');
+    assert.ok(findByClass(overlay, 'ciyu-og-corner-pill'), 'fullscreen overlay must render corner category legend pills');
+    view.update(pBack);
+    view.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

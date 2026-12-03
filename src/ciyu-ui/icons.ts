@@ -59,7 +59,10 @@ export type IconName =
   | 'database'
   | 'scan-text'
   | 'more-horizontal'
-  | 'panel-right-close';
+  | 'panel-right-close'
+  | 'network'
+  | 'maximize-2'
+  | 'activity-rings';
 
 const ICON_PATHS: Record<IconName, string> = {
   search:
@@ -174,6 +177,12 @@ const ICON_PATHS: Record<IconName, string> = {
     '<circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/>',
   'panel-right-close':
     '<rect width="18" height="18" x="3" y="3" rx="3"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/>',
+  network:
+    '<rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/>',
+  'maximize-2':
+    '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
+  'activity-rings':
+    '<path d="M12 2.5a9.5 9.5 0 1 1-6.7 2.8"/><path d="M12 6a6 6 0 1 1-4.8 2.4"/><path d="M12 9.5a2.5 2.5 0 1 1-2.2 1.3"/>',
 };
 
 /**

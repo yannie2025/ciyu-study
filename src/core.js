@@ -1,6 +1,7 @@
 const FIELD_LABELS = {
   term: '原词', translation: '中文释义', pronunciation: '音标', partOfSpeech: '词性',
-  otherMeanings: '其他常用义', derivatives: '派生词', phrases: '常用搭配',
+  otherMeanings: '其他常用义', derivatives: '派生词', synonyms: '近义辨析', antonyms: '反义对照',
+  associations: '形近·联想', phrases: '常用搭配',
   roots: '词根词缀', examples: '双语例句', forms: '词形变化', context: '来源句', note: '个人备注',
 };
 
@@ -47,7 +48,8 @@ function createUuid() {
     return v.toString(16);
   });
 }
-const LIST_FIELDS = new Set(['otherMeanings', 'derivatives', 'phrases', 'roots', 'examples', 'forms']);
+const LIST_FIELDS = new Set(['otherMeanings', 'derivatives', 'synonyms', 'antonyms', 'associations', 'phrases', 'roots', 'examples', 'forms']);
+const SUB_BULLET_FIELD_KEYS = new Set(['derivatives', 'synonyms', 'antonyms', 'associations']);
 const REVIEW_DAYS = [1, 2, 4, 7, 15, 30, 60, 120];
 const FSRS6_DEFAULT_WEIGHTS = [
   0.212, 1.2931, 2.3065, 8.2956,
@@ -134,15 +136,28 @@ function entryFields(raw = {}) {
       result[field] = clean(raw[field], field === 'term' || field === 'translation' ? 20000 : 2000);
     }
   }
+  if (typeof raw.mindmapMermaid === 'string' && raw.mindmapMermaid.trim()) {
+    result.mindmapMermaid = raw.mindmapMermaid.trim().slice(0, 4000);
+  }
   return result;
 }
 
 function isSentenceQuery(term) {
-  const words = term.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || [];
+  const text = clean(term || '', 20000);
+  if (!text) return false;
+  // 中文整句 / 长短语判定：含 >= 7 个汉字，或含 >= 4 个汉字且带中英文标点/换行，直接走汉译英整句通道
+  const hanCount = (text.match(/\p{Script=Han}/gu) || []).length;
+  const latinCount = (text.match(/[A-Za-z]/gu) || []).length;
+  if (hanCount > 0 && hanCount * 2 >= latinCount) {
+    if (hanCount >= 7) return true;
+    if (hanCount >= 4 && /[，。！？、；：,.;!?\n\r]/u.test(text)) return true;
+    return false;
+  }
+  const words = text.match(/[\p{L}\p{N}]+(?:['’\-][\p{L}\p{N}]+)*/gu) || [];
   if (words.length >= 4) return true;
-  if (words.length >= 2 && /[!?]$|[\n\r]/u.test(term)) return true;
-  if (words.length >= 3 && /\.$/u.test(term) && !/^(?:[A-Za-z]\.)+$/u.test(term)) return true;
-  return words.length >= 2 && /^(?:go|stop|keep|please|come|look|take|give|let|do|try|wait|turn|stay|be|don['’]t)\b/iu.test(term);
+  if (words.length >= 2 && /[!?]$|[\n\r]/u.test(text)) return true;
+  if (words.length >= 3 && /\.$/u.test(text) && !/^(?:[A-Za-z]\.)+$/u.test(text)) return true;
+  return words.length >= 2 && /^(?:go|stop|keep|please|come|look|take|give|let|do|try|wait|turn|stay|be|don['’]t)\b/iu.test(text);
 }
 
 function initialData(raw) {
@@ -525,6 +540,58 @@ function formatDerivativeBullet(rawItem) {
   return `  - ${markdownInline(cleaned)}`;
 }
 
+function sanitizeMermaidMindmapText(raw) {
+  return String(raw || '')
+    .replace(/[\r\n]+/gu, ' ')
+    .replace(/[()（）\[\]{}<>"'`#;]/gu, ' ')
+    .replace(/\s+/gu, ' ')
+    .trim();
+}
+
+function buildMindMapMermaidBlock(term, selectedNodes = []) {
+  const nodes = Array.isArray(selectedNodes) ? selectedNodes : [];
+  if (!nodes.length) return '';
+  const rootLabel = sanitizeMermaidMindmapText(term) || 'word';
+  const groupOrder = [
+    ['syn', '近义辨析'],
+    ['ant', '反义对照'],
+    ['fam', '同源词族'],
+    ['assoc', '形近联想'],
+  ];
+  const lines = ['```mermaid', 'mindmap', `  root((${rootLabel}))`];
+  let added = 0;
+  for (const [gid, label] of groupOrder) {
+    const grpItems = nodes.filter(n => n && n.group === gid && n.word);
+    if (!grpItems.length) continue;
+    lines.push(`    ${label}`);
+    for (const item of grpItems) {
+      const w = sanitizeMermaidMindmapText(item.word);
+      const cue = sanitizeMermaidMindmapText(item.cue);
+      if (!w) continue;
+      lines.push(`      ${cue ? `${w} · ${cue}` : w}`);
+      added++;
+    }
+  }
+  if (!added) return '';
+  lines.push('```');
+  return lines.join('\n');
+}
+
+function stripExistingMindmapMermaid(lines = []) {
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const t = String(lines[i] || '').trim();
+    if (/^```mermaid\s*$/iu.test(t) && /^\s*mindmap\s*$/iu.test(String(lines[i + 1] || ''))) {
+      let end = i + 2;
+      while (end < lines.length && !/^```\s*$/u.test(String(lines[end] || '').trim())) end++;
+      i = end;
+      continue;
+    }
+    out.push(lines[i]);
+  }
+  return out;
+}
+
 function markdownEntry(entry, sourceLink = '', heading = 3, options = {}) {
   const archiveBlock = Boolean(options.archiveBlock);
   const blockIndex = typeof options.blockIndex === 'number' && options.blockIndex > 0
@@ -540,7 +607,7 @@ function markdownEntry(entry, sourceLink = '', heading = 3, options = {}) {
   for (const [field, label] of Object.entries(FIELD_LABELS)) {
     if (field === 'term' || field === 'translation') continue;
     const value = entry[field];
-    if (field === 'derivatives') {
+    if (SUB_BULLET_FIELD_KEYS.has(field)) {
       const items = (Array.isArray(value) ? value : String(value || '').split(/\s*；\s*/u))
         .map(s => String(s || '').trim())
         .filter(Boolean);
@@ -560,6 +627,7 @@ function markdownEntry(entry, sourceLink = '', heading = 3, options = {}) {
     }
   }
   if (sourceLink) lines.push(`- **来源笔记**：${sourceLink}`);
+  if (entry.mindmapMermaid) lines.push('', entry.mindmapMermaid);
   if (archiveBlock) lines.push('', `^${wordBlockId(entry.term)}`);
   return lines.join('\n').trimEnd() + '\n';
 }
@@ -677,10 +745,23 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
   const customLines = [];
   let existingBlockId = '';
   let lastMetaLabel = '';
+  let inCustomFence = null;
 
   for (let i = matchIndex + 1; i <= endLineIndex; i++) {
     const raw = lineRecords[i].raw;
     const trimmed = raw.trim();
+    const fenceMarker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (fenceMarker) {
+      if (!inCustomFence) inCustomFence = fenceMarker[1];
+      else if (fenceMarker[1][0] === inCustomFence[0] && fenceMarker[1].length >= inCustomFence.length && !fenceMarker[2].trim()) inCustomFence = null;
+      lastMetaLabel = '';
+      customLines.push(raw);
+      continue;
+    }
+    if (inCustomFence) {
+      customLines.push(raw);
+      continue;
+    }
     if (!trimmed) {
       lastMetaLabel = '';
       continue;
@@ -710,7 +791,7 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
       } else if (!existingFields.has(meta[1])) {
         existingFields.set(meta[1], '');
       }
-    } else if (!existingFields.size && customLines.length === 0 && !/^[-*>#]/u.test(trimmed)) {
+    } else if (!existingFields.size && customLines.length === 0 && !/^[-*>#`~]/u.test(trimmed)) {
       lastMetaLabel = '';
       meaningParts.push(trimmed);
     } else {
@@ -755,11 +836,12 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
   if (mergedMeaning) rebuilt.push('', mergedMeaning);
 
   const alwaysShowLabels = archiveBlock ? new Set([FIELD_LABELS.roots, FIELD_LABELS.derivatives]) : new Set();
+  const subBulletLabels = new Set([...SUB_BULLET_FIELD_KEYS].map(k => FIELD_LABELS[k]));
   const orderedLabels = [...Object.entries(FIELD_LABELS).filter(([k]) => k !== 'term' && k !== 'translation').map(([, l]) => l), '来源笔记'];
   const metaLines = [];
   for (const label of orderedLabels) {
     const val = existingFields.get(label);
-    if (label === FIELD_LABELS.derivatives) {
+    if (subBulletLabels.has(label)) {
       const items = String(val || '').split(/\s*；\s*/u).map(s => unescapeMarkdownInline(s).trim()).filter(Boolean);
       if (items.length > 0) {
         metaLines.push(`- **${label}**：`);
@@ -774,7 +856,11 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
     }
   }
   if (metaLines.length) rebuilt.push('', ...metaLines);
-  if (customLines.length) rebuilt.push('', ...customLines);
+  const finalCustomLines = entry.mindmapMermaid
+    ? [...stripExistingMindmapMermaid(customLines), ...(customLines.length ? [''] : []), ...entry.mindmapMermaid.split('\n')]
+    : customLines;
+  while (finalCustomLines.length && !String(finalCustomLines[0]).trim()) finalCustomLines.shift();
+  if (finalCustomLines.length) rebuilt.push('', ...finalCustomLines);
   const finalBlockId = existingBlockId || (archiveBlock ? wordBlockId(entry.term) : '');
   if (finalBlockId) rebuilt.push('', `^${finalBlockId}`);
 

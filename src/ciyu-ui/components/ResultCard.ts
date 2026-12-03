@@ -2,6 +2,7 @@ import { appendHighlightedText, el } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
+import { buildWordMindMapCompactCard } from './WordMindMap';
 import type {
   ResultCardCallbacks,
   ResultCardProps,
@@ -21,6 +22,7 @@ export function createResultCard(
   let detailsExpanded = initialProps.detailsExpanded ?? true;
   let copiedFeedback = false;
   let copiedTimer: number | null = null;
+  let activeCompactMindMapNodeId: string | null = null;
 
   interface BilingualLineRow {
     badge?: string;
@@ -598,6 +600,30 @@ export function createResultCard(
       reading.appendChild(assistBox);
     }
 
+    // 搜词发散词网精简入口卡（位于词根词尾与派生词模块下方，点开弹出全屏单线思维导图）
+    if (
+      !props.compact &&
+      !isSentenceCard &&
+      !editing &&
+      entry.wordMindMap &&
+      entry.wordMindMap.status !== 'idle' &&
+      entry.wordMindMap.nodes.length > 0
+    ) {
+      reading.appendChild(
+        buildWordMindMapCompactCard({
+          entry,
+          state: entry.wordMindMap,
+          callbacks,
+          activeNodeId: activeCompactMindMapNodeId,
+          onSelectActiveNode: (nextId) => {
+            activeCompactMindMapNodeId = nextId;
+            render();
+          },
+          onOpenFullscreen: () => callbacks.onOpenMindMapFullscreen?.(),
+        })
+      );
+    }
+
     // 折叠详情：派生词、常用搭配、词根词缀、双语例句
     const hasDetails =
       entry.derivatives.length > 0 ||
@@ -826,6 +852,7 @@ export function createResultCard(
     update(nextProps) {
       if (nextProps.entry.id !== props.entry.id) {
         editing = false;
+        activeCompactMindMapNodeId = null;
       }
       if (nextProps.detailsExpanded !== undefined) {
         detailsExpanded = nextProps.detailsExpanded;

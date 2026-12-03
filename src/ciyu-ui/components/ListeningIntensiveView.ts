@@ -3,6 +3,7 @@ import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
+import { openListeningRingsModal } from './ListeningRingsModal';
 import type {
   ExamChoiceQuestion,
   ListeningIntensiveCallbacks,
@@ -215,6 +216,7 @@ export function createListeningIntensiveView(
   let secTabsLens: LiquidLensHandle | null = null;
   let transcriptModeLens: LiquidLensHandle | null = null;
   let scoreCalcCleanup: (() => void) | null = null;
+  let ringsModalCleanup: (() => void) | null = null;
   let lastScrollContext = '';
   let audioBarResizeObs: ResizeObserver | null = null;
   let lastAudioBarHeight = -1;
@@ -558,6 +560,8 @@ export function createListeningIntensiveView(
       lastShellSig = nextShellSig;
       scoreCalcCleanup?.();
       scoreCalcCleanup = null;
+      ringsModalCleanup?.();
+      ringsModalCleanup = null;
       secTabsLens?.destroy?.();
       secTabsEl = null;
       secTabsLens = null;
@@ -1354,6 +1358,38 @@ export function createListeningIntensiveView(
 
     const rightTools = el('div', 'ciyu-toolbar-actions ciyu-listening-top-actions');
 
+    const openRingsDirect = () => {
+      // 若尚未在纸质算分器中手动标错，则顺手预同步当前卷面已判错的线上题号
+      if (scoreCalcWrongs.size === 0) {
+        for (const g of props.groups) {
+          for (const q of g.questions) {
+            if (q.selectedKey && q.answerKey && q.selectedKey !== q.answerKey) {
+              scoreCalcWrongs.add(q.number);
+            }
+          }
+        }
+      }
+      ringsModalCleanup?.();
+      ringsModalCleanup = openListeningRingsModal({
+        paperTitle: props.paperTitle,
+        initialLevel: props.examLevel,
+        wrongSet: scoreCalcWrongs,
+        onChange: () => {
+          if (scoreCalcOpen) render();
+        },
+        onClose: () => {
+          ringsModalCleanup = null;
+        },
+      });
+    };
+
+    const ringsDirectBtn = el('button', 'ciyu-apple-wide-pill ciyu-rings-direct-pill');
+    ringsDirectBtn.type = 'button';
+    ringsDirectBtn.title = '一键调出 Apple 三环精密听力算分仪（60fps 动效 · 支持点击光柱调分）';
+    ringsDirectBtn.append(createIcon('activity-rings', 'sm'), el('span', undefined, '三环仪'));
+    ringsDirectBtn.addEventListener('click', () => openRingsDirect());
+    rightTools.appendChild(ringsDirectBtn);
+
     if (callbacks.onOpenInWideWorkspace) {
       const isWide = Boolean(props.isWideOpen);
       const wideBtn = el('button', 'ciyu-apple-wide-pill');
@@ -1461,6 +1497,13 @@ export function createListeningIntensiveView(
           scoreCalcOpen = !scoreCalcOpen;
           render();
         },
+      });
+
+      menuItems.push({
+        label: 'Apple 三环精密算分仪',
+        subtitle: '60fps 苹果表盘三环动效 · 点击 25 根加权光柱实时算分',
+        icon: 'activity-rings',
+        onSelect: () => openRingsDirect(),
       });
 
       if (callbacks.onOpenReader) {
@@ -2661,6 +2704,8 @@ export function createListeningIntensiveView(
       transcriptModeLens = null;
       scoreCalcCleanup?.();
       scoreCalcCleanup = null;
+      ringsModalCleanup?.();
+      ringsModalCleanup = null;
       audioBarResizeObs?.disconnect();
       audioBarResizeObs = null;
       root.remove();

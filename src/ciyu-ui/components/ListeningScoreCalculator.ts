@@ -2,17 +2,18 @@ import { el } from '../dom';
 import { createIcon } from '../icons';
 import { showCiyuToast } from '../toast';
 import { attachLiquidLens } from './LiquidSegmented';
+import { openListeningRingsModal } from './ListeningRingsModal';
 
 export type ListeningExamLevel = 'cet6' | 'cet4';
 
-interface SectionBlueprint {
+export interface ListeningSectionBlueprint {
   code: 'A' | 'B' | 'C';
   title: string;
   weight: number;
   groups: ReadonlyArray<{ label: string; numbers: number[] }>;
 }
 
-const BLUEPRINTS: Record<ListeningExamLevel, ReadonlyArray<SectionBlueprint>> = {
+const BLUEPRINTS: Record<ListeningExamLevel, ReadonlyArray<ListeningSectionBlueprint>> = {
   cet6: [
     {
       code: 'A',
@@ -80,9 +81,74 @@ export interface ListeningScoreCalcOptions {
   paperTitle?: string;
   initialLevel?: ListeningExamLevel;
   wrongSet: Set<number>;
+  uncertainSet?: Set<number>;
   getOnlineWrongNumbers?: () => number[];
   onClose?: () => void;
   registerCleanup?: (fn: () => void) => void;
+}
+
+export interface ListeningSectionScoreSummary {
+  code: 'A' | 'B' | 'C';
+  earned: number;
+  max: number;
+  wrongCount: number;
+  totalCount: number;
+}
+
+export interface ListeningScoreSummary {
+  roundedEarned: number;
+  roundedMax: number;
+  pct: number;
+  grade: {
+    label: string;
+    tone: 'ok' | 'accent' | 'warn' | 'danger';
+    cls: string;
+  };
+  perSection: ListeningSectionScoreSummary[];
+}
+
+export function getListeningBlueprint(level: ListeningExamLevel): ReadonlyArray<ListeningSectionBlueprint> {
+  return BLUEPRINTS[level];
+}
+
+export function computeListeningScoreSummary(
+  level: ListeningExamLevel,
+  wrongSet: ReadonlySet<number>
+): ListeningScoreSummary {
+  const sections = BLUEPRINTS[level];
+  let totalMax = 0;
+  let totalEarned = 0;
+  const perSection: ListeningSectionScoreSummary[] = [];
+
+  for (const sec of sections) {
+    const nums = sec.groups.flatMap((g) => g.numbers);
+    const wrongCount = nums.filter((n) => wrongSet.has(n)).length;
+    const max = nums.length * sec.weight;
+    const earned = (nums.length - wrongCount) * sec.weight;
+    totalMax += max;
+    totalEarned += earned;
+    perSection.push({
+      code: sec.code,
+      earned,
+      max,
+      wrongCount,
+      totalCount: nums.length,
+    });
+  }
+
+  const roundedEarned = Math.round(totalEarned * 10) / 10;
+  const roundedMax = Math.round(totalMax * 10) / 10;
+  const pct = totalMax > 0 ? Math.round((totalEarned / totalMax) * 100) : 0;
+  const grade =
+    roundedEarned >= 210
+      ? { label: '优秀', tone: 'ok' as const, cls: 'ciyu-badge ciyu-badge--ok' }
+      : roundedEarned >= 180
+        ? { label: '良好', tone: 'accent' as const, cls: 'ciyu-badge ciyu-badge--accent' }
+        : roundedEarned >= 149.1
+          ? { label: '及格', tone: 'warn' as const, cls: 'ciyu-badge ciyu-badge--warn' }
+          : { label: '待加强', tone: 'danger' as const, cls: 'ciyu-badge ciyu-badge--danger' };
+
+  return { roundedEarned, roundedMax, pct, grade, perSection };
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -92,49 +158,11 @@ const SCORE_RING_CIRCUMFERENCE = 2 * Math.PI * SCORE_RING_RADIUS;
 export function createListeningScoreCalculator(options: ListeningScoreCalcOptions): HTMLElement {
   let level: ListeningExamLevel = options.initialLevel ?? 'cet6';
   const wrongSet = options.wrongSet;
+  let closeRingsModal: (() => void) | null = null;
   const card = el('section', 'ciyu-surface ciyu-score-calc-card');
 
-  function computeSummary() {
-    const sections = BLUEPRINTS[level];
-    let totalMax = 0;
-    let totalEarned = 0;
-    const perSection: Array<{
-      code: string;
-      earned: number;
-      max: number;
-      wrongCount: number;
-      totalCount: number;
-    }> = [];
-
-    for (const sec of sections) {
-      const nums = sec.groups.flatMap((g) => g.numbers);
-      const wrongCount = nums.filter((n) => wrongSet.has(n)).length;
-      const max = nums.length * sec.weight;
-      const earned = (nums.length - wrongCount) * sec.weight;
-      totalMax += max;
-      totalEarned += earned;
-      perSection.push({
-        code: sec.code,
-        earned,
-        max,
-        wrongCount,
-        totalCount: nums.length,
-      });
-    }
-
-    const roundedEarned = Math.round(totalEarned * 10) / 10;
-    const roundedMax = Math.round(totalMax * 10) / 10;
-    const pct = totalMax > 0 ? Math.round((totalEarned / totalMax) * 100) : 0;
-    const grade =
-      roundedEarned >= 210
-        ? { label: '优秀', tone: 'ok' as const, cls: 'ciyu-badge ciyu-badge--ok' }
-        : roundedEarned >= 180
-          ? { label: '良好', tone: 'accent' as const, cls: 'ciyu-badge ciyu-badge--accent' }
-          : roundedEarned >= 149.1
-            ? { label: '及格', tone: 'warn' as const, cls: 'ciyu-badge ciyu-badge--warn' }
-            : { label: '待加强', tone: 'danger' as const, cls: 'ciyu-badge ciyu-badge--danger' };
-
-    return { roundedEarned, roundedMax, pct, grade, perSection };
+  function computeSummary(): ListeningScoreSummary {
+    return computeListeningScoreSummary(level, wrongSet);
   }
 
   // 1. 持久顶栏：保留 Liquid Glass 分段胶囊实例，切换六级/四级时不销毁透镜以保证丝滑弹簧滑移与拖动折射
@@ -188,8 +216,38 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       }
     },
   });
-  options.registerCleanup?.(() => levelLens.destroy?.());
-  headRight.appendChild(levelSwitch);
+  options.registerCleanup?.(() => {
+    levelLens.destroy?.();
+    closeRingsModal?.();
+    closeRingsModal = null;
+  });
+
+  function launchRingsModal(): void {
+    closeRingsModal?.();
+    closeRingsModal = openListeningRingsModal({
+      paperTitle: options.paperTitle,
+      initialLevel: level,
+      wrongSet,
+      uncertainSet: options.uncertainSet,
+      onChange: (nextLevel) => {
+        if (nextLevel !== level) {
+          level = nextLevel;
+          syncLevelButtons();
+        }
+        renderBody();
+      },
+      onClose: () => {
+        closeRingsModal = null;
+      },
+    });
+  }
+
+  const ringsTopBtn = el('button', 'ciyu-mini-btn ciyu-rings-trigger-btn');
+  ringsTopBtn.type = 'button';
+  ringsTopBtn.title = '展开 Apple 三环精密算分仪（60fps 动效）';
+  ringsTopBtn.append(createIcon('activity-rings', 'sm'), el('span', undefined, '三环仪'));
+  ringsTopBtn.addEventListener('click', () => launchRingsModal());
+  headRight.append(ringsTopBtn, levelSwitch);
 
   if (options.onClose) {
     const closeBtn = el('button', 'ciyu-icon-btn');
@@ -198,6 +256,8 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     closeBtn.appendChild(createIcon('x', 'sm'));
     closeBtn.addEventListener('click', () => {
       levelLens.destroy?.();
+      closeRingsModal?.();
+      closeRingsModal = null;
       options.onClose?.();
     });
     headRight.appendChild(closeBtn);
@@ -205,11 +265,14 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
 
   head.append(titleWrap, headRight);
 
-  // 2. 持久分数总览条 + Apple Fitness 风格 SVG 分数环（点选题号时圆环弧度与等级色实时丝滑过渡）
+  // 2. 持久分数总览条 + Apple Fitness 风格 SVG 分数环（点击小环也可一键唤出全屏三环算分仪）
   const hero = el('div', 'ciyu-score-calc-hero');
   const heroLead = el('div', 'ciyu-score-hero-lead');
 
-  const ringWrap = el('div', 'ciyu-score-ring ciyu-score-ring--ok');
+  const ringWrap = el('button', 'ciyu-score-ring ciyu-score-ring--ok ciyu-score-ring--interactive');
+  ringWrap.type = 'button';
+  ringWrap.title = '点击展开 Apple 三环精密算分仪';
+  ringWrap.addEventListener('click', () => launchRingsModal());
   const ringSvg = document.createElementNS(SVG_NS, 'svg');
   ringSvg.setAttribute('viewBox', '0 0 72 72');
   ringSvg.setAttribute('class', 'ciyu-score-ring-svg');
@@ -253,7 +316,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     const clampedPct = Math.max(0, Math.min(100, pct));
     const nextOffset = SCORE_RING_CIRCUMFERENCE * (1 - clampedPct / 100);
 
-    ringWrap.className = `ciyu-score-ring ciyu-score-ring--${grade.tone}`;
+    ringWrap.className = `ciyu-score-ring ciyu-score-ring--${grade.tone} ciyu-score-ring--interactive`;
     ringPctEl.textContent = `${clampedPct}%`;
     if (!ringInitialized) {
       ringInitialized = true;
@@ -384,7 +447,13 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       renderBody();
     });
 
-    footActions.append(copyBtn, resetBtn);
+    const ringsFootBtn = el('button', 'ciyu-mini-btn ciyu-rings-trigger-btn');
+    ringsFootBtn.type = 'button';
+    ringsFootBtn.title = '以 Apple 深空三环精密仪表盘展示本次听力得分';
+    ringsFootBtn.append(createIcon('activity-rings', 'sm'), el('span', undefined, '三环算分仪'));
+    ringsFootBtn.addEventListener('click', () => launchRingsModal());
+
+    footActions.append(ringsFootBtn, copyBtn, resetBtn);
     foot.appendChild(footActions);
     bodyWrap.appendChild(foot);
   }

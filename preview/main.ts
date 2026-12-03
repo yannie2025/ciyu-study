@@ -182,10 +182,40 @@ const sidebarState: CiyuSidebarProps = {
     edgeRefraction: true,
   },
   lookup: {
-    query: 'sustainable',
+    query: 'curious',
     status: 'success',
-    result: { ...SYNTHETIC_WORD_BANK['sustainable'] },
-    recentQueries: ['sustainable'],
+    result: {
+      ...SYNTHETIC_WORD_BANK['sustainable'],
+      id: 'pv-curious',
+      term: 'curious',
+      phoneticUs: '/ˈkjʊr.i.əs/',
+      partsOfSpeech: ['adj.'],
+      senses: [{ partOfSpeech: 'adj.', meaningZh: '好奇的；求知欲强的；奇特的' }],
+      wordMindMap: {
+        status: 'ready',
+        word: 'curious',
+        meaningCue: '好奇的；求知欲强的',
+        source: '离线四六级/考研词网',
+        aiEnhanced: false,
+        trail: ['curious'],
+        nodes: [
+          { id: 'syn-inquisitive', group: 'syn', word: 'inquisitive', phonetic: 'ɪnˈkwɪzətɪv', cue: '爱刨根问底', selected: true },
+          { id: 'syn-eager', group: 'syn', word: 'eager', phonetic: 'ˈiːɡər', cue: '热切渴望的', selected: false },
+          { id: 'syn-nosy', group: 'syn', word: 'nosy', phonetic: 'ˈnoʊzi', cue: '爱打听的(贬)', selected: false },
+          { id: 'syn-eccentric', group: 'syn', word: 'eccentric', phonetic: 'ɪkˈsentrɪk', cue: '古怪奇特的', selected: false },
+          { id: 'ant-indifferent', group: 'ant', word: 'indifferent', phonetic: 'ɪnˈdɪfrənt', cue: '漠不关心的', selected: true },
+          { id: 'ant-apathetic', group: 'ant', word: 'apathetic', phonetic: 'ˌæpəˈθetɪk', cue: '冷漠无感的', selected: false },
+          { id: 'ant-detached', group: 'ant', word: 'detached', phonetic: 'dɪˈtætʃt', cue: '超然抽离的', selected: false },
+          { id: 'fam-curiosity', group: 'fam', word: 'curiosity', phonetic: 'ˌkjʊriˈɑːsəti', cue: 'n. 好奇心', selected: false },
+          { id: 'fam-curiously', group: 'fam', word: 'curiously', phonetic: 'ˈkjʊriəsli', cue: 'adv. 好奇地', selected: false },
+          { id: 'fam-incurious', group: 'fam', word: 'incurious', phonetic: 'ɪnˈkjʊriəs', cue: '不好奇的', selected: false },
+          { id: 'assoc-furious', group: 'assoc', word: 'furious', phonetic: 'ˈfjʊriəs', cue: '形近 · 狂怒的', selected: false },
+          { id: 'assoc-investigate', group: 'assoc', word: 'investigate', phonetic: 'ɪnˈvestɪɡeɪt', cue: '深入调查探究', selected: false },
+          { id: 'assoc-out', group: 'assoc', word: 'out of curiosity', cue: '搭配 · 出于好奇', selected: false },
+        ],
+      },
+    },
+    recentQueries: ['curious', 'sustainable'],
     targetNotePath: workspaceState.activePaper!.notePath!,
     detailsExpanded: true,
     activeModelName: 'qwen2.5:3b',
@@ -1396,6 +1426,31 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
   lookup: {
     onSearch(q) {
       sidebarState.lookup.query = q;
+      syncAll();
+    },
+    onToggleMindMapNode(_entryId, nodeId) {
+      const mm = sidebarState.lookup.result?.wordMindMap;
+      if (!mm) return;
+      mm.nodes = mm.nodes.map((n) => (n.id === nodeId ? { ...n, selected: !n.selected } : n));
+      syncAll();
+    },
+    onToggleAllMindMapNodes(_entryId, selected, groups) {
+      const mm = sidebarState.lookup.result?.wordMindMap;
+      if (!mm) return;
+      const gs = groups?.length ? new Set(groups) : null;
+      mm.nodes = mm.nodes.map((n) => (!gs || gs.has(n.group) ? { ...n, selected } : n));
+      syncAll();
+    },
+    onJumpMindMapWord(word) {
+      const mm = sidebarState.lookup.result?.wordMindMap;
+      if (!mm || !sidebarState.lookup.result) return;
+      const idx = mm.trail.findIndex((w) => w.toLowerCase() === word.toLowerCase());
+      mm.trail = idx >= 0 ? mm.trail.slice(0, idx + 1) : [...mm.trail, word];
+      mm.word = word;
+      sidebarState.lookup.query = word;
+      sidebarState.lookup.result.term = word;
+      sidebarState.lookup.mindMapBackWord = mm.trail.length > 1 ? mm.trail[mm.trail.length - 2] : null;
+      sidebarState.lookup.mindMapRootWord = mm.trail.length > 1 ? mm.trail[0] : null;
       syncAll();
     },
     onEditAll() {

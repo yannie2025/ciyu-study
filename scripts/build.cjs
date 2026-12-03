@@ -41,6 +41,12 @@ for (const packId of ['common', 'cet6']) {
   const srcJson = readFileSync(join(project, 'dictionaries', `${packId}.json`));
   writeFileSync(join(dictOut, `${packId}.json.gz`), gzipSync(srcJson, { level: 9 }));
 }
+for (const extra of ['pinyin-map', 'wordnet-core']) {
+  try {
+    const extraSrc = readFileSync(join(project, 'dictionaries', `${extra}.json`));
+    writeFileSync(join(dictOut, `${extra}.json.gz`), gzipSync(extraSrc, { level: 9 }));
+  } catch {}
+}
 
 // 内置四六级双语听力原文与听力题目译文（gzip 预压缩，开箱即用、跨平台支持 macOS/Win/Linux/iPadOS）
 const transcriptSrcDir = join(project, 'transcripts');

@@ -4,6 +4,7 @@ import type {
   LookupSuggestion,
   LookupViewCallbacks,
   LookupViewProps,
+  PinyinCandidate,
   ReverseLookupItem,
   ReverseLookupResult,
   ReversePosBucket,
@@ -12,6 +13,10 @@ import type {
 import { nativeLookupButtons, speechButton, updateSpeechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createResultCard } from './ResultCard';
+import {
+  createWordMindMapFullscreenOverlay,
+  type FullscreenStarfieldHandle,
+} from './WordMindMap';
 
 type ReverseFilterKey = 'all' | 'exact' | ReversePosBucket;
 
@@ -61,6 +66,8 @@ export function createLookupView(
   let props = initialProps;
   let resultCardHandle: ReturnType<typeof createResultCard> | null = null;
   let reverseFilterLens: LiquidLensHandle | null = null;
+  let mindMapFsOpen = false;
+  let mindMapFsHandle: FullscreenStarfieldHandle | null = null;
   let activeSuggestionIndex = -1;
   let lastSuggestionsSig = '';
   let lastReverseQuery = '';
@@ -320,24 +327,123 @@ export function createLookupView(
     ocrPanel.appendChild(card);
   }
 
+  function closeMindMapFullscreen(): void {
+    mindMapFsOpen = false;
+    mindMapFsHandle?.destroy();
+    mindMapFsHandle = null;
+  }
+
+  function syncMindMapFullscreen(): void {
+    if (!mindMapFsOpen) {
+      if (mindMapFsHandle) {
+        mindMapFsHandle.destroy();
+        mindMapFsHandle = null;
+      }
+      return;
+    }
+    if (props.status === 'loading') {
+      // 全屏内跳词加载过渡态保持浮层存活，避免闪烁关闭
+      return;
+    }
+    if (props.status === 'success' && props.result?.wordMindMap?.nodes?.length) {
+      if (mindMapFsHandle) {
+        mindMapFsHandle.update(props.result, props.result.wordMindMap, callbacks);
+      } else {
+        mindMapFsHandle = createWordMindMapFullscreenOverlay(
+          props.result,
+          props.result.wordMindMap,
+          callbacks,
+          closeMindMapFullscreen
+        );
+      }
+      return;
+    }
+    closeMindMapFullscreen();
+  }
+
   function renderReverseBackBar(): void {
     const backQuery = props.status === 'success' ? props.reverseBackQuery : null;
-    if (!backQuery || !callbacks.onReturnToReverse) {
+    const mindMapBack = props.status === 'success' ? props.mindMapBackWord : null;
+    const hasReverseBack = Boolean(backQuery && callbacks.onReturnToReverse);
+    const hasMindMapBack = Boolean(mindMapBack && callbacks.onJumpMindMapWord);
+
+    if (!hasReverseBack && !hasMindMapBack) {
       reverseBackBar.hidden = true;
       reverseBackBar.replaceChildren();
       return;
     }
     reverseBackBar.hidden = false;
     reverseBackBar.replaceChildren();
-    const backBtn = el('button', 'ciyu-reverse-back-btn');
-    backBtn.type = 'button';
-    const countLabel = props.reverseBackCount ? `（共 ${props.reverseBackCount} 词）` : '';
-    backBtn.append(
-      createIcon('arrow-left', 'sm'),
-      el('span', undefined, `返回「${backQuery}」全部英文${countLabel}`)
-    );
-    backBtn.addEventListener('click', () => callbacks.onReturnToReverse?.());
-    reverseBackBar.appendChild(backBtn);
+
+    if (hasMindMapBack && mindMapBack) {
+      const mmBackBtn = el('button', 'ciyu-reverse-back-btn');
+      mmBackBtn.type = 'button';
+      mmBackBtn.append(
+        createIcon('arrow-left', 'sm'),
+        el('span', undefined, `返回「${mindMapBack}」词网`)
+      );
+      mmBackBtn.addEventListener('click', () => callbacks.onJumpMindMapWord?.(mindMapBack));
+      reverseBackBar.appendChild(mmBackBtn);
+
+      if (
+        props.mindMapRootWord &&
+        props.mindMapRootWord.toLowerCase() !== mindMapBack.toLowerCase()
+      ) {
+        const rootWord = props.mindMapRootWord;
+        const rootBtn = el('button', 'ciyu-mm-back-root-btn', `回起点 ${rootWord}`);
+        rootBtn.type = 'button';
+        rootBtn.addEventListener('click', () => callbacks.onJumpMindMapWord?.(rootWord));
+        reverseBackBar.appendChild(rootBtn);
+      }
+    }
+
+    if (hasReverseBack && backQuery) {
+      const backBtn = el('button', 'ciyu-reverse-back-btn');
+      backBtn.type = 'button';
+      const countLabel = props.reverseBackCount ? `（共 ${props.reverseBackCount} 词）` : '';
+      backBtn.append(
+        createIcon('arrow-left', 'sm'),
+        el('span', undefined, `返回「${backQuery}」全部英文${countLabel}`)
+      );
+      backBtn.addEventListener('click', () => callbacks.onReturnToReverse?.());
+      reverseBackBar.appendChild(backBtn);
+    }
+  }
+
+  function buildPinyinSwitcher(
+    candidates: PinyinCandidate[],
+    activeZh: string,
+    formattedPinyin?: string,
+    sourceQuery?: string,
+    onPick?: (zh: string) => void
+  ): HTMLElement {
+    const bar = el('div', 'ciyu-pinyin-bar');
+    const tagText = formattedPinyin
+      ? `拼音 · ${formattedPinyin}`
+      : sourceQuery
+        ? `拼音 · ${sourceQuery}`
+        : '拼音识别';
+    bar.appendChild(el('span', 'ciyu-pinyin-tag', tagText));
+
+    const chips = el('div', 'ciyu-pinyin-chips');
+    for (const cand of candidates.slice(0, 6)) {
+      const isAct = cand.zh === activeZh;
+      const chip = el(
+        'button',
+        isAct ? 'ciyu-pinyin-chip ciyu-pinyin-chip--active' : 'ciyu-pinyin-chip'
+      );
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(isAct));
+      chip.title = `查看「${cand.zh}」对应的 ${cand.hitCount} 个英文词`;
+      chip.append(
+        el('span', 'ciyu-pinyin-chip-zh', cand.zh),
+        el('span', 'ciyu-pinyin-chip-count', String(cand.hitCount))
+      );
+      chip.addEventListener('click', () => onPick?.(cand.zh));
+      chips.appendChild(chip);
+    }
+    bar.appendChild(chips);
+    return bar;
   }
 
   function renderReverseStage(rev: ReverseLookupResult): void {
@@ -369,6 +475,22 @@ export function createLookupView(
       head.appendChild(aiBtn);
     }
     card.appendChild(head);
+
+    if (rev.pinyinCandidates && rev.pinyinCandidates.length > 0) {
+      card.appendChild(
+        buildPinyinSwitcher(
+          rev.pinyinCandidates,
+          rev.query,
+          rev.pinyinFormatted,
+          rev.pinyinSourceQuery,
+          (zh) => {
+            if (zh !== rev.query) {
+              callbacks.onPickPinyinCandidate?.(zh, true);
+            }
+          }
+        )
+      );
+    }
 
     // 2. 词性与精准度筛选条（仅在有多类结果时出现，方便快速定位动词/形容词/名词等）
     const posCounts: Record<ReversePosBucket, number> = {
@@ -576,6 +698,7 @@ export function createLookupView(
   function renderStage(): void {
     renderOcrPanel();
     renderReverseBackBar();
+    syncMindMapFullscreen();
     const isLongSelection =
       (props.query.includes('\n') || props.query.length > 70) &&
       (props.status === 'success' || props.status === 'loading');
@@ -629,19 +752,34 @@ export function createLookupView(
       if (sugs.length > 0 && input.value.trim().length > 0) {
         const isCorrection = props.suggestionsKind === 'correction';
         const isReverseLive = props.suggestionsKind === 'reverse';
+        const isPinyinLive = props.suggestionsKind === 'pinyin';
         const trimmedInput = input.value.trim();
-        const highlightTokens = isReverseLive ? trimmedInput.split(/\s+/u).filter(Boolean) : undefined;
+        const pinyinZh = props.suggestionsPinyinZh || sugs[0]?.pinyinZh || '';
+        const highlightTokens = isReverseLive
+          ? trimmedInput.split(/\s+/u).filter(Boolean)
+          : isPinyinLive && pinyinZh
+            ? [pinyinZh]
+            : undefined;
         const card = el('div', 'ciyu-surface ciyu-suggest-card');
         const head = el('div', 'ciyu-suggest-head');
         const headLeft = el('div', 'ciyu-suggest-head-left');
-        const headIcon = createIcon(isReverseLive ? 'languages' : isCorrection ? 'sparkles' : 'search', 'sm');
+        const headIcon = createIcon(
+          isReverseLive ? 'languages' : isCorrection || isPinyinLive ? 'sparkles' : 'search',
+          'sm'
+        );
         headIcon.classList.add('ciyu-suggest-head-icon');
         headLeft.append(
           headIcon,
           el(
             'span',
-            isCorrection || isReverseLive ? 'ciyu-badge ciyu-badge--accent' : 'ciyu-section-label',
-            isReverseLive ? '汉译英反查' : isCorrection ? '猜你可能想搜' : '词库联想'
+            isCorrection || isReverseLive || isPinyinLive ? 'ciyu-badge ciyu-badge--accent' : 'ciyu-section-label',
+            isReverseLive
+              ? '汉译英反查'
+              : isPinyinLive
+                ? `猜你想搜 · ${pinyinZh}`
+                : isCorrection
+                  ? '猜你可能想搜'
+                  : '词库联想'
           )
         );
         const totalReverse = props.suggestionsTotalCount || sugs.length;
@@ -650,10 +788,28 @@ export function createLookupView(
           el(
             'span',
             'ciyu-suggest-hint',
-            isReverseLive ? `共 ${totalReverse} 词 · 回车查全部` : '点击或 ↑↓ 选择'
+            isReverseLive || isPinyinLive ? `共 ${totalReverse} 词 · 回车查全部` : '点击或 ↑↓ 选择'
           )
         );
         card.appendChild(head);
+
+        if (isPinyinLive && props.suggestionsPinyinCandidates && props.suggestionsPinyinCandidates.length > 0) {
+          card.appendChild(
+            buildPinyinSwitcher(
+              props.suggestionsPinyinCandidates,
+              pinyinZh,
+              props.suggestionsPinyinFormatted,
+              trimmedInput,
+              (zh) => {
+                if (zh !== pinyinZh) {
+                  callbacks.onPickPinyinCandidate?.(zh, false);
+                } else {
+                  callbacks.onPickPinyinCandidate?.(zh, true);
+                }
+              }
+            )
+          );
+        }
 
         const list = el('ul', 'ciyu-suggest-list');
         list.setAttribute('role', 'listbox');
@@ -670,6 +826,21 @@ export function createLookupView(
             createIcon('arrow-up-right', 'sm')
           );
           viewAllBtn.addEventListener('click', () => callbacks.onSearch?.(trimmedInput));
+          card.appendChild(viewAllBtn);
+        } else if (isPinyinLive && pinyinZh) {
+          const viewAllBtn = el('button', 'ciyu-suggest-viewall-btn');
+          viewAllBtn.type = 'button';
+          viewAllBtn.append(
+            el('span', undefined, `查看「${pinyinZh}」全部 ${totalReverse} 个英文词`),
+            createIcon('arrow-up-right', 'sm')
+          );
+          viewAllBtn.addEventListener('click', () => {
+            if (callbacks.onPickPinyinCandidate) {
+              callbacks.onPickPinyinCandidate(pinyinZh, true);
+            } else {
+              callbacks.onSearch?.(pinyinZh);
+            }
+          });
           card.appendChild(viewAllBtn);
         }
 
@@ -768,12 +939,24 @@ export function createLookupView(
       const card = el('div', sugs.length > 0 ? 'ciyu-surface ciyu-dym-card' : 'ciyu-surface ciyu-state-card');
 
       if (sugs.length > 0) {
+        const isPinyinMiss = props.suggestionsKind === 'pinyin';
+        const pinyinZh = props.suggestionsPinyinZh || sugs[0]?.pinyinZh || '';
+        const missHlTokens = isPinyinMiss && pinyinZh ? [pinyinZh] : undefined;
         const top = sugs[0];
         const hero = el('div', 'ciyu-dym-hero');
         const eyebrow = el('div', 'ciyu-dym-eyebrow');
         const spark = createIcon('sparkles', 'sm');
         spark.classList.add('ciyu-suggest-head-icon');
-        eyebrow.append(spark, el('span', undefined, '猜你可能想搜'));
+        eyebrow.append(
+          spark,
+          el(
+            'span',
+            undefined,
+            isPinyinMiss && pinyinZh
+              ? `猜你可能想搜「${pinyinZh}」${props.suggestionsPinyinFormatted ? ` (${props.suggestionsPinyinFormatted})` : ''}`
+              : '猜你可能想搜'
+          )
+        );
 
         const heroBtn = el('button', 'ciyu-dym-hero-btn');
         heroBtn.type = 'button';
@@ -785,26 +968,64 @@ export function createLookupView(
         }
         heroLeft.appendChild(heroTop);
         if (top.meaningZh) {
-          heroLeft.appendChild(el('span', 'ciyu-dym-hero-gloss', top.meaningZh));
+          const heroGloss = el('span', 'ciyu-dym-hero-gloss');
+          if (missHlTokens) {
+            appendHighlightedChinese(heroGloss, top.meaningZh, missHlTokens);
+          } else {
+            heroGloss.textContent = top.meaningZh;
+          }
+          heroLeft.appendChild(heroGloss);
         }
         const heroRight = el('span', 'ciyu-dym-hero-cta');
         heroRight.append(el('span', undefined, '直查'), createIcon('arrow-up-right', 'sm'));
         heroBtn.append(heroLeft, heroRight);
         heroBtn.addEventListener('click', () => pickSuggestion(top.word));
 
-        hero.append(eyebrow, heroBtn);
+        hero.append(eyebrow);
+        if (isPinyinMiss && props.suggestionsPinyinCandidates && props.suggestionsPinyinCandidates.length > 0) {
+          hero.appendChild(
+            buildPinyinSwitcher(
+              props.suggestionsPinyinCandidates,
+              pinyinZh,
+              props.suggestionsPinyinFormatted,
+              props.query,
+              (zh) => callbacks.onPickPinyinCandidate?.(zh, true)
+            )
+          );
+        }
+        hero.append(heroBtn);
         card.appendChild(hero);
 
         if (sugs.length > 1) {
           const moreWrap = el('div', 'ciyu-dym-more');
-          moreWrap.appendChild(el('span', 'ciyu-section-label', '其他相近词条'));
+          moreWrap.appendChild(
+            el('span', 'ciyu-section-label', isPinyinMiss && pinyinZh ? `更多「${pinyinZh}」对应英文` : '其他相近词条')
+          );
           const list = el('ul', 'ciyu-suggest-list');
           list.setAttribute('role', 'listbox');
           for (const item of sugs.slice(1)) {
-            list.appendChild(buildSuggestionRow(item));
+            list.appendChild(buildSuggestionRow(item, undefined, missHlTokens));
           }
           moreWrap.appendChild(list);
           card.appendChild(moreWrap);
+        }
+
+        if (isPinyinMiss && pinyinZh) {
+          const totalPy = props.suggestionsTotalCount || sugs.length;
+          const viewAllBtn = el('button', 'ciyu-suggest-viewall-btn');
+          viewAllBtn.type = 'button';
+          viewAllBtn.append(
+            el('span', undefined, `查看「${pinyinZh}」全部 ${totalPy} 个英文词`),
+            createIcon('arrow-up-right', 'sm')
+          );
+          viewAllBtn.addEventListener('click', () => {
+            if (callbacks.onPickPinyinCandidate) {
+              callbacks.onPickPinyinCandidate(pinyinZh, true);
+            } else {
+              callbacks.onSearch?.(pinyinZh);
+            }
+          });
+          card.appendChild(viewAllBtn);
         }
 
         const fallback = el('div', 'ciyu-dym-fallback');
@@ -905,7 +1126,13 @@ export function createLookupView(
           detailsExpanded: props.detailsExpanded,
           isSpeaking: props.isSpeaking,
         },
-        callbacks
+        {
+          ...callbacks,
+          onOpenMindMapFullscreen: () => {
+            mindMapFsOpen = true;
+            syncMindMapFullscreen();
+          },
+        }
       );
       stage.appendChild(resultCardHandle.element);
     }
@@ -921,6 +1148,7 @@ export function createLookupView(
       renderStage();
     },
     destroy() {
+      closeMindMapFullscreen();
       reverseFilterLens?.destroy?.();
       reverseFilterLens = null;
       resultCardHandle?.destroy();

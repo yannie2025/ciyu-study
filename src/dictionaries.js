@@ -328,7 +328,9 @@ function isChineseLookupQuery(value) {
   if (!hanMatches || hanMatches.length === 0) return false;
   if (/[a-zA-Z]{2,}/u.test(cleaned)) return false;
   if (/[。！？!?].*\p{Script=Han}/u.test(cleaned)) return false;
-  if (hanMatches.length > 14 && /[，、；,;]/u.test(cleaned)) return false;
+  // 与 isSentenceQuery 对齐：>= 7 汉字或 >= 4 汉字且含标点直接判定为汉译英整句，避免落入词典反查死角
+  if (hanMatches.length >= 7) return false;
+  if (hanMatches.length >= 4 && /[，。！？、；：,.;!?\n\r]/u.test(cleaned)) return false;
   return true;
 }
 
@@ -372,6 +374,90 @@ function parseZhTranslationLines(rawTranslation) {
   return parsed;
 }
 
+const PINYIN_SYLLABLES = new Set((
+  'a ai an ang ao ' +
+  'ba bai ban bang bao bei ben beng bi bian biao bie bin bing bo bu ' +
+  'ca cai can cang cao ce cen ceng cha chai chan chang chao che chen cheng chi chong chou chu chua chuai chuan chuang chui chun chuo ci cong cou cu cuan cui cun cuo ' +
+  'da dai dan dang dao de dei den deng di dia dian diao die ding diu dong dou du duan dui dun duo ' +
+  'e ei en eng er ' +
+  'fa fan fang fei fen feng fo fou fu ' +
+  'ga gai gan gang gao ge gei gen geng gong gou gu gua guai guan guang gui gun guo ' +
+  'ha hai han hang hao he hei hen heng hong hou hu hua huai huan huang hui hun huo ' +
+  'ji jia jian jiang jiao jie jin jing jiong jiu ju juan jue jun ' +
+  'ka kai kan kang kao ke kei ken keng kong kou ku kua kuai kuan kuang kui kun kuo ' +
+  'la lai lan lang lao le lei leng li lia lian liang liao lie lin ling liu lo long lou lu luan lue lun luo lv lve ' +
+  'ma mai man mang mao me mei men meng mi mian miao mie min ming miu mo mou mu ' +
+  'na nai nan nang nao ne nei nen neng ni nian niang niao nie nin ning niu nong nou nu nuan nue nun nuo nv nve ' +
+  'o ou ' +
+  'pa pai pan pang pao pei pen peng pi pian piao pie pin ping po pou pu ' +
+  'qi qia qian qiang qiao qie qin qing qiong qiu qu quan que qun ' +
+  'ran rang rao re ren reng ri rong rou ru rua ruan rui run ruo ' +
+  'sa sai san sang sao se sen seng sha shai shan shang shao she shei shen sheng shi shou shu shua shuai shuan shuang shui shun shuo si song sou su suan sui sun suo ' +
+  'ta tai tan tang tao te tei teng ti tian tiao tie ting tong tou tu tuan tui tun tuo ' +
+  'wa wai wan wang wei wen weng wo wu ' +
+  'xi xia xian xiang xiao xie xin xing xiong xiu xu xuan xue xun ' +
+  'ya yan yang yao ye yi yin ying yo yong you yu yuan yue yun ' +
+  'za zai zan zang zao ze zei zen zeng zha zhai zhan zhang zhao zhe zhei zhen zheng zhi zhong zhou zhu zhua zhuai zhuan zhuang zhui zhun zhuo zi zong zou zu zuan zui zun zuo'
+).split(' '));
+
+function normalizePinyinInput(raw) {
+  const cleaned = String(raw || '').normalize('NFKC').trim().toLowerCase().replace(/[‘’]/gu, "'");
+  if (!cleaned || cleaned.length > 36) return null;
+  if (!/^[a-z][a-z' ]*[a-z]$/u.test(cleaned)) return null;
+  const parts = cleaned.split(/['\s]+/u).filter(Boolean);
+  if (!parts.length || parts.length > 8) return null;
+  const compact = parts.join('');
+  if (compact.length < 3 || compact.length > 28) return null;
+  return {
+    raw: cleaned,
+    compact,
+    parts,
+    hasExplicitSep: parts.length > 1,
+  };
+}
+
+function segmentContinuousPinyin(str) {
+  const n = str.length;
+  if (!n || n > 28) return null;
+  // DP: minimize syllable count; break ties by preferring longer earlier syllables (e.g. xian > xi+an)
+  const dp = new Array(n + 1).fill(null);
+  dp[0] = [];
+  for (let i = 0; i < n; i++) {
+    if (!dp[i]) continue;
+    const maxLen = Math.min(6, n - i);
+    for (let len = maxLen; len >= 1; len--) {
+      const syl = str.slice(i, i + len);
+      if (!PINYIN_SYLLABLES.has(syl)) continue;
+      const next = dp[i].concat(syl);
+      const cur = dp[i + len];
+      if (!cur || next.length < cur.length) {
+        dp[i + len] = next;
+      }
+    }
+  }
+  return dp[n];
+}
+
+function segmentPinyinSyllables(raw) {
+  const norm = typeof raw === 'string' ? normalizePinyinInput(raw) : raw;
+  if (!norm) return null;
+  const syllables = [];
+  for (const part of norm.parts) {
+    const segs = segmentContinuousPinyin(part);
+    if (!segs || !segs.length) return null;
+    syllables.push(...segs);
+  }
+  return syllables.length ? syllables : null;
+}
+
+function formatPinyinDisplay(py) {
+  const clean = String(py || '').toLowerCase().replace(/[^a-z]/gu, '');
+  if (!clean) return '';
+  const segs = segmentContinuousPinyin(clean);
+  if (!segs || segs.length <= 1) return clean;
+  return segs.join("'");
+}
+
 function dictEntryTierPenalty(rawTranslation, inExamPack) {
   const firstLine = String(rawTranslation || '').split(/\r?\n/u)[0].trim();
   const isObscure = /^(?:abbr\.|\[(?:军|人名|地名|化|医|建|电|机|法|计)\])/u.test(firstLine)
@@ -390,6 +476,9 @@ class Dictionaries {
     this.downloading = new Set();
     this._suggestIndex = null;
     this._zhIndex = null;
+    this._pinyinMapPromise = null;
+    this._pinyinIndex = null;
+    this._wordNetCorePromise = null;
   }
 
   async loadLocalOnly(id) {
@@ -958,6 +1047,7 @@ class Dictionaries {
 
     return {
       kind: 'correction',
+      bestDist: ranked.length ? ranked[0].dist : Infinity,
       items: filtered.slice(0, limit).map(c => ({
         word: c.item.word,
         phonetic: c.item.phonetic || undefined,
@@ -1157,6 +1247,527 @@ class Dictionaries {
     };
   }
 
+  async loadPinyinMap() {
+    if (this._pinyinMapPromise) return this._pinyinMapPromise;
+    const root = pluginDirectory(this.plugin);
+    const adapter = this.plugin.app.vault.adapter;
+    const gzPath = root + '/dictionaries/pinyin-map.json.gz';
+    const jsonPath = root + '/dictionaries/pinyin-map.json';
+    const loadRaw = async () => {
+      if (typeof adapter.readBinary === 'function') {
+        try {
+          const bin = await adapter.readBinary(gzPath);
+          if (bin && bin.byteLength > 0) {
+            const text = await gunzipBytesToUtf8(bin);
+            return JSON.parse(text);
+          }
+        } catch {}
+      }
+      try {
+        const text = await adapter.read(jsonPath);
+        return JSON.parse(text);
+      } catch {}
+      return null;
+    };
+    this._pinyinMapPromise = loadRaw().then(data => {
+      if (!data || typeof data !== 'object' || !data.s) return null;
+      const charToPinyin = new Map();
+      for (const [py, chars] of Object.entries(data.s)) {
+        for (const ch of chars) {
+          if (!charToPinyin.has(ch)) charToPinyin.set(ch, py);
+        }
+      }
+      return {
+        charToPinyin,
+        overrides: data.p && typeof data.p === 'object' ? data.p : {},
+      };
+    }).catch(() => {
+      this._pinyinMapPromise = null;
+      return null;
+    });
+    return this._pinyinMapPromise;
+  }
+
+  async ensurePinyinReverseIndex() {
+    const zhIndex = await this.ensureZhReverseIndex();
+    if (this._pinyinIndex && this._pinyinIndex.cacheKey === zhIndex.cacheKey) {
+      return this._pinyinIndex;
+    }
+    const pyMap = await this.loadPinyinMap();
+    if (!pyMap || !zhIndex.items.length) {
+      return { cacheKey: zhIndex.cacheKey, byPinyin: new Map(), prefixEntries: [], zhIndex };
+    }
+
+    const { charToPinyin, overrides } = pyMap;
+    const toPinyinVariants = zh => {
+      let base = Object.hasOwn(overrides, zh) ? overrides[zh] : '';
+      if (!base) {
+        for (const ch of zh) {
+          const p = charToPinyin.get(ch);
+          if (!p) return [];
+          base += p;
+        }
+      }
+      const variants = [base];
+      if (base.includes('v')) variants.push(base.replace(/v/g, 'u'));
+      return variants;
+    };
+
+    const stats = new Map();
+    for (let idx = 0; idx < zhIndex.items.length; idx++) {
+      const it = zhIndex.items[idx];
+      let nonDomainLi = 0;
+      const seenForWord = new Set();
+      for (let li = 0; li < it.lines.length; li++) {
+        const ln = it.lines[li];
+        const effLi = ln.isDomain ? 99 : nonDomainLi++;
+        for (let si = 0; si < ln.segs.length; si++) {
+          const rawClean = ln.segs[si].clean.replace(/^使/u, '').trim();
+          if (!rawClean || !/^\p{Script=Han}{1,6}$/u.test(rawClean)) continue;
+          const forms = [rawClean];
+          if (rawClean.length >= 3 && /[的地]$/u.test(rawClean)) {
+            forms.push(rawClean.slice(0, -1));
+          }
+          for (const zh of forms) {
+            if (seenForWord.has(zh)) continue;
+            seenForWord.add(zh);
+            let st = stats.get(zh);
+            if (!st) {
+              st = { primaryShort: 0, primary: 0, exact: 0, examExact: 0, total: 0 };
+              stats.set(zh, st);
+            }
+            st.total++;
+            if (!ln.isDomain) {
+              st.exact++;
+              if (it.inCoreExam) st.examExact++;
+              if (effLi === 0 && si <= 1) {
+                st.primary++;
+                if (it.len <= 7 && /^[a-z]+$/u.test(it.word)) st.primaryShort++;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const byPinyin = new Map();
+    for (const [zh, st] of stats.entries()) {
+      if (zh.length === 1 && st.primary === 0 && st.exact < 2) continue;
+      const baseScore =
+        Math.min(st.primaryShort, 3) * 6
+        + st.primary * 6
+        + st.exact * 2.5
+        + st.examExact * 1.2
+        + (zh.length === 2 ? 3 : 0);
+      const variants = toPinyinVariants(zh);
+      for (const py of variants) {
+        if (!byPinyin.has(py)) byPinyin.set(py, []);
+        byPinyin.get(py).push({ zh, py, baseScore });
+      }
+    }
+
+    const prefixEntries = [];
+    for (const [key, list] of byPinyin.entries()) {
+      list.sort((a, b) => b.baseScore - a.baseScore || a.zh.length - b.zh.length || a.zh.localeCompare(b.zh));
+      if (key.length >= 4 && list[0] && list[0].baseScore >= 10) {
+        prefixEntries.push({
+          key,
+          topZh: list[0].zh,
+          topBaseScore: list[0].baseScore,
+        });
+      }
+    }
+    prefixEntries.sort((a, b) => a.key.localeCompare(b.key));
+
+    this._pinyinIndex = { cacheKey: zhIndex.cacheKey, byPinyin, prefixEntries, zhIndex };
+    return this._pinyinIndex;
+  }
+
+  /**
+   * 离线拼音反查英语（「猜你想搜」：如 zeren -> 责任 -> responsibility / duty）
+   * @param {string} rawQuery
+   * @param {{ limit?: number, allowPrefix?: boolean, preferredZh?: string }} options
+   */
+  async searchByPinyin(rawQuery, options = {}) {
+    const norm = normalizePinyinInput(rawQuery);
+    if (!norm) return null;
+    const limit = typeof options.limit === 'number' ? options.limit : 8;
+    const allowPrefix = options.allowPrefix !== false;
+    const preferredZh = String(options.preferredZh || '').trim();
+
+    // 若用户输入了空格或撇号（如 ze'ren / ze ren / good luck），必须每一段都是合法拼音音节，
+    // 这样英文短语（如 good luck / in front）会在 0.01ms 内直接排除，绝不误触发拼音联想
+    if (norm.hasExplicitSep && !segmentPinyinSyllables(norm)) {
+      return null;
+    }
+
+    const index = await this.ensurePinyinReverseIndex();
+    if (!index.byPinyin.size) return null;
+
+    let matchMode = 'exact';
+    let rawCandidates = [];
+
+    const exactList = index.byPinyin.get(norm.compact);
+    if (exactList && exactList.length > 0) {
+      rawCandidates = exactList.slice(0, 8);
+    } else if (allowPrefix && !norm.hasExplicitSep && norm.compact.length >= 4) {
+      matchMode = 'prefix';
+      const arr = index.prefixEntries;
+      let lo = 0;
+      let hi = arr.length;
+      while (lo < hi) {
+        const mid = (lo + hi) >>> 1;
+        if (arr[mid].key < norm.compact) lo = mid + 1;
+        else hi = mid;
+      }
+      const prefixHits = [];
+      for (let i = lo; i < arr.length && prefixHits.length < 40; i++) {
+        const entry = arr[i];
+        if (!entry.key.startsWith(norm.compact)) break;
+        const extraLen = entry.key.length - norm.compact.length;
+        if (extraLen > 5) continue;
+        prefixHits.push({
+          zh: entry.topZh,
+          py: entry.key,
+          baseScore: entry.topBaseScore - extraLen * 6,
+        });
+      }
+      if (!prefixHits.length) return null;
+      prefixHits.sort((a, b) => b.baseScore - a.baseScore || a.py.length - b.py.length);
+      const seenZh = new Set();
+      for (const h of prefixHits) {
+        if (seenZh.has(h.zh)) continue;
+        seenZh.add(h.zh);
+        rawCandidates.push(h);
+        if (rawCandidates.length >= 6) break;
+      }
+    } else {
+      return null;
+    }
+
+    if (!rawCandidates.length) return null;
+
+    // 统计每个候选中文词在离线词库中的真实英文命中数，既用于精准排序又保证 UI 词数完全一致
+    const zhItems = index.zhIndex.items;
+    const ranked = rawCandidates.map(c => {
+      let hitCount = 0;
+      for (let i = 0; i < zhItems.length; i++) {
+        if (zhItems[i].raw.includes(c.zh)) hitCount++;
+      }
+      const finalScore = c.baseScore + Math.sqrt(hitCount) * 12;
+      return {
+        zh: c.zh,
+        pinyin: c.py,
+        formattedPinyin: formatPinyinDisplay(c.py),
+        hitCount,
+        finalScore,
+      };
+    }).filter(c => c.hitCount > 0);
+
+    if (!ranked.length) return null;
+    ranked.sort((a, b) => b.finalScore - a.finalScore || b.hitCount - a.hitCount || a.zh.length - b.zh.length);
+
+    const candidates = ranked.slice(0, 6).map(({ zh, pinyin, formattedPinyin, hitCount }) => ({
+      zh,
+      pinyin,
+      formattedPinyin,
+      hitCount,
+    }));
+
+    const selected = (preferredZh && candidates.find(c => c.zh === preferredZh)) || candidates[0];
+    const reverseResult = await this.searchByChinese(selected.zh, { limit });
+    if (!reverseResult || !reverseResult.items.length) return null;
+
+    reverseResult.pinyinSourceQuery = String(rawQuery || '').trim();
+    reverseResult.pinyinFormatted = selected.formattedPinyin || selected.pinyin;
+    reverseResult.pinyinCandidates = candidates;
+
+    return {
+      query: String(rawQuery || '').trim(),
+      compact: norm.compact,
+      matchMode,
+      formattedPinyin: selected.formattedPinyin || selected.pinyin,
+      selectedZh: selected.zh,
+      candidates,
+      reverseResult,
+    };
+  }
+
+  async loadWordNetCore() {
+    if (this._wordNetCorePromise) return this._wordNetCorePromise;
+    const root = pluginDirectory(this.plugin);
+    const adapter = this.plugin.app.vault.adapter;
+    const gzPath = root + '/dictionaries/wordnet-core.json.gz';
+    const jsonPath = root + '/dictionaries/wordnet-core.json';
+    const loadRaw = async () => {
+      if (typeof adapter.readBinary === 'function') {
+        try {
+          const bin = await adapter.readBinary(gzPath);
+          if (bin && bin.byteLength > 0) {
+            const text = await gunzipBytesToUtf8(bin);
+            return JSON.parse(text);
+          }
+        } catch {}
+      }
+      try {
+        const text = await adapter.read(jsonPath);
+        return JSON.parse(text);
+      } catch {}
+      return null;
+    };
+    this._wordNetCorePromise = loadRaw().then(data => {
+      return data && typeof data === 'object' ? data : null;
+    }).catch(() => {
+      this._wordNetCorePromise = null;
+      return null;
+    });
+    return this._wordNetCorePromise;
+  }
+
+  /**
+   * 离线构建四象限发散词网（近义辨析 / 反义对照 / 同源词族 / 形近·联想）：
+   * Tier 1: 内置四六级+考研高频近反义词网（wordnet-core.json.gz，0ms 秒弹）
+   * Tier 2: 未收录词自动走 ECDICT 中文反查近义 + 构词否定反义 + 词族 + 形近易混词
+   */
+  async buildWordMindMap(term, entry = null) {
+    const key = dictionaryKey(term);
+    if (!/^[a-z][a-z'-]{1,36}$/u.test(key) || key.includes(' ')) return null;
+
+    const loadedPacks = [];
+    const orderedIds = [
+      ...(this.plugin.settings.dictionaryPacks || []),
+      ...WORD_PACKS.map(p => p.id),
+    ].filter((id, idx, arr) => WORD_PACKS.some(p => p.id === id) && arr.indexOf(id) === idx);
+    for (const id of orderedIds) {
+      const entries = await this.loadLocalOnly(id);
+      if (entries && typeof entries === 'object') loadedPacks.push({ id, entries });
+    }
+    if (!loadedPacks.length) return null;
+
+    const lookupRaw = w => {
+      for (const { entries } of loadedPacks) {
+        if (Object.hasOwn(entries, w)) return entries[w];
+      }
+      return null;
+    };
+    const shortCue = (rawTrans, maxLen = 18) => {
+      const parsed = parseZhTranslationLines(rawTrans || '');
+      const pieces = [];
+      for (const ln of parsed) {
+        if (ln.isDomain) continue;
+        for (const seg of ln.segs) {
+          const t = seg.clean.trim();
+          if (!t || pieces.includes(t)) continue;
+          pieces.push(t);
+          if (pieces.length >= 2) break;
+        }
+        if (pieces.length >= 2) break;
+      }
+      const joined = pieces.join('；') || compactDictGloss(rawTrans || '');
+      return joined.length > maxLen ? joined.slice(0, maxLen - 1) + '…' : joined;
+    };
+
+    // 还原词形原形（如 persisted -> persist），以便命中核心词网
+    const directRec = lookupRaw(key);
+    let baseWord = key;
+    if (directRec?.[2]?.['0']) {
+      const b = dictionaryKey(directRec[2]['0']);
+      if (b && /^[a-z][a-z'-]{1,36}$/u.test(b)) baseWord = b;
+    } else {
+      for (const { id, entries } of loadedPacks) {
+        const alias = this.formAliases(id, entries).get(key);
+        if (alias) { baseWord = alias; break; }
+      }
+    }
+
+    const coreMap = await this.loadWordNetCore();
+    const coreRec = (coreMap && (coreMap[key] || (baseWord !== key ? coreMap[baseWord] : null))) || null;
+    const usedWords = new Set([key]);
+    const nodes = [];
+
+    const pushNode = (group, word, cue, tag, phonetic = '') => {
+      const norm = String(word || '').trim();
+      const low = norm.toLowerCase();
+      if (!norm || usedWords.has(low)) return false;
+      usedWords.add(low);
+      nodes.push({
+        id: `${group}-${low.replace(/[^a-z0-9]+/gu, '-')}`,
+        group,
+        word: norm,
+        phonetic: phonetic || undefined,
+        cue: cue || '',
+        tag,
+        selected: false,
+      });
+      return true;
+    };
+
+    // 1. 近义辨析 (syn): Tier 1 优先 -> Tier 2 中文反查补足
+    let synCount = 0;
+    const coreSyns = Array.isArray(coreRec?.[0]) ? coreRec[0] : [];
+    for (const w of coreSyns) {
+      if (synCount >= 4) break;
+      const rec = lookupRaw(w);
+      if (!rec) continue;
+      if (pushNode('syn', w, shortCue(rec[1]), '近义', rec[0] || '')) synCount++;
+    }
+
+    const selfTrans = directRec?.[1] || entry?.translation || '';
+    const selfParsed = parseZhTranslationLines(selfTrans);
+    const selfPosBuckets = new Set(selfParsed.filter(l => !l.isDomain && l.posBucket !== 'other').map(l => l.posBucket));
+
+    if (synCount < 3 && selfParsed.length > 0) {
+      const seedGlosses = [];
+      for (const ln of selfParsed) {
+        if (ln.isDomain) continue;
+        for (const seg of ln.segs) {
+          const g = seg.clean.replace(/^使/u, '').trim();
+          if (/^\p{Script=Han}{2,4}$/u.test(g) && !seedGlosses.includes(g)) {
+            seedGlosses.push(g);
+            if (seedGlosses.length >= 2) break;
+          }
+        }
+        if (seedGlosses.length >= 2) break;
+      }
+      for (const g of seedGlosses) {
+        if (synCount >= 3) break;
+        const rev = await this.searchByChinese(g, { limit: 12 });
+        for (const item of rev?.items || []) {
+          if (synCount >= 3) break;
+          const w = item.word.toLowerCase();
+          if (usedWords.has(w) || w.includes(' ')) continue;
+          if (selfPosBuckets.size > 0 && item.posBucket !== 'other' && !selfPosBuckets.has(item.posBucket)) continue;
+          // 跳过同词根派生（留给词族分枝）
+          if (w.length >= 4 && key.length >= 4 && (w.startsWith(key.slice(0, 4)) || key.startsWith(w.slice(0, 4)))) continue;
+          if (item.matchTier !== 'exact' && item.matchTier !== 'core') continue;
+          const rec = lookupRaw(w);
+          if (pushNode('syn', w, shortCue(rec?.[1] || item.meaningZh), '近义', rec?.[0] || item.phonetic || '')) {
+            synCount++;
+          }
+        }
+      }
+    }
+
+    // 2. 反义对照 (ant): Tier 1 优先 -> Tier 2 构词否定兜底
+    let antCount = 0;
+    const coreAnts = Array.isArray(coreRec?.[1]) ? coreRec[1] : [];
+    for (const w of coreAnts) {
+      if (antCount >= 4) break;
+      const rec = lookupRaw(w);
+      if (!rec) continue;
+      if (pushNode('ant', w, shortCue(rec[1]), '反义', rec[0] || '')) antCount++;
+    }
+    if (antCount < 2) {
+      const morphCandidates = [];
+      for (const pf of ['un', 'in', 'im', 'il', 'ir', 'dis', 'non']) {
+        morphCandidates.push(pf + key);
+        if (key.startsWith(pf) && key.length - pf.length >= 4) {
+          morphCandidates.push(key.slice(pf.length));
+        }
+      }
+      if (key.endsWith('ful') && key.length >= 6) morphCandidates.push(key.slice(0, -3) + 'less');
+      if (key.endsWith('less') && key.length >= 7) morphCandidates.push(key.slice(0, -4) + 'ful');
+      if (key.startsWith('over') && key.length >= 7) morphCandidates.push('under' + key.slice(4));
+      if (key.startsWith('under') && key.length >= 8) morphCandidates.push('over' + key.slice(5));
+      for (const cand of morphCandidates) {
+        if (antCount >= 3) break;
+        const rec = lookupRaw(cand);
+        if (!rec) continue;
+        const hasNeg = /[不无非未失缺反难绝]|缺乏|没有|取消|解除|反对/u.test(rec[1] || '')
+          || /[不无非未失缺反难绝]|缺乏|没有|取消|解除|反对/u.test(selfTrans);
+        if (!hasNeg) continue;
+        if (pushNode('ant', cand, shortCue(rec[1]), '反义', rec[0] || '')) antCount++;
+      }
+    }
+
+    // 3. 同源词族 (fam): 复用离线 ECDICT 构词分析 + 条目已有派生词
+    let famCount = 0;
+    const family = await this.analyzeWordFamily(key).catch(() => ({ roots: [], derivatives: [] }));
+    const famRawList = [
+      ...(Array.isArray(entry?.derivatives) ? entry.derivatives : []),
+      ...(family?.derivatives || []),
+    ];
+    for (const raw of famRawList) {
+      if (famCount >= 4) break;
+      const [wPart, zhPart] = String(raw || '').split(/\s+(?:—|–|\|)\s+/u);
+      const w = (wPart || '').trim().toLowerCase();
+      if (!w || !/^[a-z][a-z'-]{1,36}$/u.test(w)) continue;
+      const rec = lookupRaw(w);
+      const cue = zhPart ? zhPart.trim().slice(0, 18) : (rec ? shortCue(rec[1]) : '');
+      if (pushNode('fam', w, cue, '词族', rec?.[0] || '')) famCount++;
+    }
+    if (famCount < 2 && baseWord !== key) {
+      const rec = lookupRaw(baseWord);
+      if (rec && pushNode('fam', baseWord, shortCue(rec[1]), '原形', rec[0] || '')) famCount++;
+    }
+
+    // 4. 形近·联想 (assoc): 优先捕获真题形近易混词（如 curious <-> furious, adapt <-> adopt）+ 搭配
+    let assocCount = 0;
+    if (key.length >= 4) {
+      try {
+        const sugIdx = await this.ensureSuggestIndex();
+        const confusables = [];
+        const qMask = letterBitmask(key);
+        for (let len = Math.max(4, key.length - 1); len <= key.length + 1; len++) {
+          const bucket = sugIdx.byLen.get(len);
+          if (!bucket) continue;
+          for (let i = 0; i < bucket.length; i++) {
+            const it = bucket[i];
+            if (usedWords.has(it.word) || it.tierPenalty > 0.05) continue;
+            // 排除同词干变形（如 curious -> curiosity 已在词族中）
+            if (it.word.startsWith(key.slice(0, 4)) && Math.abs(it.len - key.length) <= 2) {
+              // 仅保留替换核心字母的典型形近词（如 adapt/adopt, affect/effect, complement/compliment）
+              if (it.word.startsWith(key) || key.startsWith(it.word)) continue;
+            }
+            if (popcount32(qMask ^ it.mask) > 3) continue;
+            const dist = weightedEditDistance(key, it.word, 1.15);
+            if (dist <= 1.15) {
+              confusables.push({ item: it, score: dist + it.tierPenalty * 0.5 });
+            }
+          }
+        }
+        confusables.sort((a, b) => a.score - b.score || a.item.word.localeCompare(b.item.word));
+        for (const c of confusables) {
+          if (assocCount >= 2) break;
+          const rec = lookupRaw(c.item.word);
+          const cue = shortCue(rec?.[1] || c.item.gloss, 14);
+          if (pushNode('assoc', c.item.word, cue ? `形近 · ${cue}` : '形近易混', '形近', rec?.[0] || c.item.phonetic || '')) {
+            assocCount++;
+          }
+        }
+      } catch {}
+    }
+
+    // 补充高频搭配或外围近义延伸
+    if (assocCount < 3 && Array.isArray(entry?.phrases)) {
+      for (const rawPhrase of entry.phrases) {
+        if (assocCount >= 3) break;
+        const [ph, zh] = String(rawPhrase || '').split(/\s+(?:—|–|\|)\s+/u);
+        const cleanPh = (ph || '').trim();
+        if (!cleanPh || cleanPh.length > 28) continue;
+        if (pushNode('assoc', cleanPh, (zh || '常用搭配').trim().slice(0, 16), '搭配')) assocCount++;
+      }
+    }
+    if (assocCount < 3 && coreSyns.length > synCount) {
+      for (const w of coreSyns.slice(synCount)) {
+        if (assocCount >= 3) break;
+        const rec = lookupRaw(w);
+        if (!rec) continue;
+        if (pushNode('assoc', w, shortCue(rec[1]), '延伸', rec[0] || '')) assocCount++;
+      }
+    }
+
+    if (!nodes.length) return null;
+
+    return {
+      word: clean(term, 80) || key,
+      meaningCue: shortCue(selfTrans, 22),
+      source: coreRec ? '离线四六级/考研词网' : '离线词库发散',
+      aiEnhanced: false,
+      nodes,
+    };
+  }
+
   async change(id, operation) {
     if (!WORD_PACKS.some(pack => pack.id === id)) return;
     if (operation !== 'remove') await this.load(id);
@@ -1172,5 +1783,6 @@ class Dictionaries {
     }
     this._suggestIndex = null;
     this._zhIndex = null;
+    this._pinyinIndex = null;
   }
 }

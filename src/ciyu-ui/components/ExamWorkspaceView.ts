@@ -2,6 +2,7 @@ import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens } from './LiquidSegmented';
+import { openListeningRingsModal } from './ListeningRingsModal';
 import type {
   Cet6AudioAvailability,
   Cet6PaperStatus,
@@ -74,6 +75,7 @@ export function createExamWorkspaceView(
 ): UIComponentHandle<ExamWorkspaceProps> {
   let props = initialProps;
   let lastScrolledBlockId: string | null = null;
+  let closeRingsModal: (() => void) | null = null;
 
   const root = el('section', 'ciyu-exam-workspace');
 
@@ -501,6 +503,41 @@ export function createExamWorkspaceView(
       el('span', 'ciyu-apple-subbar-meta', `${answered.length}/${allObjQuestions.length}`)
     );
 
+    const openPaperRings = () => {
+      const listeningWrongs = new Set<number>();
+      for (const g of paper.listening.groups) {
+        for (const q of g.questions) {
+          if (q.selectedKey && q.answerKey && q.selectedKey !== q.answerKey) {
+            listeningWrongs.add(q.number);
+          }
+        }
+      }
+      const listeningUncertain = new Set<number>(
+        (props.uncertainQuestions ?? []).filter((n) => n >= 1 && n <= 25)
+      );
+      const examLevel =
+        paper.paperId.toLowerCase().includes('cet4') || paper.title.includes('四级')
+          ? 'cet4'
+          : 'cet6';
+      closeRingsModal?.();
+      closeRingsModal = openListeningRingsModal({
+        paperTitle: paper.title,
+        initialLevel: examLevel,
+        wrongSet: listeningWrongs,
+        uncertainSet: listeningUncertain,
+        onClose: () => {
+          closeRingsModal = null;
+        },
+      });
+    };
+
+    const ringsPaperBtn = el('button', 'ciyu-apple-circle-btn');
+    ringsPaperBtn.type = 'button';
+    ringsPaperBtn.title = '调出 Apple 三环精密听力算分仪';
+    ringsPaperBtn.appendChild(createIcon('activity-rings', 'sm'));
+    ringsPaperBtn.addEventListener('click', () => openPaperRings());
+    right.appendChild(ringsPaperBtn);
+
     const submitBtn = el(
       'button',
       props.graded ? 'ciyu-apple-wide-pill' : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
@@ -523,6 +560,12 @@ export function createExamWorkspaceView(
           subtitle: '进入双栏听力自查与中英原文对照',
           icon: 'headphones',
           onSelect: () => callbacks.onOpenPaperListening?.(paper.paperId),
+        },
+        {
+          label: 'Apple 三环精密听力算分仪',
+          subtitle: '以苹果三同心表盘环查看本卷听力得分与拿不准预警',
+          icon: 'activity-rings',
+          onSelect: () => openPaperRings(),
         },
       ];
       if (props.graded && wrongAnswered.length > 0) {
@@ -1177,6 +1220,8 @@ export function createExamWorkspaceView(
       render();
     },
     destroy() {
+      closeRingsModal?.();
+      closeRingsModal = null;
       root.remove();
     },
   };

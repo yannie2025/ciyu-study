@@ -240,6 +240,48 @@ function isChineseSourceText(term) {
   return hanCount > 0 && hanCount * 2 >= latinCount;
 }
 
+function isValidTranslationOutput(term, translation, zhToEn) {
+  const srcNorm = String(term || '').replace(/\s+/gu, '').toLowerCase();
+  const outNorm = String(translation || '').replace(/\s+/gu, '').toLowerCase();
+  if (!outNorm || outNorm === srcNorm) return false;
+  const hanCount = (translation.match(/\p{Script=Han}/gu) || []).length;
+  const latinCount = (translation.match(/[A-Za-z]/gu) || []).length;
+  if (zhToEn) {
+    return latinCount >= 2 && hanCount <= latinCount;
+  }
+  return hanCount >= 1;
+}
+
+async function plainTextTranslateRetry(settings, route, usingCloud, usingCompatible, term, zhToEn, sentenceCtx, maxTokens, signal) {
+  const messages = [
+    {
+      role: 'system',
+      content: zhToEn
+        ? 'You are a professional Chinese-to-English translator. Translate the user text into natural, idiomatic English. Preserve line breaks if present. Output ONLY the English translation, with no Chinese, no quotes, and no explanation.'
+        : '你是专业英译汉翻译专家。将用户英文完整直译为自然流畅的简体中文，保留原有换行。只输出简体中文译文，不要引号或解释。',
+    },
+    { role: 'user', content: term },
+  ];
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0, max_tokens: maxTokens,
+    }, { signal })
+    : usingCompatible
+    ? await serviceRequest(route, '/v1/chat/completions', {
+      model: route.model, messages, stream: false, temperature: 0, max_tokens: maxTokens,
+    }, { signal })
+    : await serviceRequest(settings, '/api/chat', {
+      model: settings.model, stream: false, keep_alive: '15m',
+      options: { temperature: 0, num_ctx: sentenceCtx, num_predict: maxTokens }, messages,
+    }, { signal });
+  const raw = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+  return clean(String(raw || ''), 20000)
+    .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/g, '')
+    .replace(/^(?:Translation|English|译文|中文|英文|翻译)\s*[:：]\s*/iu, '')
+    .replace(/^[「“"']|[」”"']$/gu, '')
+    .trim();
+}
+
 async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false, onPartial = null) {
   const zhToEn = isChineseSourceText(term);
   const fields = detailed
@@ -253,9 +295,9 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
   };
   const instruction = zhToEn
     ? (sentence && !detailed
-      ? '你是专业汉译英翻译专家。请将用户 JSON 中的中文 term 完整、地道、准确地翻译成自然流畅的英文；若原文包含换行或编号，请严格保留一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回多余解释。'
-      : '汉英词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
-        '。translation=对应英文单词或地道英文表达（可列出主要近义词），pronunciation=核心英文词 IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。用户 JSON 中的 term 是待查中文。')
+      ? 'You are a professional Chinese-to-English translator. Translate the Chinese text in the user JSON field "term" into natural, accurate, idiomatic English. Preserve line breaks and numbering if present. Return ONLY a valid JSON object {"translation": "<English translation>"} — never copy or echo the original Chinese.'
+      : 'You are a Chinese-to-English dictionary assistant. Return a JSON object with fields: ' + fields.join(', ') +
+        '. translation=accurate English word or idiomatic English expression for the Chinese "term" (never echo the Chinese input), pronunciation=English IPA, partOfSpeech=POS. otherMeanings, derivatives, phrases, roots, examples are string arrays (empty if unknown).')
     : (sentence && !detailed
       ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文完全一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
       : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
@@ -333,7 +375,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
         const now = Date.now();
         if (now - lastPartialEmitAt < 80 && !chunk?.done) return;
         const partial = extractStreamingJsonTranslation(streamedContent);
-        if (partial && /[\p{Script=Han}]/u.test(partial)) {
+        if (partial && (zhToEn ? /[A-Za-z]{2,}/u.test(partial) : /[\p{Script=Han}]/u.test(partial))) {
           lastPartialEmitAt = now;
           try { onPartial(preserveSourceLineBreaks(term, partial)); } catch {}
         }
@@ -362,6 +404,25 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
   const entry = entryFields({ ...fieldsFromModel, term, context });
   if (sentence && entry.translation) {
     entry.translation = preserveSourceLineBreaks(term, entry.translation);
+  }
+  // 校验目标语种与回显：防止小参数本地模型把中文原句原样抄回 translation
+  if (!isValidTranslationOutput(term, entry.translation, zhToEn)) {
+    const retried = await plainTextTranslateRetry(
+      settings, route, usingCloud, usingCompatible, term, zhToEn, sentenceCtx, maxTokens, signal
+    );
+    if (isValidTranslationOutput(term, retried, zhToEn)) {
+      entry.translation = sentence ? preserveSourceLineBreaks(term, retried) : retried;
+      if (sentence) {
+        entry.partOfSpeech = '';
+        entry.pronunciation = '';
+      }
+    } else {
+      throw new Error(
+        zhToEn
+          ? '本地模型未能完成汉译英（原样回显了中文），已触发兜底或请切换更大模型。'
+          : '模型未返回有效中文译文，请重试或切换模型。'
+      );
+    }
   }
   entry.examples = [...new Set(entry.examples)].filter(value => /\s(?:—|–|\|)\s.+[\p{Script=Han}]/u.test(value));
   if (!entry.translation) throw new Error('模型未返回中文释义，请重试或切换模型。');
@@ -445,6 +506,88 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
   return {
     roots: normalizeList(parsed?.roots, 6),
     derivatives: normalizeList(parsed?.derivatives, 6, cleanWord),
+  };
+}
+
+async function fetchWordMindMapWithModel(settings, term, baseMeaning, signal) {
+  const cleanWord = clean(term, 80).replace(/^[^A-Za-z]+|[^A-Za-z]+$/gu, '');
+  if (!isSingleEnglishWord(cleanWord)) return { syn: [], ant: [], fam: [], assoc: [] };
+
+  const format = {
+    type: 'object',
+    required: ['syn', 'ant', 'fam', 'assoc'],
+    additionalProperties: false,
+    properties: {
+      syn: { type: 'array', items: { type: 'string' } },
+      ant: { type: 'array', items: { type: 'string' } },
+      fam: { type: 'array', items: { type: 'string' } },
+      assoc: { type: 'array', items: { type: 'string' } },
+    },
+  };
+  const instruction =
+    '你是四六级与考研英语词汇专家。给定一个英文单词，只返回严格 JSON 对象，包含 syn、ant、fam、assoc 四个字符串数组，每项格式均为“英文词或短语 — 极简中文辨析/义项（<=10字）”：' +
+    '1) syn：3-4个高频近义词（带语境/情感差异提示，如 "inquisitive — 爱刨根问底"）；' +
+    '2) ant：2-3个典型反义词（如 "indifferent — 漠不关心"）；' +
+    '3) fam：2-3个高频同根派生词（不要重复原词）；' +
+    '4) assoc：2-3个真题高频搭配、主题联想词或形近易混词（如 "out of curiosity — 出于好奇"、"furious — 形近·狂怒"）。' +
+    '不要输出多余解释。';
+  const messages = [
+    { role: 'system', content: instruction },
+    { role: 'user', content: JSON.stringify({ word: cleanWord, meaning: clean(baseMeaning || '', 120) }) },
+  ];
+  const timeout = createTimeoutSignal(20_000);
+  const combinedSignal = combineAbortSignals(signal, timeout);
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.2, max_tokens: 340,
+      response_format: { type: 'json_object' },
+    }, { signal: combinedSignal })
+    : usingCompatible
+    ? await serviceRequest(route, '/v1/chat/completions', {
+      model: route.model, messages, stream: false, temperature: 0.2, max_tokens: 340,
+      response_format: { type: 'json_schema', json_schema: { name: 'word_mindmap', strict: true, schema: format } },
+    }, { signal: combinedSignal })
+    : await serviceRequest(settings, '/api/chat', {
+      model: settings.model, stream: false, format, keep_alive: '15m',
+      options: { temperature: 0.2, num_ctx: 1536, num_predict: 340 }, messages,
+    }, { signal: combinedSignal });
+  const output = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+  let parsed;
+  try {
+    parsed = JSON.parse(output?.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ''));
+  } catch {
+    throw new Error('模型未返回有效的发散词网 JSON。');
+  }
+
+  const parsePairList = (raw, maxCount) => {
+    const arr = Array.isArray(raw) ? raw : [];
+    const out = [];
+    const seen = new Set([cleanWord.toLowerCase()]);
+    for (const item of arr) {
+      const text = clean(String(item || ''), 100).replace(/^[•·\-*\d.)\s]+/u, '').trim();
+      if (!text) continue;
+      const parts = text.split(/\s*(?:—|–|\||:|：)\s*/u);
+      const w = (parts[0] || '').trim();
+      const cue = (parts.slice(1).join('；') || '').trim().slice(0, 18);
+      if (!w || !/^[A-Za-z][A-Za-z\s'-]{1,32}$/u.test(w)) continue;
+      const low = w.toLowerCase();
+      if (seen.has(low)) continue;
+      seen.add(low);
+      out.push({ word: w, cue });
+      if (out.length >= maxCount) break;
+    }
+    return out;
+  };
+
+  return {
+    syn: parsePairList(parsed?.syn, 4),
+    ant: parsePairList(parsed?.ant, 3),
+    fam: parsePairList(parsed?.fam, 3),
+    assoc: parsePairList(parsed?.assoc, 3),
   };
 }
 

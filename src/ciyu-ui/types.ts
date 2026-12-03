@@ -60,6 +60,31 @@ export interface WordMorphemeAssistState {
   items: WordMorphemeModuleItem[];
 }
 
+export type WordMindMapGroup = 'syn' | 'ant' | 'fam' | 'assoc';
+export type WordMindMapInsertFormat = 'list' | 'mermaid';
+
+export interface WordMindMapNode {
+  id: string;
+  group: WordMindMapGroup;
+  word: string;
+  phonetic?: string;
+  cue: string;
+  tag?: string;
+  selected: boolean;
+  inVocabulary?: boolean;
+  inDerivatives?: boolean;
+}
+
+export interface WordMindMapState {
+  status: 'idle' | 'ready' | 'loading-ai';
+  word: string;
+  meaningCue?: string;
+  source?: string;
+  aiEnhanced?: boolean;
+  trail: string[];
+  nodes: WordMindMapNode[];
+}
+
 export interface WordEntry {
   id: string;
   term: string;
@@ -82,6 +107,7 @@ export interface WordEntry {
   savedToday?: boolean;
   archivedMatch?: ArchiveMatchRef | null;
   morphemeAssist?: WordMorphemeAssistState | null;
+  wordMindMap?: WordMindMapState | null;
 }
 
 export interface WordEntryEditPatch {
@@ -119,6 +145,19 @@ export interface ResultCardCallbacks {
   onToggleAllMorphemeModules?: (entryId: string, selected: boolean) => void;
   onRetryMorphemeAssist?: (entry: WordEntry) => void;
   onAddSelectedMorphemes?: (entry: WordEntry, target: 'note' | 'archive') => void;
+  onJumpMindMapWord?: (word: string) => void;
+  onToggleMindMapNode?: (entryId: string, nodeId: string) => void;
+  onToggleMindMapDerivative?: (entryId: string, nodeId: string) => void;
+  onToggleAllMindMapNodes?: (entryId: string, selected: boolean, groups?: WordMindMapGroup[]) => void;
+  onInsertSelectedMindMap?: (
+    entry: WordEntry,
+    target: 'note' | 'archive',
+    format: WordMindMapInsertFormat,
+    visibleGroups?: WordMindMapGroup[]
+  ) => void;
+  onQuickAddMindMapWord?: (word: string) => void;
+  onDivergeMindMapAi?: (entry: WordEntry) => void;
+  onOpenMindMapFullscreen?: () => void;
   onOpenTargetNote?: (notePath: string) => void;
   onOpenSourceNote?: (notePath: string) => void;
 }
@@ -145,19 +184,30 @@ export interface ReverseLookupItem {
   inVocabulary?: boolean;
 }
 
+export interface PinyinCandidate {
+  zh: string;
+  pinyin: string;
+  formattedPinyin?: string;
+  hitCount: number;
+}
+
 export interface ReverseLookupResult {
   query: string;
   tokens: string[];
   totalCount: number;
   exactCount: number;
   items: ReverseLookupItem[];
+  pinyinSourceQuery?: string;
+  pinyinFormatted?: string;
+  pinyinCandidates?: PinyinCandidate[];
 }
 
 export interface LookupSuggestion {
   word: string;
   phonetic?: string;
   meaningZh?: string;
-  matchKind?: 'exact' | 'prefix' | 'correction' | 'reverse';
+  matchKind?: 'exact' | 'prefix' | 'correction' | 'reverse' | 'pinyin';
+  pinyinZh?: string;
 }
 
 export interface LookupViewProps {
@@ -167,6 +217,8 @@ export interface LookupViewProps {
   reverseResult?: ReverseLookupResult | null;
   reverseBackQuery?: string | null;
   reverseBackCount?: number;
+  mindMapBackWord?: string | null;
+  mindMapRootWord?: string | null;
   errorMessage?: string;
   errorDetail?: string;
   checkingDictionary?: boolean;
@@ -174,8 +226,11 @@ export interface LookupViewProps {
   nativeError?: string;
   recentQueries: string[];
   suggestions?: LookupSuggestion[];
-  suggestionsKind?: 'prefix' | 'correction' | 'reverse';
+  suggestionsKind?: 'prefix' | 'correction' | 'reverse' | 'pinyin';
   suggestionsTotalCount?: number;
+  suggestionsPinyinZh?: string;
+  suggestionsPinyinFormatted?: string;
+  suggestionsPinyinCandidates?: PinyinCandidate[];
   targetNotePath: string;
   detailsExpanded?: boolean;
   isSpeaking?: boolean;
@@ -187,6 +242,7 @@ export interface LookupViewProps {
 export interface LookupViewCallbacks extends ResultCardCallbacks {
   onQueryChange?: (query: string) => void;
   onSearch?: (query: string) => void;
+  onPickPinyinCandidate?: (zh: string, openFull?: boolean) => void;
   onInspectReverseWord?: (word: string) => void;
   onReturnToReverse?: () => void;
   onQuickAddReverseWord?: (word: string) => void;

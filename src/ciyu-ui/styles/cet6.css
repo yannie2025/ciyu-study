@@ -4302,3 +4302,632 @@
 .ciyu-ui[data-theme="dark"] .ciyu-listening-scaffold-bar--shadow .ciyu-scaffold-timer {
   color: #52d97b;
 }
+
+/* ==================== Apple Watch Ultra × visionOS 三环精密听力算分仪（ListeningRingsModal） ==================== */
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-ring--interactive {
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  border-radius: 50%;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), filter 200ms ease;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-ring--interactive:hover {
+  transform: scale(1.06);
+  filter: drop-shadow(0 4px 12px var(--ciyu-ring-glow));
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-ring--interactive:active {
+  transform: scale(0.96);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rings-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  background: color-mix(in srgb, var(--ciyu-accent) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ciyu-accent) 26%, transparent);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rings-trigger-btn:hover {
+  background: color-mix(in srgb, var(--ciyu-accent) 18%, transparent);
+  border-color: color-mix(in srgb, var(--ciyu-accent) 40%, transparent);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rings-direct-pill {
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+}
+
+/* 全屏浅景深虚化遮罩（自然透出底层纸质算分器或真题工作台） */
+.ciyu-ui.ciyu-rings-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10020;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 20, 32, 0.28);
+  backdrop-filter: blur(12px) saturate(135%);
+  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  opacity: 0;
+  transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui.ciyu-rings-modal-backdrop.is-open {
+  opacity: 1;
+}
+
+.ciyu-ui.ciyu-rings-modal-backdrop.is-closing {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 190ms ease-out;
+}
+
+/* 前景：Apple Spatial 深空曜石液态玻璃精密仪表主卡 */
+.ciyu-ui .ciyu-rings-modal-card {
+  width: min(760px, 100%);
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  border-radius: 32px;
+  padding: 26px 32px 24px;
+  color: #f5f5f7;
+  background: linear-gradient(160deg, rgba(24, 25, 33, 0.94) 0%, rgba(11, 12, 16, 0.97) 100%);
+  backdrop-filter: blur(40px) saturate(180%);
+  -webkit-backdrop-filter: blur(40px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 42px 110px rgba(6, 10, 22, 0.56),
+    0 12px 32px rgba(6, 10, 22, 0.30),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  transform: translate3d(0, 18px, 0) scale(0.92);
+  opacity: 0;
+  transition:
+    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  scrollbar-width: none;
+}
+
+.ciyu-ui .ciyu-rings-modal-card::-webkit-scrollbar {
+  display: none;
+}
+
+.ciyu-ui.ciyu-rings-modal-backdrop.is-open .ciyu-rings-modal-card {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+}
+
+.ciyu-ui.ciyu-rings-modal-backdrop.is-closing .ciyu-rings-modal-card {
+  transform: translate3d(0, 10px, 0) scale(0.95);
+  opacity: 0;
+  transition: transform 190ms ease-out, opacity 180ms ease-out;
+}
+
+.ciyu-ui .ciyu-rm-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-rm-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-rm-sq {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: #0071e3;
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  box-shadow: 0 4px 12px rgba(0, 113, 227, 0.38);
+}
+
+.ciyu-ui .ciyu-rm-title-box {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-rm-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f5f5f7;
+  line-height: 1.25;
+}
+
+.ciyu-ui .ciyu-rm-sub {
+  font-size: 11.5px;
+  color: #8e8e93;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 300px;
+}
+
+.ciyu-ui .ciyu-rm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-rm-seg {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-seg-btn {
+  height: 24px;
+  min-height: 24px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  color: #a1a1a6;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 180ms ease, color 180ms ease;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-seg-btn.is-active {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-icon-btn {
+  width: 30px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: none;
+  color: rgba(245, 245, 247, 0.84);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 160ms ease, color 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  color: #ffffff;
+  transform: scale(1.05);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-icon-btn:active {
+  transform: scale(0.94);
+}
+
+/* 中部左右双栏：精密表盘三环 + 苹果巨字排版 */
+.ciyu-ui .ciyu-rm-split {
+  display: grid;
+  grid-template-columns: 310px 1fr;
+  gap: 34px;
+  align-items: center;
+}
+
+.ciyu-ui .ciyu-rm-rings-visual {
+  position: relative;
+  width: 310px;
+  height: 310px;
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ciyu-ui .ciyu-rm-canvas {
+  width: 310px;
+  height: 310px;
+  display: block;
+}
+
+.ciyu-ui .ciyu-rm-hub {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  pointer-events: none;
+}
+
+.ciyu-ui .ciyu-rm-pct {
+  display: inline-flex;
+  align-items: baseline;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.ciyu-ui .ciyu-rm-pct-num {
+  font-size: 31px;
+  font-weight: 650;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+
+.ciyu-ui .ciyu-rm-pct-unit {
+  font-size: 15px;
+  font-weight: 450;
+  color: #8e8e93;
+  margin-left: 2px;
+}
+
+.ciyu-ui .ciyu-rm-hub-lbl {
+  font-size: 11px;
+  font-weight: 500;
+  color: #8e8e93;
+  letter-spacing: 0.12em;
+}
+
+.ciyu-ui .ciyu-rm-right {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-rm-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+}
+
+.ciyu-ui .ciyu-rm-kicker {
+  font-family: var(--ciyu-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.20em;
+  color: #8e8e93;
+}
+
+.ciyu-ui .ciyu-rm-num-row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.ciyu-ui .ciyu-rm-score-val {
+  font-size: 76px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 0.96;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-rm-score-denom {
+  font-family: var(--ciyu-font-mono);
+  font-size: 20px;
+  font-weight: 450;
+  color: #636366;
+}
+
+.ciyu-ui .ciyu-rm-grade-pill {
+  margin-top: 6px;
+  padding: 5px 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  opacity: 0;
+  transform: translate3d(0, 6px, 0) scale(0.92);
+  transition:
+    opacity 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 380ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ciyu-ui .ciyu-rm-grade-pill.is-revealed {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.ciyu-ui .ciyu-rm-grade-pill.is-ok {
+  background: rgba(48, 209, 88, 0.15);
+  border: 1px solid rgba(48, 209, 88, 0.36);
+  color: #4ade80;
+}
+
+.ciyu-ui .ciyu-rm-grade-pill.is-accent {
+  background: rgba(10, 132, 255, 0.16);
+  border: 1px solid rgba(10, 132, 255, 0.38);
+  color: #60b5ff;
+}
+
+.ciyu-ui .ciyu-rm-grade-pill.is-warn {
+  background: rgba(255, 159, 10, 0.16);
+  border: 1px solid rgba(255, 159, 10, 0.40);
+  color: #ffb340;
+}
+
+.ciyu-ui .ciyu-rm-grade-pill.is-danger {
+  background: rgba(255, 69, 58, 0.16);
+  border: 1px solid rgba(255, 69, 58, 0.40);
+  color: #ff6961;
+}
+
+/* 无框极简细线 Section C / A / B 明细 */
+.ciyu-ui .ciyu-rm-sec-lines {
+  display: flex;
+  flex-direction: column;
+}
+
+.ciyu-ui .ciyu-rm-sec-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px;
+  border-top: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ciyu-ui .ciyu-rm-sec-line:last-child {
+  border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+.ciyu-ui .ciyu-rm-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  display: block;
+}
+
+.ciyu-ui .ciyu-rm-dot.is-blue {
+  background: #38bdf8;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.72);
+}
+
+.ciyu-ui .ciyu-rm-dot.is-green {
+  background: #30d158;
+  box-shadow: 0 0 10px rgba(48, 209, 88, 0.68);
+}
+
+.ciyu-ui .ciyu-rm-dot.is-amber {
+  background: #ff9f0a;
+  box-shadow: 0 0 10px rgba(255, 159, 10, 0.68);
+}
+
+.ciyu-ui .ciyu-rm-sl-code {
+  font-size: 14px;
+  font-weight: 600;
+  color: #f5f5f7;
+  width: 72px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-rm-sl-desc {
+  font-size: 12.5px;
+  color: #8e8e93;
+}
+
+.ciyu-ui .ciyu-rm-sl-val {
+  margin-left: auto;
+  font-family: var(--ciyu-font-mono);
+  font-size: 14.5px;
+  font-variant-numeric: tabular-nums;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.ciyu-ui .ciyu-rm-sl-val b {
+  color: #ffffff;
+  font-weight: 650;
+}
+
+.ciyu-ui .ciyu-rm-sl-val em {
+  font-style: normal;
+  font-size: 12px;
+  color: #636366;
+}
+
+/* 底部 25 根可点击加权声谱柱（7.1 分矮柱 vs 14.2 分双倍权重高柱） */
+.ciyu-ui .ciyu-rm-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ciyu-ui .ciyu-rm-wbar-row {
+  height: 36px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 2px;
+}
+
+@keyframes ciyu-rm-bar-pop {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scaleY(0.35);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scaleY(1);
+  }
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar {
+  flex: 1;
+  height: 100%;
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar.has-gap {
+  margin-left: 10px;
+}
+
+.ciyu-ui .ciyu-rm-wbar i {
+  display: block;
+  width: 100%;
+  max-width: 15px;
+  border-radius: 999px;
+  transform-origin: bottom center;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), filter 180ms ease, background 180ms ease;
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-wave-in i {
+  animation: ciyu-rm-bar-pop 380ms cubic-bezier(0.16, 1, 0.3, 1) var(--ciyu-bar-delay, 0ms) both;
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-1x i {
+  height: 14px;
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-2x i {
+  height: 28px;
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-1x.is-ok i {
+  background: linear-gradient(180deg, rgba(52, 211, 153, 0.90), rgba(48, 209, 88, 0.72));
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-2x.is-ok i {
+  background: linear-gradient(180deg, rgba(100, 210, 255, 0.92), rgba(10, 132, 255, 0.76));
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-uncertain i {
+  background: linear-gradient(180deg, #ffd60a, #ff9f0a);
+  box-shadow: 0 0 12px rgba(255, 159, 10, 0.65);
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-wrong i {
+  background: linear-gradient(180deg, #ff6961, #ff3b30);
+  box-shadow: 0 0 10px rgba(255, 69, 58, 0.55);
+}
+
+.ciyu-ui .ciyu-rm-wbar:hover i {
+  transform: scaleY(1.18);
+  filter: brightness(1.16);
+}
+
+.ciyu-ui .ciyu-rm-wbar:active i {
+  transform: scaleY(0.92);
+}
+
+.ciyu-ui .ciyu-rm-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 12px;
+  font-size: 12px;
+  color: #8e8e93;
+}
+
+.ciyu-ui .ciyu-rm-meta-row b {
+  color: #f5f5f7;
+  font-weight: 600;
+  font-family: var(--ciyu-font-mono);
+}
+
+.ciyu-ui .ciyu-rm-meta-row i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.24);
+  display: block;
+}
+
+.ciyu-ui .ciyu-rm-meta-row .is-amber {
+  color: #ffb340;
+  font-weight: 550;
+}
+
+.ciyu-ui .ciyu-rm-meta-row .is-red {
+  color: #ff6961;
+  font-weight: 550;
+}
+
+.ciyu-ui .ciyu-rm-meta-row .is-ok-txt {
+  color: #4ade80;
+  font-weight: 550;
+}
+
+.ciyu-ui .ciyu-rm-hint {
+  color: #636366;
+}
+
+/* 移动端 / 窄侧栏优雅自适应单栏 */
+@media (max-width: 720px) {
+  .ciyu-ui .ciyu-rings-modal-card {
+    padding: 20px 20px 18px;
+    border-radius: 26px;
+    gap: 18px;
+  }
+
+  .ciyu-ui .ciyu-rm-split {
+    grid-template-columns: 1fr;
+    gap: 18px;
+  }
+
+  .ciyu-ui .ciyu-rm-rings-visual,
+  .ciyu-ui .ciyu-rm-canvas {
+    width: 248px;
+    height: 248px;
+  }
+
+  .ciyu-ui .ciyu-rm-hero {
+    align-items: center;
+  }
+
+  .ciyu-ui .ciyu-rm-score-val {
+    font-size: 58px;
+  }
+
+  .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar.has-gap {
+    margin-left: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui.ciyu-ui.ciyu-ui.ciyu-rings-modal-backdrop,
+  .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rings-modal-card,
+  .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-grade-pill,
+  .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar.is-wave-in i {
+    animation: none;
+    transition: none;
+  }
+}

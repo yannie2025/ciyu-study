@@ -55,8 +55,14 @@ class LookupSession {
     this.suggestions = [];
     this.suggestionsKind = 'prefix';
     this.suggestionsTotalCount = 0;
+    this.suggestionsPinyinZh = '';
+    this.suggestionsPinyinFormatted = '';
+    this.suggestionsPinyinCandidates = [];
     this.reverseResult = null;
     this.lastReverseResult = null;
+    this.wordMindMap = null;
+    this.mindMapRequest = null;
+    this.mindMapTrail = [];
     this._suggestSeq = 0;
     this._suggestTimer = null;
   }
@@ -73,16 +79,51 @@ class LookupSession {
     this._suggestSeq++;
   }
 
+  resetPinyinSuggestions() {
+    this.suggestionsPinyinZh = '';
+    this.suggestionsPinyinFormatted = '';
+    this.suggestionsPinyinCandidates = [];
+  }
+
+  applyPinyinSuggestions(pyRes) {
+    this.suggestions = (pyRes?.reverseResult?.items || []).map(it => ({
+      word: it.word,
+      phonetic: it.phonetic || undefined,
+      meaningZh: it.meaningZh,
+      matchKind: 'pinyin',
+      pinyinZh: pyRes.selectedZh,
+    }));
+    this.suggestionsKind = 'pinyin';
+    this.suggestionsTotalCount = pyRes?.reverseResult?.totalCount || 0;
+    this.suggestionsPinyinZh = pyRes?.selectedZh || '';
+    this.suggestionsPinyinFormatted = pyRes?.formattedPinyin || '';
+    this.suggestionsPinyinCandidates = pyRes?.candidates || [];
+  }
+
+  shouldPreferPinyinOverCorrection(pyRes, enRes, compactLen) {
+    if (!pyRes || !pyRes.reverseResult?.items?.length) return false;
+    if (pyRes.matchMode === 'exact') return true;
+    const enItems = enRes?.items || [];
+    const bestDist = typeof enRes?.bestDist === 'number' ? enRes.bestDist : Infinity;
+    if (enItems.length === 0) return true;
+    if (bestDist >= 1.15) return true;
+    const topHitCount = pyRes.candidates?.[0]?.hitCount || 0;
+    return compactLen >= 4 && topHitCount >= 10 && bestDist >= 0.95;
+  }
+
   scheduleLiveSuggestions(rawQuery) {
     this.clearPendingSuggestions();
     const trimmed = String(rawQuery || '').trim();
     const isZh = typeof isChineseLookupQuery === 'function' && isChineseLookupQuery(trimmed);
     const isEn = trimmed.length >= 2 && trimmed.length <= 40 && /^[a-zA-Z][a-zA-Z'-]*$/u.test(trimmed);
-    if (!isZh && !isEn) {
-      if (this.suggestions.length || this.suggestionsTotalCount) {
+    const pyNorm = !isZh && typeof normalizePinyinInput === 'function' ? normalizePinyinInput(trimmed) : null;
+    const isPinyinCand = Boolean(pyNorm);
+    if (!isZh && !isEn && !isPinyinCand) {
+      if (this.suggestions.length || this.suggestionsTotalCount || this.suggestionsPinyinZh) {
         this.suggestions = [];
         this.suggestionsKind = 'prefix';
         this.suggestionsTotalCount = 0;
+        this.resetPinyinSuggestions();
       }
       return;
     }
@@ -94,6 +135,7 @@ class LookupSession {
         if (isZh) {
           const res = await this.plugin.dictionaries?.searchByChinese(trimmed, { limit: 8 });
           if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+          this.resetPinyinSuggestions();
           this.suggestions = (res?.items || []).map(it => ({
             word: it.word,
             phonetic: it.phonetic || undefined,
@@ -105,10 +147,41 @@ class LookupSession {
           this.update();
           return;
         }
-        const res = await this.plugin.dictionaries?.suggest(trimmed, { mode: 'live', limit: 6 });
+        // 用户显式输入分隔拼音（如 ze'ren / ze ren）且每段均为合法拼音音节时，优先走拼音联想
+        if (pyNorm?.hasExplicitSep && typeof segmentPinyinSyllables === 'function' && segmentPinyinSyllables(pyNorm)) {
+          const pyRes = await this.plugin.dictionaries?.searchByPinyin(trimmed, { limit: 6, allowPrefix: false });
+          if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+          if (pyRes && pyRes.reverseResult?.items?.length) {
+            this.applyPinyinSuggestions(pyRes);
+            this.update();
+            return;
+          }
+        }
+        const enRes = isEn
+          ? await this.plugin.dictionaries?.suggest(trimmed, { mode: 'live', limit: 6 })
+          : { kind: 'correction', bestDist: Infinity, items: [] };
         if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
-        this.suggestions = res?.items || [];
-        this.suggestionsKind = res?.kind || 'prefix';
+        // 真实英文前缀/精确匹配（如 long / can / res）绝不被拼音抢占
+        if (enRes?.kind === 'prefix' && enRes.items?.length) {
+          this.resetPinyinSuggestions();
+          this.suggestions = enRes.items;
+          this.suggestionsKind = 'prefix';
+          this.suggestionsTotalCount = 0;
+          this.update();
+          return;
+        }
+        if (isPinyinCand) {
+          const pyRes = await this.plugin.dictionaries?.searchByPinyin(trimmed, { limit: 6, allowPrefix: true });
+          if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+          if (this.shouldPreferPinyinOverCorrection(pyRes, enRes, pyNorm.compact.length)) {
+            this.applyPinyinSuggestions(pyRes);
+            this.update();
+            return;
+          }
+        }
+        this.resetPinyinSuggestions();
+        this.suggestions = enRes?.items || [];
+        this.suggestionsKind = enRes?.kind || 'prefix';
         this.suggestionsTotalCount = 0;
         this.update();
       } catch {}
@@ -126,6 +199,7 @@ class LookupSession {
     }
     this.request?.abort();
     this.morphemeRequest?.abort();
+    this.mindMapRequest?.abort();
     this.query = query;
     this.status = 'empty';
     this.entry = null;
@@ -133,12 +207,15 @@ class LookupSession {
     this.lastReverseResult = null;
     this.enrichment = null;
     this.morphemeAssist = null;
+    this.wordMindMap = null;
+    this.mindMapTrail = [];
     this.archivedMatch = null;
     this.nativeError = '';
     this.error = '';
     this.suggestions = [];
     this.suggestionsKind = 'prefix';
     this.suggestionsTotalCount = 0;
+    this.resetPinyinSuggestions();
     this.scheduleLiveSuggestions(query);
     this.update();
   }
@@ -157,16 +234,20 @@ class LookupSession {
     this.update();
   }
 
-  async search(value, detailed = false, forceModel = false, forceSentence = false, keepReverseBack = false) {
+  async search(value, detailed = false, forceModel = false, forceSentence = false, keepReverseBack = false, keepMindMapTrail = false) {
     const term = normalizeStructuredSelection(value, MAX_SELECTION);
     if (!term) return;
     this.clearPendingSuggestions();
     this.suggestions = [];
     this.suggestionsKind = 'prefix';
     this.suggestionsTotalCount = 0;
+    this.resetPinyinSuggestions();
     this.reverseResult = null;
     if (!keepReverseBack && !detailed) {
       this.lastReverseResult = null;
+    }
+    if (!keepMindMapTrail && !detailed) {
+      this.mindMapTrail = [];
     }
     this.request?.abort();
     const request = new AbortController();
@@ -175,7 +256,7 @@ class LookupSession {
     this.status = 'loading';
     const isZhReverse = !detailed && !forceModel && !forceSentence
       && typeof isChineseLookupQuery === 'function' && isChineseLookupQuery(term);
-    const sentence = forceSentence || (!isZhReverse && isSentenceQuery(term));
+    let sentence = forceSentence || (!isZhReverse && isSentenceQuery(term));
     this.sentenceTranslation = sentence && !detailed;
     this.checkingDictionary = !detailed && !forceModel && !forceSentence;
     this.nativeError = '';
@@ -205,11 +286,18 @@ class LookupSession {
           this.plugin.refresh(['lookup']);
           return;
         }
-        this.suggestions = [];
-        this.suggestionsKind = 'reverse';
-        this.status = 'miss';
-        this.update();
-        return;
+        // 4–6 字中文短语/成语若离线词典反查无结果，自动转入汉译英整句翻译，避免空白无响应
+        const hanLen = (term.match(/\p{Script=Han}/gu) || []).length;
+        if (hanLen >= 4) {
+          sentence = true;
+          this.sentenceTranslation = true;
+        } else {
+          this.suggestions = [];
+          this.suggestionsKind = 'reverse';
+          this.status = 'miss';
+          this.update();
+          return;
+        }
       }
 
       const match = this.checkingDictionary ? await this.plugin.dictionaries?.find(term, context) : null;
@@ -218,12 +306,45 @@ class LookupSession {
         this.resultProvider = match.source;
         this.setEntry(match.entry);
       } else if (this.checkingDictionary && !sentence) {
+        // 离线英文词库未命中时，先检测是否为完整拼音（如 zeren -> 责任、shijian -> 时间/事件/实践）
+        const pyNorm = typeof normalizePinyinInput === 'function' ? normalizePinyinInput(term) : null;
+        if (pyNorm && typeof this.plugin.dictionaries?.searchByPinyin === 'function') {
+          try {
+            const exactPy = await this.plugin.dictionaries.searchByPinyin(term, { limit: 0, allowPrefix: false });
+            if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
+            if (exactPy && exactPy.reverseResult?.items?.length) {
+              this.checkingDictionary = false;
+              this.reverseResult = exactPy.reverseResult;
+              this.lastReverseResult = exactPy.reverseResult;
+              this.status = 'reverse';
+              this.plugin.recentQueries = [term, ...(this.plugin.recentQueries || []).filter(v => v !== term)].slice(0, 10);
+              this.update();
+              this.plugin.refresh(['lookup']);
+              return;
+            }
+          } catch {}
+        }
         try {
           const sug = await this.plugin.dictionaries?.suggest(term, { mode: 'correction', limit: 6 });
           if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
-          this.suggestions = sug?.items || [];
-          this.suggestionsKind = 'correction';
+          let usedPinyinMiss = false;
+          if (pyNorm && typeof this.plugin.dictionaries?.searchByPinyin === 'function') {
+            try {
+              const pyPrefix = await this.plugin.dictionaries.searchByPinyin(term, { limit: 6, allowPrefix: true });
+              if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
+              if (this.shouldPreferPinyinOverCorrection(pyPrefix, sug, pyNorm.compact.length)) {
+                this.applyPinyinSuggestions(pyPrefix);
+                usedPinyinMiss = true;
+              }
+            } catch {}
+          }
+          if (!usedPinyinMiss) {
+            this.resetPinyinSuggestions();
+            this.suggestions = sug?.items || [];
+            this.suggestionsKind = 'correction';
+          }
         } catch {
+          this.resetPinyinSuggestions();
           this.suggestions = [];
           this.suggestionsKind = 'correction';
         }
@@ -330,12 +451,152 @@ class LookupSession {
     if (!options.keepMorphemeAssist) {
       this.morphemeRequest?.abort();
       this.morphemeAssist = null;
+      this.mindMapRequest?.abort();
+      this.wordMindMap = null;
     }
     this.update();
     void this.checkArchiveMatch(this.entry.term, this.id);
     if (!options.keepMorphemeAssist && isSingleEnglishWord(this.entry.term)) {
+      const termClean = this.entry.term.trim();
+      const idx = this.mindMapTrail.findIndex(w => w.toLowerCase() === termClean.toLowerCase());
+      if (idx >= 0) {
+        this.mindMapTrail = this.mindMapTrail.slice(0, idx + 1);
+      } else {
+        this.mindMapTrail = [...this.mindMapTrail.slice(-4), termClean];
+      }
+      void this.loadWordMindMap(this.entry.term, this.id);
       void this.loadMorphemeAssist(this.entry.term, this.id, false);
     }
+  }
+
+  async loadWordMindMap(term, entryId) {
+    if (!isSingleEnglishWord(term) || typeof this.plugin.dictionaries?.buildWordMindMap !== 'function') return;
+    try {
+      const graph = await this.plugin.dictionaries.buildWordMindMap(term, this.entry);
+      if (this.id !== entryId || this.plugin.lifecycle?.signal?.aborted) return;
+      if (!graph || !graph.nodes?.length) {
+        this.wordMindMap = null;
+        this.update();
+        return;
+      }
+      this.wordMindMap = {
+        status: 'ready',
+        word: graph.word,
+        meaningCue: graph.meaningCue || '',
+        source: graph.source || '离线词网',
+        aiEnhanced: false,
+        trail: this.mindMapTrail.length ? [...this.mindMapTrail] : [graph.word],
+        nodes: graph.nodes,
+      };
+      this.update();
+    } catch {}
+  }
+
+  async divergeMindMapAi(entry) {
+    if (!this.wordMindMap || !entry || entry.id !== this.id) return;
+    const settings = this.plugin.settings;
+    const provider = settings.inference?.provider || 'ollama';
+    const cloudActive = Boolean(resolveCloudRoute(settings));
+    if (detectPlatform().isMobile && !cloudActive && provider === 'ollama') {
+      new Notice('移动端未配置云端 AI，当前已展示完整离线词网。');
+      return;
+    }
+    this.mindMapRequest?.abort();
+    const req = new AbortController();
+    this.mindMapRequest = req;
+    this.wordMindMap = { ...this.wordMindMap, status: 'loading-ai' };
+    this.update();
+    try {
+      const ai = await fetchWordMindMapWithModel(settings, this.entry.term, this.entry.translation, req.signal);
+      if (this.id !== entry.id || req.signal.aborted || this.plugin.lifecycle?.signal?.aborted) return;
+      const existingByWord = new Set((this.wordMindMap.nodes || []).map(n => n.word.toLowerCase()));
+      const mergedNodes = [...(this.wordMindMap.nodes || [])];
+      const tagMap = { syn: 'AI 近义', ant: 'AI 反义', fam: 'AI 词族', assoc: 'AI 联想' };
+      for (const grp of ['syn', 'ant', 'fam', 'assoc']) {
+        const list = Array.isArray(ai?.[grp]) ? ai[grp] : [];
+        let grpCount = mergedNodes.filter(n => n.group === grp).length;
+        for (const item of list) {
+          if (grpCount >= 5) break;
+          const low = String(item.word || '').trim().toLowerCase();
+          if (!low || existingByWord.has(low)) continue;
+          existingByWord.add(low);
+          mergedNodes.push({
+            id: `${grp}-ai-${low.replace(/[^a-z0-9]+/gu, '-')}`,
+            group: grp,
+            word: item.word,
+            cue: item.cue || '',
+            tag: tagMap[grp],
+            selected: false,
+          });
+          grpCount++;
+        }
+      }
+      this.wordMindMap = {
+        ...this.wordMindMap,
+        status: 'ready',
+        source: '离线词网 + AI 发散',
+        aiEnhanced: true,
+        nodes: mergedNodes,
+      };
+      this.update();
+    } catch (err) {
+      if (this.id !== entry.id || req.signal.aborted || this.plugin.lifecycle?.signal?.aborted) return;
+      this.wordMindMap = { ...this.wordMindMap, status: 'ready' };
+      this.update();
+      new Notice(err?.message || 'AI 发散暂未连接，已保留离线词网。');
+    }
+  }
+
+  jumpMindMapWord(word) {
+    const cleanWord = clean(word, 80);
+    if (!cleanWord) return;
+    void this.search(cleanWord, false, false, false, false, true);
+  }
+
+  entryWithSelectedMindMap(baseEntry, format = 'list', options = {}) {
+    const allNodes = this.wordMindMap?.nodes || [];
+    const checked = allNodes.filter(n => n.selected);
+    const groupSet = Array.isArray(options.visibleGroups) && options.visibleGroups.length
+      ? new Set(options.visibleGroups)
+      : null;
+    const nodes = checked.length > 0
+      ? checked
+      : (options.fallbackVisible ? allNodes.filter(n => !groupSet || groupSet.has(n.group)) : []);
+    if (!nodes.length) return baseEntry;
+    if (format === 'mermaid') {
+      const mermaidBlock = buildMindMapMermaidBlock(baseEntry.term, nodes);
+      return mermaidBlock ? { ...baseEntry, mindmapMermaid: mermaidBlock } : baseEntry;
+    }
+    const formatNode = n => (n.cue ? `${n.word} — ${n.cue}` : n.word);
+    const dedup = list => {
+      const out = [];
+      const seen = new Set();
+      for (const item of list) {
+        const k = normalizeWordHeadingKey(item);
+        if (!k || seen.has(k)) continue;
+        seen.add(k);
+        out.push(item);
+      }
+      return out;
+    };
+    const existingDerivKeys = new Set(
+      (baseEntry.derivatives || []).map(raw => {
+        const [w] = splitBilingual(String(raw || ''));
+        return normalizeWordHeadingKey(w || raw);
+      })
+    );
+    const notInDeriv = n => !existingDerivKeys.has(normalizeWordHeadingKey(n.word));
+    const syns = nodes.filter(n => n.group === 'syn' && notInDeriv(n)).map(formatNode);
+    const ants = nodes.filter(n => n.group === 'ant' && notInDeriv(n)).map(formatNode);
+    const fams = nodes.filter(n => n.group === 'fam').map(formatNode);
+    const assocs = nodes.filter(n => n.group === 'assoc' && notInDeriv(n)).map(formatNode);
+    return {
+      ...baseEntry,
+      ...(syns.length ? { synonyms: dedup([...(baseEntry.synonyms || []), ...syns]) } : {}),
+      ...(ants.length ? { antonyms: dedup([...(baseEntry.antonyms || []), ...ants]) } : {}),
+      ...(fams.length ? { derivatives: dedup([...(baseEntry.derivatives || []), ...fams]) } : {}),
+      ...(assocs.length ? { associations: dedup([...(baseEntry.associations || []), ...assocs]) } : {}),
+    };
   }
 
   buildMorphemeItems(roots = [], derivatives = []) {
@@ -533,6 +794,75 @@ class LookupSession {
     void this.search(word, false, false, false, true);
   }
 
+  async pickPinyinCandidate(zh, openFull = false) {
+    const cleanZh = String(zh || '').trim();
+    if (!cleanZh) return;
+    const activeCandidates = this.status === 'reverse'
+      ? (this.reverseResult?.pinyinCandidates || [])
+      : (this.suggestionsPinyinCandidates || []);
+    const activeSource = this.status === 'reverse'
+      ? (this.reverseResult?.pinyinSourceQuery || this.query)
+      : this.query.trim();
+    const matchedCand = activeCandidates.find(c => c.zh === cleanZh);
+    const formatted = matchedCand?.formattedPinyin || matchedCand?.pinyin
+      || (this.status === 'reverse' ? this.reverseResult?.pinyinFormatted : this.suggestionsPinyinFormatted)
+      || '';
+
+    if (this.status === 'empty' && !openFull) {
+      const seq = ++this._suggestSeq;
+      try {
+        const rev = await this.plugin.dictionaries?.searchByChinese(cleanZh, { limit: 6 });
+        if (seq !== this._suggestSeq || this.status !== 'empty' || this.plugin.lifecycle?.signal?.aborted) return;
+        if (!rev || !rev.items.length) return;
+        this.suggestions = rev.items.map(it => ({
+          word: it.word,
+          phonetic: it.phonetic || undefined,
+          meaningZh: it.meaningZh,
+          matchKind: 'pinyin',
+          pinyinZh: cleanZh,
+        }));
+        this.suggestionsKind = 'pinyin';
+        this.suggestionsTotalCount = rev.totalCount || 0;
+        this.suggestionsPinyinZh = cleanZh;
+        this.suggestionsPinyinFormatted = formatted;
+        this.suggestionsPinyinCandidates = activeCandidates;
+        this.update();
+      } catch {}
+      return;
+    }
+
+    this.clearPendingSuggestions();
+    this.request?.abort();
+    const request = new AbortController();
+    this.request = request;
+    this.checkingDictionary = true;
+    this.status = 'loading';
+    this.update();
+    try {
+      const rev = await this.plugin.dictionaries?.searchByChinese(cleanZh);
+      if (request.signal.aborted || this.plugin.lifecycle?.signal?.aborted) return;
+      this.checkingDictionary = false;
+      if (rev && rev.items.length) {
+        if (activeSource) rev.pinyinSourceQuery = activeSource;
+        if (formatted) rev.pinyinFormatted = formatted;
+        if (activeCandidates.length) rev.pinyinCandidates = activeCandidates;
+        this.reverseResult = rev;
+        this.lastReverseResult = rev;
+        this.status = 'reverse';
+        this.plugin.recentQueries = [cleanZh, ...(this.plugin.recentQueries || []).filter(v => v !== cleanZh)].slice(0, 10);
+        this.update();
+        this.plugin.refresh(['lookup']);
+        return;
+      }
+      this.status = 'miss';
+      this.update();
+    } catch {
+      if (request.signal.aborted || this.plugin.lifecycle?.signal?.aborted) return;
+      this.status = 'miss';
+      this.update();
+    }
+  }
+
   returnToReverse() {
     if (!this.lastReverseResult) return;
     this.request?.abort();
@@ -559,12 +889,13 @@ class LookupSession {
     let payload = match?.entry;
     if (!payload) {
       const revHit = this.reverseResult?.items?.find(it => it.word.toLowerCase() === term.toLowerCase());
-      if (!revHit) return;
+      const mmHit = !revHit ? this.wordMindMap?.nodes?.find(n => n.word.toLowerCase() === term.toLowerCase()) : null;
+      if (!revHit && !mmHit) return;
       payload = entryFields({
-        term: revHit.word,
-        pronunciation: revHit.phonetic || '',
-        partOfSpeech: revHit.pos || '',
-        translation: revHit.meaningZh || '',
+        term: revHit?.word || mmHit.word,
+        pronunciation: revHit?.phonetic || mmHit?.phonetic || '',
+        partOfSpeech: revHit?.pos || '',
+        translation: revHit?.meaningZh || mmHit?.cue || '',
       });
     }
     await this.plugin.addCard(payload, this.source);
@@ -574,14 +905,33 @@ class LookupSession {
 
   props() {
     const key = this.entry ? duplicateKey(this.entry) : '';
+    const vocabTerms = (this.reverseResult || this.wordMindMap)
+      ? new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')))
+      : null;
     let reverseResult = null;
     if (this.reverseResult) {
-      const vocabTerms = new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')));
       reverseResult = {
         ...this.reverseResult,
         items: this.reverseResult.items.map(it => ({
           ...it,
           inVocabulary: vocabTerms.has(dictionaryKey(it.word)),
+        })),
+      };
+    }
+    let wordMindMap = null;
+    if (this.wordMindMap) {
+      const derivHeads = new Set(
+        (this.entry?.derivatives || []).map(raw => {
+          const [w] = splitBilingual(String(raw || ''));
+          return normalizeWordHeadingKey(w || raw);
+        })
+      );
+      wordMindMap = {
+        ...this.wordMindMap,
+        nodes: (this.wordMindMap.nodes || []).map(n => ({
+          ...n,
+          inVocabulary: vocabTerms.has(dictionaryKey(n.word)),
+          inDerivatives: derivHeads.has(normalizeWordHeadingKey(n.word)),
         })),
       };
     }
@@ -592,9 +942,18 @@ class LookupSession {
       suggestions: this.suggestions || [],
       suggestionsKind: this.suggestionsKind || 'prefix',
       suggestionsTotalCount: this.suggestionsTotalCount || 0,
+      suggestionsPinyinZh: this.suggestionsPinyinZh || undefined,
+      suggestionsPinyinFormatted: this.suggestionsPinyinFormatted || undefined,
+      suggestionsPinyinCandidates: this.suggestionsPinyinCandidates?.length ? this.suggestionsPinyinCandidates : undefined,
       reverseResult,
       reverseBackQuery: this.status === 'success' && this.lastReverseResult ? this.lastReverseResult.query : null,
       reverseBackCount: this.status === 'success' && this.lastReverseResult ? this.lastReverseResult.totalCount : 0,
+      mindMapBackWord: this.status === 'success' && this.mindMapTrail.length > 1
+        ? this.mindMapTrail[this.mindMapTrail.length - 2]
+        : null,
+      mindMapRootWord: this.status === 'success' && this.mindMapTrail.length > 1
+        ? this.mindMapTrail[0]
+        : null,
       activeModelName: this.plugin.settings.inference?.model || this.plugin.settings.model,
       targetNotePath: this.target?.file.path || '',
       isSpeaking: this.plugin.spokenTerm === (this.entry?.term || this.query) && Boolean(this.plugin.spokenTerm),
@@ -609,6 +968,7 @@ class LookupSession {
           || Boolean(this.archivedMatch?.isToday),
         archivedMatch: this.archivedMatch || null,
         morphemeAssist: this.morphemeAssist || null,
+        wordMindMap,
       }),
     };
   }
@@ -717,6 +1077,7 @@ class LookupSession {
         new Notice('已清空全部搜索记录');
       },
       onSearch: query => this.search(query),
+      onPickPinyinCandidate: (zh, openFull) => void this.pickPinyinCandidate(zh, openFull),
       onInspectReverseWord: word => this.inspectReverseWord(word),
       onReturnToReverse: () => this.returnToReverse(),
       onQuickAddReverseWord: word => safeUi(() => this.quickAddReverseWord(word)),
@@ -831,10 +1192,131 @@ class LookupSession {
           new Notice(`已将「${enriched.term}」及选中的 ${pickedCount} 个模块插入 ${target.file.name}`);
         }
       }),
+      onJumpMindMapWord: word => this.jumpMindMapWord(word),
+      onToggleMindMapDerivative: (entryId, nodeId) => {
+        if (entryId !== this.id || !this.entry || !this.wordMindMap) return;
+        const node = (this.wordMindMap.nodes || []).find(n => n.id === nodeId);
+        if (!node) return;
+        const targetKey = normalizeWordHeadingKey(node.word);
+        const currentDerivs = Array.isArray(this.entry.derivatives) ? [...this.entry.derivatives] : [];
+        const existingIdx = currentDerivs.findIndex(raw => {
+          const [w] = splitBilingual(String(raw || ''));
+          return normalizeWordHeadingKey(w || raw) === targetKey;
+        });
+        let added = false;
+        if (existingIdx >= 0) {
+          currentDerivs.splice(existingIdx, 1);
+        } else {
+          const groupTag = { syn: '近义', ant: '反义', fam: '词族', assoc: '联想' }[node.group] || '';
+          const cueText = node.cue
+            ? (node.group === 'fam' || /^(?:近义|反义|形近|搭配)/u.test(node.cue) ? node.cue : `${groupTag}·${node.cue}`)
+            : groupTag;
+          currentDerivs.push(cueText ? `${node.word} — ${cueText}` : node.word);
+          added = true;
+        }
+        this.entry = entryFields({ ...this.entry, derivatives: currentDerivs });
+        // 同步更新蓝点勾选状态，方便顺手插 Mermaid 或直接点「插入笔记」
+        this.wordMindMap = {
+          ...this.wordMindMap,
+          nodes: this.wordMindMap.nodes.map(n =>
+            n.id === nodeId ? { ...n, selected: added } : n
+          ),
+        };
+        this.update();
+        new Notice(
+          added
+            ? `已将「${node.word}」加入派生词，点击「插入笔记」即可一并写入。`
+            : `已从派生词移除「${node.word}」。`
+        );
+      },
+      onToggleMindMapNode: (entryId, nodeId) => {
+        if (entryId !== this.id || !this.wordMindMap) return;
+        this.wordMindMap = {
+          ...this.wordMindMap,
+          nodes: this.wordMindMap.nodes.map(n =>
+            n.id === nodeId ? { ...n, selected: !n.selected } : n
+          ),
+        };
+        this.update();
+      },
+      onToggleAllMindMapNodes: (entryId, selected, groups) => {
+        if (entryId !== this.id || !this.wordMindMap) return;
+        const groupSet = Array.isArray(groups) && groups.length ? new Set(groups) : null;
+        this.wordMindMap = {
+          ...this.wordMindMap,
+          nodes: this.wordMindMap.nodes.map(n =>
+            !groupSet || groupSet.has(n.group) ? { ...n, selected } : n
+          ),
+        };
+        this.update();
+      },
+      onQuickAddMindMapWord: word => safeUi(() => this.quickAddReverseWord(word)),
+      onDivergeMindMapAi: displayed => safeUi(() => this.divergeMindMapAi(displayed)),
+      onInsertSelectedMindMap: (displayed, targetKind, format = 'mermaid', visibleGroups) =>
+        this.runAction(`mindmap-${targetKind}`, displayed, async (entry, id) => {
+          const allNodes = this.wordMindMap?.nodes || [];
+          const checkedCount = allNodes.filter(n => n.selected).length;
+          const groupSet = Array.isArray(visibleGroups) && visibleGroups.length ? new Set(visibleGroups) : null;
+          const effectiveCount = checkedCount > 0
+            ? checkedCount
+            : allNodes.filter(n => !groupSet || groupSet.has(n.group)).length;
+          if (!effectiveCount) {
+            new Notice('当前星图暂无可插入节点。');
+            return;
+          }
+          const withMorph = this.entryWithSelectedMorphemes(entry);
+          const enriched = this.entryWithSelectedMindMap(withMorph, format, {
+            fallbackVisible: true,
+            visibleGroups,
+          });
+          this.entry = entryFields(enriched);
+          const fmtLabel = format === 'mermaid' ? 'Mermaid 星图' : '词网列表';
+          const scopeLabel = checkedCount > 0 ? `蓝点勾选的 ${effectiveCount} 个星点` : `当前星图 ${effectiveCount} 个星点`;
+          if (targetKind === 'archive') {
+            const date = localDay();
+            const folder = this.plugin.settings.archiveFolder;
+            const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
+            await this.plugin.archive(enriched, this.source);
+            const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
+            this.saved = { id, date, folder };
+            if (currentHit) {
+              this.archivedMatch = {
+                date: currentHit.date,
+                notePath: currentHit.notePath,
+                term: currentHit.term,
+                blockId: currentHit.blockId,
+                line: currentHit.line,
+                isToday: currentHit.isToday,
+              };
+            }
+            this.update();
+            this.plugin.notifyArchiveWithJump(
+              existingBefore
+                ? `已将${scopeLabel}（${fmtLabel}）归类写入「${enriched.term}」词块。`
+                : `已保存「${enriched.term}」及${scopeLabel}到今日归档。`,
+              currentHit || existingBefore
+            );
+            return;
+          }
+          if (!this.target) {
+            this.chooseTarget();
+            return;
+          }
+          const target = this.target;
+          const outcome = await this.plugin.insert(enriched, target);
+          this.update();
+          if (outcome === 'unchanged') {
+            new Notice(`所选星图内容已存在于 ${target.file.name} 的「${enriched.term}」词条中`);
+          } else if (outcome === 'merged') {
+            new Notice(`已将${scopeLabel}（${fmtLabel}）合并至 ${target.file.name} 的「${enriched.term}」词条`);
+          } else {
+            new Notice(`已将「${enriched.term}」及${scopeLabel}（${fmtLabel}）插入 ${target.file.name}`);
+          }
+        }),
       onInsertToNote: displayed => this.runAction('insert', displayed, async entry => {
         if (!this.target) { this.chooseTarget(); return; }
         const target = this.target;
-        const payload = this.entryWithSelectedMorphemes(entry);
+        const payload = this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list');
         const outcome = await this.plugin.insert(payload, target);
         if (outcome === 'unchanged') {
           new Notice(`「${payload.term}」已在 ${target.file.name} 中，无需重复插入`);
@@ -853,7 +1335,7 @@ class LookupSession {
       onSaveToToday: displayed => this.runAction('archive', displayed, async (entry, id) => {
         const date = localDay();
         const folder = this.plugin.settings.archiveFolder;
-        const payload = this.entryWithSelectedMorphemes(entry);
+        const payload = this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list');
         const existingBefore = await this.plugin.findArchivedWord?.(payload.term);
         await this.plugin.archive(payload, this.source);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);

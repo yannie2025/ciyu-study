@@ -101,6 +101,32 @@ test('iPadOS / Mobile zero-Node sandbox loads main.js and decompresses real gzip
   context.__gzBuf = commonGz.buffer.slice(commonGz.byteOffset, commonGz.byteOffset + commonGz.byteLength);
   const wordCount = await vm.runInContext(decompressTestCode, context);
   assert.ok(wordCount > 20000, `Expected >20000 words from common.json.gz on iPadOS Web Streams, got ${wordCount}`);
+
+  // Verify Web Streams gzip decompression on bundled pinyin-map.json.gz as well
+  const pinyinGz = fs.readFileSync(path.join(distDir, 'dictionaries', 'pinyin-map.json.gz'));
+  context.__gzBuf = pinyinGz.buffer.slice(pinyinGz.byteOffset, pinyinGz.byteOffset + pinyinGz.byteLength);
+  const pinyinSyllables = await vm.runInContext(`
+    (async () => {
+      const bytes = new Uint8Array(__gzBuf);
+      const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      const parsed = JSON.parse(text);
+      return Object.keys(parsed.s || {}).length;
+    })()
+  `, context);
+  assert.ok(pinyinSyllables > 350, `Expected >350 syllables in pinyin-map.json.gz on iPadOS Web Streams, got ${pinyinSyllables}`);
+
+  // Verify Web Streams gzip decompression on bundled wordnet-core.json.gz as well
+  const wordNetGz = fs.readFileSync(path.join(distDir, 'dictionaries', 'wordnet-core.json.gz'));
+  context.__gzBuf = wordNetGz.buffer.slice(wordNetGz.byteOffset, wordNetGz.byteOffset + wordNetGz.byteLength);
+  const wordNetCount = await vm.runInContext(`
+    (async () => {
+      const bytes = new Uint8Array(__gzBuf);
+      const text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+      const parsed = JSON.parse(text);
+      return Object.keys(parsed).length;
+    })()
+  `, context);
+  assert.ok(wordNetCount > 4000, `Expected >4000 words in wordnet-core.json.gz on iPadOS Web Streams, got ${wordNetCount}`);
 });
 
 test('iPadOS / Mobile zero-Node sandbox exports DOCX, PPTX, and PDF without Buffer or zlib', () => {
