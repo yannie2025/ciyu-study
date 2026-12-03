@@ -980,32 +980,29 @@ class OllamaInstallModal extends CiyuModal {
     root.classList.add('ciyu-ui');
 
     if (isMobile) {
-      const intro = root.createEl('p', {
+      root.createEl('p', {
+        cls: 'ciyu-ollama-intro',
         text: 'iPad 本身无法安装 Ollama，但你平时查词、背单词和六级精听都已经内置离线可用。如果希望在 iPad 上也用 AI 整句翻译和深度词根拆解，只要连上同一 Wi-Fi 下电脑里的 Ollama 即可：',
       });
-      intro.style.cssText = 'margin-top:0;color:var(--text-muted);font-size:13px;line-height:1.65;';
 
-      const stepsBox = root.createDiv();
-      stepsBox.style.cssText = 'padding:12px 14px;border-radius:12px;background:var(--background-secondary);margin:10px 0 14px;font-size:13px;line-height:1.8;';
+      const stepsBox = root.createDiv({ cls: 'ciyu-ollama-steps' });
       for (const line of [
         '第 1 步（在 Mac / Windows 电脑上）：打开词屿，点右上角「安装 Ollama」一键装好并运行',
         '第 2 步（让电脑允许同 Wi-Fi 访问）：Mac 终端执行一次 launchctl setenv OLLAMA_HOST "0.0.0.0" 后重启 Ollama（Windows 环境变量设 OLLAMA_HOST=0.0.0.0）',
         '第 3 步（回到 iPad）：在下方填入电脑的局域网地址（例如 http://192.168.1.8:11434），点「保存并连接」即可',
       ]) {
-        stepsBox.createDiv({ text: line });
+        stepsBox.createDiv({ cls: 'ciyu-ollama-step-line', text: line });
       }
 
-      const inputRow = root.createDiv();
-      inputRow.style.cssText = 'display:flex;gap:8px;align-items:center;margin-bottom:10px;';
+      const inputRow = root.createDiv({ cls: 'ciyu-ollama-input-row' });
       const urlInput = inputRow.createEl('input', {
+        cls: 'ciyu-ollama-url-input',
         type: 'url',
         placeholder: 'http://192.168.1.8:11434',
         value: this.modelUi.plugin.settings.baseUrl || '',
       });
-      urlInput.style.cssText = 'flex:1;min-width:0;padding:8px 10px;border-radius:10px;border:1px solid var(--background-modifier-border);background:var(--background-primary);';
 
-      const statusEl = root.createDiv();
-      statusEl.style.cssText = 'font-size:12px;color:var(--text-accent);min-height:20px;margin-bottom:8px;';
+      const statusEl = root.createDiv({ cls: 'ciyu-ollama-status' });
 
       const saveBtn = inputRow.createEl('button', {
         cls: 'ciyu-btn ciyu-btn--primary',
@@ -1034,16 +1031,12 @@ class OllamaInstallModal extends CiyuModal {
       return;
     }
 
-    const intro = root.createEl('p', {
+    root.createEl('p', {
+      cls: 'ciyu-ollama-intro',
       text: '离线查词不需要装 Ollama；装上 Ollama 后即可免费本地运行整句翻译、六级题目翻译与 AI 词根拆解（全程本机运行，不上传数据）。',
     });
-    intro.style.marginTop = '0';
-    intro.style.color = 'var(--text-muted)';
-    intro.style.fontSize = '13px';
-    intro.style.lineHeight = '1.6';
 
-    const stepsBox = root.createDiv();
-    stepsBox.style.cssText = 'padding:12px 14px;border-radius:12px;background:var(--background-secondary);margin:10px 0 14px;font-size:13px;line-height:1.75;';
+    const stepsBox = root.createDiv({ cls: 'ciyu-ollama-steps' });
     const stepLines = isMac
       ? [
           '第 1 步：点下方「全自动下载并安装」（自动装进 ~/Applications，无需输密码）',
@@ -1061,15 +1054,12 @@ class OllamaInstallModal extends CiyuModal {
           '第 2 步：安装完成后点下方「立即检测连接」即可自动连上',
         ];
     for (const line of stepLines) {
-      const p = stepsBox.createDiv({ text: line });
-      p.style.margin = '2px 0';
+      stepsBox.createDiv({ cls: 'ciyu-ollama-step-line', text: line });
     }
 
-    const statusEl = root.createDiv();
-    statusEl.style.cssText = 'font-size:12px;color:var(--text-accent);min-height:20px;margin-bottom:10px;';
+    const statusEl = root.createDiv({ cls: 'ciyu-ollama-status' });
 
-    const actions = root.createDiv();
-    actions.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;';
+    const actions = root.createDiv({ cls: 'ciyu-ollama-actions' });
 
     if (isMac) {
       const autoBtn = actions.createEl('button', {

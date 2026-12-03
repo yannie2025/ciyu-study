@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.6.10';
+export const CIYU_VERSION = '1.7.0';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.0',
+    date: '2026-12-03',
+    title: '清理静态内联样式赋值，全面符合 Obsidian 社区插件审核规范',
+    highlights: [
+      '修复 preview/main.ts 中触发 Obsidian 官方审核规则 obsidianmd/no-static-styles-assignment 的直接 .style.display 赋值，改为统一使用 .pv-hidden 样式类控制纯净预览模式显隐',
+      '同步将 Ollama 安装与 iPad 局域网连接引导弹窗中的全部静态 .style.cssText 与行内样式属性抽离为 .ciyu-ollama-* CSS 类，实现全库 .ts 与 .js 源码零静态内联样式赋值',
+    ],
+  },
   {
     version: '1.6.10',
     date: '2026-12-03',

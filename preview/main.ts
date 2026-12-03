@@ -1833,8 +1833,8 @@ if (
 }
 
 if (params.get('clean') === '1') {
-  toolbar.style.display = 'none';
-  eventBar.style.display = 'none';
+  toolbar.classList.add('pv-hidden');
+  eventBar.classList.add('pv-hidden');
 }
 
 syncAll();

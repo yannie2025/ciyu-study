@@ -9119,3 +9119,56 @@ body.ciyu-reading-lock-active .markdown-reading-view {
     opacity: 1;
   }
 }
+
+/* ==========================================================================
+   Ollama 安装与 iPad 局域网连接引导弹窗（抽离内联样式，符合 Obsidian 审核规范）
+   ========================================================================== */
+.ciyu-ui .ciyu-ollama-intro {
+  margin-top: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+.ciyu-ui .ciyu-ollama-steps {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--background-secondary);
+  margin: 10px 0 14px;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.ciyu-ui .ciyu-ollama-step-line {
+  margin: 2px 0;
+}
+
+.ciyu-ui .ciyu-ollama-input-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.ciyu-ui .ciyu-ollama-url-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+}
+
+.ciyu-ui .ciyu-ollama-status {
+  font-size: 12px;
+  color: var(--text-accent);
+  min-height: 20px;
+  margin-bottom: 10px;
+}
+
+.ciyu-ui .ciyu-ollama-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}

@@ -185,3 +185,7 @@ body.theme-dark .pv-btn[data-active="true"] {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.pv-hidden {
+  display: none;
+}

@@ -12,6 +12,11 @@
 
 ---
 
+## v1.7.0 · 2026-12-03 · 清理静态内联样式赋值，全面符合 Obsidian 社区插件审核规范
+
+- 修复 `preview/main.ts` 中触发 Obsidian 官方 ESLint 审核规则 `obsidianmd/no-static-styles-assignment` 的直接 `.style.display = 'none'` 赋值，改为在 `preview/preview.css` 定义 `.pv-hidden` 样式类并通过 `classList.add('pv-hidden')` 切换
+- 同步将 `src/settings-ui.js`（Ollama 一键安装与 iPad 局域网连接引导弹窗）中的全部静态 `.style.cssText` 与行内样式抽离为 `.ciyu-ollama-*` CSS 类，实现全库 `.ts` 与 `.js` 源码零静态内联样式赋值
+
 ## v1.6.10 · 2026-12-03 · 听力播控升级 Apple Music 实心圆角图标与纯白悬浮水晶播放键
 
 - 新增 SF Symbols 风格实心圆角播控图标（`play-solid` / `pause-solid` / `rewind-solid` / `fast-forward-solid`），将听力精听与原卷 Part II 播控升级为饱满实心 `▶` / `⏸` 与 Apple Music 标志性实心双三角 `⏪` / `⏩`，并清理播控按钮残留 `aria-label` 黑框气泡
