@@ -25,6 +25,10 @@ function loadCetContext() {
     DecompressionStream,
     TextEncoder,
     TextDecoder,
+    setTimeout,
+    clearTimeout,
+    setInterval,
+    clearInterval,
     DOMParser: undefined,
     CET6_SAMPLE: { basename: 'sample' },
     TFile: class TFile {},
@@ -496,4 +500,66 @@ test('Uncertain question flagging, hypercorrection classification, cause tags, a
   m1 = data.mistakes.find(m => m.id === '202606-1-q1');
   assert.equal(m1.retestStreak, 2);
   assert.equal(m1.status, 'mastered');
+});
+
+test('Listening shadowing gap, vocab highlight words, and authentic CET exam sentence corpus work offline', async () => {
+  const api = loadCetContext();
+  const mockPlugin = {
+    cards: [
+      { id: 'c1', term: 'curiosity', translation: '好奇心' },
+      { id: 'c2', term: 'environment', translation: '环境' },
+      { id: 'c3', term: '中文词条', translation: '过滤掉' },
+    ],
+    data: { mistakes: [] },
+    settings: { cet6CatalogFolder: '词屿/六级题库/文字版/历年真题' },
+    manifest: { id: 'ciyu-study', dir: distDir },
+    refresh() {},
+    app: {
+      vault: {
+        configDir: '.obsidian',
+        getName: () => 'TestVault',
+        getAbstractFileByPath: () => null,
+        adapter: {
+          readBinary: async p => fs.readFileSync(p),
+          read: async p => fs.readFileSync(p, 'utf8'),
+        },
+      },
+    },
+  };
+  const ctrl = new api.Cet6StudyController(mockPlugin);
+
+  // 1. Offline CET-6 & CET-4 authentic sentence corpus extracts real exam sentences
+  const corpus = await ctrl.ensureExamSentenceCorpus();
+  assert.ok(corpus.length > 500, `expected >500 exam sentences, got ${corpus.length}`);
+  const hits = ctrl.findAuthenticExamSentences('research', 3);
+  assert.ok(hits.length >= 1, 'expected authentic CET exam sentences containing "research"');
+  assert.ok(hits[0].sourceLabel.startsWith('真题语境 · '));
+
+  // 2. listeningProps surfaces normalized English wordbook terms for keyword highlighting
+  const lp = ctrl.listeningProps(false);
+  assert.ok(lp.vocabHighlightWords.includes('curiosity'));
+  assert.ok(lp.vocabHighlightWords.includes('environment'));
+  assert.ok(!lp.vocabHighlightWords.includes('中文词条'));
+
+  // 3. Shadowing gap ratio + pause & skip lifecycle cleans timers reliably
+  const cbs = ctrl.listeningCallbacks(false);
+  cbs.onChangeShadowingGap(1.2);
+  assert.equal(ctrl.listeningProps(false).shadowingGapRatio, 1.2);
+
+  let paused = false;
+  let resumed = false;
+  const fakeAudio = {
+    currentTime: 5.0,
+    duration: 120,
+    pause() { paused = true; },
+    play() { resumed = true; return Promise.resolve(); },
+  };
+  ctrl.audio = fakeAudio;
+  ctrl.triggerShadowingPause({ id: 'sent-1', startSec: 2.0, endSec: 5.0 }, fakeAudio);
+  assert.equal(paused, true);
+  assert.ok(ctrl.listeningProps(false).shadowingPauseRemainingSec > 0);
+  cbs.onSkipShadowingPause();
+  assert.equal(resumed, true);
+  assert.equal(ctrl.listeningProps(false).shadowingPauseRemainingSec, null);
+  ctrl.destroy();
 });
