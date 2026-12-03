@@ -36,7 +36,7 @@ function loadPlugin(nativeOpen, platform = process.platform, options = {}) {
   };
   const module = { exports: {} };
   return new Function('require', 'module', 'process', source + `
-    return { Plugin: module.exports, entryFields, localDay, scheduleReview, clozeSentence,
+    return { Plugin: module.exports, entryFields, localDay, scheduleReview, clozeSentence, cardMemoryMetrics, resolveExamMaxIntervalDays, fsrsForgettingCurve,
       markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments, normalizeStudyTypography, buildStudyDocx, extractTextFromDocxBytes, extractTextFromDocxBytesAsync, buildPptxFromSlidePngs, extractFromPptxBytes, extractFromPptxBytesAsync, buildPdfFromJpegPages, parseImportedStudyLines, exportStudyDocument, importStudyDocument };
   `)(requireMock, module, { platform });
 }
@@ -215,15 +215,74 @@ test('insertion keeps selection text and rejects a modified editor snapshot', as
 
 test('review intervals use local dates and cloze matches whole words and punctuation', () => {
   const now = new Date(2026, 10, 27, 23, 58).getTime();
-  const good = runtime.scheduleReview({ ...word }, 'good', now);
-  assert.equal(good.due, new Date(2026, 10, 28).getTime());
-  assert.equal(runtime.scheduleReview(good, 'good', good.due).due, new Date(2026, 10, 30).getTime());
-  assert.equal(runtime.scheduleReview(good, 'again', now).due, now + 600_000);
+  // 经典阶梯兼容校验
+  const classicGood = runtime.scheduleReview({ ...word }, 'good', now, { scheduler: 'classic' });
+  assert.equal(classicGood.due, new Date(2026, 10, 28).getTime());
+  assert.equal(runtime.scheduleReview(classicGood, 'good', classicGood.due, { scheduler: 'classic' }).due, new Date(2026, 10, 30).getTime());
+  assert.equal(runtime.scheduleReview(classicGood, 'again', now, { scheduler: 'classic' }).due, now + 600_000);
+
+  // FSRS-6 动态调度、遗忘同日回炉、考期收敛与两阶段语境挖空
+  const fsrsHard = runtime.scheduleReview({ ...word }, 'hard', now);
+  const fsrsGood = runtime.scheduleReview({ ...word }, 'good', now);
+  const fsrsEasy = runtime.scheduleReview({ ...word }, 'easy', now);
+  assert.ok(fsrsHard.fsrs && fsrsGood.fsrs && fsrsEasy.fsrs);
+  assert.ok(fsrsHard.due <= fsrsGood.due && fsrsGood.due < fsrsEasy.due);
+  assert.equal(fsrsGood.due, new Date(2026, 10, 29).getTime());
+  const fsrsAgain = runtime.scheduleReview(fsrsGood, 'again', now);
+  assert.equal(fsrsAgain.due, now + 600_000);
+  assert.equal(fsrsAgain.fsrs.lapses, 1);
+  // 同日回炉答对（FSRS-6 w17–w19）后进入次日跨夜巩固
+  const relearned = runtime.scheduleReview(fsrsAgain, 'good', now + 180_000);
+  assert.ok(relearned.due >= new Date(2026, 10, 28).getTime());
+  // 考期收敛（Cepeda et al. 2008）限制单次最大间隔不超过考前复测窗
+  const capped = runtime.scheduleReview(
+    { ...word, fsrs: { stability: 90, difficulty: 4, reps: 6, lapses: 0, lastReview: now - 90 * 86_400_000 } },
+    'easy',
+    now,
+    { examTargetDate: '2026-12-12' }
+  );
+  const cappedDays = Math.round((capped.due - new Date(2026, 10, 27).getTime()) / 86_400_000);
+  assert.ok(cappedDays <= 7, `expected exam-capped interval <= 7d, got ${cappedDays}d`);
+  // 跨夜巩固判定（Mazza et al. 2016）
+  const nextMorning = new Date(2026, 10, 28, 9, 30).getTime();
+  const overnightMetrics = runtime.cardMemoryMetrics({ ...word, created: now, step: -1 }, nextMorning);
+  assert.equal(overnightMetrics.overnightConsolidated, true);
+  // 旧卡（仅含 step/reviews、无 fsrs 字段）无损迁移
+  const legacyMetrics = runtime.cardMemoryMetrics({ ...word, step: 3, reviews: [{ at: now - 5 * 86_400_000, grade: 'good', due: now }] }, now);
+  assert.equal(legacyMetrics.isNew, false);
+  assert.ok(legacyMetrics.retrievability > 0.7 && legacyMetrics.retrievability < 0.99);
+
+  // 两阶段挖空：早期锚定初遇原句，reps>=2 & stability>=3 自动轮换新语境/真题句
+  const extraExams = [{ sentence: 'Scientific curiosity drives every breakthrough in modern physics.', sourceLabel: '真题语境 · 2025年6月 六级' }];
+  const anchorCloze = runtime.clozeSentence({ ...word }, { extraSentences: extraExams });
+  assert.equal(anchorCloze.stage, 'anchor');
+  assert.equal(anchorCloze.masked, 'Her _____ led to a discovery.');
+  const variedCloze = runtime.clozeSentence(
+    { ...word, fsrs: { stability: 5.5, difficulty: 4.8, reps: 3, lapses: 0, lastReview: now } },
+    { extraSentences: extraExams }
+  );
+  assert.equal(variedCloze.stage, 'variation');
+  assert.notEqual(variedCloze.masked, 'Her _____ led to a discovery.');
+
   const mask = card => runtime.clozeSentence(card)?.masked || '';
   assert.equal(mask(word), 'Her _____ led to a discovery.');
   assert.equal(mask({ term: 'cat', examples: ['The cat sat near a catalog.'] }), 'The _____ sat near a catalog.');
   assert.equal(mask({ term: 'C++', context: 'I use C++ daily.' }), 'I use _____ daily.');
   assert.equal(mask({ term: 'other', context: 'another' }), '');
+});
+
+test('rateCard supports same-session successive relearning via allowRelearn flag', async () => {
+  const store = await memoryVault();
+  const plugin = store.instance();
+  await plugin.addCard(word, '阅读.md');
+  const first = plugin.dueCards()[0];
+  await plugin.rateCard(first.id, first.due, 'again');
+  const lapsed = plugin.cards.find(c => c.id === first.id);
+  assert.ok(lapsed.due > Date.now());
+  await assert.rejects(plugin.rateCard(lapsed.id, lapsed.due, 'good'), /状态已变化/);
+  const updated = await plugin.rateCard(lapsed.id, lapsed.due, 'good', { allowRelearn: true });
+  assert.ok(updated.fsrs.reps >= 2);
+  assert.ok(updated.due >= new Date(new Date().getFullYear(), new Date().getMonth(), new Date().getDate() + 1).getTime());
 });
 
 test('Anki export uses UTF-8 TSV, escapes HTML, and keeps a copy under the vault', async () => {

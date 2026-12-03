@@ -7,11 +7,14 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   className?: string,
   text?: string
 ): HTMLElementTagNameMap[K] {
-  const maybeCreateEl = (globalThis as { createEl?: (t: K, o?: { cls?: string; text?: string }) => HTMLElementTagNameMap[K] }).createEl;
+  const maybeCreateEl =
+    typeof window !== 'undefined'
+      ? (window as Window & { createEl?: (t: K, o?: { cls?: string; text?: string }) => HTMLElementTagNameMap[K] }).createEl
+      : undefined;
   if (typeof maybeCreateEl === 'function') {
     return maybeCreateEl(tag, { cls: className, text });
   }
-  const node = document.createElement(tag);
+  const node = document.createElementNS('http://www.w3.org/1999/xhtml', tag) as HTMLElementTagNameMap[K];
   if (className) node.className = className;
   if (text !== undefined) node.textContent = text;
   return node;

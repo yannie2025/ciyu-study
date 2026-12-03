@@ -349,9 +349,10 @@ export interface VocabQuickImportModalCallbacks {
 
 /* ==================== 4. 今日复习 ==================== */
 
-export type ReviewMode = 'word' | 'cloze';
+export type ReviewMode = 'word' | 'cloze' | 'listen';
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 export type ReviewSessionStatus = 'active' | 'empty' | 'completed';
+export type ReviewSchedulerMode = 'fsrs' | 'classic';
 
 export interface ReviewIntervalHints {
   again: string;
@@ -371,6 +372,18 @@ export interface ReviewCardItem {
   sourceNotePath?: string;
   sourceNoteTitle?: string;
   intervals: ReviewIntervalHints;
+  /** FSRS-6 当前可提取性百分比（0–100），新词为 null */
+  retrievabilityPct?: number | null;
+  /** FSRS-6 当前记忆稳定度（天） */
+  stabilityDays?: number;
+  /** 是否属于本轮遗忘回炉卡（Successive Relearning） */
+  isRelearn?: boolean;
+  /** 是否刚跨过初学/巩固睡眠边界（Mazza et al. 2016） */
+  overnightConsolidated?: boolean;
+  /** 两阶段语境策略：'anchor'（早期锚定初遇句）或 'variation'（后期多语境/真题轮换） */
+  contextStage?: 'anchor' | 'variation';
+  /** 当前挖空句来源说明（如「初遇原句」「真题语境 · 2025年6月 六级」） */
+  contextSourceLabel?: string;
 }
 
 export interface ReviewSessionSummary {
@@ -391,6 +404,14 @@ export interface ReviewViewProps {
   summary?: ReviewSessionSummary;
   nextUpcomingHint?: string;
   isSpeaking?: boolean;
+  /** 本轮仍待回炉巩固的遗忘卡数量 */
+  relearnPendingCount?: number;
+  /** S2D2 正向努力反馈（如回炉成功/克服模糊后的记忆稳定度增幅） */
+  effortFeedback?: string;
+  /** 跨夜睡眠巩固提示（今日新学/首轮巩固提示） */
+  sleepConsolidationHint?: string;
+  /** 可选目标考期收敛提示（如「距考期 42 天 · 间隔已自动收敛」） */
+  examCountdownLabel?: string;
 }
 
 export interface ReviewViewCallbacks {
@@ -579,6 +600,9 @@ export interface SettingsViewProps {
   ipadPenOnlyLock?: boolean;
   speechEngine?: SpeechEngineMode;
   speechAccent?: SpeechAccent;
+  reviewScheduler?: ReviewSchedulerMode;
+  fsrsDesiredRetention?: number;
+  examTargetDate?: string;
   connectionStatus: OllamaConnectionStatus;
   connectionDetail?: string;
   models: OllamaModelOption[];
@@ -607,6 +631,9 @@ export interface SettingsViewCallbacks {
   onContextChange?: (enabled: boolean) => void;
   onSpeechEngineChange?: (engine: SpeechEngineMode) => void;
   onSpeechAccentChange?: (accent: SpeechAccent) => void;
+  onReviewSchedulerChange?: (mode: ReviewSchedulerMode) => void;
+  onFsrsRetentionChange?: (retention: number) => void;
+  onExamTargetDateChange?: (dateStr: string) => void;
   onPreviewSpeech?: (sample: string) => void;
   onEndpointChange?: (endpoint: string) => void;
   onInstallOllama?: () => void;
@@ -1011,6 +1038,8 @@ export interface ListeningSelfCheckState {
   fullSubmitted: boolean;
 }
 
+export type ShadowingGapRatio = 0 | 1 | 1.2 | 1.5;
+
 export interface ListeningIntensiveProps {
   examLevel?: ExamLevel;
   paperId: string;
@@ -1069,6 +1098,12 @@ export interface ListeningIntensiveProps {
   /** 'group': 仅截取播放当前题组片段（如 Section A 1-4 题）；'full': 播放整套音频 */
   clipMode?: 'group' | 'full';
   playbackRate: ListeningPlaybackRate;
+  /** 句级跟读留白倍率（0=关闭，1 / 1.2 / 1.5=播完一句自动暂停等价时长供开口复述） */
+  shadowingGapRatio?: ShadowingGapRatio;
+  /** 当前正处于句级跟读留白时的剩余倒计时（秒） */
+  shadowingPauseRemainingSec?: number | null;
+  /** 生词本已收录英文词条（用于英文对照模式下自动轻亮关键词） */
+  vocabHighlightWords?: string[];
   loopSegmentId?: string | null;
   activeSegmentId?: string | null;
   activeSentenceId?: string | null;
@@ -1101,6 +1136,8 @@ export interface ListeningIntensiveCallbacks {
   onToggleClipMode?: (mode: 'group' | 'full') => void;
   onPlayGroupClip?: (groupId: string) => void;
   onChangeRate?: (rate: ListeningPlaybackRate) => void;
+  onChangeShadowingGap?: (ratio: ShadowingGapRatio) => void;
+  onSkipShadowingPause?: () => void;
   onSelectSegment?: (segmentId: string, autoPlay?: boolean) => void;
   onSelectSentence?: (segmentId: string, sentenceId: string, startSec?: number) => void;
   onReplaySegment?: (segmentId: string) => void;
@@ -1258,6 +1295,8 @@ export interface ExamWorkspaceProps {
   answersExpanded: boolean;
   /** 交卷自动判分状态 */
   graded: boolean;
+  /** 用户作答时顺手标记为「拿不准 / 蒙的」的题号列表（元认知校准） */
+  uncertainQuestions?: number[];
   /** 原题题号 -> 已加入的错题记录引用（用于渲染「查看错题记录」） */
   mistakeByQuestion: Record<number, MistakeLinkRef>;
   /** 原题块 ID -> 题目与选项中文翻译状态 */
@@ -1284,8 +1323,10 @@ export interface ExamWorkspaceCallbacks {
   onDownloadTranscriptMarkdown?: (paperId: string) => void;
   onDownloadAudioOffline?: (paperId: string) => void;
   onAnswerObjective?: (questionNumber: number, answerKey: string) => void;
+  onToggleUncertainQuestion?: (questionNumber: number) => void;
   onSubmitGrading?: () => void;
   onAddAllWrongToMistakes?: () => void;
+  onAddLuckyGuessesToMistakes?: () => void;
   onAddQuestionToMistakes?: (payload: {
     paperId: string;
     questionNumber: number;
@@ -1294,6 +1335,8 @@ export interface ExamWorkspaceCallbacks {
     stemPreview: string;
     myAnswer: string;
     correctAnswer: string;
+    options?: Array<{ key: string; text: string }>;
+    confidenceMismatch?: MistakeConfidenceMismatch;
   }) => void;
   onViewMistakeRecord?: (mistakeRef: MistakeLinkRef) => void;
   onToggleQuestionTranslation?: (question: ExamChoiceQuestion) => void;
@@ -1312,6 +1355,7 @@ export type MistakeQuestionType =
   | 'writing_translation';
 
 export type MistakeReviewStatus = 'reviewing' | 'mastered';
+export type MistakeConfidenceMismatch = 'high_conf_wrong' | 'low_conf_lucky' | 'low_conf_wrong';
 
 export interface MistakeEntryItem {
   id: string;
@@ -1328,8 +1372,21 @@ export interface MistakeEntryItem {
   questionType: MistakeQuestionType;
   questionTypeLabel: string;
   stemPreview: string;
+  /** 可选原题选项（用于错题本遮答案主动重测） */
+  options?: Array<{ key: string; text: string }>;
   myAnswer: string;
   correctAnswer: string;
+  /** 双重元记忆失配类型：高信心误判（超矫正优先）/ 低信心蒙对（假会预警）/ 低信心答错 */
+  confidenceMismatch?: MistakeConfidenceMismatch;
+  /** 1-tap 结构化认知错因标签 */
+  causeTags?: string[];
+  /** 间隔重测下次到期时间戳（ms） */
+  retestDue?: number;
+  /** 间隔重测阶梯（0 -> 1天，1 -> 4天，2 -> 12天） */
+  retestStep?: number;
+  /** 连续重测答对次数（达到 2 次自动晋升已掌握） */
+  retestStreak?: number;
+  lastRetestAt?: number;
   note: string;
   status: MistakeReviewStatus;
   /** 精确指向原题段落的 Obsidian 双链，如 [[2026 年 6 月六级真题 · 第 1 套#^cet6-202606-1-q46|回到原题]] */
@@ -1359,6 +1416,8 @@ export interface MistakeBookCallbacks {
   onJumpToOriginalQuestion?: (item: MistakeEntryItem) => void;
   onToggleMistakeStatus?: (id: string, nextStatus: MistakeReviewStatus) => void;
   onUpdateMistakeNote?: (id: string, note: string) => void;
+  onToggleCauseTag?: (id: string, tag: string) => void;
+  onRecordMistakeRetest?: (id: string, correct: boolean, pickedKey: string) => void;
   onRemoveMistake?: (id: string) => void;
 }
 

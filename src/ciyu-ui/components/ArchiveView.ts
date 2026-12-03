@@ -98,6 +98,11 @@ export function createArchiveView(
     root.querySelectorAll<HTMLElement>('.ciyu-archive-confirm-bar').forEach((bar) => {
       bar.hidden = true;
     });
+    root.querySelectorAll<HTMLElement>('.ciyu-archive-word-block.ciyu-actions-pinned').forEach((block) => {
+      if (block.dataset.pinBase !== 'true') {
+        block.classList.remove('ciyu-actions-pinned');
+      }
+    });
   }
 
   function render(): void {
@@ -355,6 +360,11 @@ export function createArchiveView(
               props.returnTarget.jumpedEntryId === entry.id &&
               callbacks.onReturnToOriginNote
           );
+          const pinBase = Boolean(isEditing || isJumpedHere);
+          card.dataset.pinBase = pinBase ? 'true' : 'false';
+          if (pinBase || confirmingDeleteId === entry.id) {
+            card.classList.add('ciyu-actions-pinned');
+          }
           const jumpBtn = el(
             'button',
             isJumpedHere
@@ -447,6 +457,7 @@ export function createArchiveView(
               // 原地展开确认条并标红按钮（不重建 delBtn），确保连续双击垃圾桶稳定直接删除
               disarmAllDeleteConfirm();
               confirmingDeleteId = entry.id;
+              card.classList.add('ciyu-actions-pinned');
               delBtn.classList.add('ciyu-icon-btn--armed');
               delBtn.setAttribute('aria-pressed', 'true');
               delBtn.title = `再次点击直接删除「${entry.term}」`;

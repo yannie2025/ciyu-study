@@ -33,6 +33,7 @@ function loadCetContext() {
     Modal: class Modal {},
     Notice: class Notice {},
     normalizePath: p => p,
+    safeUi: fn => fn(),
     pluginDirectory: p => p.manifest.dir || (p.app.vault.configDir + '/plugins/' + p.manifest.id),
     requestUrl: async () => ({ status: 200, text: '' }),
   });
@@ -403,4 +404,96 @@ test('Bundled gzipped CET-6 & CET-4 listening question translations cover all 33
   assert.ok(mockQs.every(q => ctrl.questionTranslations.get(q.blockId)?.visible === true));
   await ctrl.toggleGroupTranslations(mockQs, false);
   assert.ok(mockQs.every(q => ctrl.questionTranslations.get(q.blockId)?.visible === false));
+});
+
+test('Uncertain question flagging, hypercorrection classification, cause tags, and spaced mistake retest work end-to-end', async () => {
+  const api = loadCetContext();
+  const data = { mistakes: [], settings: { cet6CatalogFolder: '词屿/六级题库/文字版/历年真题' } };
+  const written = new Map();
+  const mockPlugin = {
+    data,
+    settings: data.settings,
+    manifest: { id: 'ciyu-study', dir: distDir },
+    async ensureFolder() {},
+    async commit(mutator) { mutator(data); },
+    refresh() {},
+    app: {
+      vault: {
+        configDir: '.obsidian',
+        getName: () => 'TestVault',
+        getAbstractFileByPath: p => written.get(p) || null,
+        async create(p, content) { written.set(p, { path: p, content }); },
+        async modify(file, content) { file.content = content; },
+        adapter: {
+          readBinary: async p => fs.readFileSync(p),
+          read: async p => fs.readFileSync(p, 'utf8'),
+        },
+      },
+    },
+  };
+  const ctrl = new api.Cet6StudyController(mockPlugin);
+  ctrl.activePaperId = '202606-1';
+
+  // 1. High-confidence error (not marked uncertain, answered wrong)
+  await ctrl.addMistakeEntry({
+    paperId: '202606-1',
+    questionNumber: 1,
+    blockId: 'cet6-202606-1-q1',
+    questionType: 'listening',
+    stemPreview: 'What does the man say?',
+    options: [
+      { key: 'A', text: 'He missed the train.' },
+      { key: 'B', text: 'He finished the report.' },
+      { key: 'C', text: 'He changed jobs.' },
+      { key: 'D', text: 'He called a taxi.' },
+    ],
+    myAnswer: 'A',
+    correctAnswer: 'B',
+  });
+  assert.equal(data.mistakes[0].confidenceMismatch, 'high_conf_wrong');
+  assert.equal(data.mistakes[0].options.length, 4);
+
+  // 2. Low-confidence lucky guess (marked uncertain, answered right)
+  ctrl.toggleUncertainQuestion('202606-1', 2);
+  assert.ok(ctrl.examWorkspaceProps().uncertainQuestions.includes(2));
+  await ctrl.addMistakeEntry({
+    paperId: '202606-1',
+    questionNumber: 2,
+    blockId: 'cet6-202606-1-q2',
+    questionType: 'listening',
+    stemPreview: 'What is the woman worried about?',
+    myAnswer: 'C',
+    correctAnswer: 'C',
+  });
+  const lucky = data.mistakes.find(m => m.questionNumber === 2);
+  assert.equal(lucky.confidenceMismatch, 'low_conf_lucky');
+
+  // 3. 1-tap structured cause tags + spaced retest (1d -> 4d -> auto-mastered on 2nd streak)
+  const cbs = ctrl.mistakesCallbacks();
+  await cbs.onToggleCauseTag('202606-1-q1', '连读弱读漏听');
+  await cbs.onToggleCauseTag('202606-1-q1', '同义替换未辨');
+  assert.deepEqual([...data.mistakes.find(m => m.id === '202606-1-q1').causeTags], ['连读弱读漏听', '同义替换未辨']);
+  await cbs.onToggleCauseTag('202606-1-q1', '连读弱读漏听');
+  assert.deepEqual([...data.mistakes.find(m => m.id === '202606-1-q1').causeTags], ['同义替换未辨']);
+
+  // First retest correct: streak = 1, still reviewing, step advances to 1 (4d)
+  await cbs.onRecordMistakeRetest('202606-1-q1', true, 'B');
+  let m1 = data.mistakes.find(m => m.id === '202606-1-q1');
+  assert.equal(m1.retestStreak, 1);
+  assert.equal(m1.retestStep, 1);
+  assert.equal(m1.status, 'reviewing');
+
+  // Wrong retest resets streak & step back to 0 (1d)
+  await cbs.onRecordMistakeRetest('202606-1-q1', false, 'D');
+  m1 = data.mistakes.find(m => m.id === '202606-1-q1');
+  assert.equal(m1.retestStreak, 0);
+  assert.equal(m1.retestStep, 0);
+  assert.equal(m1.myAnswer, 'D');
+
+  // Two consecutive correct retests auto-promote to mastered!
+  await cbs.onRecordMistakeRetest('202606-1-q1', true, 'B');
+  await cbs.onRecordMistakeRetest('202606-1-q1', true, 'B');
+  m1 = data.mistakes.find(m => m.id === '202606-1-q1');
+  assert.equal(m1.retestStreak, 2);
+  assert.equal(m1.status, 'mastered');
 });

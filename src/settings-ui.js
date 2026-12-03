@@ -134,6 +134,9 @@ class ModelSettings {
       ipadPenOnlyLock: Boolean(this.plugin.ipadPencil?.penOnlyLock ?? settings.ipadPenOnlyLock),
       speechEngine: settings.speechEngine || 'human',
       speechAccent: settings.speechAccent || 'us',
+      reviewScheduler: settings.reviewScheduler === 'classic' ? 'classic' : 'fsrs',
+      fsrsDesiredRetention: Number(settings.fsrsDesiredRetention) || FSRS_DEFAULT_RETENTION,
+      examTargetDate: clean(settings.examTargetDate || '', 20),
       connectionStatus: this.connectionStatus, connectionDetail: this.connectionDetail,
       models, selectedModelId: settings.model, download: this.download, deletingModelId: this.deletingModelId,
       discovery: this.discovery, inference: settings.inference,
@@ -890,6 +893,16 @@ class ModelSettings {
       onTogglePenOnlyLock: launch(enabled => this.plugin.ipadPencil?.setPenOnlyLock(enabled)),
       onSpeechEngineChange: launch(engine => this.save('speechEngine', engine === 'system' ? 'system' : 'human')),
       onSpeechAccentChange: launch(accent => this.save('speechAccent', accent === 'uk' ? 'uk' : 'us')),
+      onReviewSchedulerChange: launch(mode => this.save('reviewScheduler', mode === 'classic' ? 'classic' : 'fsrs', ['review'])),
+      onFsrsRetentionChange: launch(val => {
+        const clamped = Math.min(0.95, Math.max(0.8, Number(val) || 0.9));
+        return this.save('fsrsDesiredRetention', Number(clamped.toFixed(2)), ['review']);
+      }),
+      onExamTargetDateChange: launch(dateStr => {
+        const cleaned = clean(dateStr || '', 20);
+        if (cleaned && !/^\d{4}-\d{2}-\d{2}$/u.test(cleaned)) throw new Error('请输入 YYYY-MM-DD 格式的考试日期。');
+        return this.save('examTargetDate', cleaned, ['review']);
+      }),
       onPreviewSpeech: launch(sample => this.plugin.speak(sample, { force: true })),
       onArchiveFolderChange: launch(value => {
         if (!value || value.startsWith('/') || value.split('/').some(part => ['.', '..'].includes(part))

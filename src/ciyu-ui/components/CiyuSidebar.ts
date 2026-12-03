@@ -438,6 +438,18 @@ export function createCiyuSidebar(
   const findHostSplit = (): HTMLElement | null =>
     root.closest<HTMLElement>('.workspace-split.mod-right-split, .workspace-drawer.mod-right');
 
+  let markedHostSplit: HTMLElement | null = null;
+  const syncHostSplitClass = () => {
+    const next = findHostSplit();
+    if (markedHostSplit && markedHostSplit !== next) {
+      markedHostSplit.classList.remove('ciyu-has-sidebar-shell');
+    }
+    markedHostSplit = next;
+    if (markedHostSplit) {
+      markedHostSplit.classList.add('ciyu-has-sidebar-shell');
+    }
+  };
+
   const isResizerTarget = (target: EventTarget | null): boolean =>
     target instanceof Node && (target === touchResizer || touchResizer.contains(target));
 
@@ -626,11 +638,16 @@ export function createCiyuSidebar(
     touchResizer.removeEventListener('pointerdown', onResizerPointerDown);
     touchResizer.removeEventListener('touchstart', onResizerTouchStart);
     detachActiveDragListeners();
+    if (markedHostSplit) {
+      markedHostSplit.classList.remove('ciyu-has-sidebar-shell');
+      markedHostSplit = null;
+    }
   };
 
   root.append(touchResizer, header, body, bottomDock);
 
   function sync(previous?: CiyuSidebarProps): void {
+    syncHostSplitClass();
     applyGlassPreferences(root, props.preferences);
 
     const lockOn = Boolean(props.readingLock);
@@ -868,6 +885,9 @@ export function createCiyuSidebar(
   }
 
   sync();
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    window.requestAnimationFrame(syncHostSplitClass);
+  }
 
   return {
     element: root,

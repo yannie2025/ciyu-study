@@ -12,8 +12,104 @@ import type {
   ListeningQuestionGroup,
   ListeningSectionId,
   ListeningTranscriptMode,
+  ShadowingGapRatio,
   UIComponentHandle,
 } from '../types';
+
+const OPTION_STOP_WORDS = new Set([
+  'about', 'after', 'again', 'against', 'almost', 'alone', 'along', 'already', 'always', 'among',
+  'another', 'around', 'because', 'before', 'behind', 'being', 'below', 'between', 'both', 'bring',
+  'cannot', 'could', 'doing', 'during', 'either', 'enough', 'every', 'first', 'found', 'further',
+  'going', 'great', 'having', 'hence', 'however', 'inside', 'instead', 'itself', 'large', 'later',
+  'least', 'little', 'making', 'maybe', 'might', 'moreover', 'never', 'nothing', 'often', 'other',
+  'others', 'ought', 'people', 'perhaps', 'place', 'point', 'quite', 'rather', 'really', 'right',
+  'several', 'shall', 'should', 'since', 'small', 'someone', 'something', 'sometimes', 'still',
+  'taking', 'their', 'there', 'these', 'thing', 'things', 'think', 'those', 'though', 'three',
+  'through', 'today', 'together', 'toward', 'under', 'until', 'using', 'usually', 'where', 'whether',
+  'which', 'while', 'within', 'without', 'woman', 'women', 'would', 'years', 'young',
+]);
+
+function extractOptionKeywords(group: ListeningQuestionGroup | undefined): Set<string> {
+  const out = new Set<string>();
+  if (!group) return out;
+  for (const q of group.questions) {
+    for (const opt of q.options) {
+      const words = opt.text.toLowerCase().match(/[a-z]{5,}/g) ?? [];
+      for (const w of words) {
+        if (!OPTION_STOP_WORDS.has(w)) out.add(w);
+      }
+    }
+  }
+  return out;
+}
+
+function appendDecoratedEnglishText(
+  container: HTMLElement,
+  text: string,
+  vocabSet: Set<string>,
+  optionKwSet: Set<string>,
+  highlightOn: boolean,
+  clozeOn: boolean,
+  revealedSet: Set<string>,
+  keyPrefix: string,
+  onToggleReveal: (key: string) => void
+): void {
+  if (!highlightOn && !clozeOn) {
+    container.textContent = text;
+    return;
+  }
+  const tokens = text.split(/([A-Za-z]+(?:['’-][A-Za-z]+)*)/g);
+  let clozeBudget = 3;
+  let tokenIdx = 0;
+
+  for (const tok of tokens) {
+    if (!tok) continue;
+    const isWord = /^[A-Za-z]/.test(tok);
+    if (!isWord) {
+      container.appendChild(document.createTextNode(tok));
+      continue;
+    }
+    const lower = tok.toLowerCase();
+    const stem = lower.replace(/(?:ing|ed|es|s)$/u, '');
+    const inVocab = vocabSet.has(lower) || (stem.length >= 4 && vocabSet.has(stem));
+    const inOption = optionKwSet.has(lower) || (stem.length >= 5 && optionKwSet.has(stem));
+    const isLongContent = lower.length >= 7 && !OPTION_STOP_WORDS.has(lower);
+
+    if (clozeOn && clozeBudget > 0 && (inVocab || inOption || isLongContent)) {
+      clozeBudget -= 1;
+      const key = `${keyPrefix}:${tokenIdx}`;
+      const isRevealed = revealedSet.has(key);
+      const blank = el(
+        'span',
+        isRevealed ? 'ciyu-kw-cloze ciyu-kw-cloze--revealed' : 'ciyu-kw-cloze',
+        tok
+      );
+      blank.title = isRevealed ? '点击重新遮蔽该词' : '点击揭晓该核心实词';
+      blank.addEventListener('click', (e) => {
+        const sel = container.ownerDocument.getSelection();
+        if (sel && !sel.isCollapsed) return;
+        e.stopPropagation();
+        onToggleReveal(key);
+      });
+      container.appendChild(blank);
+      tokenIdx += 1;
+      continue;
+    }
+
+    if (highlightOn && inVocab) {
+      const span = el('span', 'ciyu-kw-vocab', tok);
+      span.title = '生词本已收录词汇';
+      container.appendChild(span);
+    } else if (highlightOn && inOption) {
+      const span = el('span', 'ciyu-kw-option', tok);
+      span.title = '本题组选项高频关键词（Montero Perez 关键词字幕高亮）';
+      container.appendChild(span);
+    } else {
+      container.appendChild(document.createTextNode(tok));
+    }
+    tokenIdx += 1;
+  }
+}
 
 function formatTime(sec: number): string {
   const safe = Math.max(0, Math.floor(sec || 0));
@@ -59,6 +155,45 @@ export function createListeningIntensiveView(
   let showPasteBox = false;
   let pasteDraft = '';
   let showAudioHelp = false;
+  let keywordHighlightOn = true;
+  let contentClozeOn = false;
+  const revealedClozeKeys = new Set<string>();
+  let preReadRemainingSec = 0;
+  let preReadGroupId = '';
+  let preReadTimer: number | null = null;
+
+  function stopPreReadCountdown(shouldRender = false): void {
+    if (preReadTimer !== null) {
+      window.clearInterval(preReadTimer);
+      preReadTimer = null;
+    }
+    const wasActive = preReadRemainingSec > 0;
+    preReadRemainingSec = 0;
+    preReadGroupId = '';
+    if (shouldRender && wasActive) render();
+  }
+
+  function startPreReadCountdown(seconds: number, groupId: string): void {
+    stopPreReadCountdown(false);
+    preReadRemainingSec = Math.max(5, Math.round(seconds));
+    preReadGroupId = groupId;
+    preReadTimer = window.setInterval(() => {
+      if (preReadRemainingSec <= 1) {
+        const targetGrp = preReadGroupId;
+        stopPreReadCountdown(false);
+        render();
+        if (targetGrp && callbacks.onPlayGroupClip) {
+          callbacks.onPlayGroupClip(targetGrp);
+        } else {
+          callbacks.onTogglePlay?.();
+        }
+        return;
+      }
+      preReadRemainingSec -= 1;
+      render();
+    }, 1000);
+    render();
+  }
 
   // 播放器局部 DOM 引用与拖动状态（防止 timeupdate / 拖动进度条时重建 DOM 导致滑块失焦卡顿）
   let isScrubbing = false;
@@ -197,6 +332,12 @@ export function createListeningIntensiveView(
       audioDownloadPercent: p.audioDownloadPercent,
       audioAlignmentStatus: p.audioAlignmentStatus ?? 'idle',
       playbackRate: p.playbackRate,
+      shadowingGapRatio: p.shadowingGapRatio ?? 0,
+      shadowingPauseRemainingSec: p.shadowingPauseRemainingSec ?? null,
+      vocabHighlightCount: p.vocabHighlightWords?.length ?? 0,
+      keywordHighlightOn,
+      contentClozeOn,
+      preReadRemainingSec,
       loopSegmentId: p.loopSegmentId,
       loopSentenceId: p.loopSentenceId ?? null,
       highlightOffsetMs: p.highlightOffsetMs ?? 280,
@@ -559,6 +700,41 @@ export function createListeningIntensiveView(
         }
       }
 
+      if (props.transcriptMode !== 'blind') {
+        const kwBtn = el(
+          'button',
+          keywordHighlightOn
+            ? 'ciyu-mini-btn ciyu-mini-btn--accent'
+            : 'ciyu-mini-btn',
+          keywordHighlightOn ? '关键词轻亮：开' : '关键词轻亮：关'
+        );
+        kwBtn.type = 'button';
+        kwBtn.setAttribute('aria-pressed', String(keywordHighlightOn));
+        kwBtn.title = '自动轻亮生词本已收录词汇与本题组选项关键词（Montero Perez 关键词字幕研究）';
+        kwBtn.addEventListener('click', () => {
+          keywordHighlightOn = !keywordHighlightOn;
+          render();
+        });
+        metaTools.appendChild(kwBtn);
+
+        const clozeBtn = el(
+          'button',
+          contentClozeOn
+            ? 'ciyu-mini-btn ciyu-mini-btn--accent'
+            : 'ciyu-mini-btn',
+          contentClozeOn ? '实词挖空：开' : '实词挖空'
+        );
+        clozeBtn.type = 'button';
+        clozeBtn.setAttribute('aria-pressed', String(contentClozeOn));
+        clozeBtn.title = '遮蔽原文高频实词，点按单格即显，将看字幕升级为主动抓词听写';
+        clozeBtn.addEventListener('click', () => {
+          contentClozeOn = !contentClozeOn;
+          if (!contentClozeOn) revealedClozeKeys.clear();
+          render();
+        });
+        metaTools.appendChild(clozeBtn);
+      }
+
       if (props.transcriptMode === 'bilingual') {
         const hideZhBtn = el(
           'button',
@@ -675,6 +851,14 @@ export function createListeningIntensiveView(
           : '点击「选定本段」可自动跳到该段音频进度（暂停时保持暂停）；直接拖选英文可查词或加入生词本。';
         transcriptCol.appendChild(el('div', 'ciyu-next-review-tag', guideText));
 
+        const vocabSet = new Set(props.vocabHighlightWords ?? []);
+        const optionKwSet = extractOptionKeywords(activeGroup);
+        const onToggleClozeWord = (key: string) => {
+          if (revealedClozeKeys.has(key)) revealedClozeKeys.delete(key);
+          else revealedClozeKeys.add(key);
+          render();
+        };
+
         const segList = el('ul', 'ciyu-segment-list');
         for (const seg of activeGroup.segments) {
           const isSegActive = props.activeSegmentId === seg.id;
@@ -737,6 +921,7 @@ export function createListeningIntensiveView(
           item.appendChild(segTop);
 
           if (seg.sentences && seg.sentences.length > 0) {
+            item.dataset.hasSentences = 'true';
             const sentWrap = el('div', 'ciyu-sentence-stack');
             for (const sent of seg.sentences) {
               const isSentActive =
@@ -748,8 +933,19 @@ export function createListeningIntensiveView(
               pair.dataset.sentenceId = sent.id;
 
               const pairBody = el('div', 'ciyu-sentence-pair-body');
-              // 英文原文专用于阅读与划词/精读查词，不绑定跳音频点击事件，彻底避免与选词查词冲突
-              const enLine = el('p', 'ciyu-segment-en ciyu-selectable-prose', sent.en);
+              // 英文原文专用于阅读与划词/精读查词，支持生词/选项关键词轻亮与实词轻挖空
+              const enLine = el('p', 'ciyu-segment-en ciyu-selectable-prose');
+              appendDecoratedEnglishText(
+                enLine,
+                sent.en,
+                vocabSet,
+                optionKwSet,
+                keywordHighlightOn,
+                contentClozeOn,
+                revealedClozeKeys,
+                sent.id,
+                onToggleClozeWord
+              );
               pairBody.appendChild(enLine);
 
               if (effectiveMode === 'bilingual') {
@@ -829,7 +1025,19 @@ export function createListeningIntensiveView(
             }
             item.appendChild(sentWrap);
           } else {
-            item.appendChild(el('p', 'ciyu-segment-en ciyu-selectable-prose', seg.textEn));
+            const fallbackEn = el('p', 'ciyu-segment-en ciyu-selectable-prose');
+            appendDecoratedEnglishText(
+              fallbackEn,
+              seg.textEn,
+              vocabSet,
+              optionKwSet,
+              keywordHighlightOn,
+              contentClozeOn,
+              revealedClozeKeys,
+              seg.id,
+              onToggleClozeWord
+            );
+            item.appendChild(fallbackEn);
             if (effectiveMode === 'bilingual') {
               if (seg.translationZh) {
                 item.appendChild(el('p', 'ciyu-segment-zh', seg.translationZh));
@@ -876,6 +1084,7 @@ export function createListeningIntensiveView(
           qAudioItem.appendChild(qTop);
 
           if (spokenQs.length > 0) {
+            qAudioItem.dataset.hasSentences = 'true';
             const qStack = el('div', 'ciyu-sentence-stack ciyu-spoken-q-stack');
             for (const sq of spokenQs) {
               const isQActive = props.activeSentenceId === sq.id;
@@ -1741,6 +1950,81 @@ export function createListeningIntensiveView(
         segActions.append(replayBtn, loopBtn);
       }
 
+      if (callbacks.onChangeShadowingGap) {
+        const ratio = props.shadowingGapRatio ?? 0;
+        const shadowBtn = el(
+          'button',
+          ratio > 0 ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active' : 'ciyu-apple-audio-pill'
+        );
+        shadowBtn.type = 'button';
+        shadowBtn.setAttribute('aria-haspopup', 'menu');
+        shadowBtn.title = '句级跟读留白（Shadowing Gap）：每句播完自动停顿等价时长留给你开口复述';
+        shadowBtn.append(
+          createIcon('volume-2', 'sm'),
+          el('span', undefined, ratio > 0 ? `跟读 ${ratio}×` : '跟读留白')
+        );
+        shadowBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const ratioOpts: ReadonlyArray<{ val: ShadowingGapRatio; label: string; sub: string }> = [
+            { val: 0, label: '关闭跟读留白', sub: '连续正常播放' },
+            { val: 1, label: '1.0× 原长留白', sub: '紧跟原速复述，练反应速度' },
+            { val: 1.2, label: '1.2× 推荐留白', sub: '兼顾完整复述与流畅节奏' },
+            { val: 1.5, label: '1.5× 充裕留白', sub: '适合长难句慢速模仿连读弱读' },
+          ];
+          const items: AppleMenuItem[] = ratioOpts.map((opt) => ({
+            label: opt.label,
+            subtitle: opt.sub,
+            checked: ratio === opt.val,
+            onSelect: () => callbacks.onChangeShadowingGap?.(opt.val),
+          }));
+          toggleAppleMenu(shadowBtn, items, { align: 'right', minWidth: 230 });
+        });
+        segActions.appendChild(shadowBtn);
+      }
+
+      if (activeGroup) {
+        const preBtn = el(
+          'button',
+          preReadRemainingSec > 0
+            ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active'
+            : 'ciyu-apple-audio-pill'
+        );
+        preBtn.type = 'button';
+        preBtn.setAttribute('aria-haspopup', 'menu');
+        preBtn.title = '考场预读倒计时（Vandergrift 元认知听力循环：先扫选项预测，结束自动开播）';
+        preBtn.append(
+          createIcon('sparkles', 'sm'),
+          el('span', undefined, preReadRemainingSec > 0 ? `预读 ${preReadRemainingSec}s` : '考场预读')
+        );
+        preBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const items: AppleMenuItem[] = [
+            {
+              label: '20 秒考场预读',
+              subtitle: '模拟真实试音空窗，速扫选项差异词后自动开播',
+              onSelect: () => startPreReadCountdown(20, activeGroup.id),
+            },
+            {
+              label: '30 秒充裕预读',
+              subtitle: '适合长对话 / 讲座题组提前圈定关键词',
+              onSelect: () => startPreReadCountdown(30, activeGroup.id),
+            },
+          ];
+          if (preReadRemainingSec > 0) {
+            items.push(
+              { type: 'separator' },
+              {
+                label: '取消当前预读倒计时',
+                destructive: true,
+                onSelect: () => stopPreReadCountdown(true),
+              }
+            );
+          }
+          toggleAppleMenu(preBtn, items, { align: 'right', minWidth: 236 });
+        });
+        segActions.appendChild(preBtn);
+      }
+
       if (props.audioDownloadStatus !== 'saved') {
         segActions.appendChild(createAudioHelpTrigger());
       }
@@ -1751,6 +2035,45 @@ export function createListeningIntensiveView(
 
       player.append(mainRow, toolsRow);
       root.appendChild(player);
+
+      if (preReadRemainingSec > 0 && activeGroup) {
+        const preBar = el('div', 'ciyu-listening-scaffold-bar ciyu-listening-scaffold-bar--preread');
+        const lead = el('div', 'ciyu-scaffold-lead');
+        lead.append(
+          el('span', 'ciyu-scaffold-timer', `${preReadRemainingSec}s`),
+          el('span', undefined, '考场预读中：快速扫读选项差异词并预测话题，归零后自动开播')
+        );
+        const acts = el('div', 'ciyu-paper-actions');
+        const playNowBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '立刻开播');
+        playNowBtn.type = 'button';
+        playNowBtn.addEventListener('click', () => {
+          const grpId = activeGroup.id;
+          stopPreReadCountdown(true);
+          if (callbacks.onPlayGroupClip) callbacks.onPlayGroupClip(grpId);
+          else callbacks.onTogglePlay?.();
+        });
+        const cancelPreBtn = el('button', 'ciyu-mini-btn', '取消');
+        cancelPreBtn.type = 'button';
+        cancelPreBtn.addEventListener('click', () => stopPreReadCountdown(true));
+        acts.append(playNowBtn, cancelPreBtn);
+        preBar.append(lead, acts);
+        root.appendChild(preBar);
+      }
+
+      if (typeof props.shadowingPauseRemainingSec === 'number' && props.shadowingPauseRemainingSec > 0) {
+        const shBar = el('div', 'ciyu-listening-scaffold-bar ciyu-listening-scaffold-bar--shadow');
+        const lead = el('div', 'ciyu-scaffold-lead');
+        lead.append(
+          el('span', 'ciyu-scaffold-timer', `${props.shadowingPauseRemainingSec.toFixed(1)}s`),
+          el('span', undefined, '跟读留白中：请大声复述刚才那一句（结束后自动续播下一句）')
+        );
+        const skipBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '跳过留白');
+        skipBtn.type = 'button';
+        skipBtn.addEventListener('click', () => callbacks.onSkipShadowingPause?.());
+        shBar.append(lead, skipBtn);
+        root.appendChild(shBar);
+      }
+
       if (showAudioHelp || props.audioStalled) root.appendChild(renderAudioHelpCard());
       trackStickyAudioBarHeight(player);
     }
@@ -2312,6 +2635,13 @@ export function createListeningIntensiveView(
   return {
     element: root,
     update(nextProps) {
+      if (nextProps.playing && preReadRemainingSec > 0) {
+        stopPreReadCountdown(false);
+      }
+      if (nextProps.activeGroupId !== props.activeGroupId || nextProps.paperId !== props.paperId) {
+        stopPreReadCountdown(false);
+        revealedClozeKeys.clear();
+      }
       props = nextProps;
       const nextSig = structureSignature(props);
       if (nextSig === lastStructureSig && (playerBarEl?.isConnected || props.companionRole === 'transcript-only')) {
@@ -2321,6 +2651,7 @@ export function createListeningIntensiveView(
       render();
     },
     destroy() {
+      stopPreReadCountdown(false);
       if (keyDoc) {
         keyDoc.removeEventListener('keydown', onListeningKeydown, true);
       }

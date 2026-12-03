@@ -12,6 +12,12 @@
 
 ---
 
+## v1.7.1 · 2026-12-03 · 清零 Obsidian 社区审核源码、CSS 与 README 全部告警
+
+- 全面清理 `styles.css`、`src/ciyu-ui/styles/cet6.css` 与 `src/ciyu-ui/styles/ciyu-ui.css` 中的全部 `!important` 声明，通过提升顶层选择器优先级保持原有液态玻璃、主题与状态层叠效果零回退
+- 将全部 7 处 CSS `:has()` 选择器替换为显式 DOM 状态标记（`data-has-sentences`、`ciyu-has-sidebar-shell`、`ciyu-actions-pinned`），并移除 `ui-monospace` 扩展系统字体以完全兼容 Obsidian 1.6.5+
+- 修复源码剩余 7 处 ESLint 告警（统一使用 `window.requestAnimationFrame`、移除冗余类型断言、`dom.ts` 移除 `globalThis` 与 `document.createElement`），并在 `README.md` 顶部补充完整英文 Overview、Installation 与 Basic Usage 说明
+
 ## v1.7.0 · 2026-12-03 · 清理静态内联样式赋值，全面符合 Obsidian 社区插件审核规范
 
 - 修复 `preview/main.ts` 中触发 Obsidian 官方 ESLint 审核规则 `obsidianmd/no-static-styles-assignment` 的直接 `.style.display = 'none'` 赋值，改为在 `preview/preview.css` 定义 `.pv-hidden` 样式类并通过 `classList.add('pv-hidden')` 切换

@@ -1,5 +1,37 @@
 # 词屿 · Ciyu Study
 
+> **Free & Open Source · ~1.8 MB Lightweight · Offline-First · Cross-Platform (macOS / Windows / Linux / iPadOS / iOS)**
+> [English](#english-overview) | [中文说明](#中文说明)
+
+## English Overview
+
+**Ciyu Study (词屿)** is an offline-first English vocabulary, intensive reading, and exam preparation plugin for Obsidian. It combines instant bidirectional dictionary lookup, word-root & family breakdown, unlimited selection translation, spaced-repetition flashcards, daily vocabulary archiving, and interactive **CET-4 / CET-6 listening & past-paper practice** inside a clean Apple-inspired interface.
+
+### Key Features
+
+- **Offline-First Bidirectional Dictionary & Etymology**: Built-in English–Chinese & CET-6 offline dictionaries with phonetic symbols, meanings, root/affix/derivative breakdown, offline typo suggestions, and Chinese-to-English reverse lookup. Optional exam packs (CET-4, Postgraduate, IELTS, TOEFL, GRE) can be downloaded on demand in Settings.
+- **Intensive Reading & Long-Text Translation**: Click any word for a quick popover card, expand to full sentences, or select long passages/multiple exam questions for streaming line-by-line bilingual translation that preserves paragraphs and `A) / B) / C) / D)` option formatting.
+- **Optional Local AI Enhancement**: Connects to local Ollama, LM Studio, or OpenAI-compatible endpoints for streaming sentence translation and context-aware explanations—no cloud account or API key required.
+- **CET-4 / CET-6 Past Papers & Intensive Listening**: Includes bilingual transcripts with sentence-level millisecond timestamps, on-demand offline MP3 downloads, dual-pane wide-screen listening workspace, self-grading, score calculator, and a mistake notebook with bidirectional jump-back.
+- **Daily Vocabulary Archive & Spaced Repetition**: Automatically merges repeated lookups into dated vault notes, tracks study consistency with a 28-day heatmap, supports cloze flashcards, batch word import, and pure-frontend export to PDF, Word (`.docx`), PPTX/slides, and Anki TSV.
+- **Privacy-First**: Zero telemetry, zero accounts. All vocabulary and review progress stay in your vault's `.obsidian/plugins/ciyu-study/data.json`.
+
+### Installation
+
+1. **Community Plugins (recommended once listed)**: Open Obsidian **Settings → Community plugins → Browse**, search for **Ciyu Study**, install, and enable it.
+2. **BRAT (early access)**: Install [BRAT](https://github.com/TfTHacker/obsidian42-brat), click **Add Beta plugin**, enter `yannie2025/ciyu-study` (`Latest`), and enable **Ciyu Study**.
+3. **Manual Installation**: Download `main.js`, `manifest.json`, and `styles.css` (or `ciyu-study-plugin.zip`) from [GitHub Releases](https://github.com/yannie2025/ciyu-study/releases/latest), place them in `<vault>/.obsidian/plugins/ciyu-study/`, reload plugins, and enable **Ciyu Study**.
+
+### Basic Usage
+
+- Click the **Ciyu Study** ribbon icon (or run the command `Open Ciyu Study`) to open the sidebar.
+- Type an English or Chinese word in the Lookup tab, or select text in any Markdown note and click the floating translation pill.
+- Use the **Vocabulary**, **Review**, **Archive**, and **Exam Bank** tabs to save words, practice spaced repetition, and study CET-4 / CET-6 past papers.
+
+---
+
+## 中文说明
+
 > **免费开源 · ~1.8 MB 轻量 · 离线开箱即用 · 全平台支持（macOS / Windows / Linux / iPadOS / iOS）**
 
 用于 Obsidian 的划词与精读长文翻译、词根词族拆解、每日词汇归档、间隔复习与**大学英语四六级（CET-4 / CET-6）真题听力精听**插件。采用 **Apple iOS 26 / iPadOS 26 液态玻璃（Liquid Glass）** 与 Inset Grouped 原生界面，内置 28 天学习热力图、错题本双向跳转，以及一键导出高清 PDF / Word / PPT 幻灯片照片。

@@ -1554,6 +1554,8 @@ class StudyView extends ItemView {
     this.vocabularyQuery = '';
     this.reviewMode = 'word';
     this.ratings = [];
+    this.relearnQueue = [];
+    this.effortFeedback = '';
   }
 
   getViewType() { return VIEW; }
@@ -1590,6 +1592,11 @@ class StudyView extends ItemView {
       this.reviewCard = null;
       this.revealed = false;
       this.ratings = [];
+      this.relearnQueue = [];
+      this.effortFeedback = '';
+      void this.plugin.cet6Controller?.ensureExamSentenceCorpus?.().then(() => {
+        if (this.tab === 'review') this.refresh();
+      }).catch(() => {});
     }
     this.tab = tab;
     if (tab === 'exams') void this.plugin.cet6Controller?.syncVaultFiles().catch(() => {});
@@ -1638,29 +1645,104 @@ class StudyView extends ItemView {
   }
 
   reviewProps(due) {
-    const previous = this.reviewCard;
-    const card = due.find(item => item.id === previous?.id && item.due === previous.due) || due[0];
-    this.reviewCard = card;
-    if (previous?.id !== card?.id || previous?.due !== card?.due) this.revealed = false;
+    const now = Date.now();
+    // 清理已被删除的回炉卡引用
+    const cardMap = new Map(this.plugin.cards.map(c => [c.id, c]));
+    this.relearnQueue = (this.relearnQueue || []).filter(entry => cardMap.has(entry.id));
+
     const totalReviewed = this.ratings.length;
+    const readyRelearn = this.relearnQueue.find(entry => entry.afterCount <= totalReviewed)
+      || (due.length === 0 ? this.relearnQueue[0] : null);
+
+    const previous = this.reviewCard;
+    let card = null;
+    let isRelearn = false;
+    if (previous) {
+      const sameInDue = due.find(item => item.id === previous.id && item.due === previous.due);
+      const sameInRelearn = !sameInDue && this.relearnQueue.some(e => e.id === previous.id)
+        ? cardMap.get(previous.id)
+        : null;
+      if (sameInDue) {
+        card = sameInDue;
+      } else if (sameInRelearn && sameInRelearn.due === previous.due) {
+        card = sameInRelearn;
+        isRelearn = true;
+      }
+    }
+    if (!card) {
+      if (readyRelearn) {
+        card = cardMap.get(readyRelearn.id) || null;
+        isRelearn = Boolean(card);
+      } else {
+        card = due[0] || null;
+      }
+    }
+    this.reviewCard = card;
+    this.reviewCardIsRelearn = isRelearn;
+    if (previous?.id !== card?.id || previous?.due !== card?.due) this.revealed = false;
+
     const summary = { totalReviewed, againCount: 0, hardCount: 0, goodCount: 0, easyCount: 0 };
     for (const grade of this.ratings) summary[grade + 'Count']++;
     const next = !card ? this.plugin.cards.reduce((min, item) => Math.min(min, item.due), Infinity) : Infinity;
-    const now = Date.now();
+
+    const scheduleOpts = this.plugin.reviewScheduleOptions();
+    const pendingDueIds = new Set(due.map(c => c.id));
+    for (const r of this.relearnQueue) pendingDueIds.add(r.id);
+
+    // 跨夜睡眠巩固提示（Mazza et al. 2016：睡前学 + 睡眠 + 次日重学可省约 50% 重复练习）
+    const todayStr = localDay(new Date(now));
+    const learnedTodayCount = this.plugin.cards.filter(c => {
+      const createdToday = localDay(new Date(c.created || 0)) === todayStr;
+      const reviewedToday = Array.isArray(c.reviews) && c.reviews.length > 0
+        && localDay(new Date(c.reviews[c.reviews.length - 1].at || 0)) === todayStr;
+      return (createdToday || reviewedToday) && c.due > now;
+    }).length;
+    const sleepConsolidationHint = !card && learnedTodayCount > 0
+      ? `今日巩固了 ${learnedTodayCount} 个词条，跨夜睡眠巩固后明晨复习效率最高（研究显示可减少约一半重学次数）。`
+      : '';
+
+    let examCountdownLabel = '';
+    if (scheduleOpts.examTargetDate) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(scheduleOpts.examTargetDate);
+      if (m) {
+        const daysLeft = Math.ceil((new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() - now) / 86_400_000);
+        if (daysLeft > 0) examCountdownLabel = `距考期 ${daysLeft} 天`;
+      }
+    }
+
     return {
       status: card ? 'active' : totalReviewed ? 'completed' : 'empty',
       mode: this.reviewMode, revealed: this.revealed,
-      currentIndex: totalReviewed, totalCount: totalReviewed + due.length,
+      currentIndex: totalReviewed, totalCount: totalReviewed + pendingDueIds.size,
+      relearnPendingCount: this.relearnQueue.length,
+      effortFeedback: card ? this.effortFeedback : '',
+      sleepConsolidationHint,
+      examCountdownLabel,
       summary, nextUpcomingHint: Number.isFinite(next) ? '下次复习：' + reviewTimestamp(next) : '',
       currentCard: card ? (() => {
-        const sentence = clozeSentence(card);
+        const metrics = cardMemoryMetrics(card, now);
+        const examExtras = this.reviewMode === 'cloze'
+          ? (this.plugin.cet6Controller?.findAuthenticExamSentences?.(card.term, 5) || [])
+          : [];
+        const sentence = clozeSentence(card, { extraSentences: examExtras });
         return {
           id: card.id, word: card.term, phonetic: card.pronunciation, partOfSpeech: card.partOfSpeech,
-          meaningZh: card.translation, sourceSentence: this.reviewMode === 'cloze' ? sentence?.sentence || '' : card.context || '',
-          maskedSentence: sentence?.masked || '', sourceNotePath: card.source,
+          meaningZh: card.translation,
+          sourceSentence: this.reviewMode === 'cloze' ? sentence?.sentence || '' : card.context || '',
+          maskedSentence: sentence?.masked || '',
+          contextStage: sentence?.stage || 'anchor',
+          contextSourceLabel: sentence?.sourceLabel || '',
+          sourceNotePath: card.source,
           sourceNoteTitle: card.source?.split('/').pop(),
+          retrievabilityPct: metrics.retrievability === null ? null : Math.round(metrics.retrievability * 100),
+          stabilityDays: metrics.stability,
+          isRelearn,
+          overnightConsolidated: metrics.overnightConsolidated,
           intervals: Object.fromEntries(['again', 'hard', 'good', 'easy'].map(grade => [
-            grade, grade === 'again' ? '10 分钟' : reviewDelay(now, scheduleReview(card, grade, now).due),
+            grade,
+            grade === 'again'
+              ? '本轮回炉'
+              : reviewDelay(now, scheduleReview(card, grade, now, scheduleOpts).due),
           ])),
         };
       })() : null,
@@ -1876,6 +1958,11 @@ class StudyView extends ItemView {
       review: {
         onChangeMode: mode => {
           this.reviewMode = mode;
+          if (mode === 'cloze') {
+            void this.plugin.cet6Controller?.ensureExamSentenceCorpus?.().then(() => {
+              if (this.tab === 'review' && this.reviewMode === 'cloze') this.refresh();
+            }).catch(() => {});
+          }
           this.refresh();
           this.handle.element
             .querySelector('[data-tab-panel="review"] .ciyu-review-mode-seg .ciyu-apple-seg-btn[aria-selected="true"], [data-tab-panel="review"] .ciyu-mode-btn[aria-pressed="true"]')
@@ -1889,10 +1976,28 @@ class StudyView extends ItemView {
         onRate: (id, grade) => safeUi(async () => {
           const card = this.reviewCard;
           if (card?.id !== id || !this.revealed || this.ratingPending) return;
+          const wasRelearn = Boolean(this.reviewCardIsRelearn);
+          const prevMetrics = cardMemoryMetrics(card, Date.now());
           this.ratingPending = true;
           try {
-            await this.plugin.rateCard(id, card.due, grade);
+            const updated = await this.plugin.rateCard(id, card.due, grade, { allowRelearn: wasRelearn });
             this.ratings.push(grade);
+            // 连续重学（Successive Relearning）：忘记词排入 3 张之后当轮回炉，直到至少提取成功 1 次
+            this.relearnQueue = (this.relearnQueue || []).filter(e => e.id !== id);
+            if (grade === 'again') {
+              const remainingDue = this.plugin.dueCards().length;
+              const gap = Math.min(3, Math.max(1, remainingDue));
+              this.relearnQueue.push({ id, afterCount: this.ratings.length + gap });
+              this.effortFeedback = `「${card.term}」已安排本轮隔 ${gap} 张后回炉重测（困难提取最利于巩固记忆）`;
+            } else if (wasRelearn && updated?.fsrs) {
+              const nextS = Number(updated.fsrs.stability || 0).toFixed(1);
+              this.effortFeedback = `「${card.term}」本轮回炉达标 · 当前稳定度 ${nextS} 天，跨夜后记忆更稳固`;
+            } else if (grade === 'hard' && updated?.fsrs && updated.fsrs.stability > prevMetrics.stability) {
+              const delta = (updated.fsrs.stability - prevMetrics.stability).toFixed(1);
+              this.effortFeedback = `「${card.term}」克服模糊提取成功 · 稳定度 +${delta} 天`;
+            } else {
+              this.effortFeedback = '';
+            }
             this.refresh();
             this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-flashcard .ciyu-btn--primary, [data-tab-panel="review"] .ciyu-state-card button')?.focus();
           } finally {
@@ -1903,6 +2008,8 @@ class StudyView extends ItemView {
         onOpenSourceNote: openSource,
         onRestartPractice: () => {
           this.ratings = [];
+          this.relearnQueue = [];
+          this.effortFeedback = '';
           this.reviewCard = null;
           this.revealed = false;
           this.refresh();

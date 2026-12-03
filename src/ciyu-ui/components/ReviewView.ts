@@ -1,4 +1,4 @@
-import { appendClozeSentence, appendHighlightedText, el, applyCssProps } from '../dom';
+import { appendClozeSentence, appendHighlightedText, el } from '../dom';
 import { speechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createIcon } from '../icons';
@@ -59,8 +59,8 @@ function buildCompletionRing(masteryPct: number): HTMLElement {
   );
   wrap.append(svg, center);
 
-  requestAnimationFrame(() => {
-    requestAnimationFrame(() => {
+  window.requestAnimationFrame(() => {
+    window.requestAnimationFrame(() => {
       arc.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
     });
   });
@@ -80,6 +80,7 @@ export function createReviewView(
   let modeLensHandle: LiquidLensHandle | null = null;
   let lastCardId: string | null = null;
   let lastRevealed = false;
+  let lastAutoSpokenKey: string | null = null;
 
   const root = el('section', 'ciyu-review-view');
 
@@ -106,6 +107,12 @@ export function createReviewView(
             '当前记忆曲线都很稳固，下一批词条将在明天 09:00 提醒复习。'
         )
       );
+
+      if (props.sleepConsolidationHint) {
+        const sleepBox = el('div', 'ciyu-sleep-hint');
+        sleepBox.append(createIcon('sparkles', 'sm'), el('span', undefined, props.sleepConsolidationHint));
+        card.appendChild(sleepBox);
+      }
 
       const actions = el('div', 'ciyu-quick-picks');
       const vocabBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
@@ -177,6 +184,12 @@ export function createReviewView(
         card.appendChild(distBar);
       }
 
+      if (props.sleepConsolidationHint) {
+        const sleepBox = el('div', 'ciyu-sleep-hint');
+        sleepBox.append(createIcon('sparkles', 'sm'), el('span', undefined, props.sleepConsolidationHint));
+        card.appendChild(sleepBox);
+      }
+
       const actions = el('div', 'ciyu-quick-picks');
       const restartBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
       restartBtn.type = 'button';
@@ -202,52 +215,60 @@ export function createReviewView(
     lastCardId = cardData.id;
     lastRevealed = Boolean(props.revealed);
 
-    // 顶部栏：模式切换 + 进度
+    // 顶部栏：三档模式切换（只看原词 / 原句挖空 / 听音辨词）+ 进度
     const topbar = el('div', 'ciyu-review-topbar');
 
     const modeSwitch = el('div', 'ciyu-apple-segmented ciyu-review-mode-seg');
     modeSwitch.setAttribute('role', 'tablist');
 
-    const wordModeBtn = el(
-      'button',
-      props.mode === 'word'
-        ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active'
-        : 'ciyu-apple-seg-btn',
-      '只看原词'
-    );
-    wordModeBtn.type = 'button';
-    wordModeBtn.setAttribute('role', 'tab');
-    wordModeBtn.setAttribute('aria-selected', String(props.mode === 'word'));
+    const reviewModes: ReadonlyArray<{ id: 'word' | 'cloze' | 'listen'; label: string }> = [
+      { id: 'word', label: '只看原词' },
+      { id: 'cloze', label: '原句挖空' },
+      { id: 'listen', label: '听音辨词' },
+    ];
+    const modeBtns: HTMLButtonElement[] = [];
+    let activeModeIdx = 0;
+    reviewModes.forEach((m, idx) => {
+      const isCurrent = props.mode === m.id;
+      if (isCurrent) activeModeIdx = idx;
+      const btn = el(
+        'button',
+        isCurrent
+          ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active'
+          : 'ciyu-apple-seg-btn',
+        m.label
+      );
+      btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(isCurrent));
+      modeBtns.push(btn);
+      modeSwitch.appendChild(btn);
+    });
 
-    const clozeModeBtn = el(
-      'button',
-      props.mode === 'cloze'
-        ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active'
-        : 'ciyu-apple-seg-btn',
-      '原句挖空'
-    );
-    clozeModeBtn.type = 'button';
-    clozeModeBtn.setAttribute('role', 'tab');
-    clozeModeBtn.setAttribute('aria-selected', String(props.mode === 'cloze'));
-
-    modeSwitch.append(wordModeBtn, clozeModeBtn);
     modeLensHandle = attachLiquidLens({
       container: modeSwitch,
-      buttons: [wordModeBtn, clozeModeBtn],
-      activeIndex: props.mode === 'cloze' ? 1 : 0,
+      buttons: modeBtns,
+      activeIndex: activeModeIdx,
       cacheKey: 'ciyu-review-mode',
       onSelect: (idx) => {
-        const nextMode = idx === 1 ? 'cloze' : 'word';
-        if (nextMode !== props.mode) callbacks.onChangeMode?.(nextMode);
+        const picked = reviewModes[idx]?.id;
+        if (picked && picked !== props.mode) callbacks.onChangeMode?.(picked);
       },
     });
 
+    const progressWrap = el('div', 'ciyu-review-progress-meta');
     const progressLabel = el(
       'span',
       'ciyu-progress-label',
       `${Math.min(props.currentIndex + 1, props.totalCount)} / ${props.totalCount}`
     );
-    topbar.append(modeSwitch, progressLabel);
+    progressWrap.appendChild(progressLabel);
+    if (props.relearnPendingCount && props.relearnPendingCount > 0) {
+      progressWrap.appendChild(
+        el('span', 'ciyu-review-pill ciyu-review-pill--relearn', `回炉 ${props.relearnPendingCount}`)
+      );
+    }
+    topbar.append(modeSwitch, progressWrap);
 
     const progressTrack = el('div', 'ciyu-progress-track');
     progressTrack.setAttribute('role', 'progressbar');
@@ -261,6 +282,57 @@ export function createReviewView(
 
     // 卡片主体（高对比稳定阅读层）
     const flashcard = el('article', 'ciyu-surface ciyu-flashcard');
+
+    // FSRS-6 透明元认知状态条（当前可提取性 / 本轮回炉 / 跨夜巩固 / 考期收敛）
+    const metaRow = el('div', 'ciyu-review-meta-row');
+    const metaLeft = el('div', 'ciyu-review-meta-group');
+    if (cardData.isRelearn) {
+      metaLeft.appendChild(
+        el('span', 'ciyu-review-pill ciyu-review-pill--relearn', '本轮回炉 · 再提取 1 次')
+      );
+    } else if (cardData.overnightConsolidated) {
+      metaLeft.appendChild(
+        el('span', 'ciyu-review-pill ciyu-review-pill--sleep', '跨夜巩固期')
+      );
+    }
+    if (props.mode === 'cloze' && cardData.contextSourceLabel) {
+      const ctxTone =
+        cardData.contextStage === 'variation'
+          ? 'ciyu-review-pill ciyu-review-pill--accent'
+          : 'ciyu-review-pill';
+      metaLeft.appendChild(
+        el(
+          'span',
+          ctxTone,
+          cardData.contextStage === 'variation'
+            ? `多语境轮换 · ${cardData.contextSourceLabel}`
+            : `初遇锚定 · ${cardData.contextSourceLabel}`
+        )
+      );
+    }
+
+    const metaRight = el('div', 'ciyu-review-meta-group');
+    if (typeof cardData.retrievabilityPct === 'number') {
+      const rPct = Math.max(0, Math.min(100, Math.round(cardData.retrievabilityPct)));
+      const rTone =
+        rPct >= 85
+          ? 'ciyu-review-pill ciyu-review-pill--ok'
+          : rPct >= 65
+          ? 'ciyu-review-pill'
+          : 'ciyu-review-pill ciyu-review-pill--warn';
+      const rPill = el('span', rTone, `回忆度 ${rPct}%`);
+      if (typeof cardData.stabilityDays === 'number' && cardData.stabilityDays > 0) {
+        rPill.title = `FSRS-6 当前记忆稳定度约 ${cardData.stabilityDays.toFixed(1)} 天`;
+      }
+      metaRight.appendChild(rPill);
+    } else {
+      metaRight.appendChild(el('span', 'ciyu-review-pill', '新词初学'));
+    }
+    if (props.examCountdownLabel) {
+      metaRight.appendChild(el('span', 'ciyu-review-pill ciyu-review-pill--accent', props.examCountdownLabel));
+    }
+    metaRow.append(metaLeft, metaRight);
+    flashcard.appendChild(metaRow);
 
     const front = el('div', 'ciyu-flashcard-front');
     if (props.mode === 'word') {
@@ -277,6 +349,46 @@ export function createReviewView(
       meta.appendChild(speakBtn);
 
       front.appendChild(meta);
+    } else if (props.mode === 'listen') {
+      front.appendChild(el('span', 'ciyu-section-label', '先听发音，在脑中回忆词形与释义'));
+      const listenStage = el('div', 'ciyu-listen-stage');
+      const playDisc = el(
+        'button',
+        props.isSpeaking
+          ? 'ciyu-listen-play-disc ciyu-listen-play-disc--playing'
+          : 'ciyu-listen-play-disc'
+      );
+      playDisc.type = 'button';
+      playDisc.title = '播放发音（快捷键 R）';
+      playDisc.appendChild(createIcon(props.isSpeaking ? 'volume-2' : 'play-solid', 'lg'));
+      playDisc.addEventListener('click', () => callbacks.onSpeak?.(cardData.word));
+      listenStage.appendChild(playDisc);
+
+      const hintRow = el('div', 'ciyu-phonetic-row');
+      if (cardData.partOfSpeech) {
+        hintRow.appendChild(el('span', 'ciyu-pos-tag', cardData.partOfSpeech));
+      }
+      hintRow.appendChild(
+        el(
+          'span',
+          'ciyu-toggle-desc',
+          props.isSpeaking ? '正在朗读…' : '点按圆盘或按 R 重听'
+        )
+      );
+      listenStage.appendChild(hintRow);
+      front.appendChild(listenStage);
+
+      // 首次切入该卡且未揭晓时，若视图可见则自动播音一次
+      const speakKey = `${cardData.id}:${props.currentIndex}:${props.mode}`;
+      if (!props.revealed && lastAutoSpokenKey !== speakKey) {
+        lastAutoSpokenKey = speakKey;
+        window.requestAnimationFrame(() => {
+          if (!root.isConnected || root.hidden) return;
+          const rect = root.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return;
+          callbacks.onSpeak?.(cardData.word);
+        });
+      }
     } else {
       front.appendChild(el('span', 'ciyu-section-label', '根据上下文回忆挖空词汇'));
       const clozeP = el('p', 'ciyu-cloze-sentence');
@@ -314,9 +426,8 @@ export function createReviewView(
 
     if (!props.revealed) {
       const revealWrap = el('div', 'ciyu-quick-picks');
-      const revealBtn = el('button', 'ciyu-btn ciyu-btn--primary');
+      const revealBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-review-reveal-btn');
       revealBtn.type = 'button';
-      applyCssProps(revealBtn, { 'width': '100%' });
       revealBtn.append(
         createIcon('eye', 'sm'),
         el('span', undefined, '揭晓释义'),
@@ -332,9 +443,12 @@ export function createReviewView(
           ? 'ciyu-flashcard-answer ciyu-flashcard-answer--entering'
           : 'ciyu-flashcard-answer'
       );
-      if (props.mode === 'cloze') {
+      if (props.mode === 'cloze' || props.mode === 'listen') {
         const wordRow = el('div', 'ciyu-word-header');
         wordRow.appendChild(el('strong', 'ciyu-vocab-word', cardData.word));
+        if (cardData.phonetic) {
+          wordRow.appendChild(el('span', 'ciyu-phonetic', cardData.phonetic));
+        }
         const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));
         wordRow.appendChild(speakBtn);
         answer.appendChild(wordRow);
@@ -342,7 +456,7 @@ export function createReviewView(
 
       answer.appendChild(el('p', 'ciyu-vocab-meaning', cardData.meaningZh));
 
-      if (props.mode === 'word' && cardData.sourceSentence) {
+      if ((props.mode === 'word' || props.mode === 'listen') && cardData.sourceSentence) {
         const srcBox = el('div', 'ciyu-source-box');
         srcBox.appendChild(el('span', 'ciyu-section-label', '原句语境'));
         const quote = el('p', 'ciyu-source-quote');
@@ -352,9 +466,8 @@ export function createReviewView(
       }
 
       if (cardData.sourceNotePath) {
-        const noteBtn = el('button', 'ciyu-note-link');
+        const noteBtn = el('button', 'ciyu-note-link ciyu-note-link--start');
         noteBtn.type = 'button';
-        applyCssProps(noteBtn, { 'align-self': 'flex-start' });
         noteBtn.append(
           createIcon('file-text', 'sm'),
           el('span', undefined, cardData.sourceNoteTitle ?? cardData.sourceNotePath)
@@ -368,7 +481,13 @@ export function createReviewView(
       flashcard.appendChild(answer);
     }
 
-    root.append(topbar, progressTrack, flashcard);
+    root.append(topbar, progressTrack);
+    if (props.effortFeedback) {
+      const fb = el('div', 'ciyu-effort-feedback');
+      fb.append(createIcon('sparkles', 'sm'), el('span', undefined, props.effortFeedback));
+      root.appendChild(fb);
+    }
+    root.appendChild(flashcard);
 
     // 揭晓后：悬浮液态玻璃反馈评分条
     if (props.revealed) {

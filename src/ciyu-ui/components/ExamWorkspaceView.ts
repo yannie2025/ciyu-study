@@ -113,6 +113,8 @@ export function createExamWorkspaceView(
     stemPreview: string;
     myAnswer: string;
     correctAnswer: string;
+    options?: Array<{ key: string; text: string }>;
+    confidenceMismatch?: 'high_conf_wrong' | 'low_conf_lucky' | 'low_conf_wrong';
   }): HTMLElement {
     const existing = props.mistakeByQuestion[params.questionNumber];
     if (existing) {
@@ -136,6 +138,22 @@ export function createExamWorkspaceView(
     return addBtn;
   }
 
+  function createUncertainToggle(questionNumber: number): HTMLButtonElement {
+    const isUncertain = (props.uncertainQuestions ?? []).includes(questionNumber);
+    const btn = el(
+      'button',
+      isUncertain ? 'ciyu-uncertain-chip ciyu-uncertain-chip--active' : 'ciyu-uncertain-chip'
+    );
+    btn.type = 'button';
+    btn.setAttribute('aria-pressed', String(isUncertain));
+    btn.title = isUncertain
+      ? '已标记为「拿不准」（交卷后若蒙对将自动触发预警）'
+      : '做题拿不准或靠猜时点一下，交卷后自动揪出「蒙对假会题」';
+    btn.append(createIcon('flag', 'sm'), el('span', undefined, isUncertain ? '拿不准' : '拿不准'));
+    btn.addEventListener('click', () => callbacks.onToggleUncertainQuestion?.(questionNumber));
+    return btn;
+  }
+
   function renderChoiceQuestion(
     paperId: string,
     q: ExamChoiceQuestion,
@@ -143,6 +161,9 @@ export function createExamWorkspaceView(
     twoColOptions = false
   ): HTMLLIElement {
     const isTarget = props.highlightedQuestionBlockId === q.blockId;
+    const isUncertain = (props.uncertainQuestions ?? []).includes(q.number);
+    const isHighConfWrong = Boolean(props.graded && q.selectedKey && q.selectedKey !== q.answerKey && !isUncertain);
+    const isLuckyGuess = Boolean(props.graded && q.selectedKey && q.selectedKey === q.answerKey && isUncertain);
     const qItem = el(
       'li',
       isTarget ? 'ciyu-question-item ciyu-block-highlight' : 'ciyu-question-item'
@@ -159,6 +180,18 @@ export function createExamWorkspaceView(
     const errorTrans = Boolean(qTrans?.visible && qTrans?.status === 'error');
 
     const rightMeta = el('div', 'ciyu-paper-actions');
+    if (isHighConfWrong) {
+      rightMeta.appendChild(
+        el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--hyper', '高信心误判 · 重点对比')
+      );
+    } else if (isLuckyGuess) {
+      rightMeta.appendChild(
+        el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--lucky', '蒙对预警 · 建议复盘')
+      );
+    }
+    if (callbacks.onToggleUncertainQuestion) {
+      rightMeta.appendChild(createUncertainToggle(q.number));
+    }
     rightMeta.appendChild(el('code', 'ciyu-block-id-tag', `#^${q.blockId}`));
     if (callbacks.onToggleQuestionTranslation) {
       const isBuiltIn = Boolean(qTrans?.builtIn);
@@ -206,6 +239,14 @@ export function createExamWorkspaceView(
         stemPreview: q.stem,
         myAnswer: q.selectedKey ?? '未作答',
         correctAnswer: q.answerKey,
+        options: q.options.map((o) => ({ key: o.key, text: o.text })),
+        confidenceMismatch: isLuckyGuess
+          ? 'low_conf_lucky'
+          : isHighConfWrong
+            ? 'high_conf_wrong'
+            : isUncertain && q.selectedKey && q.selectedKey !== q.answerKey
+              ? 'low_conf_wrong'
+              : undefined,
       })
     );
     headRow.append(stem, rightMeta);
@@ -442,6 +483,9 @@ export function createExamWorkspaceView(
     ];
     const answered = allObjQuestions.filter((q) => Boolean(q.selectedKey));
     const wrongAnswered = answered.filter((q) => q.selectedKey !== q.answerKey);
+    const uncertainSet = new Set(props.uncertainQuestions ?? []);
+    const highConfWrong = wrongAnswered.filter((q) => !uncertainSet.has(q.number));
+    const luckyGuesses = answered.filter((q) => q.selectedKey === q.answerKey && uncertainSet.has(q.number));
 
     // 1. 苹果原生无框原卷单行顶栏（左返回+标题，右进度+判分+「•••」UIMenu）
     const header = el('header', 'ciyu-apple-paper-head');
@@ -543,18 +587,28 @@ export function createExamWorkspaceView(
     });
     host.appendChild(toc);
 
-    // 仅在交卷判分后呈现简洁成绩单，平时释放首屏视野
+    // 仅在交卷判分后呈现简洁成绩单与元认知校准（超矫正高信心误判 + 低信心蒙对预警）
     if (props.graded) {
-      const gradeStrip = el('div', 'ciyu-banner ciyu-banner--ok');
+      const gradeStrip = el('div', 'ciyu-banner ciyu-banner--ok ciyu-grade-summary-strip');
       const gradeLeft = el('div', 'ciyu-banner-main');
-      gradeLeft.appendChild(
-        el(
-          'span',
-          undefined,
-          `已判分：作答 ${answered.length} 题，答错 ${wrongAnswered.length} 题`
-        )
-      );
+      const parts = [`已判分：作答 ${answered.length} 题，答错 ${wrongAnswered.length} 题`];
+      if (highConfWrong.length > 0) parts.push(`高信心误判 ${highConfWrong.length} 题`);
+      if (luckyGuesses.length > 0) parts.push(`蒙对预警 ${luckyGuesses.length} 题`);
+      gradeLeft.appendChild(el('span', undefined, parts.join(' · ')));
       gradeStrip.appendChild(gradeLeft);
+
+      const gradeBtns = el('div', 'ciyu-paper-actions');
+      if (luckyGuesses.length > 0 && callbacks.onAddLuckyGuessesToMistakes) {
+        const luckyBtn = el(
+          'button',
+          'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
+          `归集 ${luckyGuesses.length} 道蒙对预警`
+        );
+        luckyBtn.type = 'button';
+        luckyBtn.title = '低信心蒙对的题记忆极脆弱，建议纳入错题本间隔重测';
+        luckyBtn.addEventListener('click', () => callbacks.onAddLuckyGuessesToMistakes?.());
+        gradeBtns.appendChild(luckyBtn);
+      }
       if (wrongAnswered.length > 0) {
         const batchWrongBtn = el(
           'button',
@@ -563,8 +617,9 @@ export function createExamWorkspaceView(
         );
         batchWrongBtn.type = 'button';
         batchWrongBtn.addEventListener('click', () => callbacks.onAddAllWrongToMistakes?.());
-        gradeStrip.appendChild(batchWrongBtn);
+        gradeBtns.appendChild(batchWrongBtn);
       }
+      if (gradeBtns.childElementCount > 0) gradeStrip.appendChild(gradeBtns);
       host.appendChild(gradeStrip);
     }
 

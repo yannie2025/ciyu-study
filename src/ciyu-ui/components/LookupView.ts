@@ -468,6 +468,7 @@ export function createLookupView(
           rowActions.appendChild(speakBtn);
         }
         if (callbacks.onQuickAddReverseWord) {
+          if (item.inVocabulary) li.classList.add('ciyu-actions-pinned');
           const addBtn = el(
             'button',
             item.inVocabulary

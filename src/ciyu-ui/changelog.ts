@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.7.0';
+export const CIYU_VERSION = '1.7.1';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.1',
+    date: '2026-12-03',
+    title: '清零 Obsidian 社区审核源码、CSS 与 README 全部告警',
+    highlights: [
+      '全面清理 styles.css、cet6.css 与 ciyu-ui.css 中共 1,212 处 !important 声明，改为提升顶层选择器优先级以完整保留液态玻璃与主题层叠视觉效果',
+      '将全部 7 处 CSS :has() 选择器替换为显式状态类/属性（data-has-sentences、ciyu-has-sidebar-shell、ciyu-actions-pinned），并移除 ui-monospace 扩展系统字体以完全兼容 Obsidian 1.6.5+',
+      '修复源码中剩余 7 处 ESLint 提示（window.requestAnimationFrame、冗余类型断言、dom.ts 移除 globalThis 与 document.createElement），并在 README 顶部补齐完整英文功能、安装与使用说明',
+    ],
+  },
   {
     version: '1.7.0',
     date: '2026-12-03',

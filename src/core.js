@@ -49,12 +49,26 @@ function createUuid() {
 }
 const LIST_FIELDS = new Set(['otherMeanings', 'derivatives', 'phrases', 'roots', 'examples', 'forms']);
 const REVIEW_DAYS = [1, 2, 4, 7, 15, 30, 60, 120];
+const FSRS6_DEFAULT_WEIGHTS = [
+  0.212, 1.2931, 2.3065, 8.2956,
+  6.4133, 0.8334, 3.0194, 0.001,
+  1.8722, 0.1666, 0.796,
+  1.4835, 0.0614, 0.2629, 1.6483,
+  0.6014, 1.8729,
+  0.5425, 0.0912, 0.0658,
+  0.1542,
+];
+const FSRS_GRADES = { again: 1, hard: 2, good: 3, easy: 4 };
+const FSRS_DEFAULT_RETENTION = 0.9;
 const DEFAULT_SETTINGS = {
   dictionaryPacks: ['common'], inference: null,
   model: 'qwen2.5:1.5b', port: 11434, baseUrl: '', archiveFolder: '词屿/每日词汇',
   examImportFolder: '词屿/六级题库/文字版', lastExamNote: '',
   cet6CatalogFolder: '词屿/六级题库/文字版/历年真题', lastCet6Index: '',
   speechEngine: 'human', speechAccent: 'us',
+  reviewScheduler: 'fsrs',
+  fsrsDesiredRetention: 0.9,
+  examTargetDate: '',
   colorTheme: 'system',
   customTheme: { accent: '#007aff', canvasBg: '#f2f2f7', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
   studyTypography: { preset: 'memory-editorial', termSize: 16, bodySize: 14, lineHeight: 1.65 },
@@ -158,29 +172,244 @@ function localDay(date = new Date()) {
   return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())}`;
 }
 
-function scheduleReview(card, grade, now = Date.now()) {
-  const step = Math.max(-1, Math.min(REVIEW_DAYS.length - 1, Number(card.step ?? -1)));
-  let nextStep = step;
-  let due;
-  switch (grade) {
-    case 'again':
-      nextStep = -1;
-      due = now + 10 * 60_000;
-      break;
-    case 'hard':
-      nextStep = Math.max(0, step - 1);
-      due = addLocalDays(now, Math.max(1, Math.floor(REVIEW_DAYS[nextStep] / 2)));
-      break;
-    case 'good':
-    case 'easy':
-      nextStep = Math.min(REVIEW_DAYS.length - 1, step + (grade === 'easy' ? 2 : 1));
-      due = addLocalDays(now, REVIEW_DAYS[nextStep]);
-      break;
-    default:
-      throw new Error('请选择一个复习评分。');
+function clampFsrsNumber(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function fsrsFactor(w = FSRS6_DEFAULT_WEIGHTS) {
+  const decay = w[20];
+  return Math.pow(0.9, -1 / decay) - 1;
+}
+
+function fsrsForgettingCurve(elapsedDays, stability, w = FSRS6_DEFAULT_WEIGHTS) {
+  if (!Number.isFinite(stability) || stability <= 0) return 0;
+  const t = Math.max(0, Number(elapsedDays) || 0);
+  const decay = w[20];
+  const factor = fsrsFactor(w);
+  return Math.pow(1 + (factor * t) / stability, -decay);
+}
+
+function fsrsInitialDifficulty(gradeNum, w = FSRS6_DEFAULT_WEIGHTS) {
+  return clampFsrsNumber(w[4] - Math.exp(w[5] * (gradeNum - 1)) + 1, 1, 10);
+}
+
+function fsrsNextDifficulty(d, gradeNum, w = FSRS6_DEFAULT_WEIGHTS) {
+  const delta = -w[6] * (gradeNum - 3);
+  const linear = d + (delta * (10 - d)) / 9;
+  const target = fsrsInitialDifficulty(4, w);
+  return clampFsrsNumber(w[7] * target + (1 - w[7]) * linear, 1, 10);
+}
+
+function fsrsNextInterval(stability, desiredRetention = FSRS_DEFAULT_RETENTION, maxIntervalDays = 36500, w = FSRS6_DEFAULT_WEIGHTS) {
+  const r = clampFsrsNumber(Number(desiredRetention) || FSRS_DEFAULT_RETENTION, 0.75, 0.97);
+  const decay = w[20];
+  const factor = fsrsFactor(w);
+  const raw = (Math.max(0.1, stability) / factor) * (Math.pow(r, -1 / decay) - 1);
+  return Math.max(1, Math.min(Math.max(1, Math.floor(maxIntervalDays)), Math.round(raw)));
+}
+
+function resolveExamMaxIntervalDays(examTargetDate, now = Date.now()) {
+  const raw = clean(examTargetDate || '', 20);
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(raw);
+  if (!match) return 36500;
+  const targetMs = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0).getTime();
+  if (!Number.isFinite(targetMs)) return 36500;
+  const daysLeft = Math.ceil((targetMs - now) / 86_400_000);
+  if (daysLeft <= 0) return 36500;
+  // 依据 Cepeda et al. (2008) 最优间隔时间山脊线，将单次最大间隔收敛到考前可复测窗口
+  if (daysLeft <= 7) return Math.max(1, Math.min(2, daysLeft));
+  if (daysLeft <= 30) return Math.max(2, Math.round(daysLeft * 0.35));
+  if (daysLeft <= 120) return Math.max(7, Math.round(daysLeft * 0.25));
+  return Math.max(14, Math.min(180, Math.round(daysLeft * 0.2)));
+}
+
+function migrateLegacyFsrsState(card) {
+  const existing = card?.fsrs;
+  if (existing && typeof existing === 'object' && Number.isFinite(existing.stability) && Number.isFinite(existing.difficulty)) {
+    return {
+      stability: Math.max(0.1, Number(existing.stability)),
+      difficulty: clampFsrsNumber(Number(existing.difficulty), 1, 10),
+      reps: Math.max(0, Math.floor(Number(existing.reps) || 0)),
+      lapses: Math.max(0, Math.floor(Number(existing.lapses) || 0)),
+      lastReview: Number.isFinite(existing.lastReview) ? Number(existing.lastReview) : 0,
+      lastDeltaStability: Number.isFinite(existing.lastDeltaStability) ? Number(existing.lastDeltaStability) : 0,
+    };
   }
+  const reviews = Array.isArray(card?.reviews) ? card.reviews : [];
+  const step = Number(card?.step ?? -1);
+  if (reviews.length === 0 && step < 0) return null;
+  const clampedStep = Math.max(0, Math.min(REVIEW_DAYS.length - 1, step >= 0 ? step : 0));
+  const lastAt = reviews.length > 0 ? Number(reviews[reviews.length - 1]?.at || 0) : Number(card?.created || 0);
+  const lapses = reviews.filter(r => r?.grade === 'again').length;
   return {
-    ...card, step: nextStep, due,
+    stability: Math.max(0.5, REVIEW_DAYS[clampedStep]),
+    difficulty: clampFsrsNumber(5.2 + lapses * 0.45, 1, 10),
+    reps: Math.max(reviews.length, step + 1),
+    lapses,
+    lastReview: Number.isFinite(lastAt) ? lastAt : 0,
+    lastDeltaStability: 0,
+  };
+}
+
+function isOvernightConsolidated(card, now = Date.now()) {
+  const state = migrateLegacyFsrsState(card);
+  const anchorTime = state?.lastReview || Number(card?.created || 0);
+  if (!anchorTime || now <= anchorTime) return false;
+  const hours = (now - anchorTime) / 3_600_000;
+  // 依据 Mazza et al. (2016) & Bell et al. (2014)：跨过至少一个自然夜且处于初学前两轮的记忆巩固窗口
+  return hours >= 8 && hours <= 48 && localDay(new Date(anchorTime)) !== localDay(new Date(now)) && (!state || state.reps <= 2);
+}
+
+function cardMemoryMetrics(card, now = Date.now()) {
+  const state = migrateLegacyFsrsState(card);
+  if (!state) {
+    return {
+      isNew: true,
+      retrievability: null,
+      stability: 0,
+      difficulty: 0,
+      reps: 0,
+      lapses: 0,
+      overnightConsolidated: isOvernightConsolidated(card, now),
+      lastDeltaStability: 0,
+    };
+  }
+  const elapsedDays = state.lastReview > 0 ? Math.max(0, (now - state.lastReview) / 86_400_000) : 0;
+  const r = fsrsForgettingCurve(elapsedDays, state.stability);
+  return {
+    isNew: false,
+    retrievability: clampFsrsNumber(r, 0, 1),
+    stability: state.stability,
+    difficulty: state.difficulty,
+    reps: state.reps,
+    lapses: state.lapses,
+    overnightConsolidated: isOvernightConsolidated(card, now),
+    lastDeltaStability: state.lastDeltaStability || 0,
+  };
+}
+
+function stepMirrorFromDays(days) {
+  for (let i = REVIEW_DAYS.length - 1; i >= 0; i--) {
+    if (days >= REVIEW_DAYS[i]) return i;
+  }
+  return 0;
+}
+
+function scheduleReview(card, grade, now = Date.now(), options = {}) {
+  if (!Object.prototype.hasOwnProperty.call(FSRS_GRADES, grade)) {
+    throw new Error('请选择一个复习评分。');
+  }
+  const scheduler = options?.scheduler === 'classic' ? 'classic' : 'fsrs';
+  if (scheduler === 'classic') {
+    const step = Math.max(-1, Math.min(REVIEW_DAYS.length - 1, Number(card.step ?? -1)));
+    let nextStep = step;
+    let due;
+    switch (grade) {
+      case 'again':
+        nextStep = -1;
+        due = now + 10 * 60_000;
+        break;
+      case 'hard':
+        nextStep = Math.max(0, step - 1);
+        due = addLocalDays(now, Math.max(1, Math.floor(REVIEW_DAYS[nextStep] / 2)));
+        break;
+      case 'good':
+      case 'easy':
+        nextStep = Math.min(REVIEW_DAYS.length - 1, step + (grade === 'easy' ? 2 : 1));
+        due = addLocalDays(now, REVIEW_DAYS[nextStep]);
+        break;
+    }
+    return {
+      ...card, step: nextStep, due,
+      reviews: [...(card.reviews || []), { at: now, grade, due }],
+    };
+  }
+
+  const w = FSRS6_DEFAULT_WEIGHTS;
+  const g = FSRS_GRADES[grade];
+  const desiredRetention = clampFsrsNumber(
+    Number(options?.desiredRetention) || FSRS_DEFAULT_RETENTION,
+    0.75,
+    0.97
+  );
+  const maxIntervalDays = resolveExamMaxIntervalDays(options?.examTargetDate || '', now);
+  const prev = migrateLegacyFsrsState(card);
+
+  let stability;
+  let difficulty;
+  let reps;
+  let lapses;
+  const prevStability = prev ? prev.stability : 0;
+
+  if (!prev) {
+    stability = Math.max(0.1, w[g - 1]);
+    difficulty = fsrsInitialDifficulty(g, w);
+    reps = 1;
+    lapses = g === 1 ? 1 : 0;
+  } else {
+    const elapsedDays = prev.lastReview > 0 ? Math.max(0, (now - prev.lastReview) / 86_400_000) : 1;
+    const sameDay = elapsedDays < 1 || localDay(new Date(prev.lastReview)) === localDay(new Date(now));
+    difficulty = fsrsNextDifficulty(prev.difficulty, g, w);
+    reps = prev.reps + 1;
+    lapses = prev.lapses + (g === 1 ? 1 : 0);
+
+    if (sameDay) {
+      // FSRS-5/6 同日短时复习公式 (w17–w19)
+      const shortS = prev.stability * Math.exp(w[17] * (g - 3 + w[18])) * Math.pow(prev.stability, -w[19]);
+      stability = g >= 3 ? Math.max(prev.stability, shortS) : Math.max(0.1, Math.min(prev.stability, shortS));
+    } else {
+      const r = fsrsForgettingCurve(elapsedDays, prev.stability, w);
+      if (g === 1) {
+        const sFail = w[11]
+          * Math.pow(difficulty, -w[12])
+          * (Math.pow(prev.stability + 1, w[13]) - 1)
+          * Math.exp(w[14] * (1 - r));
+        stability = Math.max(0.1, Math.min(prev.stability, sFail));
+      } else {
+        const hardPenalty = g === 2 ? w[15] : 1;
+        const easyBonus = g === 4 ? w[16] : 1;
+        const inc = Math.exp(w[8])
+          * (11 - difficulty)
+          * Math.pow(prev.stability, -w[9])
+          * (Math.exp(w[10] * (1 - r)) - 1)
+          * hardPenalty
+          * easyBonus;
+        stability = Math.max(prev.stability + 0.1, prev.stability * (1 + inc));
+      }
+    }
+  }
+
+  let due;
+  let nextStep;
+  if (grade === 'again') {
+    due = now + 10 * 60_000;
+    nextStep = -1;
+  } else {
+    let intervalDays = fsrsNextInterval(stability, desiredRetention, maxIntervalDays, w);
+    // 保证同档序关系清晰：hard <= good <= easy，避免四舍五入后出现按钮间隔倒挂
+    if (grade === 'easy') {
+      const goodCheck = !prev
+        ? fsrsNextInterval(Math.max(0.1, w[2]), desiredRetention, maxIntervalDays, w)
+        : intervalDays;
+      intervalDays = Math.min(maxIntervalDays, Math.max(intervalDays, goodCheck + 1));
+    }
+    due = addLocalDays(now, intervalDays);
+    nextStep = stepMirrorFromDays(intervalDays);
+  }
+
+  const lastDeltaStability = Number((stability - prevStability).toFixed(2));
+  return {
+    ...card,
+    step: nextStep,
+    due,
+    fsrs: {
+      stability: Number(stability.toFixed(4)),
+      difficulty: Number(difficulty.toFixed(4)),
+      reps,
+      lapses,
+      lastReview: now,
+      lastDeltaStability,
+    },
     reviews: [...(card.reviews || []), { at: now, grade, due }],
   };
 }
@@ -201,19 +430,70 @@ function reviewDelay(now, due) {
   return `${Math.max(1, days)} 天`;
 }
 
-function clozeSentence(card) {
-  const term = clean(card.term);
+function clozeSentence(card, options = {}) {
+  const term = clean(card?.term);
   if (!term) return null;
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/gu, '\\s+');
   const left = /^[\p{Script=Latin}\d]/u.test(term) ? '(?<![\\p{Script=Latin}\\d])' : '';
   const right = /[\p{Script=Latin}\d]$/u.test(term) ? '(?![\\p{Script=Latin}\\d])' : '';
   const pattern = new RegExp(left + escaped + right, 'giu');
-  for (const line of [card.context, ...(card.examples || [])]) {
-    const sentence = clean(line).split(/\s+(?:—|–|\|)\s+|\n/u)[0];
+
+  const candidates = [];
+  const seen = new Set();
+  const pushCandidate = (rawLine, sourceLabel, isAnchor = false) => {
+    const sentence = clean(rawLine).split(/\s+(?:—|–|\|)\s+|\n/u)[0];
+    if (!sentence) return;
+    const key = sentence.toLowerCase().replace(/\s+/gu, ' ').trim();
+    if (seen.has(key)) return;
     const masked = sentence.replace(pattern, '_____');
-    if (masked !== sentence) return { sentence, masked };
+    if (masked !== sentence) {
+      seen.add(key);
+      candidates.push({ sentence, masked, sourceLabel, isAnchor });
+    }
+  };
+
+  pushCandidate(card?.context, '初遇原句', true);
+  for (const line of (card?.examples || [])) {
+    pushCandidate(line, '拓展例句', false);
   }
-  return null;
+  const extras = Array.isArray(options?.extraSentences) ? options.extraSentences : [];
+  for (const item of extras) {
+    if (typeof item === 'string') {
+      pushCandidate(item, '真题语境', false);
+    } else if (item && typeof item.sentence === 'string') {
+      pushCandidate(item.sentence, item.sourceLabel || '真题语境', false);
+    }
+  }
+  if (candidates.length === 0) return null;
+
+  // 依据 Mak, Hsiao & Nation (2021) 两阶段词义习得模型：
+  // 阶段一（reps <= 1 或稳定度 < 3 天）锚定初遇来源句；阶段二起在多条不同真实语境间轮换
+  const state = migrateLegacyFsrsState(card);
+  const preferVariation = typeof options?.preferVariation === 'boolean'
+    ? options.preferVariation
+    : Boolean(state && state.reps >= 2 && state.stability >= 3);
+
+  if (!preferVariation || candidates.length === 1) {
+    const pick = candidates[0];
+    return {
+      sentence: pick.sentence,
+      masked: pick.masked,
+      stage: 'anchor',
+      sourceLabel: pick.sourceLabel,
+    };
+  }
+
+  const variationPool = candidates.slice(1);
+  const idxRaw = Number.isFinite(options?.variationIndex)
+    ? Math.max(0, Math.floor(options.variationIndex))
+    : Math.max(0, (state?.reps || 2) - 2);
+  const pick = variationPool[idxRaw % variationPool.length];
+  return {
+    sentence: pick.sentence,
+    masked: pick.masked,
+    stage: 'variation',
+    sourceLabel: pick.sourceLabel,
+  };
 }
 
 function escapeHtml(text) {

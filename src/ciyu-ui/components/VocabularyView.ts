@@ -43,6 +43,9 @@ export function createVocabularyView(
       btn.title = '双击垃圾桶删除词条';
       btn.setAttribute('aria-label', word ? `删除 ${word}` : '删除词条');
     });
+    listHost.querySelectorAll<HTMLElement>('.ciyu-vocab-item.ciyu-actions-pinned').forEach((elItem) => {
+      elItem.classList.remove('ciyu-actions-pinned');
+    });
   }
 
   const root = el('section', 'ciyu-vocab-view');
@@ -457,6 +460,7 @@ export function createVocabularyView(
       });
 
       const isArmed = confirmingDeleteId === item.id;
+      if (isArmed) li.classList.add('ciyu-actions-pinned');
       const delBtn = el('button', isArmed ? 'ciyu-icon-btn ciyu-icon-btn--armed' : 'ciyu-icon-btn');
       delBtn.type = 'button';
       delBtn.dataset.word = item.word;
@@ -473,6 +477,7 @@ export function createVocabularyView(
         // 原地切为红色待确认态（不重建 DOM），确保快速双击垃圾桶稳定命中第二次点击
         clearConfirmDelete();
         confirmingDeleteId = item.id;
+        li.classList.add('ciyu-actions-pinned');
         delBtn.classList.add('ciyu-icon-btn--armed');
         delBtn.setAttribute('aria-pressed', 'true');
         delBtn.title = `再次点击确认删除「${item.word}」`;

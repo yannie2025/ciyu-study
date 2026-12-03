@@ -1,10 +1,11 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
-import { attachLiquidLens } from './LiquidSegmented';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
   MistakeBookCallbacks,
   MistakeBookProps,
+  MistakeEntryItem,
   MistakeQuestionType,
   MistakeReviewStatus,
   UIComponentHandle,
@@ -24,8 +25,41 @@ const STATUS_LABELS: Record<'all' | MistakeReviewStatus, string> = {
   mastered: '仅已掌握',
 };
 
+const CAUSE_TAGS_LISTENING: ReadonlyArray<string> = [
+  '连读弱读漏听',
+  '生词盲区',
+  '同义替换未辨',
+  '原词重现陷阱',
+  '走神漏定位',
+];
+
+const CAUSE_TAGS_READING: ReadonlyArray<string> = [
+  '长难句拆解失误',
+  '生词盲区',
+  '同义替换未辨',
+  '定位段落偏移',
+  '过度推断',
+];
+
+function causeTagsFor(type: MistakeQuestionType): ReadonlyArray<string> {
+  return type === 'listening' ? CAUSE_TAGS_LISTENING : CAUSE_TAGS_READING;
+}
+
+function formatRetestBadge(item: MistakeEntryItem, now: number): { label: string; due: boolean } | null {
+  if (item.status === 'mastered') return null;
+  const streak = item.retestStreak ?? 0;
+  if (!item.retestDue || item.retestDue <= now) {
+    return { label: streak > 0 ? `今日待重测 · 连对 ${streak}/2` : '今日待重测', due: true };
+  }
+  const days = Math.max(1, Math.ceil((item.retestDue - now) / 86_400_000));
+  return {
+    label: streak > 0 ? `${days} 天后重测 · 连对 ${streak}/2` : `${days} 天后重测`,
+    due: false,
+  };
+}
+
 /**
- * 四、错题本与双向块级跳转（Apple Reminders / iOS 26 原生极简重构）
+ * 四、错题本、结构化错因诊断与遮答案间隔重测（Apple Reminders / iOS 26 原生极简）
  */
 export function createMistakeBookView(
   initialProps: MistakeBookProps,
@@ -33,17 +67,233 @@ export function createMistakeBookView(
 ): UIComponentHandle<MistakeBookProps> {
   let props = initialProps;
   let editingNoteId: string | null = null;
+  let openCausePickerId: string | null = null;
+  let activeCauseFilter: string | null = null;
   let lastScrolledMistakeBlock: string | null = null;
+  let typeLensHandle: LiquidLensHandle | null = null;
+
+  // 遮答案间隔重测会话状态
+  let retestActive = false;
+  let retestQueueIds: string[] = [];
+  let retestIndex = 0;
+  let retestPickedKey: string | null = null;
+  let retestCorrectCount = 0;
+  let retestTotalAttempted = 0;
 
   const root = el('section', 'ciyu-mistake-view');
 
+  function startRetestSession(): void {
+    const now = Date.now();
+    const reviewing = props.items.filter((i) => i.status === 'reviewing');
+    const dueFirst = reviewing.filter((i) => !i.retestDue || i.retestDue <= now);
+    const pool = dueFirst.length > 0 ? dueFirst : reviewing;
+    if (pool.length === 0) return;
+    // 错题重测采用跨卷交错顺序（高辨析收益），并优先呈现高信心误判与蒙对预警
+    const sorted = [...pool].sort((a, b) => {
+      const score = (m: MistakeEntryItem) =>
+        m.confidenceMismatch === 'high_conf_wrong'
+          ? 0
+          : m.confidenceMismatch === 'low_conf_lucky'
+          ? 1
+          : 2;
+      return score(a) - score(b);
+    });
+    retestQueueIds = sorted.map((m) => m.id);
+    retestIndex = 0;
+    retestPickedKey = null;
+    retestCorrectCount = 0;
+    retestTotalAttempted = 0;
+    retestActive = true;
+    render();
+  }
+
+  function renderRetestMode(): void {
+    const topBar = el('div', 'ciyu-apple-subbar');
+    const left = el('div', 'ciyu-apple-subbar-left');
+    const exitBtn = el('button', 'ciyu-nav-back-btn');
+    exitBtn.type = 'button';
+    exitBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '返回错题本'));
+    exitBtn.addEventListener('click', () => {
+      retestActive = false;
+      retestPickedKey = null;
+      render();
+    });
+    left.append(exitBtn, el('span', 'ciyu-apple-subbar-meta', '遮答案间隔重测'));
+    const right = el('div', 'ciyu-apple-subbar-right');
+    right.appendChild(
+      el(
+        'span',
+        'ciyu-apple-subbar-meta',
+        `${Math.min(retestIndex + 1, retestQueueIds.length)} / ${retestQueueIds.length}`
+      )
+    );
+    topBar.append(left, right);
+    root.appendChild(topBar);
+
+    const itemMap = new Map(props.items.map((m) => [m.id, m]));
+    const currentId = retestQueueIds[retestIndex];
+    const current = currentId ? itemMap.get(currentId) : undefined;
+
+    if (!current) {
+      const doneCard = el('div', 'ciyu-surface ciyu-state-card');
+      const icon = el('div', 'ciyu-state-icon ciyu-state-icon--success');
+      icon.appendChild(createIcon('check', 'lg'));
+      doneCard.append(
+        icon,
+        el('h4', 'ciyu-state-title', '本轮错题间隔重测完成'),
+        el(
+          'p',
+          'ciyu-state-desc',
+          `共重测 ${retestTotalAttempted} 题，答对 ${retestCorrectCount} 题；间隔重测日程（1天 → 4天 → 12天）已同步更新。`
+        )
+      );
+      const backBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '返回错题列表');
+      backBtn.type = 'button';
+      backBtn.addEventListener('click', () => {
+        retestActive = false;
+        render();
+      });
+      doneCard.appendChild(backBtn);
+      root.appendChild(doneCard);
+      return;
+    }
+
+    const card = el('article', 'ciyu-surface ciyu-retest-card');
+    const head = el('div', 'ciyu-apple-mistake-head');
+    const meta = el('div', 'ciyu-apple-mistake-meta');
+    meta.append(
+      el(
+        'strong',
+        'ciyu-apple-mistake-title',
+        `${current.session} · ${current.setLabel} · 第 ${current.questionNumber} 题`
+      ),
+      el('span', 'ciyu-apple-mistake-kind', current.questionTypeLabel)
+    );
+    if (current.confidenceMismatch === 'high_conf_wrong') {
+      meta.appendChild(el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--hyper', '高信心误判'));
+    } else if (current.confidenceMismatch === 'low_conf_lucky') {
+      meta.appendChild(el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--lucky', '蒙对预警'));
+    }
+    const openOrigBtn = el('button', 'ciyu-apple-text-action');
+    openOrigBtn.type = 'button';
+    openOrigBtn.append(el('span', undefined, '原题/音频'), createIcon('arrow-up-right', 'sm'));
+    openOrigBtn.addEventListener('click', () => callbacks.onJumpToOriginalQuestion?.(current));
+    head.append(meta, openOrigBtn);
+    card.appendChild(head);
+
+    card.appendChild(
+      el(
+        'p',
+        'ciyu-retest-prompt',
+        current.stemPreview || `请回忆第 ${current.questionNumber} 题并重新作答（已遮蔽历史答案）`
+      )
+    );
+
+    const optList = el('div', 'ciyu-retest-options');
+    const choices =
+      Array.isArray(current.options) && current.options.length > 0
+        ? current.options
+        : ['A', 'B', 'C', 'D'].map((k) => ({ key: k, text: `选项 ${k}` }));
+
+    for (const opt of choices) {
+      const answered = retestPickedKey !== null;
+      const isPicked = retestPickedKey === opt.key;
+      const isRight = opt.key === current.correctAnswer;
+      let cls = 'ciyu-retest-opt-btn';
+      if (answered && isRight) cls += ' ciyu-retest-opt-btn--correct';
+      else if (answered && isPicked && !isRight) cls += ' ciyu-retest-opt-btn--wrong';
+
+      const btn = el('button', cls);
+      btn.type = 'button';
+      btn.disabled = answered;
+      btn.append(
+        el('span', 'ciyu-option-key', `${opt.key})`),
+        el('span', 'ciyu-retest-opt-text', opt.text)
+      );
+      btn.addEventListener('click', () => {
+        if (retestPickedKey !== null) return;
+        retestPickedKey = opt.key;
+        const ok = opt.key === current.correctAnswer;
+        retestTotalAttempted += 1;
+        if (ok) retestCorrectCount += 1;
+        callbacks.onRecordMistakeRetest?.(current.id, ok, opt.key);
+        render();
+      });
+      optList.appendChild(btn);
+    }
+    card.appendChild(optList);
+
+    if (retestPickedKey !== null) {
+      const ok = retestPickedKey === current.correctAnswer;
+      const feedback = el(
+        'div',
+        ok ? 'ciyu-retest-feedback ciyu-retest-feedback--ok' : 'ciyu-retest-feedback ciyu-retest-feedback--wrong'
+      );
+      feedback.append(
+        el(
+          'strong',
+          undefined,
+          ok
+            ? `✓ 本次重测答对！（原记录：我选 ${current.myAnswer} · 正解 ${current.correctAnswer}）`
+            : `✗ 再次选错：你选了 ${retestPickedKey}，正解为 ${current.correctAnswer}（已重置明天重测）`
+        )
+      );
+      if (current.note) {
+        feedback.appendChild(el('p', 'ciyu-apple-mistake-note', `备注：${current.note}`));
+      }
+
+      // 揭晓后顺手 1-tap 标记错因标签
+      if (callbacks.onToggleCauseTag) {
+        const tagRow = el('div', 'ciyu-cause-chip-row');
+        const activeTags = new Set(current.causeTags ?? []);
+        for (const tag of causeTagsFor(current.questionType)) {
+          const tBtn = el(
+            'button',
+            activeTags.has(tag) ? 'ciyu-cause-chip ciyu-cause-chip--active' : 'ciyu-cause-chip',
+            tag
+          );
+          tBtn.type = 'button';
+          tBtn.addEventListener('click', () => callbacks.onToggleCauseTag?.(current.id, tag));
+          tagRow.appendChild(tBtn);
+        }
+        feedback.appendChild(tagRow);
+      }
+
+      const nextBtn = el(
+        'button',
+        'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+        retestIndex + 1 < retestQueueIds.length ? '下一题' : '完成本轮重测'
+      );
+      nextBtn.type = 'button';
+      nextBtn.addEventListener('click', () => {
+        retestIndex += 1;
+        retestPickedKey = null;
+        render();
+      });
+      feedback.appendChild(nextBtn);
+      card.appendChild(feedback);
+    }
+
+    root.appendChild(card);
+  }
+
   function render(): void {
+    typeLensHandle?.destroy?.();
+    typeLensHandle = null;
     root.replaceChildren();
 
-    const reviewingCount = props.items.filter((i) => i.status === 'reviewing').length;
+    if (retestActive) {
+      renderRetestMode();
+      return;
+    }
+
+    const now = Date.now();
+    const reviewingItems = props.items.filter((i) => i.status === 'reviewing');
+    const reviewingCount = reviewingItems.length;
+    const dueRetestCount = reviewingItems.filter((i) => !i.retestDue || i.retestDue <= now).length;
     const masteredCount = props.items.filter((i) => i.status === 'mastered').length;
 
-    // 1. 苹果原生无框副顶栏：左统计，右考次毛玻璃菜单 + 「•••」UIMenu（状态筛选 & 错题索引笔记）
+    // 1. 苹果原生无框副顶栏：左统计，右错题重测入口 + 考次毛玻璃菜单 + 「•••」UIMenu
     const topBar = el('div', 'ciyu-apple-subbar');
     const leftMeta = el('div', 'ciyu-apple-subbar-left');
     leftMeta.append(
@@ -53,6 +303,18 @@ export function createMistakeBookView(
     );
 
     const rightMeta = el('div', 'ciyu-apple-subbar-right');
+
+    if (reviewingCount > 0 && callbacks.onRecordMistakeRetest) {
+      const retestBtn = el(
+        'button',
+        'ciyu-btn ciyu-btn--primary ciyu-btn--sm ciyu-retest-start-btn',
+        dueRetestCount > 0 ? `错题重测 (${dueRetestCount})` : `错题重测`
+      );
+      retestBtn.type = 'button';
+      retestBtn.title = '遮蔽历史作答与正解，按 1天 → 4天 → 12天 间隔主动重做';
+      retestBtn.addEventListener('click', () => startRetestSession());
+      rightMeta.appendChild(retestBtn);
+    }
 
     if (props.availableSessions.length > 0) {
       const sessionBtn = el('button', 'ciyu-apple-menu-picker ciyu-apple-menu-picker--sm');
@@ -160,7 +422,7 @@ export function createMistakeBookView(
       typeBtns.push(btn);
       typeNav.appendChild(btn);
     });
-    attachLiquidLens({
+    typeLensHandle = attachLiquidLens({
       container: typeNav,
       buttons: typeBtns,
       activeIndex: activeTypeIdx,
@@ -172,11 +434,40 @@ export function createMistakeBookView(
     });
     root.appendChild(typeNav);
 
+    // 2.5 高频失分主因诊断条（聚合所有错题的 1-tap 结构化错因标签）
+    const causeCounts = new Map<string, number>();
+    for (const m of props.items) {
+      for (const tag of m.causeTags ?? []) {
+        causeCounts.set(tag, (causeCounts.get(tag) ?? 0) + 1);
+      }
+    }
+    if (causeCounts.size > 0) {
+      const topCauses = [...causeCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
+      const diagBar = el('div', 'ciyu-cause-diag-bar');
+      diagBar.appendChild(el('span', 'ciyu-cause-diag-label', '高频错因'));
+      for (const [tag, count] of topCauses) {
+        const active = activeCauseFilter === tag;
+        const chip = el(
+          'button',
+          active ? 'ciyu-cause-chip ciyu-cause-chip--active' : 'ciyu-cause-chip',
+          `${tag} · ${count}`
+        );
+        chip.type = 'button';
+        chip.addEventListener('click', () => {
+          activeCauseFilter = active ? null : tag;
+          render();
+        });
+        diagBar.appendChild(chip);
+      }
+      root.appendChild(diagBar);
+    }
+
     // 3. 过滤后的错题列表
     const filtered = props.items.filter((item) => {
       if (props.sessionFilter !== 'all' && item.session !== props.sessionFilter) return false;
       if (props.typeFilter !== 'all' && item.questionType !== props.typeFilter) return false;
       if (props.statusFilter !== 'all' && item.status !== props.statusFilter) return false;
+      if (activeCauseFilter && !(item.causeTags ?? []).includes(activeCauseFilter)) return false;
       return true;
     });
 
@@ -220,6 +511,11 @@ export function createMistakeBookView(
         ),
         el('span', 'ciyu-apple-mistake-kind', item.questionTypeLabel)
       );
+      if (item.confidenceMismatch === 'high_conf_wrong') {
+        metaLeft.appendChild(el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--hyper', '高信心误判'));
+      } else if (item.confidenceMismatch === 'low_conf_lucky') {
+        metaLeft.appendChild(el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--lucky', '蒙对预警'));
+      }
 
       const headActions = el('div', 'ciyu-apple-paper-row-actions');
       const backToQBtn = el('button', 'ciyu-apple-text-action');
@@ -230,7 +526,7 @@ export function createMistakeBookView(
 
       const rowMoreBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
       rowMoreBtn.type = 'button';
-      rowMoreBtn.title = '状态 · 备注 · 移除';
+      rowMoreBtn.title = '状态 · 错因标签 · 备注 · 移除';
       rowMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
       rowMoreBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -245,6 +541,15 @@ export function createMistakeBookView(
                 item.id,
                 item.status === 'mastered' ? 'reviewing' : 'mastered'
               ),
+          },
+          {
+            label: openCausePickerId === item.id ? '收起错因标签' : '标错因标签（1-tap）',
+            subtitle: (item.causeTags ?? []).join(' / ') || '定位连读漏听、同义替换或长难句等断点',
+            icon: 'sparkles',
+            onSelect: () => {
+              openCausePickerId = openCausePickerId === item.id ? null : item.id;
+              render();
+            },
           },
           {
             label: item.note ? '编辑错因备注' : '添加错因备注',
@@ -264,7 +569,7 @@ export function createMistakeBookView(
             onSelect: () => callbacks.onRemoveMistake?.(item.id),
           },
         ];
-        toggleAppleMenu(rowMoreBtn, rowItems, { align: 'right', minWidth: 224 });
+        toggleAppleMenu(rowMoreBtn, rowItems, { align: 'right', minWidth: 236 });
       });
 
       headActions.append(backToQBtn, rowMoreBtn);
@@ -275,7 +580,7 @@ export function createMistakeBookView(
         row.appendChild(el('p', 'ciyu-apple-mistake-stem ciyu-selectable-prose', item.stemPreview));
       }
 
-      // 精简语义对照行（我选 vs 正解 + 状态轻点切换）
+      // 精简语义对照行（我选 vs 正解 + 状态轻点切换 + 重测日程徽章）
       const compareRow = el('div', 'ciyu-apple-mistake-compare');
       const statusPill = el(
         'button',
@@ -299,7 +604,62 @@ export function createMistakeBookView(
         el('span', 'ciyu-apple-subbar-dot', '·'),
         el('span', 'ciyu-apple-ans-right', `正解 ${item.correctAnswer}`)
       );
+
+      const retestInfo = formatRetestBadge(item, now);
+      if (retestInfo) {
+        compareRow.appendChild(
+          el(
+            'span',
+            retestInfo.due ? 'ciyu-retest-due-badge ciyu-retest-due-badge--due' : 'ciyu-retest-due-badge',
+            retestInfo.label
+          )
+        );
+      }
+
+      if (callbacks.onToggleCauseTag) {
+        const tagToggle = el(
+          'button',
+          openCausePickerId === item.id ? 'ciyu-cause-trigger ciyu-cause-trigger--open' : 'ciyu-cause-trigger',
+          '错因'
+        );
+        tagToggle.type = 'button';
+        tagToggle.addEventListener('click', () => {
+          openCausePickerId = openCausePickerId === item.id ? null : item.id;
+          render();
+        });
+        compareRow.appendChild(tagToggle);
+      }
       row.appendChild(compareRow);
+
+      // 已选错因标签展示（或展开 1-tap 选择器）
+      const activeTags = new Set(item.causeTags ?? []);
+      if (openCausePickerId === item.id && callbacks.onToggleCauseTag) {
+        const picker = el('div', 'ciyu-cause-chip-row');
+        for (const tag of causeTagsFor(item.questionType)) {
+          const btn = el(
+            'button',
+            activeTags.has(tag) ? 'ciyu-cause-chip ciyu-cause-chip--active' : 'ciyu-cause-chip',
+            tag
+          );
+          btn.type = 'button';
+          btn.addEventListener('click', () => callbacks.onToggleCauseTag?.(item.id, tag));
+          picker.appendChild(btn);
+        }
+        row.appendChild(picker);
+      } else if (activeTags.size > 0) {
+        const selectedRow = el('div', 'ciyu-cause-chip-row');
+        for (const tag of activeTags) {
+          const badge = el('button', 'ciyu-cause-chip ciyu-cause-chip--active', tag);
+          badge.type = 'button';
+          badge.title = '点击展开/调整错因标签';
+          badge.addEventListener('click', () => {
+            openCausePickerId = item.id;
+            render();
+          });
+          selectedRow.appendChild(badge);
+        }
+        row.appendChild(selectedRow);
+      }
 
       // 备注展示与内联编辑
       if (editingNoteId === item.id) {
@@ -366,6 +726,8 @@ export function createMistakeBookView(
       render();
     },
     destroy() {
+      typeLensHandle?.destroy?.();
+      typeLensHandle = null;
       root.remove();
     },
   };

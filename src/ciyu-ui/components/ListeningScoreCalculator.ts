@@ -257,8 +257,8 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     ringPctEl.textContent = `${clampedPct}%`;
     if (!ringInitialized) {
       ringInitialized = true;
-      requestAnimationFrame(() => {
-        requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
+        window.requestAnimationFrame(() => {
           ringArc.setAttribute('stroke-dashoffset', nextOffset.toFixed(2));
         });
       });

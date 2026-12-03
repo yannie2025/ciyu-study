@@ -1038,7 +1038,17 @@ export function createSettingsView(
         let parsed: Partial<CiyuCustomThemeColors> | null = null;
         try {
           const obj: unknown = JSON.parse(raw);
-          if (obj && typeof obj === 'object') parsed = obj as Partial<CiyuCustomThemeColors>;
+          if (obj && typeof obj === 'object') {
+            const next: Partial<CiyuCustomThemeColors> = {};
+            for (const [k, v] of Object.entries(obj)) {
+              if (typeof v !== 'string') continue;
+              if (k === 'accent') next.accent = v;
+              else if (k === 'canvasBg') next.canvasBg = v;
+              else if (k === 'surfaceBg') next.surfaceBg = v;
+              else if (k === 'textPrimary') next.textPrimary = v;
+            }
+            if (Object.keys(next).length > 0) parsed = next;
+          }
         } catch {
           const hexes = raw.match(/#[0-9a-fA-F]{3,6}\b/g);
           if (hexes && hexes.length >= 4) {
@@ -1913,6 +1923,123 @@ export function createSettingsView(
         ])
       );
 
+      // 记忆调度（FSRS-6 动态记忆引擎 + 考期收敛）
+      const schedulerMode = props.reviewScheduler === 'classic' ? 'classic' : 'fsrs';
+      const retentionVal = Math.min(95, Math.max(80, Math.round((props.fsrsDesiredRetention ?? 0.9) * 100)));
+      const examDateVal = props.examTargetDate ?? '';
+
+      const schedulerRow = el('div', 'ciyu-apple-row');
+      const schedulerLead = el('div', 'ciyu-apple-row-lead');
+      schedulerLead.append(
+        createSquircleIcon('sparkles', 'blue'),
+        (() => {
+          const t = el('div', 'ciyu-toggle-text');
+          t.append(
+            el('span', 'ciyu-toggle-title', '间隔重复调度算法'),
+            el('span', 'ciyu-toggle-desc', 'FSRS-6 按难度/稳定度动态排期并自动当轮回炉遗忘词')
+          );
+          return t;
+        })()
+      );
+      const schedSeg = el('div', 'ciyu-apple-segmented');
+      const fsrsBtn = el(
+        'button',
+        schedulerMode === 'fsrs' ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+        'FSRS-6'
+      );
+      fsrsBtn.type = 'button';
+      const classicBtn = el(
+        'button',
+        schedulerMode === 'classic' ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+        '经典阶梯'
+      );
+      classicBtn.type = 'button';
+      schedSeg.append(fsrsBtn, classicBtn);
+      attachLiquidLens({
+        container: schedSeg,
+        buttons: [fsrsBtn, classicBtn],
+        activeIndex: schedulerMode === 'classic' ? 1 : 0,
+        cacheKey: 'ciyu-settings-scheduler',
+        onSelect: (idx) => callbacks.onReviewSchedulerChange?.(idx === 1 ? 'classic' : 'fsrs'),
+      });
+      schedulerRow.append(schedulerLead, schedSeg);
+
+      const fsrsRows: HTMLElement[] = [schedulerRow];
+      if (schedulerMode === 'fsrs') {
+        const retRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+        const retTop = el('div', 'ciyu-apple-row-top');
+        const retLead = el('div', 'ciyu-apple-row-lead');
+        retLead.append(
+          createSquircleIcon('check', 'green'),
+          (() => {
+            const t = el('div', 'ciyu-toggle-text');
+            t.append(
+              el('span', 'ciyu-toggle-title', '目标记忆保留率'),
+              el('span', 'ciyu-toggle-desc', '默认 90% 平衡效率与遗忘率；考前冲刺可调至 92%–94%')
+            );
+            return t;
+          })()
+        );
+        const retValueLabel = el('span', 'ciyu-apple-row-value', `${retentionVal}%`);
+        retTop.append(retLead, retValueLabel);
+
+        const retSlider = el('input', 'ciyu-apple-slider');
+        retSlider.type = 'range';
+        retSlider.min = '80';
+        retSlider.max = '95';
+        retSlider.step = '1';
+        retSlider.value = String(retentionVal);
+        retSlider.setAttribute('aria-label', '目标记忆保留率');
+        retSlider.style.setProperty('--ciyu-slider-pct', `${((retentionVal - 80) / 15) * 100}%`);
+        retSlider.addEventListener('input', () => {
+          const pct = Number(retSlider.value);
+          retValueLabel.textContent = `${pct}%`;
+          retSlider.style.setProperty('--ciyu-slider-pct', `${((pct - 80) / 15) * 100}%`);
+        });
+        retSlider.addEventListener('change', () => {
+          const pct = Math.min(95, Math.max(80, Number(retSlider.value) || 90));
+          callbacks.onFsrsRetentionChange?.(Number((pct / 100).toFixed(2)));
+        });
+        retRow.append(retTop, retSlider);
+        fsrsRows.push(retRow);
+
+        const examRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+        const examLead = el('div', 'ciyu-apple-row-lead');
+        examLead.append(
+          createSquircleIcon('calendar-days', 'purple'),
+          (() => {
+            const t = el('div', 'ciyu-toggle-text');
+            t.append(
+              el('span', 'ciyu-toggle-title', '目标考试日期（可选）'),
+              el('span', 'ciyu-toggle-desc', '填写四六级考期后，自动按最优间隔山脊线收敛最大间隔，避免词条排到考后')
+            );
+            return t;
+          })()
+        );
+        const examForm = el('form', 'ciyu-endpoint-row');
+        const dateInput = el('input', 'ciyu-input');
+        dateInput.type = 'date';
+        dateInput.defaultValue = examDateVal;
+        dateInput.value = examDateVal;
+        dateInput.setAttribute('aria-label', '目标考试日期');
+        const saveDateBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存考期');
+        saveDateBtn.type = 'submit';
+        examForm.append(dateInput, saveDateBtn);
+        if (examDateVal) {
+          const clearDateBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '清除');
+          clearDateBtn.type = 'button';
+          clearDateBtn.addEventListener('click', () => callbacks.onExamTargetDateChange?.(''));
+          examForm.appendChild(clearDateBtn);
+        }
+        examForm.addEventListener('submit', (event) => {
+          event.preventDefault();
+          callbacks.onExamTargetDateChange?.(dateInput.value.trim());
+        });
+        examRow.append(examLead, examForm);
+        fsrsRows.push(examRow);
+      }
+      vaultPane.appendChild(createAppleGroup('记忆调度（FSRS-6）', fsrsRows));
+
       if (!props.isMobile) {
         vaultPane.appendChild(
           createAppleGroup('iPadOS 精读与笔尖交互', [
@@ -2202,7 +2329,9 @@ export function createSettingsView(
           (label !== '每日归档目录' || old.archiveFolder === props.archiveFolder) &&
           (label !== '本地模型名称' || old.selectedModelId === props.selectedModelId) &&
           (label !== 'GitHub 仓库地址' || old.pluginUpdate?.repo === props.pluginUpdate?.repo) &&
-          label !== '玻璃不透明度'
+          label !== '玻璃不透明度' &&
+          label !== '目标记忆保留率' &&
+          label !== '目标考试日期'
         ) {
           const editedInput = edited.find((item) => item[0] === label);
           if (editedInput) input.value = editedInput[1];

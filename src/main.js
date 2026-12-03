@@ -919,15 +919,25 @@ module.exports = class CiyuPlugin extends Plugin {
     return this.commit(draft => { draft.cards = draft.cards.filter(card => card.id !== id); });
   }
 
-  rateCard(id, previousDue, grade) {
+  reviewScheduleOptions() {
+    return {
+      scheduler: this.settings.reviewScheduler === 'classic' ? 'classic' : 'fsrs',
+      desiredRetention: Number(this.settings.fsrsDesiredRetention) || FSRS_DEFAULT_RETENTION,
+      examTargetDate: clean(this.settings.examTargetDate || '', 20),
+    };
+  }
+
+  rateCard(id, previousDue, grade, options = {}) {
+    let updatedCard = null;
     return this.commit(draft => {
       const index = draft.cards.findIndex(card => card.id === id);
       const card = draft.cards[index];
-      if (!card || card.due !== previousDue || card.due > Date.now()) {
+      if (!card || card.due !== previousDue || (!options?.allowRelearn && card.due > Date.now())) {
         throw new Error('这张卡片的复习状态已变化。');
       }
-      draft.cards[index] = scheduleReview(card, grade);
-    });
+      updatedCard = scheduleReview(card, grade, Date.now(), this.reviewScheduleOptions());
+      draft.cards[index] = updatedCard;
+    }).then(() => updatedCard);
   }
 
   dueCards() {
