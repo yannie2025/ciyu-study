@@ -156,6 +156,18 @@ async function savedCet6Papers(plugin, primaryFolder) {
         const text = await vault.cachedRead ? await vault.cachedRead(file) : await vault.read(file);
         if (text.includes(paper.url) || text.includes(`# ${paper.title}`)) {
           files.set(paper.id, file);
+          if (typeof patchVerifiedListeningAnswersInMarkdown === 'function') {
+            const patched = patchVerifiedListeningAnswersInMarkdown(text, paper.id);
+            if (patched.changed) {
+              try {
+                if (typeof vault.process === 'function') {
+                  await vault.process(file, latest => patchVerifiedListeningAnswersInMarkdown(latest, paper.id).content);
+                } else if (typeof vault.modify === 'function') {
+                  await vault.modify(file, patched.content);
+                }
+              } catch {}
+            }
+          }
         }
       } catch {}
     }
@@ -372,6 +384,22 @@ class Cet6StudyController {
   async syncVaultFiles() {
     const p = this.paths();
     this.savedFiles = await savedCet6Papers(this.plugin, p.papersFolder);
+    // 若历史错题记录中包含受上游盲猜影响而写错的听力标准答案，自动校准其 correctAnswer（保留用户作答）
+    if (typeof verifiedListeningAnswerFor === 'function' && Array.isArray(this.plugin.data?.mistakes)) {
+      let mistakeFixed = false;
+      for (const item of this.plugin.data.mistakes) {
+        const num = Number(item?.questionNumber);
+        if (!item?.paperId || !Number.isInteger(num) || num < 1 || num > 25) continue;
+        const verified = verifiedListeningAnswerFor(item.paperId, num);
+        if (verified && item.correctAnswer !== verified) {
+          item.correctAnswer = verified;
+          mistakeFixed = true;
+        }
+      }
+      if (mistakeFixed && typeof this.plugin.persist === 'function') {
+        try { await this.plugin.persist(); } catch {}
+      }
+    }
     this.recomputeOverallStatus();
     this.notify();
   }

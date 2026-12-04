@@ -11,7 +11,7 @@ function loadCetContext() {
   const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js'];
   const combined = srcFiles
     .map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8'))
-    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, Cet6StudyController };';
+    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
   const mod = { exports: {} };
   const ctx = vm.createContext({
     module: mod,
@@ -562,4 +562,71 @@ test('Listening shadowing gap, vocab highlight words, and authentic CET exam sen
   assert.equal(resumed, true);
   assert.equal(ctrl.listeningProps(false).shadowingPauseRemainingSec, null);
   ctrl.destroy();
+});
+
+test('Verified listening answer overrides fix all 18 affected CET-4/CET-6 papers and patch local Markdown notes idempotently', () => {
+  const api = loadCetContext();
+  const overrides = api.EXAM_VERIFIED_LISTENING_ANSWERS;
+  assert.equal(Object.keys(overrides).length, 18);
+  for (const [paperId, seq] of Object.entries(overrides)) {
+    assert.match(seq, /^[ABCD]{25}$/, `${paperId} verified listening answers must be 25 valid letters`);
+  }
+
+  // Verify Set 3 papers share the exact listening key of their corresponding Set 1 / Set 2 source
+  assert.equal(overrides['202412-3'], overrides['202412-1']);
+  assert.equal(overrides['202406-3'], overrides['202406-1']);
+  assert.equal(overrides['202512-3'], overrides['202512-1']);
+  assert.equal(overrides['cet4-202312-3'], overrides['cet4-202312-1']);
+  assert.equal(overrides['cet4-202406-3'], overrides['cet4-202406-2']);
+  assert.equal(overrides['cet4-202412-3'], overrides['cet4-202412-2']);
+
+  // Spot-check 2024-12 CET-6 Set 1 (upstream guessed 15/25 wrong due to missing audio)
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 1), 'D');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 2), 'D');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 3), 'B');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 4), 'C');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 5), 'A');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 19), 'A');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 20), 'D');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 21), 'B');
+  assert.equal(api.verifiedListeningAnswerFor('202412-1', 25), 'A');
+
+  // Spot-check 2025-12 CET-6 Set 1 (Q16-Q25 were empty upstream and previously defaulted to A)
+  const q16to25 = Array.from({ length: 10 }, (_, i) => api.verifiedListeningAnswerFor('202512-1', 16 + i)).join('');
+  assert.equal(q16to25, 'BADCBDCACD');
+
+  // Patching legacy Markdown note replaces ONLY the listening table and stays strictly idempotent
+  const legacyMd = [
+    '# 2024 年 12 月六级真题 · 第 1 套',
+    '',
+    '我的笔记：这里一定要保留！',
+    '',
+    '## 参考答案',
+    '',
+    '### 听力答案（1–25）',
+    '',
+    '> [!check]- 展开听力答案',
+    '> | 题号 | 答案 |',
+    '> | --- | --- |',
+    '> | 1–5 | 1. D · 2. A · 3. C · 4. A · 5. D |',
+    '> | 6–10 | 6. C · 7. A · 8. B · 9. C · 10. B |',
+    '> | 11–15 | 11. A · 12. C · 13. B · 14. D · 15. A |',
+    '> | 16–20 | 16. C · 17. B · 18. D · 19. B · 20. A |',
+    '> | 21–25 | 21. D · 22. C · 23. C · 24. C · 25. D |',
+    '',
+    '### 选词填空答案（26–35）',
+    '> | 26–30 | 26. O · 27. B · 28. A · 29. J · 30. L |',
+    '',
+  ].join('\n');
+
+  const firstPass = api.patchVerifiedListeningAnswersInMarkdown(legacyMd, '202412-1');
+  assert.equal(firstPass.changed, true);
+  assert.ok(firstPass.content.includes('我的笔记：这里一定要保留！'));
+  assert.ok(firstPass.content.includes('| 1–5 | 1. D · 2. D · 3. B · 4. C · 5. A |'));
+  assert.ok(firstPass.content.includes('| 21–25 | 21. B · 22. C · 23. C · 24. D · 25. A |'));
+  assert.ok(firstPass.content.includes('26. O · 27. B · 28. A · 29. J · 30. L'));
+
+  const secondPass = api.patchVerifiedListeningAnswersInMarkdown(firstPass.content, '202412-1');
+  assert.equal(secondPass.changed, false);
+  assert.equal(secondPass.content, firstPass.content);
 });

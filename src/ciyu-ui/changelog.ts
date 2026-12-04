@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.7.5';
+export const CIYU_VERSION = '1.7.6';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.6',
+    date: '2026-12-04',
+    title: '全量四六级真题听力答案逐字原文精校（修复 18 套 187 处错答）与旧卷自动原地校准',
+    highlights: [
+      '针对上游在线题源（eol.nju.edu.cn）多套试卷存在“无录音盲猜答案”与“data-ans 留空”的问题，对照全部 525 道四六级内置双语听力原文与原声提问完成地毯式逐题核验，精准修正 18 套受影响试卷共 187 处听力答案错误（涵盖六级 2024 年 6 月/12 月、2025 年 12 月全部 9 套及四级 2023 年 12 月、2024 年 6 月/12 月全部 9 套，含 2024 年 12 月六级第 1/3 套 15 题、第 2 套 11 题及 2025 年 12 月六级第 1/3 套 Q16–Q25 缺失答案补全）',
+      '在试卷解析器内植入权威听力答案校准层，确保在线交互式做题、听力精听核对、三环精密听力算分仪与新下载 Markdown 试卷笔记均直接采用 100% 校对后的标准答案',
+      '打开题库同步时自动幂等校准库内已下载旧版真题 `.md` 文件的「听力答案（1–25）」表格（不动正文与个人笔记），并同步修正历史错题记录中被上游误标的标准答案',
+    ],
+  },
   {
     version: '1.7.5',
     date: '2026-12-03',

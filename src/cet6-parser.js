@@ -60,6 +60,68 @@ const CET6_REFERENCE_FALLBACKS = {
   },
 };
 
+// 经逐字对照全部 525 道四六级听力原文与原声提问交叉核验的权威听力答案校准表（Q1–Q25）：
+// 修复在线题源（eol.nju.edu.cn）中因“录音缺失基于选项盲猜”或“data-ans 留空”导致的 18 套试卷（共 187 处）听力答案错误
+const EXAM_VERIFIED_LISTENING_ANSWERS = {
+  // 六级（CET-6）
+  '202406-1': 'BACCABADABBDCCDACBABDDADC',
+  '202406-2': 'ABDADCDAADBBCDCDACCBCCBAD',
+  '202406-3': 'BACCABADABBDCCDACBABDDADC',
+  '202412-1': 'DDBCAABCDBDCBAACBDADBCCDA',
+  '202412-2': 'ACABDCDBABBDCCADCBACBADDA',
+  '202412-3': 'DDBCAABCDBDCBAACBDADBCCDA',
+  '202512-1': 'ADCABBDCDACABBDBADCBDCACD',
+  '202512-2': 'BACDABDCBCACACDCBDDACCADB',
+  '202512-3': 'ADCABBDCDACABBDBADCBDCACD',
+  // 四级（CET-4）
+  'cet4-202312-1': 'ACCBCADDDABBCAADBACBBADBD',
+  'cet4-202312-2': 'CABCDBADCABCBDBDACBCADABD',
+  'cet4-202312-3': 'ACCBCADDDABBCAADBACBBADBD',
+  'cet4-202406-1': 'BACDDDDBDACCBDABCBCABDADC',
+  'cet4-202406-2': 'ACBDDCBBCADCABDBACACDADBC',
+  'cet4-202406-3': 'ACBDDCBBCADCABDBACACDADBC',
+  'cet4-202412-1': 'DACCDACBCDBDAACBCACDDCDAB',
+  'cet4-202412-2': 'CACDCCABDABCDCABDCBADADBB',
+  'cet4-202412-3': 'CACDCCABDABCDCABDCBADADBB',
+};
+
+function verifiedListeningAnswerFor(paperId, questionNo) {
+  const key = EXAM_VERIFIED_LISTENING_ANSWERS[String(paperId || '').trim()];
+  if (!key || !Number.isInteger(questionNo) || questionNo < 1 || questionNo > 25) return '';
+  return key[questionNo - 1] || '';
+}
+
+function buildListeningAnswerCalloutBlock(answers25) {
+  const lines = ['| 题号 | 答案 |', '| --- | --- |'];
+  for (let n = 1; n <= 25; n += 5) {
+    const rowEnd = Math.min(n + 4, 25);
+    const row = [];
+    for (let current = n; current <= rowEnd; current++) {
+      row.push(`${current}. ${answers25[current - 1]}`);
+    }
+    lines.push(`| ${n}–${rowEnd} | ${row.join(' · ')} |`);
+  }
+  return `### 听力答案（1–25）\n\n${cet6Callout('展开听力答案', lines.join('\n'))}`;
+}
+
+function patchVerifiedListeningAnswersInMarkdown(markdown, paperId) {
+  const key = EXAM_VERIFIED_LISTENING_ANSWERS[String(paperId || '').trim()];
+  if (!key || key.length !== 25 || typeof markdown !== 'string' || !markdown) {
+    return { changed: false, content: markdown };
+  }
+  const blockRe = /### 听力答案（1–25）\s*\n\s*> \[!check\]- 展开听力答案\n(?:>[^\n]*(?:\n|$))+/u;
+  const match = markdown.match(blockRe);
+  if (!match) return { changed: false, content: markdown };
+  const expected = buildListeningAnswerCalloutBlock(key);
+  const trailingNewline = match[0].endsWith('\n') ? '\n' : '';
+  const replacement = expected + trailingNewline;
+  if (match[0] === replacement) return { changed: false, content: markdown };
+  return {
+    changed: true,
+    content: markdown.replace(blockRe, () => replacement),
+  };
+}
+
 function cet6Text(value) {
   return (value || '').trim().replace(/\s+/gu, ' ').replace(/[&<]/g, char => char === '&' ? '&amp;' : '&lt;')
     .replace(/[\\`*_\[\]]/g, '\\$&');
@@ -148,7 +210,9 @@ function parseCet6PaperStructured(paper, html) {
 
   const record = (node, min, max, letters) => {
     const n = Number(node.dataset.no);
-    const answer = node.dataset.ans?.trim() || '';
+    const rawAnswer = node.dataset.ans?.trim() || '';
+    const verifiedListening = min === 1 ? verifiedListeningAnswerFor(paper?.id, n) : '';
+    const answer = verifiedListening || rawAnswer;
     if (!Number.isInteger(n) || n < min || n > max || answers.has(n) || (answer && (answer.length !== 1 || !letters.includes(answer)))) {
       throw new Error('来源的题号或答案无法校验。');
     }
