@@ -128,7 +128,7 @@ export function createArchiveView(
     moreBtn.title = '文档互导 · 排版 Aa';
     moreBtn.setAttribute('aria-label', '归档工具菜单');
     moreBtn.setAttribute('aria-haspopup', 'menu');
-    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.appendChild(createIcon('sliders', 'sm'));
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const items: AppleMenuItem[] = [

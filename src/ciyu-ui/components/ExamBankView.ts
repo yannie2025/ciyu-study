@@ -137,7 +137,7 @@ export function createExamBankView(
     moreBtn.type = 'button';
     moreBtn.title = '批量选择 · 离线听力 · 导入与目录管理';
     moreBtn.setAttribute('aria-haspopup', 'menu');
-    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.appendChild(createIcon('sliders', 'sm'));
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const items: AppleMenuItem[] = [

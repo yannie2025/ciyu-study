@@ -262,6 +262,27 @@ const _edPrev2 = new Float64Array(48);
 const _edPrev1 = new Float64Array(48);
 const _edCurr = new Float64Array(48);
 
+// 预计算 26×26 小写字母替换代价矩阵（消除内层 DP 循环里的 Set / includes 查表开销，与原代价数学等价）
+const _SUB_COST = (() => {
+  const tbl = new Float64Array(26 * 26);
+  for (let i = 0; i < 26; i++) {
+    const chA = String.fromCharCode(97 + i);
+    const vowelA = VOWEL_CHARS.has(chA);
+    const neighborsA = QWERTY_NEIGHBORS[chA] || '';
+    for (let j = 0; j < 26; j++) {
+      if (i === j) {
+        tbl[i * 26 + j] = 0;
+      } else {
+        const chB = String.fromCharCode(97 + j);
+        if (vowelA && VOWEL_CHARS.has(chB)) tbl[i * 26 + j] = 0.62;
+        else if (neighborsA.includes(chB)) tbl[i * 26 + j] = 0.72;
+        else tbl[i * 26 + j] = 1.0;
+      }
+    }
+  }
+  return tbl;
+})();
+
 function weightedEditDistance(a, b, maxCost) {
   const m = a.length;
   const n = b.length;
@@ -271,28 +292,32 @@ function weightedEditDistance(a, b, maxCost) {
   let curr = _edCurr;
   prev1[0] = 0;
   for (let j = 1; j <= n; j++) {
-    prev1[j] = prev1[j - 1] + (j > 1 && b[j - 1] === b[j - 2] ? 0.5 : 1.0);
+    prev1[j] = prev1[j - 1] + (j > 1 && b.charCodeAt(j - 1) === b.charCodeAt(j - 2) ? 0.5 : 1.0);
   }
   for (let i = 1; i <= m; i++) {
-    const ai = a[i - 1];
-    const delCost = i > 1 && ai === a[i - 2] ? 0.5 : 1.0;
+    const ca = a.charCodeAt(i - 1);
+    const caPrev = i > 1 ? a.charCodeAt(i - 2) : -1;
+    const delCost = ca === caPrev ? 0.5 : 1.0;
+    const caIdx = ca - 97;
+    const caIsLower = caIdx >= 0 && caIdx < 26;
+    const rowOff = caIdx * 26;
     curr[0] = prev1[0] + delCost;
     let rowMin = curr[0];
     for (let j = 1; j <= n; j++) {
-      const bj = b[j - 1];
+      const cb = b.charCodeAt(j - 1);
+      const cbPrev = j > 1 ? b.charCodeAt(j - 2) : -1;
       let subCost = 0;
-      if (ai !== bj) {
-        if (VOWEL_CHARS.has(ai) && VOWEL_CHARS.has(bj)) subCost = 0.62;
-        else if (QWERTY_NEIGHBORS[ai]?.includes(bj)) subCost = 0.72;
-        else subCost = 1.0;
+      if (ca !== cb) {
+        const cbIdx = cb - 97;
+        subCost = (caIsLower && cbIdx >= 0 && cbIdx < 26) ? _SUB_COST[rowOff + cbIdx] : 1.0;
       }
-      const insCost = j > 1 && bj === b[j - 2] ? 0.5 : 1.0;
+      const insCost = cb === cbPrev ? 0.5 : 1.0;
       let best = prev1[j] + delCost;
       const ins = curr[j - 1] + insCost;
       if (ins < best) best = ins;
       const sub = prev1[j - 1] + subCost;
       if (sub < best) best = sub;
-      if (i > 1 && j > 1 && ai === b[j - 2] && a[i - 2] === bj) {
+      if (i > 1 && j > 1 && ca === cbPrev && caPrev === cb) {
         const trans = prev2[j - 2] + 0.68;
         if (trans < best) best = trans;
       }
@@ -1331,22 +1356,34 @@ class Dictionaries {
       return variants;
     };
 
+    const isHan1To6 = s => {
+      const len = s.length;
+      if (len === 0 || len > 6) return false;
+      for (let i = 0; i < len; i++) {
+        const c = s.charCodeAt(i);
+        if (c < 0x4e00 || c > 0x9fff) return false;
+      }
+      return true;
+    };
+
     const stats = new Map();
     for (let idx = 0; idx < zhIndex.items.length; idx++) {
       const it = zhIndex.items[idx];
       let nonDomainLi = 0;
       const seenForWord = new Set();
+      const isSimpleAscii = it.len <= 7 && /^[a-z]+$/.test(it.word);
       for (let li = 0; li < it.lines.length; li++) {
         const ln = it.lines[li];
         const effLi = ln.isDomain ? 99 : nonDomainLi++;
         for (let si = 0; si < ln.segs.length; si++) {
-          const rawClean = ln.segs[si].clean.replace(/^使/u, '').trim();
-          if (!rawClean || !/^\p{Script=Han}{1,6}$/u.test(rawClean)) continue;
-          const forms = [rawClean];
-          if (rawClean.length >= 3 && /[的地]$/u.test(rawClean)) {
-            forms.push(rawClean.slice(0, -1));
-          }
-          for (const zh of forms) {
+          let rawClean = ln.segs[si].clean;
+          if (rawClean.charCodeAt(0) === 0x4f7f) rawClean = rawClean.slice(1).trim();
+          if (!isHan1To6(rawClean)) continue;
+          const lastChar = rawClean.charCodeAt(rawClean.length - 1);
+          const hasDe = rawClean.length >= 3 && (lastChar === 0x7684 || lastChar === 0x5730);
+          const formCount = hasDe ? 2 : 1;
+          for (let fi = 0; fi < formCount; fi++) {
+            const zh = fi === 0 ? rawClean : rawClean.slice(0, -1);
             if (seenForWord.has(zh)) continue;
             seenForWord.add(zh);
             let st = stats.get(zh);
@@ -1360,7 +1397,7 @@ class Dictionaries {
               if (it.inCoreExam) st.examExact++;
               if (effLi === 0 && si <= 1) {
                 st.primary++;
-                if (it.len <= 7 && /^[a-z]+$/u.test(it.word)) st.primaryShort++;
+                if (isSimpleAscii) st.primaryShort++;
               }
             }
           }

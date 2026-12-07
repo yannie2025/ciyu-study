@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.7.9';
+export const CIYU_VERSION = '1.7.10';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.10',
+    date: '2026-12-07',
+    title: '单词右侧一键「归档今日」、深色菜单与窄栏全页精修，及深水区系统性能优化',
+    highlights: [
+      '新增单词右侧快捷「归档今日」胶囊按钮（紧挨词头右边、朗读按钮前）：零滚动一键归档并自动带上已勾选词根/派生词/可数性，今日已归档自动切柔和苹果绿「已归档」态；320px 极窄栏自动收窄为紧凑图标按钮，并将音标与词性行升为全宽单行防折断',
+      '修复深色模式右上角「•••」下拉菜单因选择器权重导致白底白字的严重对比度缺陷；同步修复归档 28 天热力图活跃格权重被覆盖发灰的问题，并微调深色模式下精听译文与音标可读性',
+      '窄侧栏全页视觉收口：题库 5 项子导航等宽单行完整落位零裁切（选卷/索引/做题/精听/错题）、消除归档与题库页上下叠放的“双 •••”按钮、设置页分类改为对称 4×2 网格并隐藏顶栏冗余「编辑」按钮、Toast 提示自动上提避让底部悬浮导航坞',
+      '深水区系统性能优化：findArchivedWord 升级为 mtime+size 增量内存索引（查重由全盘扫文件降为 O(1)）；真题整卷音频 Blob 加入严格 LRU 回收防 iPadOS OOM；听力 timeupdate 预建索引实现零分配热循环；拼音索引改 charCodeAt 去正则、拼写纠错预计算 26×26 代价矩阵提速 58.7%（降至 11.5ms）并在桌面端空闲后台预热',
+    ],
+  },
   {
     version: '1.7.9',
     date: '2026-12-07',

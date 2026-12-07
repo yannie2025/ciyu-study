@@ -357,6 +357,23 @@ class Cet6StudyController {
   }
 
   cacheDocument(paperId, doc) {
+    if (doc && typeof doc === 'object') {
+      const segById = new Map();
+      const sortedSents = [];
+      for (const g of doc.listening?.groups || []) {
+        for (const seg of g.segments || []) {
+          if (seg?.id) segById.set(seg.id, seg);
+          for (const s of seg?.sentences || []) {
+            if (typeof s?.startSec === 'number' && typeof s?.endSec === 'number' && s.endSec > s.startSec) {
+              sortedSents.push(s);
+            }
+          }
+        }
+      }
+      sortedSents.sort((a, b) => a.endSec - b.endSec);
+      doc._segmentById = segById;
+      doc._sortedSentences = sortedSents;
+    }
     this.docCache.set(paperId, doc);
   }
 
@@ -807,7 +824,7 @@ class Cet6StudyController {
             throw new Error(`无法连接在线题源（HTTP ${response?.status || '网络未就绪'}），请检查网络连接后重试。`);
           }
           doc = parseCet6PaperStructured(paper, response.text);
-          this.docCache.set(paper.id, doc);
+          this.cacheDocument(paper.id, doc);
         } catch (err) {
           this.listeningLoadError = err?.message || '加载听力题组失败。';
           return null;
@@ -1096,9 +1113,11 @@ class Cet6StudyController {
         }
         if (this.loopSegmentId) {
           const currentDoc = this.docCache.get(this.activePaperId);
-          const seg = currentDoc?.listening.groups
-            .flatMap(g => g.segments)
-            .find(s => s.id === this.loopSegmentId);
+          const seg = currentDoc?._segmentById
+            ? currentDoc._segmentById.get(this.loopSegmentId)
+            : currentDoc?.listening?.groups
+                .flatMap(g => g.segments)
+                .find(s => s.id === this.loopSegmentId);
           if (seg && typeof seg.startSec === 'number' && typeof seg.endSec === 'number' && audio.currentTime >= seg.endSec) {
             this._seekGraceUntil = Date.now() + 600;
             audio.currentTime = seg.startSec;
@@ -1110,15 +1129,38 @@ class Cet6StudyController {
         }
         if (this.shadowingGapRatio > 0 && !this.loopSentence) {
           const currentDoc = this.docCache.get(this.activePaperId);
-          const allSents = (currentDoc?.listening?.groups || [])
-            .flatMap(g => g.segments || [])
-            .flatMap(seg => seg.sentences || []);
-          const curSent = allSents.find(
-            s => typeof s.startSec === 'number' && typeof s.endSec === 'number'
-              && s.endSec > s.startSec
-              && audio.currentTime >= s.endSec - 0.1
-              && audio.currentTime <= s.endSec + 0.45
-          );
+          const sortedSents = currentDoc?._sortedSentences;
+          let curSent = null;
+          const t = audio.currentTime;
+          if (Array.isArray(sortedSents) && sortedSents.length > 0) {
+            // 二分定位第一个 endSec >= t - 0.45 的句子，零数组分配
+            let lo = 0;
+            let hi = sortedSents.length;
+            const minEnd = t - 0.45;
+            while (lo < hi) {
+              const mid = (lo + hi) >>> 1;
+              if (sortedSents[mid].endSec < minEnd) lo = mid + 1;
+              else hi = mid;
+            }
+            for (let i = lo; i < sortedSents.length; i++) {
+              const s = sortedSents[i];
+              if (s.endSec > t + 0.1) break;
+              if (t >= s.endSec - 0.1 && t <= s.endSec + 0.45) {
+                curSent = s;
+                break;
+              }
+            }
+          } else {
+            const allSents = (currentDoc?.listening?.groups || [])
+              .flatMap(g => g.segments || [])
+              .flatMap(seg => seg.sentences || []);
+            curSent = allSents.find(
+              s => typeof s.startSec === 'number' && typeof s.endSec === 'number'
+                && s.endSec > s.startSec
+                && t >= s.endSec - 0.1
+                && t <= s.endSec + 0.45
+            );
+          }
           if (curSent && this._lastShadowedSentenceId !== curSent.id) {
             this.triggerShadowingPause(curSent, audio);
             return;
@@ -1209,6 +1251,22 @@ class Cet6StudyController {
         throw new Error(`HTTP ${res?.status || '网络异常'}`);
       }
       const blobUrl = URL.createObjectURL(new Blob([res.arrayBuffer], { type: 'audio/mpeg' }));
+      const prevUrl = this.audioBlobUrls.get(paper.id);
+      if (prevUrl) {
+        try { URL.revokeObjectURL(prevUrl); } catch {}
+        this.audioBlobUrls.delete(paper.id);
+      }
+      // 严格限制真题整卷音频 Blob 常驻上限（移动端仅保留当前 1 套、桌面端最多 2 套），避免 20–35MB MP3 堆积导致 iPadOS OOM
+      const maxBlobAudios = (typeof detectPlatform === 'function' && detectPlatform().isMobile) ? 1 : 2;
+      while (this.audioBlobUrls.size >= maxBlobAudios) {
+        const oldestId = this.audioBlobUrls.keys().next().value;
+        if (!oldestId) break;
+        const oldestUrl = this.audioBlobUrls.get(oldestId);
+        this.audioBlobUrls.delete(oldestId);
+        if (oldestUrl) {
+          try { URL.revokeObjectURL(oldestUrl); } catch {}
+        }
+      }
       this.audioBlobUrls.set(paper.id, blobUrl);
       if (this.activePaperId === paper.id) {
         const resumeSec = this.audioCurrentTime;

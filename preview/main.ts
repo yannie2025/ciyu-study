@@ -725,8 +725,9 @@ const eventLog = el(
   '闭环路径：右侧勾选套卷 → 点击「下载并导入文字版」→ 打开试卷 → 逐段精听 → 加入错题 → 点击「回到原题」'
 );
 eventLog.id = 'pv-event-log';
-const layoutHint = el('span', undefined, '主阅读区约 800px + 窄侧栏 360px · ');
-layoutHint.appendChild(el('code', undefined, '.ciyu-ui'));
+const layoutHint = el('span', undefined, '');
+const layoutHintText = el('span', undefined, '主阅读区约 800px + 窄侧栏 360px · ');
+layoutHint.append(layoutHintText, el('code', undefined, '.ciyu-ui'));
 eventBar.append(eventLog, layoutHint);
 
 app.append(toolbar, workbench, eventBar);
@@ -1504,6 +1505,13 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
         );
       }
     },
+    onSaveToToday(entry) {
+      if (sidebarState.lookup.result && sidebarState.lookup.result.id === entry.id) {
+        sidebarState.lookup.result = { ...sidebarState.lookup.result, savedToday: true };
+        showCiyuToast(`已将「${entry.term}」归档到今日`, { tone: 'success' });
+        syncAll();
+      }
+    },
     onEditAll() {
       entryModalState.open = true;
       entryModalState.title = '编辑词条';
@@ -1867,6 +1875,7 @@ function syncAll(): void {
   document.body.classList.toggle('theme-dark', themeMode === 'dark');
   document.body.classList.toggle('theme-light', themeMode === 'light');
   sidebarSlot.style.width = `${sidebarWidth}px`;
+  layoutHintText.textContent = `主阅读区约 800px + 窄侧栏 ${sidebarWidth}px · `;
 
   toolbar.querySelectorAll<HTMLButtonElement>('[data-theme]').forEach((btn) => {
     btn.dataset.active = String(btn.dataset.theme === themeMode);

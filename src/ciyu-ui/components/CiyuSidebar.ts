@@ -676,6 +676,7 @@ export function createCiyuSidebar(
     const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
     if (!inSettings) lastStudyTab = props.activeTab;
     backFromSettingsBtn.hidden = !inSettings;
+    readingLockBtn.hidden = inSettings;
     navTitleEl.textContent = NAV_TITLES[props.activeTab] ?? '词屿';
 
     if (!previous || previous.activeTab !== props.activeTab || previous.dueTodayCount !== props.dueTodayCount) {
@@ -738,13 +739,13 @@ export function createCiyuSidebar(
           lastExamSubNavSig = subNavSig;
           examSubNav.replaceChildren();
           const items: Array<{ id: ExamSubViewId; label: string }> = [
-            { id: 'bank', label: '题库选卷' },
-            { id: 'index', label: '真题索引' },
-            { id: 'paper', label: '试卷做题' },
-            { id: 'listening', label: '听力自查' },
+            { id: 'bank', label: '选卷' },
+            { id: 'index', label: '索引' },
+            { id: 'paper', label: '做题' },
+            { id: 'listening', label: '精听' },
             {
               id: 'mistakes',
-              label: mistakeTotal > 0 ? `错题本 (${mistakeTotal})` : '错题本',
+              label: mistakeTotal > 0 ? `错题 ${mistakeTotal}` : '错题',
             },
           ];
           const track = el('div', 'ciyu-exam-subnav-track');

@@ -255,12 +255,31 @@ module.exports = class CiyuPlugin extends Plugin {
         void this.modelUi?.checkForUpdates({ silent: true });
       }, 6000);
     }
+    // 桌面端启动 2.5s 后在浏览器空闲片后台预热联想索引，确保首键即 0.12ms 零首帧卡顿（移动端跳过以节省内存）
+    if (typeof detectPlatform === 'function' && !detectPlatform().isMobile) {
+      this.suggestWarmTimer = window.setTimeout(() => {
+        this.suggestWarmTimer = null;
+        if (this.lifecycle?.signal.aborted) return;
+        const warm = () => {
+          if (!this.lifecycle?.signal.aborted) void this.dictionaries?.ensureSuggestIndex?.().catch(() => {});
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(warm, { timeout: 3000 });
+        } else {
+          warm();
+        }
+      }, 2500);
+    }
   }
 
   onunload() {
     if (this.updateCheckTimer) {
       window.clearTimeout(this.updateCheckTimer);
       this.updateCheckTimer = null;
+    }
+    if (this.suggestWarmTimer) {
+      window.clearTimeout(this.suggestWarmTimer);
+      this.suggestWarmTimer = null;
     }
     this.lifecycle?.abort();
     this.removeReadingButton();
@@ -1043,23 +1062,63 @@ module.exports = class CiyuPlugin extends Plugin {
   async findArchivedWord(term) {
     const targetKey = normalizeWordHeadingKey(term);
     if (!targetKey) return null;
+    const files = this.archiveFiles();
     const markdownLeaves = this.app.workspace.getLeavesOfType('markdown') || [];
-    const today = localDay();
-    for (const file of this.archiveFiles()) {
-      const editor = markdownLeaves.map(leaf => leaf.view)
-        .find(view => view?.file === file && view.getMode?.() === 'source')?.editor;
-      let content = '';
-      try {
-        content = editor
-          ? editor.getValue()
-          : this.app.vault.cachedRead
-          ? await this.app.vault.cachedRead(file)
-          : await this.app.vault.read(file);
-      } catch {
-        continue;
+    const openEditorByPath = new Map();
+    for (const leaf of markdownLeaves) {
+      const view = leaf?.view;
+      if (view?.file?.path && view.getMode?.() === 'source' && view.editor) {
+        openEditorByPath.set(view.file.path, view.editor);
       }
-      const hit = archiveEntries(content, file.path)
-        .find(item => normalizeWordHeadingKey(item.term) === targetKey);
+    }
+    const cache = this._archiveWordIndex || (this._archiveWordIndex = new Map());
+    const livePaths = new Set();
+    const today = localDay();
+
+    for (const file of files) {
+      livePaths.add(file.path);
+      const editor = openEditorByPath.get(file.path);
+      let entryMap = null;
+      if (editor) {
+        // 正在编辑中的打开笔记实时解析，不跳过未落盘修改
+        try {
+          const parsed = archiveEntries(editor.getValue(), file.path);
+          entryMap = new Map();
+          for (const item of parsed) {
+            const k = normalizeWordHeadingKey(item.term);
+            if (k && !entryMap.has(k)) entryMap.set(k, item);
+          }
+        } catch {
+          continue;
+        }
+      } else {
+        const mtime = Number(file.stat?.mtime || 0);
+        const size = Number(file.stat?.size || 0);
+        const cached = cache.get(file.path);
+        if (cached && cached.mtime === mtime && cached.size === size && (mtime > 0 || size > 0)) {
+          entryMap = cached.byKey;
+        } else {
+          let content = '';
+          try {
+            content = this.app.vault.cachedRead
+              ? await this.app.vault.cachedRead(file)
+              : await this.app.vault.read(file);
+          } catch {
+            continue;
+          }
+          const parsed = archiveEntries(content, file.path);
+          entryMap = new Map();
+          for (const item of parsed) {
+            const k = normalizeWordHeadingKey(item.term);
+            if (k && !entryMap.has(k)) entryMap.set(k, item);
+          }
+          if (mtime > 0 || size > 0) {
+            cache.set(file.path, { mtime, size, byKey: entryMap });
+          }
+        }
+      }
+
+      const hit = entryMap?.get(targetKey);
       if (hit) {
         return {
           term: hit.term,
@@ -1072,6 +1131,11 @@ module.exports = class CiyuPlugin extends Plugin {
           details: hit.details || {},
         };
       }
+    }
+
+    // 清理已被删除的归档文件缓存条目
+    for (const path of cache.keys()) {
+      if (!livePaths.has(path)) cache.delete(path);
     }
     return null;
   }

@@ -129,8 +129,9 @@ export function createResultCard(
     }
     titleWrap.appendChild(headwordRow);
 
+    let metaRow: HTMLElement | null = null;
     if (entry.phonetic || entry.phoneticUs || entry.phoneticUk || entry.partsOfSpeech.length > 0) {
-      const metaRow = el('div', 'ciyu-phonetic-row');
+      metaRow = el('div', 'ciyu-phonetic-row');
       if (entry.phonetic) metaRow.appendChild(el('span', 'ciyu-phonetic', entry.phonetic));
       if (entry.phoneticUs) {
         metaRow.appendChild(el('span', 'ciyu-phonetic', `美 ${entry.phoneticUs}`));
@@ -141,11 +142,35 @@ export function createResultCard(
       for (const pos of entry.partsOfSpeech) {
         metaRow.appendChild(el('span', 'ciyu-pos-tag', pos));
       }
-      titleWrap.appendChild(metaRow);
     }
 
     const tools = el('div', 'ciyu-card-tools');
     tools.setAttribute('role', 'group');
+
+    if (callbacks.onSaveToToday) {
+      const archivedToday = Boolean(entry.savedToday || entry.archivedMatch?.isToday);
+      const headArchiveBtn = el(
+        'button',
+        archivedToday
+          ? 'ciyu-head-archive-btn ciyu-head-archive-btn--saved'
+          : 'ciyu-head-archive-btn'
+      );
+      headArchiveBtn.type = 'button';
+      headArchiveBtn.disabled = Boolean(entry.savedToday);
+      headArchiveBtn.setAttribute('aria-pressed', String(archivedToday));
+      headArchiveBtn.title = entry.savedToday
+        ? '已归档到今日'
+        : entry.archivedMatch?.isToday
+        ? '今日归档中已有该词块 · 点击可合并补充当前已勾选内容'
+        : '一键归档到今日（自动带上已勾选的词根、派生词与可数性）';
+      headArchiveBtn.setAttribute('aria-label', archivedToday ? '已归档到今日' : '归档到今日');
+      headArchiveBtn.append(
+        createIcon(archivedToday ? 'calendar-check' : 'calendar-plus', 'sm'),
+        el('span', 'ciyu-head-archive-label', archivedToday ? '已归档' : '归档今日')
+      );
+      headArchiveBtn.addEventListener('click', () => callbacks.onSaveToToday?.(entry));
+      tools.appendChild(headArchiveBtn);
+    }
 
     const speakBtn = speechButton(entry.term, Boolean(isSpeaking), () => callbacks.onSpeak?.(entry));
     tools.appendChild(speakBtn);
@@ -247,6 +272,7 @@ export function createResultCard(
 
     header.append(titleWrap, tools);
     reading.appendChild(header);
+    if (metaRow) reading.appendChild(metaRow);
 
     // 历史 / 今日归档查重提示条 + 一键跳转已有词块按钮
     if (entry.archivedMatch) {

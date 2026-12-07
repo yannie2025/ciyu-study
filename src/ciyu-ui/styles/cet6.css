@@ -807,10 +807,12 @@
   border-top: 0.5px solid var(--ciyu-border-subtle);
 }
 
-/* 六级闭环子页面切换（悬浮液态玻璃分段胶囊） */
+/* 六级闭环子页面切换（悬浮液态玻璃分段胶囊：5 项等宽满行零裁切） */
 .ciyu-ui .ciyu-exam-subnav-track {
-  display: inline-flex;
+  display: flex;
   align-items: center;
+  width: 100%;
+  box-sizing: border-box;
   gap: 2px;
   padding: 3px;
   border-radius: 999px;
@@ -818,8 +820,7 @@
   border: 0.5px solid var(--ciyu-border-outer);
   box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.04);
   max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
+  overflow: hidden;
 }
 
 .ciyu-ui .ciyu-exam-subnav-track::-webkit-scrollbar {
@@ -833,15 +834,19 @@
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-exam-subnav-btn {
   position: relative;
   z-index: 2;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: center;
   height: auto;
   min-height: 26px;
-  padding: 4px 11px;
+  padding: 4px 4px;
   border: none;
   box-shadow: none;
   background: transparent;
   border-radius: 999px;
   font-size: 11.5px;
   font-weight: 550;
+  font-variant-numeric: tabular-nums;
   color: var(--ciyu-text-secondary);
   white-space: nowrap;
   cursor: pointer;
@@ -2986,6 +2991,14 @@
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-time-jump-btn:hover {
   color: var(--ciyu-accent-text, var(--ciyu-accent));
   background: var(--ciyu-accent-soft);
+}
+
+/* 深色模式精听中文译文可读性微调，降低长时间精听用眼疲劳 */
+.theme-dark .ciyu-ui .ciyu-sentence-zh,
+.ciyu-ui[data-theme="dark"] .ciyu-sentence-zh,
+.theme-dark .ciyu-ui .ciyu-segment-zh,
+.ciyu-ui[data-theme="dark"] .ciyu-segment-zh {
+  color: rgba(235, 235, 245, 0.72);
 }
 
 .ciyu-ui .ciyu-eq-bars {
