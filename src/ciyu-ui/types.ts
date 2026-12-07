@@ -85,6 +85,31 @@ export interface WordMindMapState {
   nodes: WordMindMapNode[];
 }
 
+export type NounCountabilityTag = 'cn' | 'un';
+export type NounCountabilityBadge = 'cn' | 'un' | 'cn/un';
+
+export interface NounCountabilityScenario {
+  id: string;
+  tag: NounCountabilityTag;
+  meaningZh: string;
+  usage?: string;
+  example?: string;
+  selected: boolean;
+}
+
+export interface NounCountabilityState {
+  badge: NounCountabilityBadge;
+  pluralForm?: string;
+  contextHint?: {
+    tag: NounCountabilityTag;
+    reason: string;
+  } | null;
+  source: 'curated' | 'dict' | 'ai';
+  aiLoading?: boolean;
+  aiEnhanced?: boolean;
+  scenarios: NounCountabilityScenario[];
+}
+
 export interface WordEntry {
   id: string;
   term: string;
@@ -108,6 +133,7 @@ export interface WordEntry {
   archivedMatch?: ArchiveMatchRef | null;
   morphemeAssist?: WordMorphemeAssistState | null;
   wordMindMap?: WordMindMapState | null;
+  nounCountability?: NounCountabilityState | null;
 }
 
 export interface WordEntryEditPatch {
@@ -158,6 +184,10 @@ export interface ResultCardCallbacks {
   onQuickAddMindMapWord?: (word: string) => void;
   onDivergeMindMapAi?: (entry: WordEntry) => void;
   onOpenMindMapFullscreen?: () => void;
+  onToggleCountabilityScenario?: (entryId: string, scenarioId: string) => void;
+  onToggleAllCountabilityScenarios?: (entryId: string, selected: boolean) => void;
+  onInsertSelectedCountability?: (entry: WordEntry, target: 'note' | 'archive') => void;
+  onAnalyzeCountabilityAi?: (entry: WordEntry) => void;
   onOpenTargetNote?: (notePath: string) => void;
   onOpenSourceNote?: (notePath: string) => void;
 }

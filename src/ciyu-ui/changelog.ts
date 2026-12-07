@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.7.6';
+export const CIYU_VERSION = '1.7.7';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.7',
+    date: '2026-12-07',
+    title: '名词可数性（cn / un）情景辨析弹框入笔记，与三环听力算分仪 Apple 题号刻度',
+    highlights: [
+      '新增名词可数性标注与情景弹出框（查词侧栏与划词浮窗通用）：带名词词性的单词标题旁自动展示精巧的 cn / un / cn / un 徽标（非名词不显示）；内置 160+ 个四六级/考研高频「情景双性词」与「易错纯不可数词」0ms 离线秒出，普通名词结合词典复数形态自动识别',
+      '点击单词旁 cn / un 徽标弹出液态磨砂情景悬浮框，按具体中文翻译/情景列出 cn 与 un、用法避坑及地道例句，划词带来源句时自动提示当前句语境倾向，并支持按需调用「AI 补充情景」',
+      '支持在弹框中逐条勾选情景，默认仅将用户勾选的情景写入 `- **可数性**：` 子列表（既可在弹框内一键「写入笔记 / 存今日」，也可随主卡片插入/归档自动带上，重复写入原地合并去重）',
+      '三环精密听力算分仪底部 25 根加权声谱光柱上方新增浅色 Apple SF Pro 等宽数字（tabular-nums）题号刻度（1–25），全行水平对齐、错题柔红微亮、悬停轻抬，一眼直点目标题号调分',
+    ],
+  },
   {
     version: '1.7.6',
     date: '2026-12-04',

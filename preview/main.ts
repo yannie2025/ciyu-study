@@ -1,5 +1,6 @@
 import './preview.css';
 import { el } from '../src/ciyu-ui/dom';
+import { showCiyuToast } from '../src/ciyu-ui/toast';
 import {
   applyGlassPreferences,
   createCiyuSidebar,
@@ -182,36 +183,64 @@ const sidebarState: CiyuSidebarProps = {
     edgeRefraction: true,
   },
   lookup: {
-    query: 'curious',
+    query: 'experience',
     status: 'success',
     result: {
       ...SYNTHETIC_WORD_BANK['sustainable'],
-      id: 'pv-curious',
-      term: 'curious',
-      phoneticUs: '/ˈkjʊr.i.əs/',
-      partsOfSpeech: ['adj.'],
-      senses: [{ partOfSpeech: 'adj.', meaningZh: '好奇的；求知欲强的；奇特的' }],
+      id: 'pv-experience',
+      term: 'experience',
+      phoneticUs: '/ɪkˈspɪr.i.əns/',
+      partsOfSpeech: ['n.', 'v.'],
+      senses: [
+        { partOfSpeech: 'n.', meaningZh: '经验（un）；一次经历，体验（cn）' },
+        { partOfSpeech: 'v.', meaningZh: '经历，体会，感受' },
+      ],
+      sourceSentence: 'Studying abroad was an unforgettable experience that broadened my horizon.',
+      nounCountability: {
+        badge: 'cn/un',
+        pluralForm: 'experiences',
+        contextHint: {
+          tag: 'cn',
+          reason: '来源句前有不定冠词/单数可数限定词（a/an/each…）',
+        },
+        source: 'curated',
+        aiEnhanced: false,
+        scenarios: [
+          {
+            id: 'cn-experience-0',
+            tag: 'un',
+            meaningZh: '经验（抽象积累）',
+            usage: '不可加 a/an 或 -s；搭配 rich / practical experience',
+            example: 'She has rich experience in teaching.',
+            selected: false,
+          },
+          {
+            id: 'cn-experience-1',
+            tag: 'cn',
+            meaningZh: '一次经历、体验（具体事件）',
+            usage: '可加 a/an 或复数 experiences',
+            example: 'It was an unforgettable experience.',
+            selected: true,
+          },
+        ],
+      },
       wordMindMap: {
         status: 'ready',
-        word: 'curious',
-        meaningCue: '好奇的；求知欲强的',
+        word: 'experience',
+        meaningCue: '经验；经历，体验',
         source: '离线四六级/考研词网',
         aiEnhanced: false,
-        trail: ['curious'],
+        trail: ['experience'],
         nodes: [
-          { id: 'syn-inquisitive', group: 'syn', word: 'inquisitive', phonetic: 'ɪnˈkwɪzətɪv', cue: '爱刨根问底', selected: true },
-          { id: 'syn-eager', group: 'syn', word: 'eager', phonetic: 'ˈiːɡər', cue: '热切渴望的', selected: false },
-          { id: 'syn-nosy', group: 'syn', word: 'nosy', phonetic: 'ˈnoʊzi', cue: '爱打听的(贬)', selected: false },
-          { id: 'syn-eccentric', group: 'syn', word: 'eccentric', phonetic: 'ɪkˈsentrɪk', cue: '古怪奇特的', selected: false },
-          { id: 'ant-indifferent', group: 'ant', word: 'indifferent', phonetic: 'ɪnˈdɪfrənt', cue: '漠不关心的', selected: true },
-          { id: 'ant-apathetic', group: 'ant', word: 'apathetic', phonetic: 'ˌæpəˈθetɪk', cue: '冷漠无感的', selected: false },
-          { id: 'ant-detached', group: 'ant', word: 'detached', phonetic: 'dɪˈtætʃt', cue: '超然抽离的', selected: false },
-          { id: 'fam-curiosity', group: 'fam', word: 'curiosity', phonetic: 'ˌkjʊriˈɑːsəti', cue: 'n. 好奇心', selected: false },
-          { id: 'fam-curiously', group: 'fam', word: 'curiously', phonetic: 'ˈkjʊriəsli', cue: 'adv. 好奇地', selected: false },
-          { id: 'fam-incurious', group: 'fam', word: 'incurious', phonetic: 'ɪnˈkjʊriəs', cue: '不好奇的', selected: false },
-          { id: 'assoc-furious', group: 'assoc', word: 'furious', phonetic: 'ˈfjʊriəs', cue: '形近 · 狂怒的', selected: false },
-          { id: 'assoc-investigate', group: 'assoc', word: 'investigate', phonetic: 'ɪnˈvestɪɡeɪt', cue: '深入调查探究', selected: false },
-          { id: 'assoc-out', group: 'assoc', word: 'out of curiosity', cue: '搭配 · 出于好奇', selected: false },
+          { id: 'syn-encounter', group: 'syn', word: 'encounter', phonetic: 'ɪnˈkaʊntər', cue: '遭遇，邂逅', selected: true },
+          { id: 'syn-exposure', group: 'syn', word: 'exposure', phonetic: 'ɪkˈspoʊʒər', cue: '接触，体验', selected: false },
+          { id: 'syn-expertise', group: 'syn', word: 'expertise', phonetic: 'ˌekspɜːrˈtiːz', cue: '专业知识经验', selected: false },
+          { id: 'ant-ignorance', group: 'ant', word: 'ignorance', phonetic: 'ˈɪɡnərəns', cue: '无知，缺乏经验', selected: false },
+          { id: 'ant-inexperience', group: 'ant', word: 'inexperience', phonetic: 'ˌɪnɪkˈspɪriəns', cue: '缺乏经验', selected: true },
+          { id: 'fam-experienced', group: 'fam', word: 'experienced', phonetic: 'ɪkˈspɪriənst', cue: 'adj. 经验丰富的', selected: false },
+          { id: 'fam-experiential', group: 'fam', word: 'experiential', phonetic: 'ɪkˌspɪriˈenʃl', cue: 'adj. 体验式的', selected: false },
+          { id: 'assoc-experiment', group: 'assoc', word: 'experiment', phonetic: 'ɪkˈsperɪmənt', cue: '形近 · 实验', selected: false },
+          { id: 'assoc-hands-on', group: 'assoc', word: 'hands-on experience', cue: '搭配 · 实操经验', selected: false },
         ],
       },
     },
@@ -1452,6 +1481,27 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
       sidebarState.lookup.mindMapBackWord = mm.trail.length > 1 ? mm.trail[mm.trail.length - 2] : null;
       sidebarState.lookup.mindMapRootWord = mm.trail.length > 1 ? mm.trail[0] : null;
       syncAll();
+    },
+    onToggleCountabilityScenario(_entryId, scenarioId) {
+      const nc = sidebarState.lookup.result?.nounCountability;
+      if (!nc) return;
+      nc.scenarios = nc.scenarios.map((s) => (s.id === scenarioId ? { ...s, selected: !s.selected } : s));
+      syncAll();
+    },
+    onToggleAllCountabilityScenarios(_entryId, selected) {
+      const nc = sidebarState.lookup.result?.nounCountability;
+      if (!nc) return;
+      nc.scenarios = nc.scenarios.map((s) => ({ ...s, selected }));
+      syncAll();
+    },
+    onInsertSelectedCountability(entry, target) {
+      const picked = (entry.nounCountability?.scenarios || []).filter((s) => s.selected).length;
+      if (picked > 0) {
+        showCiyuToast(
+          target === 'archive' ? `已存今日（含 ${picked} 条可数性情景）` : `已写入笔记（含 ${picked} 条可数性情景）`,
+          { tone: 'success' }
+        );
+      }
     },
     onEditAll() {
       entryModalState.open = true;

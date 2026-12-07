@@ -1768,6 +1768,10 @@ class Dictionaries {
     };
   }
 
+  async analyzeNounCountability(entry, sourceSentence = '') {
+    return analyzeNounCountabilityOffline(this, entry, sourceSentence);
+  }
+
   async change(id, operation) {
     if (!WORD_PACKS.some(pack => pack.id === id)) return;
     if (operation !== 'remove') await this.load(id);
@@ -1785,4 +1789,691 @@ class Dictionaries {
     this._zhIndex = null;
     this._pinyinIndex = null;
   }
+}
+
+
+// ==================== 离线名词可数性（cn / un）情景知识库与判定引擎 ====================
+// 格式：
+// - 双性/情景切换词：[badge, pluralForm, [[tag, meaningZh, usage, example], ...]]
+// - 经典纯不可数词：统一在 UNCOUNTABLE_CORE 中定义，附常见量词与避坑提示
+const CURATED_NOUN_COUNTABILITY = {
+  experience: ['cn/un', 'experiences', [
+    ['un', '经验（抽象积累）', '不可加 a/an 或 -s；搭配 rich / practical experience', 'She has rich experience in teaching.'],
+    ['cn', '一次经历、体验（具体事件）', '可加 a/an 或复数 experiences', 'It was an unforgettable experience.'],
+  ]],
+  paper: ['cn/un', 'papers', [
+    ['un', '纸、纸张（材料）', '论张用 a piece / sheet of paper', 'I need a sheet of paper to take notes.'],
+    ['cn', '论文；试卷；报纸；文件', '常用复数 papers 或 a research paper', 'He published three academic papers this year.'],
+  ]],
+  work: ['cn/un', 'works', [
+    ['un', '工作、劳动（日常事务）', '不可说 a work；用 a piece of work / much work', 'I have a lot of work to finish today.'],
+    ['cn', '作品、著作；工程', '文学/艺术作品可数：a work of art / works', 'Shakespeare wrote many famous works.'],
+  ]],
+  time: ['cn/un', 'times', [
+    ['un', '时间（抽象概念）', '搭配 spend time / run out of time', 'Time flies when you are focused.'],
+    ['cn', '次数；时代；一段时光', 'three times / have a good time / modern times', 'I have visited Beijing three times.'],
+  ]],
+  room: ['cn/un', 'rooms', [
+    ['cn', '房间、室', '具体空间可数：two rooms / a meeting room', 'The apartment has three bright rooms.'],
+    ['un', '空间、余地', '搭配 make room for / room for improvement', 'There is plenty of room for improvement.'],
+  ]],
+  glass: ['cn/un', 'glasses', [
+    ['un', '玻璃（材质）', '指材料不可数：made of glass', 'The window is made of thick glass.'],
+    ['cn', '玻璃杯；眼镜（复数 glasses）', 'a glass of water / a pair of glasses', 'Could you pass me a glass of water?'],
+  ]],
+  light: ['cn/un', 'lights', [
+    ['un', '光、光线（自然物理现象）', 'natural light / in the light of', 'Plants need sunlight and water to grow.'],
+    ['cn', '灯、光源；信号灯', 'turn off the lights / traffic lights', 'Please turn off the lights before leaving.'],
+  ]],
+  chicken: ['cn/un', 'chickens', [
+    ['un', '鸡肉（食物材料）', '指食材/菜肴不可数', 'We had roast chicken for dinner.'],
+    ['cn', '小鸡、活鸡（动物个体）', '指活体动物可数', 'My grandmother raises ten chickens.'],
+  ]],
+  fish: ['cn/un', 'fish / fishes', [
+    ['un', '鱼肉（食材）', '指食物不可数：eat fish', 'Fresh fish is rich in protein.'],
+    ['cn', '鱼（个体单复同形；多种鱼用 fishes）', 'two fish（两条鱼）/ tropical fishes（多种鱼）', 'He caught three big fish in the lake.'],
+  ]],
+  exercise: ['cn/un', 'exercises', [
+    ['un', '体育锻炼、运动（泛指）', '搭配 take / do regular exercise', 'Regular exercise keeps you energetic.'],
+    ['cn', '练习题；一套操', 'do grammar exercises / morning exercises', 'Finish the three exercises on page 20.'],
+  ]],
+  hair: ['cn/un', 'hairs', [
+    ['un', '头发（整体统称）', '不可说 a hair；用 long hair / cut one’s hair', 'She has long black hair.'],
+    ['cn', '一根头发、几根白发', '特指单根毛发时可数', 'I found a grey hair this morning.'],
+  ]],
+  coffee: ['cn/un', 'coffees', [
+    ['un', '咖啡（饮品/原料）', 'drink coffee / a cup of coffee', 'Too much coffee can affect your sleep.'],
+    ['cn', '一份/一杯咖啡（点单口语）', '点单场景可直接说 two coffees', 'Two black coffees, please.'],
+  ]],
+  tea: ['cn/un', 'teas', [
+    ['un', '茶、茶叶（饮品/原料）', 'green tea / a cup of tea', 'Would you like some green tea?'],
+    ['cn', '一杯茶；茶的种类', '点单或指各类茶品时可数', 'China produces many famous teas.'],
+  ]],
+  water: ['cn/un', 'waters', [
+    ['un', '水（普通液体）', 'drink water / a bottle of water', 'Clean drinking water is essential.'],
+    ['cn', '海域、水域（常用复数 waters）', 'international waters / coastal waters', 'The ship entered international waters.'],
+  ]],
+  food: ['cn/un', 'foods', [
+    ['un', '食物（总称）', 'healthy food / fast food', 'We should avoid wasting food.'],
+    ['cn', '某类食品、多种食物', 'processed foods / local foods', 'Processed foods often contain excess sugar.'],
+  ]],
+  fruit: ['cn/un', 'fruits', [
+    ['un', '水果（统称）', 'eat fresh fruit', 'Eat plenty of fresh fruit every day.'],
+    ['cn', '多种水果；成果', 'tropical fruits / the fruits of one’s labor', 'The market sells a variety of tropical fruits.'],
+  ]],
+  cake: ['cn/un', 'cakes', [
+    ['un', '蛋糕（切块后的食物物质）', 'have some cake / a piece of cake', 'Would you like a piece of cake?'],
+    ['cn', '整个蛋糕、小甜饼', 'bake a birthday cake / cupcakes', 'She baked a chocolate cake for his birthday.'],
+  ]],
+  chocolate: ['cn/un', 'chocolates', [
+    ['un', '巧克力（食材/整块物质）', 'dark chocolate / a bar of chocolate', 'Dark chocolate has a slightly bitter taste.'],
+    ['cn', '一颗颗独立包装的巧克力糖', 'a box of chocolates', 'He brought her a box of chocolates.'],
+  ]],
+  iron: ['cn/un', 'irons', [
+    ['un', '铁（金属元素/材料）', 'rich in iron / made of iron', 'Spinach is rich in iron.'],
+    ['cn', '熨斗（具体器具）', 'an electric iron', 'She bought a new steam iron.'],
+  ]],
+  wood: ['cn/un', 'woods', [
+    ['un', '木头、木材（材料）', 'made of wood / firewood', 'The table is made of solid wood.'],
+    ['cn', '树林（常用复数 woods）', 'walk in the woods', 'We went for a hike in the woods.'],
+  ]],
+  stone: ['cn/un', 'stones', [
+    ['un', '石头、石料（建筑材料）', 'built of stone', 'The old bridge is built of stone.'],
+    ['cn', '一块石头、石子；果核', 'throw a stone / precious stones', 'The child skipped a flat stone across the pond.'],
+  ]],
+  fire: ['cn/un', 'fires', [
+    ['un', '火（自然现象/物质）', 'catch fire / on fire / play with fire', 'Humans learned to make fire long ago.'],
+    ['cn', '一场火灾；一堆篝火/炉火', 'a forest fire / build a fire', 'Several forest fires broke out this summer.'],
+  ]],
+  noise: ['cn/un', 'noises', [
+    ['un', '噪音、喧闹声（统称）', 'traffic noise / make too much noise', 'Traffic noise kept me awake all night.'],
+    ['cn', '某种具体的响声', 'a strange noise', 'I heard a strange noise outside the door.'],
+  ]],
+  sound: ['cn/un', 'sounds', [
+    ['un', '声音（物理介质/概念）', 'the speed of sound', 'Sound travels slower than light.'],
+    ['cn', '某种具体的声响、语音', 'vowel sounds / make a sound', 'She didn’t make a single sound.'],
+  ]],
+  space: ['cn/un', 'spaces', [
+    ['un', '空间、太空（广义）', 'outer space / take up space', 'This desk takes up too much space.'],
+    ['cn', '一个空位、空白处', 'a parking space / green spaces', 'It is hard to find a parking space downtown.'],
+  ]],
+  youth: ['cn/un', 'youths', [
+    ['un', '青春、青年时期', 'in one’s youth', 'He traveled widely in his youth.'],
+    ['cn', '男青年、小伙子（具体的人）', 'a group of youths', 'A group of local youths volunteered to help.'],
+  ]],
+  beauty: ['cn/un', 'beauties', [
+    ['un', '美、美丽（抽象品质）', 'natural beauty / inner beauty', 'The valley is famous for its natural beauty.'],
+    ['cn', '美人；美的事物/亮点', 'a classic beauty / the beauty of it', 'One of the beauties of the plan is its simplicity.'],
+  ]],
+  failure: ['cn/un', 'failures', [
+    ['un', '失败（抽象概念/状态）', 'fear of failure / end in failure', 'Failure is often the mother of success.'],
+    ['cn', '一次失败的事或失败的人', 'a complete failure / past failures', 'The experiment was not a total failure.'],
+  ]],
+  success: ['cn/un', 'successes', [
+    ['un', '成功（抽象概念）', 'the key to success / achieve success', 'Persistence is the key to success.'],
+    ['cn', '成功的人或一次成功的事件', 'a huge success', 'The charity concert was a huge success.'],
+  ]],
+  surprise: ['cn/un', 'surprises', [
+    ['un', '惊讶、吃惊（情绪）', 'in surprise / to my surprise', 'To my surprise, he agreed immediately.'],
+    ['cn', '令人惊喜的事、意外礼物', 'a pleasant surprise', 'What a pleasant surprise to see you here!'],
+  ]],
+  pleasure: ['cn/un', 'pleasures', [
+    ['un', '快乐、愉悦（情绪）', 'with pleasure / take pleasure in', 'Reading brings me great pleasure.'],
+    ['cn', '一件乐事、令人愉快的事', 'a pleasure to meet you / simple pleasures', 'It’s a pleasure working with you.'],
+  ]],
+  danger: ['cn/un', 'dangers', [
+    ['un', '危险（抽象状态）', 'in danger / out of danger', 'The hikers were finally out of danger.'],
+    ['cn', '具体的危险因素、隐患', 'the dangers of smoking / a danger to', 'He warned us of the hidden dangers.'],
+  ]],
+  difficulty: ['cn/un', 'difficulties', [
+    ['un', '困难、费力（状态）', 'have difficulty (in) doing sth.', 'She had little difficulty solving the puzzle.'],
+    ['cn', '具体的难题、困境', 'overcome difficulties / financial difficulties', 'The company is facing financial difficulties.'],
+  ]],
+  trouble: ['cn/un', 'troubles', [
+    ['un', '麻烦、烦恼（泛指）', 'in trouble / have trouble doing sth.', 'We had no trouble finding the station.'],
+    ['cn', '具体的烦恼事、动乱（常用复数）', 'share one’s troubles / heart trouble', 'Talking with friends helped ease his troubles.'],
+  ]],
+  memory: ['cn/un', 'memories', [
+    ['un', '记忆力、记性；计算机内存', 'have a good memory / short-term memory', 'Lack of sleep harms short-term memory.'],
+    ['cn', '一段回忆、往事', 'childhood memories / a fond memory', 'Those photos brought back fond memories.'],
+  ]],
+  thought: ['cn/un', 'thoughts', [
+    ['un', '思考、思维（过程/能力）', 'deep in thought / food for thought', 'She sat quietly, deep in thought.'],
+    ['cn', '一个想法、念头', 'have a thought / share your thoughts', 'Let me know your thoughts on this draft.'],
+  ]],
+  speech: ['cn/un', 'speeches', [
+    ['un', '说话能力、言语（抽象）', 'freedom of speech', 'Freedom of speech is widely discussed.'],
+    ['cn', '一场演讲、发言', 'deliver / give a speech', 'The principal gave an inspiring speech.'],
+  ]],
+  language: ['cn/un', 'languages', [
+    ['un', '语言（人类交际系统总称）', 'body language / spoken language', 'Language shapes the way we think.'],
+    ['cn', '某一门具体语种', 'speak three foreign languages', 'She can speak three foreign languages.'],
+  ]],
+  business: ['cn/un', 'businesses', [
+    ['un', '商业、生意、事务（泛指）', 'do business / mind your own business', 'Doing business requires mutual trust.'],
+    ['cn', '一家企业、公司、商店', 'run a small business / local businesses', 'He started a small tech business after graduation.'],
+  ]],
+  company: ['cn/un', 'companies', [
+    ['cn', '公司、企业', 'a tech company / multinational companies', 'She works for a software company.'],
+    ['un', '陪伴、做伴', 'keep sb. company / in good company', 'Thank you for keeping me company.'],
+  ]],
+  service: ['cn/un', 'services', [
+    ['un', '服务（质量/行为统称）', 'customer service / at your service', 'The hotel is known for its warm service.'],
+    ['cn', '某项具体服务、公共事业', 'public services / delivery services', 'Public services have improved greatly.'],
+  ]],
+  interest: ['cn/un', 'interests', [
+    ['un', '兴趣；利息（抽象/金融）', 'show interest in / high interest rate', 'He showed great interest in astronomy.'],
+    ['cn', '个人爱好；切身利益（常用复数）', 'protect public interests / shared interests', 'Reading and hiking are my main interests.'],
+  ]],
+  change: ['cn/un', 'changes', [
+    ['un', '零钱；泛指变化趋势', 'keep the change / climate change', 'Do you have small change for the bus?'],
+    ['cn', '一次具体的改变、变动', 'make a change / major changes', 'The policy brought several positive changes.'],
+  ]],
+  damage: ['cn/un', 'damages', [
+    ['un', '损害、破坏（不可加 s！）', 'cause serious damage to（极高频考点）', 'The storm caused severe damage to the crops.'],
+    ['cn', '赔偿金（仅复数 damages，法律用语）', 'claim / pay damages', 'The court ordered the firm to pay damages.'],
+  ]],
+  power: ['cn/un', 'powers', [
+    ['un', '权力；电力；力量（抽象）', 'solar power / come into power', 'Solar power is becoming more affordable.'],
+    ['cn', '大国；某项具体能力/职权', 'major powers / legal powers', 'Several major powers attended the summit.'],
+  ]],
+  energy: ['cn/un', 'energies', [
+    ['un', '能源；精力（常用不可数）', 'renewable energy / full of energy', 'Renewable energy reduces carbon emissions.'],
+    ['cn', '多方面精力（复数 energies）', 'devote one’s energies to', 'She devoted all her energies to research.'],
+  ]],
+  life: ['cn/un', 'lives', [
+    ['un', '生命、生活（泛指）', 'daily life / signs of life', 'Modern technology has changed daily life.'],
+    ['cn', '一条生命；某种特定人生', 'save a life / live a happy life', 'Seatbelts save thousands of lives every year.'],
+  ]],
+  death: ['cn/un', 'deaths', [
+    ['un', '死亡（抽象概念）', 'life and death / starve to death', 'The novel explores themes of love and death.'],
+    ['cn', '一起死亡事件/病例', 'preventable deaths / a sudden death', 'Better vaccines reduced annual deaths sharply.'],
+  ]],
+  culture: ['cn/un', 'cultures', [
+    ['un', '文化（泛指修养/社会现象）', 'pop culture / corporate culture', 'Language is closely tied to culture.'],
+    ['cn', '某一种特定文明或文化', 'different cultures / ancient cultures', 'Travel lets us experience diverse cultures.'],
+  ]],
+  history: ['cn/un', 'histories', [
+    ['un', '历史（学科/过去的总和）', 'world history / make history', 'She majored in modern history.'],
+    ['cn', '一段具体历史、病史', 'a long history of / medical history', 'The town has a rich history of silk weaving.'],
+  ]],
+  art: ['cn/un', 'arts', [
+    ['un', '艺术、美术（统称）', 'modern art / a work of art', 'She has a deep appreciation for modern art.'],
+    ['cn', '人文学科；技艺（常用复数 arts）', 'liberal arts / martial arts', 'He studied liberal arts at university.'],
+  ]],
+  science: ['cn/un', 'sciences', [
+    ['un', '科学（总称）', 'computer science / modern science', 'Science relies on reproducible evidence.'],
+    ['cn', '某一门具体学科', 'social sciences / natural sciences', 'Physics is one of the natural sciences.'],
+  ]],
+  medicine: ['cn/un', 'medicines', [
+    ['un', '医学（学科）；药（泛指）', 'study medicine / take medicine', 'She decided to study internal medicine.'],
+    ['cn', '某一种具体药物', 'herbal medicines / a new medicine', 'Traditional herbal medicines are still widely used.'],
+  ]],
+  law: ['cn/un', 'laws', [
+    ['un', '法律（体系/学科）', 'study law / obey the law', 'No one is above the law.'],
+    ['cn', '某一条具体法规、定律', 'pass a law / Newton’s laws of motion', 'The city passed a new law on recycling.'],
+  ]],
+  education: ['cn/un', 'educations', [
+    ['un', '教育（事业/概念，通常不可数）', 'higher education / online education', 'Education opens doors to new opportunities.'],
+    ['cn', '一段具体的教育经历（加修饰语+a/an）', 'receive a good education', 'Every child deserves a good education.'],
+  ]],
+  knowledge: ['cn/un', '', [
+    ['un', '知识、学问（不可加 -s！）', 'gain knowledge / common knowledge', 'Knowledge grows when it is shared.'],
+    ['cn', '对某一领域的了解（仅配 a/an + 修饰语，无复数）', 'a good knowledge of English', 'She has a thorough knowledge of statistics.'],
+  ]],
+  research: ['cn/un', '', [
+    ['un', '研究、调研（不可说 a research / researches！）', 'do / conduct research；一项研究用 a piece of research / a study', 'They conducted extensive research on sleep.'],
+  ]],
+  effort: ['cn/un', 'efforts', [
+    ['un', '精力、费力（抽象）', 'take effort / without effort', 'Learning a language takes consistent effort.'],
+    ['cn', '一次具体的努力/尝试', 'make an effort to / joint efforts', 'We should make an effort to protect wetlands.'],
+  ]],
+  practice: ['cn/un', 'practices', [
+    ['un', '练习、实践（泛指）', 'put into practice / practice makes perfect', 'Speaking fluently requires daily practice.'],
+    ['cn', '某种具体做法、惯例；诊所', 'common practices / sustainable practices', 'Sustainable farming practices protect soil health.'],
+  ]],
+  manner: ['cn/un', 'manners', [
+    ['cn', '方式、举止（单数）', 'in a polite manner', 'He spoke in a calm and polite manner.'],
+    ['cn', '礼貌、礼仪（必用复数 manners）', 'good / bad manners / table manners', 'Good manners leave a lasting impression.'],
+  ]],
+  custom: ['cn/un', 'customs', [
+    ['cn', '风俗、习俗', 'local customs / a traditional custom', 'Respecting local customs is important when traveling.'],
+    ['cn', '海关、关税（必用复数 customs）', 'go through customs', 'We cleared customs in ten minutes.'],
+  ]],
+  character: ['cn/un', 'characters', [
+    ['un', '性格、品格（抽象）', 'build character / a person of good character', 'Hardship can build strong character.'],
+    ['cn', '角色、人物；汉字/字符', 'main characters / Chinese characters', 'The novel features memorable characters.'],
+  ]],
+  quality: ['cn/un', 'qualities', [
+    ['un', '质量、品质（高低好坏）', 'high quality / quality of life', 'We focus on quality rather than quantity.'],
+    ['cn', '某种具体特质、优秀品德', 'leadership qualities / a rare quality', 'Patience is an essential quality for a teacher.'],
+  ]],
+  detail: ['cn/un', 'details', [
+    ['un', '详尽程度（固定短语）', 'in detail（详细地）', 'She explained the procedure in detail.'],
+    ['cn', '具体细节、细目', 'attention to detail / minor details', 'Don’t overlook the small details in the contract.'],
+  ]],
+  concern: ['cn/un', 'concerns', [
+    ['un', '关心、忧虑（情绪）', 'show concern for / cause for concern', 'Doctors expressed deep concern for his recovery.'],
+    ['cn', '一件令人担忧的事、关注点', 'safety concerns / a major concern', 'Data privacy has become a major concern.'],
+  ]],
+  value: ['cn/un', 'values', [
+    ['un', '价值、重要性', 'of great value / market value', 'This archive is of great historical value.'],
+    ['cn', '价值观（常用复数 values）；数值', 'core values / cultural values', 'Shared values hold a community together.'],
+  ]],
+  cost: ['cn/un', 'costs', [
+    ['un', '成本、代价（泛指）', 'at all costs / at the cost of', 'We must cut production cost without losing quality.'],
+    ['cn', '各项具体费用、开支', 'living costs / medical costs', 'Rising living costs affect young graduates.'],
+  ]],
+  stress: ['cn/un', 'stresses', [
+    ['un', '精神压力、紧张（常用不可数）', 'under stress / relieve stress', 'Regular walks help relieve daily stress.'],
+    ['cn', '重音；具体压力源', 'word stress / the stresses of modern life', 'Pay attention to word stress when speaking.'],
+  ]],
+  pressure: ['cn/un', 'pressures', [
+    ['un', '压力、压强（物理/心理）', 'blood pressure / peer pressure', 'She stays calm even under heavy pressure.'],
+    ['cn', '来自各方的具体压力', 'financial pressures / social pressures', 'Many families face growing financial pressures.'],
+  ]],
+  attention: ['cn/un', '', [
+    ['un', '注意力、关注（通常不可数）', 'pay attention to / attract attention', 'Please pay close attention to the instructions.'],
+  ]],
+  behavior: ['cn/un', 'behaviors', [
+    ['un', '行为、举止（日常极常作不可数）', 'good behavior / human behavior', 'Good behavior should be positively reinforced.'],
+    ['cn', '具体行为模式（学术/心理学可数）', 'consumer behaviors / addictive behaviors', 'The study tracked online consumer behaviors.'],
+  ]],
+  behaviour: ['cn/un', 'behaviours', [
+    ['un', '行为、举止（英式拼写，日常多不可数）', 'human behaviour / social behaviour', 'Social behaviour varies across cultures.'],
+    ['cn', '具体行为模式（学术语境可数）', 'risky behaviours', 'Researchers observed several distinct behaviours.'],
+  ]],
+  emotion: ['cn/un', 'emotions', [
+    ['un', '情感（抽象概念）', 'speak with emotion', 'Her voice was filled with emotion.'],
+    ['cn', '某种具体情绪（喜怒哀乐）', 'mixed emotions / positive emotions', 'Music can evoke powerful emotions.'],
+  ]],
+  fear: ['cn/un', 'fears', [
+    ['un', '恐惧、害怕（情绪）', 'in fear / overcome fear', 'She spoke without any trace of fear.'],
+    ['cn', '具体的担忧、顾虑', 'raise fears of / ease fears', 'The report eased fears of an economic slowdown.'],
+  ]],
+  hope: ['cn/un', 'hopes', [
+    ['un', '希望（抽象信念）', 'give up hope / full of hope', 'Never lose hope during difficult times.'],
+    ['cn', '具体的期望、愿望', 'high hopes for / a slim hope', 'They have high hopes for the new project.'],
+  ]],
+  love: ['cn/un', 'loves', [
+    ['un', '爱、热爱（情感）', 'fall in love / a love of reading', 'Parents’ love is unconditional.'],
+    ['cn', '心爱的人或事物', 'his first love / the loves of her life', 'Classical music has always been her greatest love.'],
+  ]],
+  confidence: ['cn/un', 'confidences', [
+    ['un', '自信、信任（常用不可数）', 'build confidence / have confidence in', 'Practice builds confidence before an exam.'],
+    ['cn', '私密的话、秘密（较少用，复数）', 'exchange confidences', 'The two friends shared their deepest confidences.'],
+  ]],
+  opportunity: ['cn/un', 'opportunities', [
+    ['cn', '一次具体机会（最常用可数）', 'seize an opportunity / equal opportunities', 'The internship is a valuable opportunity.'],
+    ['un', '机遇（泛指抽象概念）', 'a land of opportunity / lack of opportunity', 'Education creates opportunity for everyone.'],
+  ]],
+  chance: ['cn/un', 'chances', [
+    ['cn', '机会、可能性', 'take a chance / a second chance', 'Give yourself a chance to try again.'],
+    ['un', '偶然、运气', 'by chance（偶然地）', 'We met completely by chance at the library.'],
+  ]],
+  risk: ['cn/un', 'risks', [
+    ['un', '风险（泛指状态）', 'at risk / reduce risk', 'Poor sleep puts your health at risk.'],
+    ['cn', '某项具体风险、冒险举动', 'take a risk / health risks', 'Investing without research carries high risks.'],
+  ]],
+  talent: ['cn/un', 'talents', [
+    ['un', '天赋、人才（总称）', 'attract global talent / natural talent', 'The city aims to attract young talent.'],
+    ['cn', '某一项具体才能/特长', 'a talent for music / hidden talents', 'She has a remarkable talent for languages.'],
+  ]],
+  skill: ['cn/un', 'skills', [
+    ['un', '技巧、熟练度（抽象）', 'require great skill', 'Wood carving requires patience and skill.'],
+    ['cn', '某项具体技能', 'communication skills / practical skills', 'Critical thinking is a vital academic skill.'],
+  ]],
+  ability: ['cn/un', 'abilities', [
+    ['un', '能力（泛指水平）', 'to the best of one’s ability', 'Students of varying ability learn together.'],
+    ['cn', '某项具体本领/才能', 'the ability to adapt / cognitive abilities', 'She has the ability to explain complex ideas clearly.'],
+  ]],
+  capacity: ['cn/un', 'capacities', [
+    ['un', '容量、生产力；能力（常不可数/单数）', 'at full capacity / capacity for learning', 'The auditorium was filled to full capacity.'],
+    ['cn', '身份、职务；各项能力', 'in an official capacity / mental capacities', 'He attended the forum in an advisory capacity.'],
+  ]],
+  competition: ['cn/un', 'competitions', [
+    ['un', '竞争（市场/社会现象）', 'fierce competition / in competition with', 'Fierce competition drives innovation.'],
+    ['cn', '一场具体比赛、竞赛', 'win a speech competition', 'She won first prize in the writing competition.'],
+  ]],
+  discussion: ['cn/un', 'discussions', [
+    ['un', '讨论（过程/状态）', 'under discussion / open to discussion', 'The proposal is still under discussion.'],
+    ['cn', '一次具体的讨论/研讨', 'have a lively discussion', 'We had a fruitful discussion after class.'],
+  ]],
+  conversation: ['cn/un', 'conversations', [
+    ['un', '谈话、交谈（活动统称）', 'make conversation / in conversation', 'Good listeners make conversation effortless.'],
+    ['cn', '一次具体的对话', 'have a conversation with', 'I had a long conversation with my advisor.'],
+  ]],
+  agreement: ['cn/un', 'agreements', [
+    ['un', '一致、同意（状态）', 'in agreement with / reach agreement', 'We are in full agreement on the schedule.'],
+    ['cn', '一份具体协议、合同', 'sign an agreement / trade agreements', 'Both sides signed a cooperation agreement.'],
+  ]],
+  decision: ['cn/un', 'decisions', [
+    ['cn', '一个具体决定（最常用可数）', 'make a decision / tough decisions', 'Choosing a major is an important decision.'],
+    ['un', '果断、决断力（较少用抽象义）', 'act with decision', 'A leader must act with clarity and decision.'],
+  ]],
+  nature: ['cn/un', 'natures', [
+    ['un', '大自然；本质（泛指，不加 the）', 'return to nature / human nature', 'Spending time in nature reduces anxiety.'],
+    ['cn', '人的天性、性格类型（加修饰语）', 'a gentle nature', 'He has a calm and generous nature.'],
+  ]],
+  environment: ['cn/un', 'environments', [
+    ['un', '自然环境（特指常加 the：the environment）', 'protect the environment', 'Everyone can help protect the environment.'],
+    ['cn', '某种具体氛围/成长环境', 'a supportive learning environment', 'A positive learning environment boosts motivation.'],
+  ]],
+  climate: ['cn/un', 'climates', [
+    ['un', '气候（泛指现象）', 'climate change', 'Climate change affects global food security.'],
+    ['cn', '某地气候类型；社会风气', 'a mild climate / economic climate', 'Mediterranean regions enjoy a mild climate.'],
+  ]],
+  society: ['cn/un', 'societies', [
+    ['un', '社会（泛指人类社会，不加 the）', 'modern society / contribute to society', 'Technology is reshaping modern society.'],
+    ['cn', '某一特定社群；协会、社团', 'ancient societies / a literary society', 'She joined the campus debate society.'],
+  ]],
+  technology: ['cn/un', 'technologies', [
+    ['un', '科技、技术（总称）', 'information technology / modern technology', 'Technology makes knowledge more accessible.'],
+    ['cn', '某项具体技术、多种技术方案', 'emerging technologies / green technologies', 'Emerging green technologies are lowering costs.'],
+  ]],
+  media: ['cn/un', 'media', [
+    ['un', '新闻媒体、大众传媒（集合用法可配单/复数动词）', 'social media / mass media', 'Social media spreads news within seconds.'],
+    ['cn', '媒介（medium 的复数形式）', 'visual media / different media', 'Artists work across many different media.'],
+  ]],
+  data: ['cn/un', 'data', [
+    ['un', '数据、资料（日常与科技写作多作不可数，配单数动词）', 'collect data / much data', 'This data shows a clear upward trend.'],
+    ['cn', '数据项（datum 的复数，学术严谨写作可配复数动词）', 'these data suggest...', 'The experimental data support our hypothesis.'],
+  ]],
+  economy: ['cn/un', 'economies', [
+    ['cn', '一个国家/地区的经济体', 'a growing economy / emerging economies', 'Emerging economies are investing in clean energy.'],
+    ['un', '节约、节省', 'practice economy / fuel economy', 'Fuel economy is a key factor when buying a car.'],
+  ]],
+  industry: ['cn/un', 'industries', [
+    ['un', '工业（总称）；勤奋', 'heavy industry / light industry', 'Heavy industry requires significant energy input.'],
+    ['cn', '某一具体行业、产业', 'the tourism industry / tech industries', 'The renewable energy industry is booming.'],
+  ]],
+  trade: ['cn/un', 'trades', [
+    ['un', '贸易、商业往来', 'international trade / free trade', 'International trade connects global supply chains.'],
+    ['cn', '某一种具体行业、手艺', 'learn a trade / skilled trades', 'Carpentry is a respected skilled trade.'],
+  ]],
+  charity: ['cn/un', 'charities', [
+    ['un', '慈善、施舍（抽象概念）', 'raise money for charity', 'They organized a concert to raise money for charity.'],
+    ['cn', '一家具体慈善机构', 'donate to a local charity', 'Several local charities supported the shelter.'],
+  ]],
+  crime: ['cn/un', 'crimes', [
+    ['un', '犯罪现象（总称）', 'fight crime / crime rate', 'Better street lighting helped reduce crime.'],
+    ['cn', '一起具体罪行', 'commit a crime / cyber crimes', 'Fraud is a serious financial crime.'],
+  ]],
+  war: ['cn/un', 'wars', [
+    ['un', '战争状态（抽象）', 'at war / declare war on', 'The two nations were at war for years.'],
+    ['cn', '某一场具体战争', 'a civil war / world wars', 'History books record the lessons of past wars.'],
+  ]],
+  peace: ['cn/un', '', [
+    ['un', '和平；宁静（不可数）', 'world peace / peace of mind', 'Everyone longs for lasting world peace.'],
+  ]],
+  freedom: ['cn/un', 'freedoms', [
+    ['un', '自由（抽象状态）', 'freedom of choice / personal freedom', 'Academic freedom encourages original inquiry.'],
+    ['cn', '某项具体自由权利', 'basic freedoms / civil freedoms', 'The charter protects fundamental civil freedoms.'],
+  ]],
+  justice: ['cn/un', 'justices', [
+    ['un', '正义、公正、司法（常用不可数）', 'social justice / bring to justice', 'Fair laws are the foundation of social justice.'],
+    ['cn', '大法官（头衔，可数）', 'Supreme Court justices', 'Nine justices serve on the court.'],
+  ]],
+  truth: ['cn/un', 'truths', [
+    ['un', '真相、事实（常用 the truth）', 'tell the truth / in truth', 'It takes courage to tell the truth.'],
+    ['cn', '一条具体真理、客观规律', 'universal truths / a simple truth', 'Proverbs often capture simple human truths.'],
+  ]],
+  reality: ['cn/un', 'realities', [
+    ['un', '现实（抽象概念，不加 the）', 'in reality / virtual reality', 'Virtual reality is now used in medical training.'],
+    ['cn', '具体现实情况、成为现实的事', 'a harsh reality / become a reality', 'Her dream of studying abroad became a reality.'],
+  ]],
+  habit: ['cn/un', 'habits', [
+    ['cn', '一种具体习惯（最常用可数）', 'form a good habit / reading habits', 'Reviewing notes daily is a helpful habit.'],
+    ['un', '习惯成自然（固定搭配）', 'out of habit（出于习惯）', 'He checked his watch out of habit.'],
+  ]],
+  tradition: ['cn/un', 'traditions', [
+    ['un', '传统（泛指观念）', 'by tradition / break with tradition', 'By tradition, families gather on New Year’s Eve.'],
+    ['cn', '某一项具体传统习俗', 'a long-standing tradition / cultural traditions', 'Dragon boat racing is a cherished tradition.'],
+  ]],
+  fashion: ['cn/un', 'fashions', [
+    ['un', '时尚、流行（抽象状态）', 'in fashion / out of fashion', 'Minimalist design is back in fashion.'],
+    ['cn', '某种具体款式/方式', 'in a timely fashion / summer fashions', 'Please submit the form in a timely fashion.'],
+  ]],
+  style: ['cn/un', 'styles', [
+    ['un', '风格品味、格调（泛指）', 'in style / sense of style', 'She has a natural sense of style.'],
+    ['cn', '某一种具体样式、文体', 'learning styles / architectural styles', 'Everyone develops their own writing style.'],
+  ]],
+  change_placeholder: null,
+};
+delete CURATED_NOUN_COUNTABILITY.change_placeholder;
+
+// 经典四六级 / 考研高频「纯不可数名词 (un)」避坑词库：[中文核心义, 量词/易错避坑提示, 地道例句]
+const CURATED_UNCOUNTABLE_NOUNS = {
+  information: ['信息、资料', '不可加 a/an 或 -s！量词用 a piece of information', 'Could you give me some information about the course?'],
+  advice: ['建议、忠告', '不可说 an advice / advices！量词用 a piece of advice', 'Let me give you a useful piece of advice.'],
+  news: ['新闻、消息', '以 -s 结尾但恒为不可数，配单数动词！量词用 a piece of news', 'No news is good news.'],
+  evidence: ['证据、迹象', '不可加 -s！量词用 a piece of evidence', 'There is clear evidence supporting this theory.'],
+  equipment: ['设备、装备', '集合不可数，不可加 -s！量词用 a piece of equipment', 'The lab purchased new testing equipment.'],
+  furniture: ['家具（总称）', '不可加 -s！一件家具用 a piece of furniture', 'We need to buy some furniture for the studio.'],
+  luggage: ['行李（总称，英式）', '不可加 -s！一件行李用 a piece of luggage', 'Please keep an eye on your luggage.'],
+  baggage: ['行李（总称，美式）', '不可加 -s！搭配 carry-on baggage', 'Excess baggage incurs an extra fee.'],
+  progress: ['进步、进展', '不可说 a progress！搭配 make great progress', 'She has made remarkable progress in listening.'],
+  feedback: ['反馈意见', '不可加 -s！搭配 constructive feedback', 'Constructive feedback helps writers improve quickly.'],
+  homework: ['家庭作业', '不可加 -s！搭配 do one’s homework', 'Have you finished your English homework?'],
+  housework: ['家务劳动', '不可加 -s！搭配 share the housework', 'They share the housework equally.'],
+  weather: ['天气', '不可说 a good weather！直接说 What lovely weather!', 'What lovely weather we are having today!'],
+  traffic: ['交通、车流量', '不可加 -s！搭配 heavy traffic', 'Heavy traffic delayed our arrival by twenty minutes.'],
+  scenery: ['风景、景色（总称）', '不可加 -s！指具体景点请用 sights / views', 'The mountain scenery took our breath away.'],
+  machinery: ['机械（总称）', '集合不可数，不可加 -s', 'Modern agricultural machinery boosts productivity.'],
+  jewelry: ['珠宝、首饰（美式总称）', '不可加 -s！一件首饰用 a piece of jewelry', 'She rarely wears expensive jewelry.'],
+  jewellery: ['珠宝、首饰（英式总称）', '不可加 -s！一件首饰用 a piece of jewellery', 'The museum displays ancient gold jewellery.'],
+  clothing: ['服装、衣物（总称）', '集合不可数！一件衣服用 an article / item of clothing', 'Warm clothing is necessary in winter.'],
+  stationery: ['文具（总称）', '不可加 -s！注意区分 stationary（静止的）', 'The shop sells notebooks and office stationery.'],
+  poetry: ['诗歌（文学体裁总称）', '体裁不可数；一首诗请用 a poem（cn）', 'She has loved classical poetry since childhood.'],
+  software: ['软件（总称）', '不可加 -s！一个软件程序可用 a piece of software / an app', 'This software runs smoothly offline.'],
+  hardware: ['硬件（总称）', '不可加 -s！搭配 computer hardware', 'Upgrading the hardware doubled processing speed.'],
+  accommodation: ['住宿、住处（英式常不可数）', '英式不可数（美式偶用 accommodations）', 'The university provides on-campus accommodation.'],
+  transport: ['交通运输（英式）', '常用不可数：public transport', 'Public transport is clean and punctual here.'],
+  transportation: ['交通运输（美式）', '不可数：public transportation', 'Reliable public transportation reduces emissions.'],
+  fun: ['乐趣、娱乐', '不可说 a fun！搭配 have fun / for fun', 'Learning with friends is much more fun.'],
+  luck: ['运气', '不可说 a good luck！搭配 good luck / a stroke of luck', 'Good luck with your upcoming exam!'],
+  wealth: ['财富', '抽象不可数；搭配 a wealth of（丰富的）', 'Health is more precious than wealth.'],
+  health: ['健康', '抽象不可数；搭配 in good health', 'Balanced nutrition is vital to good health.'],
+  poverty: ['贫困、贫穷', '抽象不可数；搭配 lift people out of poverty', 'Education helps break the cycle of poverty.'],
+  music: ['音乐', '不可说 a music！一首乐曲用 a piece of music', 'Soft music helps me concentrate while reading.'],
+  bread: ['面包（食物）', '不可说 a bread！量词用 a loaf / slice of bread', 'I had two slices of whole-wheat bread.'],
+  butter: ['黄油', '不可数；量词用 a pat / stick of butter', 'Spread a little butter on the toast.'],
+  rice: ['大米、米饭', '不可数；量词用 a bowl / grain of rice', 'Rice is a staple food across Asia.'],
+  milk: ['牛奶', '不可数；量词用 a glass / carton of milk', 'She pours a little milk into her tea.'],
+  sugar: ['糖', '不可数；量词用 a spoonful / cube of sugar', 'Cutting down on added sugar improves health.'],
+  salt: ['盐', '不可数；量词用 a pinch of salt', 'Add a pinch of salt to the soup.'],
+  meat: ['肉类', '不可数（表多种肉类偶用 meats）', 'Many people are reducing their intake of red meat.'],
+  beef: ['牛肉', '不可数食材', 'The stew is made with tender beef and carrots.'],
+  pork: ['猪肉', '不可数食材', 'Pork should always be cooked thoroughly.'],
+  money: ['钱、货币', '不可加 -s！配单数动词（much money）', 'Time is often more valuable than money.'],
+  cash: ['现金', '不可数；搭配 pay in cash', 'Do you accept cards or only cash?'],
+  pollution: ['污染', '不可数；搭配 air / plastic pollution', 'Strict rules helped cut urban air pollution.'],
+  waste: ['废弃物、浪费', '废弃物不可数；搭配 food waste / a waste of time', 'Sorting household waste makes recycling easier.'],
+  garbage: ['垃圾（美式）', '不可数', 'Please take out the garbage before nightfall.'],
+  rubbish: ['垃圾、废话（英式）', '不可数', 'Do not leave rubbish on the hiking trail.'],
+  trash: ['垃圾（美式）', '不可数', 'Recycling bins keep paper out of the trash.'],
+  electricity: ['电、电力', '不可数', 'Wind turbines generate clean electricity.'],
+  air: ['空气', '不可数（表“神态/装腔”时可用 airs）', 'Open the window to let in some fresh air.'],
+  sunshine: ['阳光', '不可数', 'Morning sunshine makes the room feel warm.'],
+  rain: ['雨、雨水', '常不可数（表“一场雨”可加修饰语 a heavy rain）', 'The crops badly needed rain.'],
+  snow: ['雪', '常不可数（表“一场大雪”可说 a heavy snow）', 'Fresh snow covered the rooftops overnight.'],
+  courage: ['勇气', '抽象不可数；搭配 have the courage to do', 'It takes courage to admit a mistake.'],
+  patience: ['耐心', '抽象不可数；搭配 run out of patience', 'Teaching young children requires great patience.'],
+  wisdom: ['智慧', '抽象不可数', 'Wisdom often comes from reflecting on mistakes.'],
+  curiosity: ['好奇心', '通常作不可数（指“奇珍异宝”时偶作可数 curiosities）', 'Curiosity is the spark behind scientific discovery.'],
+  honesty: ['诚实、正直', '抽象不可数', 'Honesty is the cornerstone of any partnership.'],
+  silence: ['沉默、寂静', '常不可数（指“一阵沉默”可用 a long silence）', 'The library was filled with peaceful silence.'],
+  darkness: ['黑暗', '抽象不可数', 'The stars shone brightly in the darkness.'],
+  warmth: ['温暖、热情', '抽象不可数', 'We felt the warmth of their hospitality.'],
+  staff: ['全体员工（集合名词）', '不可说 a staff！一名员工请用 a member of staff / a staff member', 'The hotel staff are always helpful.'],
+  police: ['警方（集合复数概念）', '不可说 a police！一名警察用 a police officer，常配复数动词', 'The police are investigating the incident.'],
+  permission: ['允许、许可', '不可说 a permission！搭配 ask for / get permission', 'You need written permission to enter the archive.'],
+  consent: ['同意、准许', '不可数；搭配 informed consent', 'Personal data cannot be shared without consent.'],
+  assistance: ['协助、援助', '不可数；搭配 financial / technical assistance', 'Thank you for your prompt assistance.'],
+  guidance: ['指导、引导', '不可数；搭配 under the guidance of', 'She finished the paper under her mentor’s guidance.'],
+  insurance: ['保险', '不可数；搭配 health / travel insurance', 'Travel insurance covers unexpected delays.'],
+  vocabulary: ['词汇（总称）；词汇量', '泛指词汇常不可数；指“某人的词汇表/词汇量”可加修饰语 a rich vocabulary', 'Reading widely is the best way to expand your vocabulary.'],
+  grammar: ['语法', '学科/体系不可数', 'Clear grammar makes writing easier to follow.'],
+  pronunciation: ['发音', '泛指发音不可数（指具体某种读音可数 pronunciations）', 'Shadowing audio improves your pronunciation.'],
+  chaos: ['混乱、无序', '不可数；搭配 in chaos', 'The sudden storm threw flight schedules into chaos.'],
+  proof: ['证据、证明', '常不可数（指“校样/证明过程”可数 proofs）', 'Do you have solid proof of this claim?'],
+  content: ['内容、含量', '指主题内容常不可数；指“目录/所含物件”必用复数 contents', 'Quality content matters more than clickbait.'],
+  stuff: ['东西、物品（口语总称）', '恒不可数，不可加 -s！', 'Where did I put all my camping stuff?'],
+};
+
+function entryHasNounPos(entry, rawTrans = '') {
+  const posList = Array.isArray(entry?.partsOfSpeech)
+    ? entry.partsOfSpeech
+    : String(entry?.partOfSpeech || '').split(/[\s,;/、]+/u).filter(Boolean);
+  if (posList.some(p => /^n\.?$/iu.test(String(p || '').trim()) || /^noun$/iu.test(String(p || '').trim()))) {
+    return true;
+  }
+  const combined = [
+    rawTrans || '',
+    String(entry?.translation || ''),
+    ...(Array.isArray(entry?.otherMeanings) ? entry.otherMeanings : []),
+  ].join('\n');
+  return /(?:^|[\n；;])\s*n\.\s*/mu.test(combined);
+}
+
+function extractNounMeaningFromText(text) {
+  const lines = String(text || '').split(/\r?\n/u).map(s => s.trim()).filter(Boolean);
+  for (const line of lines) {
+    const m = /^n\.\s*(.+)$/iu.exec(line);
+    if (m && m[1]) return m[1].replace(/[；;]+/gu, '，').slice(0, 36).trim();
+  }
+  const first = (lines[0] || '').replace(/^[a-z]+\.\s*/iu, '').replace(/[；;]+/gu, '，').slice(0, 32).trim();
+  return first || '名词释义';
+}
+
+function inferContextCountabilityHint(baseWord, pluralForm, sourceSentence) {
+  const sentence = clean(sourceSentence || '', 400);
+  if (!sentence || !baseWord) return null;
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const baseRe = esc(baseWord);
+  const pluralCandidates = String(pluralForm || '')
+    .split(/\s*\/\s*/u)
+    .map(s => s.trim().toLowerCase())
+    .filter(s => s && s !== baseWord);
+
+  // 1. 复数形态直接出现 → 明确倾向 cn
+  for (const pl of pluralCandidates) {
+    if (new RegExp(`\\b${esc(pl)}\\b`, 'iu').test(sentence)) {
+      return { tag: 'cn', reason: `来源句使用了复数形式「${pl}」` };
+    }
+  }
+  // 2. 不定冠词 / 数词 / 可数限定词 + 原词（允许中间隔 0–2 个形容词）
+  if (new RegExp(`\\b(?:a|an|one|each|every|another|single)\\s+(?:[a-z-]+\\s+){0,2}${baseRe}\\b`, 'iu').test(sentence)) {
+    return { tag: 'cn', reason: '来源句前有不定冠词/单数可数限定词（a/an/each…）' };
+  }
+  if (new RegExp(`\\b(?:many|several|few|numerous|various|multiple|two|three|four|five|six|seven|eight|nine|ten)\\s+(?:[a-z-]+\\s+){0,2}${baseRe}s?\\b`, 'iu').test(sentence)) {
+    return { tag: 'cn', reason: '来源句前有可数数量限定词（many/several/数词…）' };
+  }
+  // 3. 典型不可数限定词 + 单数原词
+  if (new RegExp(`\\b(?:much|little|less|a\\s+piece\\s+of|a\\s+bit\\s+of|a\\s+sheet\\s+of|a\\s+great\\s+deal\\s+of|plenty\\s+of|amount\\s+of)\\s+(?:[a-z-]+\\s+){0,2}${baseRe}\\b`, 'iu').test(sentence)) {
+    return { tag: 'un', reason: '来源句前有不可数限定词或量词搭配（much/little/a piece of…）' };
+  }
+  return null;
+}
+
+async function analyzeNounCountabilityOffline(store, entry, sourceSentence = '') {
+  const term = clean(entry?.term || '', 80);
+  if (!isSingleEnglishWord(term)) return null;
+  const key = term.toLowerCase();
+
+  // 先尝试从本地已加载词典查原词形态（获取复数 s 标记与完整词性）
+  let dictRaw = null;
+  let dictPlural = '';
+  try {
+    const packs = await store?.activePacks?.() || [];
+    for (const pack of packs) {
+      if (pack?.entries && Object.prototype.hasOwnProperty.call(pack.entries, key)) {
+        dictRaw = pack.entries[key];
+        break;
+      }
+    }
+  } catch {}
+
+  const rawTrans = Array.isArray(dictRaw) ? String(dictRaw[1] || '') : '';
+  const rawExchange = Array.isArray(dictRaw) && dictRaw[2] && typeof dictRaw[2] === 'object' ? dictRaw[2] : null;
+  if (rawExchange && typeof rawExchange.s === 'string' && rawExchange.s.trim()) {
+    dictPlural = rawExchange.s.trim();
+  }
+
+  // 非名词词性不展示 cn / un 徽标
+  const hasCurated = Object.prototype.hasOwnProperty.call(CURATED_NOUN_COUNTABILITY, key)
+    || Object.prototype.hasOwnProperty.call(CURATED_UNCOUNTABLE_NOUNS, key);
+  if (!entryHasNounPos(entry, rawTrans) && !hasCurated) return null;
+  // 若词条本身明确只有非名词词性（如查到形容词且释义无 n.），即便词形重合也不误标
+  if (!entryHasNounPos(entry, rawTrans)) return null;
+
+  const ctxText = sourceSentence || entry?.context || '';
+
+  // 1. 优先命中精选情景双性/多情景库
+  if (Object.prototype.hasOwnProperty.call(CURATED_NOUN_COUNTABILITY, key)) {
+    const [badge, pluralForm, rawScenarios] = CURATED_NOUN_COUNTABILITY[key];
+    const resolvedPlural = pluralForm || dictPlural || undefined;
+    const contextHint = inferContextCountabilityHint(key, resolvedPlural, ctxText);
+    return {
+      badge,
+      pluralForm: resolvedPlural,
+      contextHint,
+      source: 'curated',
+      aiEnhanced: false,
+      scenarios: rawScenarios.map((sc, idx) => ({
+        id: `cn-${key}-${idx}`,
+        tag: sc[0],
+        meaningZh: sc[1],
+        usage: sc[2] || undefined,
+        example: sc[3] || undefined,
+        selected: false,
+      })),
+    };
+  }
+
+  // 2. 命中高频纯不可数避坑库
+  if (Object.prototype.hasOwnProperty.call(CURATED_UNCOUNTABLE_NOUNS, key)) {
+    const [meaningZh, usage, example] = CURATED_UNCOUNTABLE_NOUNS[key];
+    const contextHint = inferContextCountabilityHint(key, '', ctxText);
+    return {
+      badge: 'un',
+      pluralForm: undefined,
+      contextHint,
+      source: 'curated',
+      aiEnhanced: false,
+      scenarios: [{
+        id: `cn-${key}-0`,
+        tag: 'un',
+        meaningZh,
+        usage,
+        example,
+        selected: false,
+      }],
+    };
+  }
+
+  // 3. 普通名词：基于离线 ECDICT 复数形态 + 构词特征做克制判定（不乱编）
+  const nounMeaning = extractNounMeaningFromText(rawTrans || entry?.translation || '');
+  const looksAbstractUncountable = !dictPlural && /(?:ness|ism|ship|hood|dom|ity|ment|tion|sion|ance|ence|ology|graphy|ics)$/iu.test(key);
+  const tag = dictPlural ? 'cn' : (looksAbstractUncountable ? 'un' : 'cn');
+  const pluralForm = dictPlural || (tag === 'cn' ? (key.endsWith('s') || key.endsWith('x') || key.endsWith('ch') || key.endsWith('sh') ? `${key}es` : `${key}s`) : undefined);
+  const usage = tag === 'cn'
+    ? (dictPlural ? `常规可数名词，复数形式：${dictPlural}` : '常规可数名词，可搭配 a/an 或复数形式')
+    : '词典未收录复数形态，多作抽象不可数名词使用（特殊情景可点下方 AI 补充辨析）';
+  const contextHint = inferContextCountabilityHint(key, pluralForm, ctxText);
+
+  return {
+    badge: tag,
+    pluralForm,
+    contextHint,
+    source: 'dict',
+    aiEnhanced: false,
+    scenarios: [{
+      id: `cn-${key}-0`,
+      tag,
+      meaningZh: nounMeaning,
+      usage,
+      selected: false,
+    }],
+  };
 }

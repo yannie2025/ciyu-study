@@ -444,7 +444,10 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
           const stateText = isWrong ? '已标错（点击恢复正确）' : isUncertain ? '拿不准预警（点击标错）' : '正确（点击标错）';
           btn.title = `第 ${num} 题 · Section ${sec.code}（${sec.weight.toFixed(1)} 分）· ${stateText}`;
           btn.setAttribute('aria-label', btn.title);
-          btn.appendChild(el('i'));
+          const numLbl = el('span', 'ciyu-rm-wbar-num', String(num));
+          const barSlot = el('span', 'ciyu-rm-wbar-bar');
+          barSlot.appendChild(el('i'));
+          btn.append(numLbl, barSlot);
           btn.addEventListener('click', () => {
             if (wrongSet.has(num)) wrongSet.delete(num);
             else wrongSet.add(num);

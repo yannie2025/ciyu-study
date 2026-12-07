@@ -63,6 +63,8 @@ class LookupSession {
     this.wordMindMap = null;
     this.mindMapRequest = null;
     this.mindMapTrail = [];
+    this.nounCountability = null;
+    this.countabilityRequest = null;
     this._suggestSeq = 0;
     this._suggestTimer = null;
   }
@@ -200,6 +202,7 @@ class LookupSession {
     this.request?.abort();
     this.morphemeRequest?.abort();
     this.mindMapRequest?.abort();
+    this.countabilityRequest?.abort();
     this.query = query;
     this.status = 'empty';
     this.entry = null;
@@ -208,6 +211,7 @@ class LookupSession {
     this.enrichment = null;
     this.morphemeAssist = null;
     this.wordMindMap = null;
+    this.nounCountability = null;
     this.mindMapTrail = [];
     this.archivedMatch = null;
     this.nativeError = '';
@@ -453,6 +457,8 @@ class LookupSession {
       this.morphemeAssist = null;
       this.mindMapRequest?.abort();
       this.wordMindMap = null;
+      this.countabilityRequest?.abort();
+      this.nounCountability = null;
     }
     this.update();
     void this.checkArchiveMatch(this.entry.term, this.id);
@@ -464,9 +470,79 @@ class LookupSession {
       } else {
         this.mindMapTrail = [...this.mindMapTrail.slice(-4), termClean];
       }
+      void this.loadNounCountability(this.entry, this.id);
       void this.loadWordMindMap(this.entry.term, this.id);
       void this.loadMorphemeAssist(this.entry.term, this.id, false);
     }
+  }
+
+  async loadNounCountability(entry, entryId) {
+    if (!entry || !isSingleEnglishWord(entry.term) || typeof this.plugin.dictionaries?.analyzeNounCountability !== 'function') {
+      return;
+    }
+    try {
+      const info = await this.plugin.dictionaries.analyzeNounCountability(entry, entry.context || this.context || '');
+      if (this.id !== entryId || this.plugin.lifecycle?.signal?.aborted) return;
+      this.nounCountability = info || null;
+      this.update();
+    } catch {}
+  }
+
+  async analyzeCountabilityAi(displayed) {
+    if (!this.nounCountability || !displayed || displayed.id !== this.id || !this.entry) return;
+    const settings = this.plugin.settings;
+    const provider = settings.inference?.provider || 'ollama';
+    const cloudActive = Boolean(resolveCloudRoute(settings));
+    if (detectPlatform().isMobile && !cloudActive && provider === 'ollama') {
+      new Notice('移动端未配置云端 AI，当前已展示离线可数性情景。');
+      return;
+    }
+    this.countabilityRequest?.abort();
+    const req = new AbortController();
+    this.countabilityRequest = req;
+    this.nounCountability = { ...this.nounCountability, aiLoading: true };
+    this.update();
+    try {
+      const ai = await fetchNounCountabilityWithModel(
+        settings,
+        this.entry.term,
+        this.entry.context || this.context || '',
+        req.signal
+      );
+      if (this.id !== displayed.id || req.signal.aborted || this.plugin.lifecycle?.signal?.aborted) return;
+      this.nounCountability = {
+        ...ai,
+        aiLoading: false,
+        aiEnhanced: true,
+      };
+      this.update();
+      new Notice(`已用 AI 补充「${this.entry.term}」的 ${ai.scenarios.length} 条可数性情景。`);
+    } catch (err) {
+      if (this.id !== displayed.id || req.signal.aborted || this.plugin.lifecycle?.signal?.aborted) return;
+      this.nounCountability = { ...this.nounCountability, aiLoading: false };
+      this.update();
+      new Notice(err?.message || 'AI 情景辨析暂未连接，已保留离线可数性说明。');
+    }
+  }
+
+  entryWithSelectedCountability(baseEntry) {
+    const picked = (this.nounCountability?.scenarios || []).filter(s => s.selected);
+    if (!picked.length) return baseEntry;
+    const formatted = picked.map(s => {
+      const parts = [s.meaningZh];
+      if (s.usage) parts.push(s.usage);
+      if (s.example) parts.push(`例：${s.example}`);
+      return `${s.tag} — ${parts.join(' · ')}`;
+    });
+    const out = [];
+    const seen = new Set();
+    for (const item of [...(baseEntry.countability || []), ...formatted]) {
+      const k = normalizeWordHeadingKey(item);
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(item);
+    }
+    return { ...baseEntry, countability: out };
   }
 
   async loadWordMindMap(term, entryId) {
@@ -969,6 +1045,7 @@ class LookupSession {
         archivedMatch: this.archivedMatch || null,
         morphemeAssist: this.morphemeAssist || null,
         wordMindMap,
+        nounCountability: this.nounCountability || null,
       }),
     };
   }
@@ -1313,10 +1390,83 @@ class LookupSession {
             new Notice(`已将「${enriched.term}」及${scopeLabel}（${fmtLabel}）插入 ${target.file.name}`);
           }
         }),
+      onToggleCountabilityScenario: (entryId, scenarioId) => {
+        if (entryId !== this.id || !this.nounCountability) return;
+        this.nounCountability = {
+          ...this.nounCountability,
+          scenarios: this.nounCountability.scenarios.map(s =>
+            s.id === scenarioId ? { ...s, selected: !s.selected } : s
+          ),
+        };
+        this.update();
+      },
+      onToggleAllCountabilityScenarios: (entryId, selected) => {
+        if (entryId !== this.id || !this.nounCountability) return;
+        this.nounCountability = {
+          ...this.nounCountability,
+          scenarios: this.nounCountability.scenarios.map(s => ({ ...s, selected })),
+        };
+        this.update();
+      },
+      onAnalyzeCountabilityAi: displayed => {
+        if (displayed.id === this.id) void this.analyzeCountabilityAi(displayed);
+      },
+      onInsertSelectedCountability: (displayed, targetKind) =>
+        this.runAction('countability-' + targetKind, displayed, async (entry, id) => {
+          const pickedCount = (this.nounCountability?.scenarios || []).filter(s => s.selected).length;
+          if (!pickedCount) {
+            new Notice('请先勾选需要加入笔记的可数性情景。');
+            return;
+          }
+          const enriched = this.entryWithSelectedCountability(entry);
+          this.entry = entryFields(enriched);
+          if (targetKind === 'archive') {
+            const date = localDay();
+            const folder = this.plugin.settings.archiveFolder;
+            const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
+            await this.plugin.archive(enriched, this.source);
+            const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
+            this.saved = { id, date, folder };
+            if (currentHit) {
+              this.archivedMatch = {
+                date: currentHit.date,
+                notePath: currentHit.notePath,
+                term: currentHit.term,
+                blockId: currentHit.blockId,
+                line: currentHit.line,
+                isToday: currentHit.isToday,
+              };
+            }
+            this.update();
+            this.plugin.notifyArchiveWithJump(
+              existingBefore
+                ? `已将选中的 ${pickedCount} 条可数性情景合并写入「${enriched.term}」词块。`
+                : `已保存「${enriched.term}」及选中的 ${pickedCount} 条可数性情景到今日归档。`,
+              currentHit || existingBefore
+            );
+            return;
+          }
+          if (!this.target) {
+            this.chooseTarget();
+            return;
+          }
+          const target = this.target;
+          const outcome = await this.plugin.insert(enriched, target);
+          this.update();
+          if (outcome === 'unchanged') {
+            new Notice(`所选可数性情景已存在于 ${target.file.name} 的「${enriched.term}」词条中`);
+          } else if (outcome === 'merged') {
+            new Notice(`已将选中的 ${pickedCount} 条可数性情景合并至 ${target.file.name} 的「${enriched.term}」词条`);
+          } else {
+            new Notice(`已将「${enriched.term}」及选中的 ${pickedCount} 条可数性情景插入 ${target.file.name}`);
+          }
+        }),
       onInsertToNote: displayed => this.runAction('insert', displayed, async entry => {
         if (!this.target) { this.chooseTarget(); return; }
         const target = this.target;
-        const payload = this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list');
+        const payload = this.entryWithSelectedCountability(
+          this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
+        );
         const outcome = await this.plugin.insert(payload, target);
         if (outcome === 'unchanged') {
           new Notice(`「${payload.term}」已在 ${target.file.name} 中，无需重复插入`);
@@ -1327,7 +1477,7 @@ class LookupSession {
         }
       }),
       onAddToVocabulary: displayed => this.runAction('vocabulary', displayed, async entry => {
-        const payload = this.entryWithSelectedMorphemes(entry);
+        const payload = this.entryWithSelectedCountability(this.entryWithSelectedMorphemes(entry));
         await this.plugin.addCard(payload, this.source);
         this.update();
         new Notice('已加入生词本。');
@@ -1335,7 +1485,9 @@ class LookupSession {
       onSaveToToday: displayed => this.runAction('archive', displayed, async (entry, id) => {
         const date = localDay();
         const folder = this.plugin.settings.archiveFolder;
-        const payload = this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list');
+        const payload = this.entryWithSelectedCountability(
+          this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
+        );
         const existingBefore = await this.plugin.findArchivedWord?.(payload.term);
         await this.plugin.archive(payload, this.source);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);

@@ -1,5 +1,6 @@
 const FIELD_LABELS = {
   term: '原词', translation: '中文释义', pronunciation: '音标', partOfSpeech: '词性',
+  countability: '可数性',
   otherMeanings: '其他常用义', derivatives: '派生词', synonyms: '近义辨析', antonyms: '反义对照',
   associations: '形近·联想', phrases: '常用搭配',
   roots: '词根词缀', examples: '双语例句', forms: '词形变化', context: '来源句', note: '个人备注',
@@ -48,8 +49,8 @@ function createUuid() {
     return v.toString(16);
   });
 }
-const LIST_FIELDS = new Set(['otherMeanings', 'derivatives', 'synonyms', 'antonyms', 'associations', 'phrases', 'roots', 'examples', 'forms']);
-const SUB_BULLET_FIELD_KEYS = new Set(['derivatives', 'synonyms', 'antonyms', 'associations']);
+const LIST_FIELDS = new Set(['countability', 'otherMeanings', 'derivatives', 'synonyms', 'antonyms', 'associations', 'phrases', 'roots', 'examples', 'forms']);
+const SUB_BULLET_FIELD_KEYS = new Set(['countability', 'derivatives', 'synonyms', 'antonyms', 'associations']);
 const REVIEW_DAYS = [1, 2, 4, 7, 15, 30, 60, 120];
 const FSRS6_DEFAULT_WEIGHTS = [
   0.212, 1.2931, 2.3065, 8.2956,

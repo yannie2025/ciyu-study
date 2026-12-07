@@ -1979,3 +1979,169 @@ test('word mind-map auto-expands offline CET-4/6/KY graph, supports breadcrumb h
     globalThis.window = prevWin;
   }
 });
+
+test('noun countability (cn/un) classifies curated, uncountable, regular nouns, infers context hint, and writes ONLY selected scenarios to notes with dedup merge', async () => {
+  const store = await memoryVault();
+  const plugin = store.instance();
+  plugin.noteView = () => null;
+  plugin.dictionaries = new runtime.Dictionaries(plugin);
+  await plugin.dictionaries.load('common');
+
+  // 1. Curated cn/un noun with context sentence hint
+  const expHit = await plugin.dictionaries.find('experience', 'It was an unforgettable experience for our team.');
+  assert.ok(expHit, 'experience should exist in common pack');
+  const expInfo = await plugin.dictionaries.analyzeNounCountability(expHit.entry, 'It was an unforgettable experience for our team.');
+  assert.equal(expInfo.badge, 'cn/un');
+  assert.equal(expInfo.source, 'curated');
+  assert.equal(expInfo.contextHint?.tag, 'cn');
+  assert.equal(expInfo.scenarios.length, 2);
+  assert.ok(expInfo.scenarios.some(s => s.tag === 'un' && s.meaningZh.includes('经验')));
+  assert.ok(expInfo.scenarios.some(s => s.tag === 'cn' && s.meaningZh.includes('经历')));
+  assert.ok(expInfo.scenarios.every(s => s.selected === false), 'scenarios default to unselected');
+
+  // 2. Curated pure uncountable noun
+  const infoHit = await plugin.dictionaries.find('information', 'We need more information.');
+  const infoState = await plugin.dictionaries.analyzeNounCountability(infoHit.entry, '');
+  assert.equal(infoState.badge, 'un');
+  assert.equal(infoState.scenarios[0].tag, 'un');
+
+  // 3. Non-noun word must NOT get a cn/un badge
+  const curHit = await plugin.dictionaries.find('curious', '');
+  const curState = await plugin.dictionaries.analyzeNounCountability(curHit.entry, '');
+  assert.equal(curState, null);
+
+  // 4. Regular countable noun via dictionary plural form
+  const stuHit = await plugin.dictionaries.find('student', '');
+  const stuState = await plugin.dictionaries.analyzeNounCountability(stuHit.entry, '');
+  assert.equal(stuState.badge, 'cn');
+  assert.equal(stuState.pluralForm, 'students');
+
+  // 5. Session end-to-end: inserting with 0 selected scenarios writes NO 可数性 line; selecting 1 writes ONLY that 1; selecting 2nd merges cleanly without duplicate heading
+  const noteFile = await store.app.vault.create('notes/grammar.md', '# Grammar Notes\n\n');
+  const target = { file: noteFile, source: noteFile.path };
+  const session = new runtime.LookupSession(plugin, {
+    term: 'experience',
+    context: 'It was an unforgettable experience for our team.',
+  });
+  await session.search('experience');
+  await new Promise(r => setTimeout(r, 40));
+  session.target = target;
+  const p0 = session.props();
+  assert.equal(p0.result?.nounCountability?.badge, 'cn/un');
+
+  const cbs = session.callbacks(() => {});
+  // Insert with 0 scenarios selected -> must NOT add 可数性
+  await cbs.onInsertToNote(p0.result, noteFile.path);
+  let noteContent = store.contents.get(noteFile.path);
+  assert.ok(noteContent.includes('### experience'), 'word entry must be inserted into note');
+  assert.ok(!noteContent.includes('**可数性**'), 'unselected scenarios must not be written to note');
+
+  // Select scenario 0 (un 经验) and write via popover action
+  const sc0 = p0.result.nounCountability.scenarios[0];
+  const sc1 = p0.result.nounCountability.scenarios[1];
+  cbs.onToggleCountabilityScenario(p0.result.id, sc0.id);
+  const p1 = session.props();
+  assert.equal(p1.result.nounCountability.scenarios[0].selected, true);
+  assert.equal(p1.result.nounCountability.scenarios[1].selected, false);
+  await cbs.onInsertSelectedCountability(p1.result, 'note');
+  noteContent = store.contents.get(noteFile.path);
+  assert.ok(noteContent.includes('- **可数性**：'), 'selected scenario must be written under 可数性');
+  assert.ok(noteContent.includes('**un** — 经验'), 'selected un scenario must appear');
+  assert.ok(!noteContent.includes('一次经历'), 'unselected cn scenario must NOT appear');
+
+  // Now also select scenario 1 (cn 一次经历) and merge into the same word block
+  cbs.onToggleCountabilityScenario(p1.result.id, sc1.id);
+  const p2 = session.props();
+  await cbs.onInsertSelectedCountability(p2.result, 'note');
+  noteContent = store.contents.get(noteFile.path);
+  assert.equal((noteContent.match(/^### experience$/gm) || []).length, 1, 'merging must not duplicate word heading');
+  assert.ok(noteContent.includes('**un** — 经验'));
+  assert.ok(noteContent.includes('**cn** — 一次经历'));
+
+  // 6. Strict DOM smoke render of badge + popover click
+  const makeNode = (tag) => {
+    const node = {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      attributes: {},
+      dataset: {},
+      style: { setProperty() {} },
+      listeners: {},
+      textContent: '',
+      _className: '',
+      get className() { return this._className; },
+      set className(v) { this._className = String(v || ''); },
+      classList: {
+        add(...tokens) {
+          for (const t of tokens) {
+            if (!t || /\s/.test(t)) throw new Error('DOMTokenList InvalidCharacterError: ' + JSON.stringify(t));
+            const cur = node._className.split(/\s+/).filter(Boolean);
+            if (!cur.includes(t)) cur.push(t);
+            node._className = cur.join(' ');
+          }
+        },
+        remove(...tokens) {
+          const cur = node._className.split(/\s+/).filter(Boolean).filter(x => !tokens.includes(x));
+          node._className = cur.join(' ');
+        },
+        toggle(t, force) {
+          if (force) this.add(t); else this.remove(t);
+        },
+        contains(t) { return node._className.split(/\s+/).includes(t); },
+      },
+      setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'class') this._className = String(v); },
+      appendChild(c) { this.children.push(c); return c; },
+      append(...items) { for (const i of items) this.children.push(i); },
+      replaceChildren(...items) { this.children = [...items]; },
+      remove() {
+        if (bodyEl.children.includes(this)) {
+          bodyEl.children = bodyEl.children.filter(c => c !== this);
+        }
+      },
+      addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      dispatchClick() { for (const fn of (this.listeners.click || [])) fn({ stopPropagation() {}, preventDefault() {}, target: this }); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+    };
+    return node;
+  };
+  const findByClass = (root, cls) => {
+    if (!root || typeof root !== 'object') return null;
+    if (String(root.className || '').split(/\s+/).includes(cls)) return root;
+    for (const ch of (root.children || [])) {
+      const hit = findByClass(ch, cls);
+      if (hit) return hit;
+    }
+    return null;
+  };
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const bodyEl = makeNode('body');
+  globalThis.document = {
+    body: bodyEl,
+    createElement: tag => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
+    addEventListener() {},
+    removeEventListener() {},
+    activeElement: null,
+  };
+  globalThis.window = { setTimeout, clearTimeout };
+  try {
+    const card = runtime.CiyuUI.createResultCard(
+      { entry: p2.result, targetNotePath: noteFile.path, detailsExpanded: true },
+      cbs
+    );
+    const badge = findByClass(card.element, 'ciyu-cn-badge');
+    assert.ok(badge, 'noun entry must render cn/un badge beside headword');
+    badge.dispatchClick();
+    const pop = bodyEl.children.find(c => String(c.className || '').includes('ciyu-cn-popover-backdrop'));
+    assert.ok(pop, 'clicking cn/un badge must open scenario popover');
+    assert.ok(findByClass(pop, 'ciyu-cn-scenario'), 'popover must list selectable countability scenarios');
+    card.destroy();
+    assert.equal(bodyEl.children.length, 0, 'destroying result card must clean up popover');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+});

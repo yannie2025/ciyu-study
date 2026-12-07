@@ -4762,11 +4762,10 @@
 }
 
 .ciyu-ui .ciyu-rm-wbar-row {
-  height: 36px;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   padding: 0 2px;
 }
 
@@ -4783,20 +4782,63 @@
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar {
   flex: 1;
-  height: 100%;
-  min-height: 36px;
+  min-width: 0;
+  height: auto;
+  min-height: 48px;
   padding: 0;
   border: none;
   background: transparent;
   box-shadow: none;
   display: flex;
-  align-items: flex-end;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
   cursor: pointer;
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar.has-gap {
   margin-left: 10px;
+}
+
+.ciyu-ui .ciyu-rm-wbar-num {
+  display: block;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  color: rgba(235, 235, 245, 0.34);
+  user-select: none;
+  transition: color 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-wrong .ciyu-rm-wbar-num {
+  color: rgba(255, 105, 97, 0.76);
+  font-weight: 600;
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-uncertain .ciyu-rm-wbar-num {
+  color: rgba(255, 214, 10, 0.78);
+  font-weight: 600;
+}
+
+.ciyu-ui .ciyu-rm-wbar:hover .ciyu-rm-wbar-num {
+  color: #f5f5f7;
+  transform: translateY(-1px);
+}
+
+.ciyu-ui .ciyu-rm-wbar.is-wrong:hover .ciyu-rm-wbar-num {
+  color: #ff6961;
+}
+
+.ciyu-ui .ciyu-rm-wbar-bar {
+  width: 100%;
+  height: 28px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
 }
 
 .ciyu-ui .ciyu-rm-wbar i {
@@ -4919,6 +4961,15 @@
 
   .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rm-wbar.has-gap {
     margin-left: 5px;
+  }
+
+  .ciyu-ui .ciyu-rm-wbar-row {
+    gap: 2px;
+  }
+
+  .ciyu-ui .ciyu-rm-wbar-num {
+    font-size: 8.5px;
+    letter-spacing: -0.03em;
   }
 }
 

@@ -2,6 +2,11 @@ import { appendHighlightedText, el } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
+import {
+  buildCountabilityBadge,
+  createCountabilityPopover,
+  type CountabilityPopoverHandle,
+} from './CountabilityPopover';
 import { buildWordMindMapCompactCard } from './WordMindMap';
 import type {
   ResultCardCallbacks,
@@ -23,6 +28,24 @@ export function createResultCard(
   let copiedFeedback = false;
   let copiedTimer: number | null = null;
   let activeCompactMindMapNodeId: string | null = null;
+  let countabilityPopover: CountabilityPopoverHandle | null = null;
+  let lastRenderedSig = '';
+
+  function closeCountabilityPopover(): void {
+    countabilityPopover?.destroy();
+    countabilityPopover = null;
+  }
+
+  function openCountabilityPopover(): void {
+    if (!props.entry.nounCountability) return;
+    if (countabilityPopover) {
+      countabilityPopover.update(props.entry, callbacks);
+      return;
+    }
+    countabilityPopover = createCountabilityPopover(props.entry, callbacks, () => {
+      closeCountabilityPopover();
+    });
+  }
 
   interface BilingualLineRow {
     badge?: string;
@@ -88,6 +111,7 @@ export function createResultCard(
     const header = el('header', 'ciyu-word-header');
     const titleWrap = el('div', 'ciyu-word-title-wrap');
 
+    const headwordRow = el('div', 'ciyu-headword-row');
     const headword = el(
       'h3',
       bilingualRows
@@ -97,7 +121,13 @@ export function createResultCard(
         : 'ciyu-headword',
       bilingualRows ? `双语对照 · ${bilingualRows.length} 项` : entry.term
     );
-    titleWrap.appendChild(headword);
+    headwordRow.appendChild(headword);
+    if (!isSentenceCard && !bilingualRows && entry.nounCountability) {
+      headwordRow.appendChild(
+        buildCountabilityBadge(entry.nounCountability, () => openCountabilityPopover())
+      );
+    }
+    titleWrap.appendChild(headwordRow);
 
     if (entry.phonetic || entry.phoneticUs || entry.phoneticUk || entry.partsOfSpeech.length > 0) {
       const metaRow = el('div', 'ciyu-phonetic-row');
@@ -846,6 +876,7 @@ export function createResultCard(
   }
 
   render();
+  lastRenderedSig = JSON.stringify(props);
 
   return {
     element: root,
@@ -853,19 +884,26 @@ export function createResultCard(
       if (nextProps.entry.id !== props.entry.id) {
         editing = false;
         activeCompactMindMapNodeId = null;
+        closeCountabilityPopover();
       }
       if (nextProps.detailsExpanded !== undefined) {
         detailsExpanded = nextProps.detailsExpanded;
       }
-      const redraw = !editing && JSON.stringify(props) !== JSON.stringify(nextProps);
+      const nextSig = JSON.stringify(nextProps);
+      const redraw = !editing && nextSig !== lastRenderedSig;
       props = nextProps;
-      if (redraw) render();
+      if (redraw) {
+        lastRenderedSig = nextSig;
+        render();
+        countabilityPopover?.update(props.entry, callbacks);
+      }
     },
     destroy() {
       if (copiedTimer !== null) {
         window.clearTimeout(copiedTimer);
         copiedTimer = null;
       }
+      closeCountabilityPopover();
       root.remove();
     },
   };

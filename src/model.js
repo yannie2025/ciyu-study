@@ -734,3 +734,115 @@ async function discoverLocalModels(settings, signal) {
   }));
   return result.flatMap(item => item.status === 'fulfilled' ? item.value : []);
 }
+
+
+async function fetchNounCountabilityWithModel(settings, term, sourceSentence, signal) {
+  const cleanWord = clean(term, 80).replace(/^[^A-Za-z]+|[^A-Za-z]+$/gu, '');
+  if (!isSingleEnglishWord(cleanWord)) {
+    throw new Error('请先查询单个英文名词后再进行可数性辨析。');
+  }
+  const format = {
+    type: 'object',
+    required: ['badge', 'scenarios'],
+    additionalProperties: false,
+    properties: {
+      badge: { type: 'string', enum: ['cn', 'un', 'cn/un'] },
+      pluralForm: { type: 'string' },
+      contextTag: { type: 'string', enum: ['cn', 'un', ''] },
+      contextReason: { type: 'string' },
+      scenarios: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['tag', 'meaningZh', 'usage', 'example'],
+          additionalProperties: false,
+          properties: {
+            tag: { type: 'string', enum: ['cn', 'un'] },
+            meaningZh: { type: 'string' },
+            usage: { type: 'string' },
+            example: { type: 'string' },
+          },
+        },
+      },
+    },
+  };
+  const instruction =
+    '你是资深英语语法与词典编纂专家。给定一个英文名词（及可选来源例句），分析它在不同中文释义/情景下的可数性（cn 表示可数名词，un 表示不可数名词）。' +
+    '只返回严格 JSON：' +
+    '1) badge：整体标记，仅允许 "cn"、"un" 或 "cn/un"；' +
+    '2) pluralForm：常见复数拼写（纯不可数留空字符串 ""）；' +
+    '3) scenarios：2 到 4 条最核心的情景（若为纯可数或纯不可数则 1–2 条），每条含 tag（"cn" 或 "un"）、meaningZh（简明中文情景义，如“经验（抽象积累）”）、usage（极简用法/量词提醒，如“不可加 s；搭配 rich experience”）、example（1 句简短地道英文例句）；' +
+    '4) 若提供了 sourceSentence，填写 contextTag（该句中是 "cn" 还是 "un"）与简短中文 contextReason；否则留空字符串。' +
+    '不要输出多余文字。';
+  const userPayload = sourceSentence
+    ? { word: cleanWord, sourceSentence: clean(sourceSentence, 260) }
+    : { word: cleanWord };
+  const messages = [
+    { role: 'system', content: instruction },
+    { role: 'user', content: JSON.stringify(userPayload) },
+  ];
+  const timeout = createTimeoutSignal(22_000);
+  const combinedSignal = combineAbortSignals(signal, timeout);
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.15, max_tokens: 460,
+      response_format: { type: 'json_object' },
+    }, { signal: combinedSignal })
+    : usingCompatible
+      ? await serviceRequest(route, '/v1/chat/completions', {
+        model: route.model, messages, stream: false, temperature: 0.15, max_tokens: 460,
+        response_format: { type: 'json_object' },
+      }, { signal: combinedSignal })
+      : await serviceRequest(route, '/api/chat', {
+        model: route.model, messages, stream: false, format,
+        options: { temperature: 0.15, num_predict: 460 },
+      }, { signal: combinedSignal });
+
+  const rawText = usingCompatible
+    ? reply?.choices?.[0]?.message?.content
+    : reply?.message?.content;
+  const parsed = extractJsonObject(rawText);
+  if (!parsed || !Array.isArray(parsed.scenarios)) {
+    throw new Error('模型未返回有效的名词可数性辨析结果。');
+  }
+  const scenarios = parsed.scenarios
+    .map((sc, idx) => {
+      const tag = sc?.tag === 'cn' || sc?.tag === 'un' ? sc.tag : '';
+      const meaningZh = clean(sc?.meaningZh || '', 60);
+      if (!tag || !meaningZh) return null;
+      return {
+        id: `cn-ai-${cleanWord.toLowerCase()}-${idx}`,
+        tag,
+        meaningZh,
+        usage: clean(sc?.usage || '', 90) || undefined,
+        example: clean(sc?.example || '', 160) || undefined,
+        selected: false,
+      };
+    })
+    .filter(Boolean)
+    .slice(0, 5);
+  if (!scenarios.length) {
+    throw new Error('模型未生成可数/不可数情景条目。');
+  }
+  const hasCn = scenarios.some(s => s.tag === 'cn');
+  const hasUn = scenarios.some(s => s.tag === 'un');
+  const badge = hasCn && hasUn
+    ? 'cn/un'
+    : (parsed.badge === 'cn' || parsed.badge === 'un' || parsed.badge === 'cn/un'
+      ? parsed.badge
+      : (hasCn ? 'cn' : 'un'));
+  const contextTag = parsed.contextTag === 'cn' || parsed.contextTag === 'un' ? parsed.contextTag : '';
+  const contextReason = clean(parsed.contextReason || '', 80);
+  return {
+    badge,
+    pluralForm: clean(parsed.pluralForm || '', 40) || undefined,
+    contextHint: contextTag ? { tag: contextTag, reason: contextReason || '结合当前来源句判断' } : null,
+    source: 'ai',
+    aiEnhanced: true,
+    scenarios,
+  };
+}
