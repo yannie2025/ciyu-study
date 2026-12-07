@@ -12201,3 +12201,122 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   font-size: 11.5px;
   color: var(--ciyu-text-tertiary);
 }
+
+/* 生词本与今日复习卡片内的可数性（cn / un）展示 */
+.ciyu-ui .ciyu-cn-mini-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 10.5px;
+  font-weight: 640;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+}
+
+.ciyu-ui .ciyu-cn-mini-tag--cn {
+  background: rgba(0, 122, 255, 0.1);
+  color: #0066d6;
+}
+
+.ciyu-ui .ciyu-cn-mini-tag--un {
+  background: rgba(245, 158, 11, 0.12);
+  color: #b45309;
+}
+
+.ciyu-ui .ciyu-cn-mini-tag--both {
+  background: linear-gradient(90deg, rgba(0, 122, 255, 0.1) 0%, rgba(245, 158, 11, 0.12) 100%);
+  color: var(--ciyu-text-secondary);
+}
+
+.theme-dark .ciyu-ui .ciyu-cn-mini-tag--cn {
+  background: rgba(56, 161, 255, 0.16);
+  color: #64d2ff;
+}
+
+.theme-dark .ciyu-ui .ciyu-cn-mini-tag--un {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+}
+
+.ciyu-ui .ciyu-cn-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  padding: 0 5px;
+  height: 16px;
+  border-radius: 5px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.ciyu-ui .ciyu-cn-inline-pill--cn {
+  background: rgba(0, 122, 255, 0.12);
+  color: #0066d6;
+}
+
+.ciyu-ui .ciyu-cn-inline-pill--un {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.theme-dark .ciyu-ui .ciyu-cn-inline-pill--cn {
+  background: rgba(56, 161, 255, 0.18);
+  color: #64d2ff;
+}
+
+.theme-dark .ciyu-ui .ciyu-cn-inline-pill--un {
+  background: rgba(251, 191, 36, 0.18);
+  color: #fbbf24;
+}
+
+.ciyu-ui .ciyu-vocab-cn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 4px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.03);
+  border: 0.5px solid var(--ciyu-border-subtle);
+}
+
+.theme-dark .ciyu-ui .ciyu-vocab-cn-list {
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.ciyu-ui .ciyu-vocab-cn-item,
+.ciyu-ui .ciyu-review-cn-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-review-cn-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.03);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  text-align: left;
+}
+
+.theme-dark .ciyu-ui .ciyu-review-cn-box {
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.ciyu-ui .ciyu-review-cn-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}

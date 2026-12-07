@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '1.7.7';
+export const CIYU_VERSION = '1.7.8';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -13,6 +13,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
 } as const;
 
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '1.7.8',
+    date: '2026-12-07',
+    title: '可数性（cn / un）全链路打通生词本·复习·编辑，与听力算分器不确定态联动',
+    highlights: [
+      '打通名词可数性（cn / un）复习闭环：在「生词本」词条卡片中自动展示精巧的 cn / un 徽标与已保存情景列表（并支持在生词本搜索栏直接按可数性关键词检索），在「今日复习」揭晓释义后同步呈现已保存的 cn / un 情景辨析卡',
+      '「编辑全部字段」弹窗新增「可数性（cn / un）」多行编辑栏，支持随时手动增删或修订已保存的可数性条目',
+      '修复从划词浮窗打开可数性情景弹框后按 Esc 容易连带关闭外层划词浮窗的问题，并在词头 cn / un 徽标提示语中明确标注当前已勾选条目数',
+      '纸质版听力算分器（卡片内嵌版）1–25 题号网格同步联动「不确定」琥珀色状态（错题且不确定叠加右上琥珀微点），与三环精密算分仪视觉完全统一；同步更新本地交互预览页标题',
+    ],
+  },
   {
     version: '1.7.7',
     date: '2026-12-07',

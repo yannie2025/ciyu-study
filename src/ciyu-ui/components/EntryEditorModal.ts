@@ -161,6 +161,12 @@ export function createEntryEditorModal(
         rows: 2,
         placeholder: '每行一条补充释义（可选）',
         maxLength: 6011,
+      }),
+      makeField('countability', '可数性（cn / un）', {
+        multiline: true,
+        rows: 2,
+        placeholder: '每行一条，例如 un · 经验（抽象总称）或 cn · 经历（具体某次）',
+        maxLength: 6011,
       })
     );
     body.appendChild(coreGroup);

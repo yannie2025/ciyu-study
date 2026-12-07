@@ -367,16 +367,25 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
         const numRow = el('div', 'ciyu-score-nums');
         for (const num of grp.numbers) {
           const isWrong = wrongSet.has(num);
-          const nBtn = el(
-            'button',
-            isWrong ? 'ciyu-score-q-btn ciyu-score-q-btn--wrong' : 'ciyu-score-q-btn',
-            String(num)
-          );
+          const isUncertain = Boolean(options.uncertainSet?.has(num));
+          const btnCls = [
+            'ciyu-score-q-btn',
+            isWrong ? 'ciyu-score-q-btn--wrong' : '',
+            isUncertain
+              ? isWrong
+                ? 'ciyu-score-q-btn--wrong-uncertain'
+                : 'ciyu-score-q-btn--uncertain'
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ');
+          const nBtn = el('button', btnCls, String(num));
           nBtn.type = 'button';
           nBtn.setAttribute('aria-pressed', String(isWrong));
+          const uncertainNote = isUncertain ? ' · 已标不确定' : '';
           nBtn.title = isWrong
-            ? `第 ${num} 题（已标错 -${sec.weight} 分，点击恢复为正确）`
-            : `第 ${num} 题（当前正确，点击标为做错 -${sec.weight} 分）`;
+            ? `第 ${num} 题（已标错 -${sec.weight} 分${uncertainNote}，点击恢复为正确）`
+            : `第 ${num} 题（当前正确${uncertainNote}，点击标为做错 -${sec.weight} 分）`;
           nBtn.addEventListener('click', () => {
             if (wrongSet.has(num)) wrongSet.delete(num);
             else wrongSet.add(num);

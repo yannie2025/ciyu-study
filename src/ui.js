@@ -2362,6 +2362,7 @@ class StudyView extends ItemView {
         return {
           id: card.id, word: card.term, phonetic: card.pronunciation, partOfSpeech: card.partOfSpeech,
           meaningZh: card.translation,
+          countability: Array.isArray(card.countability) && card.countability.length ? card.countability : undefined,
           sourceSentence: this.reviewMode === 'cloze' ? sentence?.sentence || '' : card.context || '',
           maskedSentence: sentence?.masked || '',
           contextStage: sentence?.stage || 'anchor',
@@ -2389,10 +2390,12 @@ class StudyView extends ItemView {
     const settings = this.plugin.modelUi.props();
     const items = [...this.plugin.cards].sort((a, b) => b.created - a.created).map(card => ({
       id: card.id, word: card.term, phonetic: card.pronunciation, partOfSpeech: card.partOfSpeech,
-      meaningZh: card.translation, sourceSentence: card.context, sourceNotePath: card.source,
+      meaningZh: card.translation,
+      countability: Array.isArray(card.countability) && card.countability.length ? card.countability : undefined,
+      sourceSentence: card.context, sourceNotePath: card.source,
       sourceNoteTitle: card.source?.split('/').pop(), nextReviewLabel: '下次 ' + reviewTimestamp(card.due),
       dueToday: card.due <= Date.now(), createdAt: new Date(card.created).toISOString(),
-      searchableDetails: [...(card.derivatives || []), ...(card.phrases || [])],
+      searchableDetails: [...(card.countability || []), ...(card.derivatives || []), ...(card.phrases || [])],
       isSpeaking: this.plugin.spokenTerm === card.term,
     }));
     return {

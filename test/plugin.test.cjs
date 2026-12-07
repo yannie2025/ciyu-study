@@ -2090,6 +2090,16 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
         contains(t) { return node._className.split(/\s+/).includes(t); },
       },
       setAttribute(k, v) { this.attributes[k] = String(v); if (k === 'class') this._className = String(v); },
+      get childNodes() { return this.children; },
+      get firstChild() { return this.children[0] || null; },
+      insertBefore(n, ref) {
+        const idx = this.children.indexOf(ref);
+        if (idx >= 0) this.children.splice(idx, 0, n);
+        else this.children.push(n);
+        return n;
+      },
+      cloneNode() { return makeNode(this.tagName); },
+      getBoundingClientRect() { return { left: 0, top: 0, width: 60, height: 28, right: 60, bottom: 28 }; },
       appendChild(c) { this.children.push(c); return c; },
       append(...items) { for (const i of items) this.children.push(i); },
       replaceChildren(...items) { this.children = [...items]; },
@@ -2099,6 +2109,7 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
         }
       },
       addEventListener(ev, fn) { (this.listeners[ev] ||= []).push(fn); },
+      removeEventListener() {},
       dispatchClick() { for (const fn of (this.listeners.click || [])) fn({ stopPropagation() {}, preventDefault() {}, target: this }); },
       querySelector() { return null; },
       querySelectorAll() { return []; },
@@ -2121,12 +2132,19 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
     body: bodyEl,
     createElement: tag => makeNode(tag),
     createElementNS: (_ns, tag) => makeNode(tag),
-    createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
+    createTextNode: text => ({ nodeType: 3, textContent: String(text), cloneNode() { return { nodeType: 3, textContent: String(text) }; } }),
     addEventListener() {},
     removeEventListener() {},
     activeElement: null,
   };
-  globalThis.window = { setTimeout, clearTimeout };
+  globalThis.window = {
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: () => 0,
+    cancelAnimationFrame: () => {},
+    addEventListener() {},
+    removeEventListener() {},
+  };
   try {
     const card = runtime.CiyuUI.createResultCard(
       { entry: p2.result, targetNotePath: noteFile.path, detailsExpanded: true },
@@ -2134,10 +2152,91 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
     );
     const badge = findByClass(card.element, 'ciyu-cn-badge');
     assert.ok(badge, 'noun entry must render cn/un badge beside headword');
+    let docKeydown = null;
+    const origAdd = globalThis.document.addEventListener;
+    globalThis.document.addEventListener = (ev, fn) => { if (ev === 'keydown') docKeydown = fn; };
     badge.dispatchClick();
+    globalThis.document.addEventListener = origAdd;
     const pop = bodyEl.children.find(c => String(c.className || '').includes('ciyu-cn-popover-backdrop'));
     assert.ok(pop, 'clicking cn/un badge must open scenario popover');
     assert.ok(findByClass(pop, 'ciyu-cn-scenario'), 'popover must list selectable countability scenarios');
+
+    // Verify Escape stops propagation so parent SelectionPopover does not close
+    let escStopped = false;
+    assert.equal(typeof docKeydown, 'function');
+    docKeydown({ key: 'Escape', preventDefault() {}, stopPropagation() { escStopped = true; } });
+    assert.equal(escStopped, true, 'CountabilityPopover Escape must stopPropagation');
+    assert.equal(bodyEl.children.length, 0, 'Escape must close countability popover');
+
+    // Verify VocabularyView renders countability mini-tag & saved scenario list
+    const vocabView = runtime.CiyuUI.createVocabularyView({
+      items: [{
+        id: 'c1',
+        word: 'experience',
+        partOfSpeech: 'n.',
+        meaningZh: '经验；经历',
+        countability: ['un · 经验（抽象总称）', 'cn · 经历（具体某次）'],
+        nextReviewLabel: '明天',
+        dueToday: true,
+        createdAt: new Date().toISOString(),
+      }],
+      searchQuery: '',
+      dueTodayCount: 1,
+    });
+    assert.ok(findByClass(vocabView.element, 'ciyu-cn-mini-tag'), 'VocabularyView must render cn/un mini tag');
+    assert.ok(findByClass(vocabView.element, 'ciyu-vocab-cn-list'), 'VocabularyView must render saved countability list');
+    vocabView.destroy();
+
+    // Verify ReviewView (revealed) renders countability box
+    globalThis.window.requestAnimationFrame = () => 0;
+    const reviewView = runtime.CiyuUI.createReviewView({
+      status: 'active',
+      mode: 'word',
+      revealed: true,
+      currentIndex: 0,
+      totalCount: 1,
+      currentCard: {
+        id: 'c1',
+        word: 'experience',
+        partOfSpeech: 'n.',
+        meaningZh: '经验；经历',
+        countability: ['un · 经验（抽象总称）', 'cn · 经历（具体某次）'],
+        sourceSentence: 'She gained valuable experience.',
+        intervals: { again: '本轮回炉', hard: '1天', good: '3天', easy: '6天' },
+      },
+    });
+    assert.ok(findByClass(reviewView.element, 'ciyu-review-cn-box'), 'ReviewView must render countability box when revealed');
+    reviewView.destroy();
+
+    // Verify EntryEditorModal includes countability field
+    const editorModal = runtime.CiyuUI.createEntryEditorModal({
+      open: true,
+      title: '编辑词条',
+      values: {
+        term: 'experience',
+        translation: '经验；经历',
+        pronunciation: '/ɪkˈspɪəriəns/',
+        partOfSpeech: 'n.',
+        countability: 'un · 经验（抽象总称）',
+        otherMeanings: '',
+        derivatives: '',
+        phrases: '',
+        roots: '',
+        examples: '',
+        forms: '',
+        context: '',
+        note: '',
+      },
+    });
+    const findText = (node, needle) => {
+      if (!node || typeof node !== 'object') return false;
+      if (String(node.textContent || '').includes(needle) || String(node.value || '').includes(needle)) return true;
+      return (node.children || []).some(ch => findText(ch, needle));
+    };
+    assert.ok(findText(editorModal.element, '可数性（cn / un）'), 'EntryEditorModal must include countability field label');
+    assert.ok(findText(editorModal.element, 'un · 经验（抽象总称）'), 'EntryEditorModal must populate countability value');
+    editorModal.destroy();
+
     card.destroy();
     assert.equal(bodyEl.children.length, 0, 'destroying result card must clean up popover');
   } finally {

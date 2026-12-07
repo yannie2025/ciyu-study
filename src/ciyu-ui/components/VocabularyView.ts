@@ -1,5 +1,9 @@
 import { el, applyCssProps, runAsync } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
+import {
+  inferCountabilityBadgeFromLines,
+  parseCountabilityLine,
+} from './CountabilityPopover';
 import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
 import {
@@ -441,6 +445,20 @@ export function createVocabularyView(
       if (item.partOfSpeech) {
         metaBadges.appendChild(el('span', 'ciyu-pos-tag', item.partOfSpeech));
       }
+      const cnBadge = inferCountabilityBadgeFromLines(item.countability);
+      if (cnBadge) {
+        const cnTag = el(
+          'span',
+          cnBadge === 'cn'
+            ? 'ciyu-cn-mini-tag ciyu-cn-mini-tag--cn'
+            : cnBadge === 'un'
+            ? 'ciyu-cn-mini-tag ciyu-cn-mini-tag--un'
+            : 'ciyu-cn-mini-tag ciyu-cn-mini-tag--both',
+          cnBadge === 'cn/un' ? 'cn / un' : cnBadge
+        );
+        cnTag.title = (item.countability || []).join('\n');
+        metaBadges.appendChild(cnTag);
+      }
       if (item.phonetic) {
         metaBadges.appendChild(el('span', 'ciyu-phonetic', item.phonetic));
       }
@@ -492,6 +510,28 @@ export function createVocabularyView(
 
       const meaning = el('p', 'ciyu-vocab-meaning', item.meaningZh);
 
+      let cnListEl: HTMLElement | null = null;
+      if (item.countability && item.countability.length > 0) {
+        cnListEl = el('div', 'ciyu-vocab-cn-list');
+        for (const line of item.countability) {
+          const parsed = parseCountabilityLine(line);
+          const row = el('div', 'ciyu-vocab-cn-item');
+          if (parsed.tag) {
+            row.appendChild(
+              el(
+                'span',
+                parsed.tag === 'cn'
+                  ? 'ciyu-cn-inline-pill ciyu-cn-inline-pill--cn'
+                  : 'ciyu-cn-inline-pill ciyu-cn-inline-pill--un',
+                parsed.tag
+              )
+            );
+          }
+          row.appendChild(el('span', 'ciyu-vocab-cn-text', parsed.text));
+          cnListEl.appendChild(row);
+        }
+      }
+
       const footer = el('div', 'ciyu-vocab-meta');
       if (callbacks.onSpeak) footer.appendChild(speechButton(item.word, Boolean(item.isSpeaking), () => callbacks.onSpeak?.(item.word)));
       if (item.sourceNotePath) {
@@ -518,7 +558,11 @@ export function createVocabularyView(
         )
       );
 
-      li.append(top, meaning, footer);
+      if (cnListEl) {
+        li.append(top, meaning, cnListEl, footer);
+      } else {
+        li.append(top, meaning, footer);
+      }
 
       ul.appendChild(li);
     }

@@ -312,6 +312,7 @@ export interface VocabularyItem {
   phonetic?: string;
   partOfSpeech: string;
   meaningZh: string;
+  countability?: string[];
   sourceSentence?: string;
   sourceNotePath?: string;
   sourceNoteTitle?: string;
@@ -453,6 +454,7 @@ export interface ReviewCardItem {
   phonetic?: string;
   partOfSpeech: string;
   meaningZh: string;
+  countability?: string[];
   sourceSentence: string;
   maskedSentence?: string;
   sourceNotePath?: string;
@@ -1557,6 +1559,7 @@ export interface EntryEditorFieldValues {
   translation: string;
   pronunciation: string;
   partOfSpeech: string;
+  countability?: string;
   otherMeanings: string;
   derivatives: string;
   phrases: string;

@@ -1,4 +1,5 @@
 import { appendClozeSentence, appendHighlightedText, el } from '../dom';
+import { parseCountabilityLine } from './CountabilityPopover';
 import { speechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createIcon } from '../icons';
@@ -455,6 +456,31 @@ export function createReviewView(
       }
 
       answer.appendChild(el('p', 'ciyu-vocab-meaning', cardData.meaningZh));
+
+      if (cardData.countability && cardData.countability.length > 0) {
+        const cnBox = el('div', 'ciyu-review-cn-box');
+        cnBox.appendChild(el('span', 'ciyu-section-label', '可数性（cn / un）'));
+        const cnRows = el('div', 'ciyu-review-cn-rows');
+        for (const line of cardData.countability) {
+          const parsed = parseCountabilityLine(line);
+          const row = el('div', 'ciyu-review-cn-item');
+          if (parsed.tag) {
+            row.appendChild(
+              el(
+                'span',
+                parsed.tag === 'cn'
+                  ? 'ciyu-cn-inline-pill ciyu-cn-inline-pill--cn'
+                  : 'ciyu-cn-inline-pill ciyu-cn-inline-pill--un',
+                parsed.tag
+              )
+            );
+          }
+          row.appendChild(el('span', 'ciyu-review-cn-text', parsed.text));
+          cnRows.appendChild(row);
+        }
+        cnBox.appendChild(cnRows);
+        answer.appendChild(cnBox);
+      }
 
       if ((props.mode === 'word' || props.mode === 'listen') && cardData.sourceSentence) {
         const srcBox = el('div', 'ciyu-source-box');

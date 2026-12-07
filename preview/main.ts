@@ -421,6 +421,7 @@ const entryModalState: EntryEditorModalProps = {
     translation: '可持续的；能长期维持的',
     pronunciation: '/səˈsteɪnəbl/',
     partOfSpeech: 'adj.',
+    countability: '',
     otherMeanings: '生态友好的',
     derivatives: 'sustainability — 可持续性\nsustain — 维持；支撑',
     phrases: 'sustainable development — 可持续发展',

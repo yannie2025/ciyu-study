@@ -770,6 +770,33 @@
   text-decoration: line-through;
 }
 
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-q-btn--uncertain {
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border-color: rgba(245, 158, 11, 0.38);
+}
+
+.theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-q-btn--uncertain {
+  background: rgba(251, 191, 36, 0.16);
+  color: #fbbf24;
+  border-color: rgba(251, 191, 36, 0.42);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-q-btn--wrong-uncertain {
+  position: relative;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-score-q-btn--wrong-uncertain::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: #f59e0b;
+}
+
 .ciyu-ui .ciyu-score-calc-foot {
   display: flex;
   flex-wrap: wrap;

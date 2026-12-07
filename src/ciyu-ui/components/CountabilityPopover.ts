@@ -11,6 +11,44 @@ export interface CountabilityPopoverHandle {
   destroy(): void;
 }
 
+export interface ParsedCountabilityLine {
+  tag: 'cn' | 'un' | null;
+  text: string;
+}
+
+/**
+ * 解析已保存到笔记/卡片中的单条可数性文本（如 "un · 经验（抽象总称）" 或 "[cn] 经历"）
+ */
+export function parseCountabilityLine(raw: string): ParsedCountabilityLine {
+  const s = String(raw || '').trim();
+  const m = /^(?:\[|\()?(\bcn\b|\bun\b)(?:\]|\))?\s*(?:[·:：\-—]\s*)?(.*)$/i.exec(s);
+  if (m) {
+    const tag = m[1].toLowerCase() === 'cn' ? 'cn' : 'un';
+    return { tag, text: (m[2] || '').trim() || s };
+  }
+  return { tag: null, text: s };
+}
+
+/**
+ * 从卡片已保存的 countability 行列表推断精简徽标（cn / un / cn/un）
+ */
+export function inferCountabilityBadgeFromLines(
+  lines?: ReadonlyArray<string>
+): 'cn' | 'un' | 'cn/un' | null {
+  if (!lines || lines.length === 0) return null;
+  let hasCn = false;
+  let hasUn = false;
+  for (const line of lines) {
+    const parsed = parseCountabilityLine(line);
+    if (parsed.tag === 'cn') hasCn = true;
+    else if (parsed.tag === 'un') hasUn = true;
+  }
+  if (hasCn && hasUn) return 'cn/un';
+  if (hasCn) return 'cn';
+  if (hasUn) return 'un';
+  return null;
+}
+
 /**
  * 渲染单词旁精致的 cn / un / cn/un 小徽标按钮
  */
@@ -34,12 +72,14 @@ export function buildCountabilityBadge(
   const btn = el('button', cls);
   btn.type = 'button';
   btn.setAttribute('aria-haspopup', 'dialog');
+  const pickedHint =
+    pickedCount > 0 ? ` · 已勾选 ${pickedCount} 条（插入笔记/加入生词本时自动写入）` : '';
   btn.title =
-    state.badge === 'cn/un'
+    (state.badge === 'cn/un'
       ? '名词既可数又不可数（按情景区分）· 点击查看并勾选加入笔记'
       : state.badge === 'un'
       ? '不可数名词（un）· 点击查看用法避坑并勾选加入笔记'
-      : '可数名词（cn）· 点击查看情景用法并勾选加入笔记';
+      : '可数名词（cn）· 点击查看情景用法并勾选加入笔记') + pickedHint;
 
   if (state.badge === 'cn/un') {
     btn.append(
@@ -98,6 +138,8 @@ export function createCountabilityPopover(
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
       onClose();
     }
   };
