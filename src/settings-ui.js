@@ -848,6 +848,14 @@ class ModelSettings {
       onCheckPluginUpdate: launch(() => this.checkForUpdates({ silent: false })),
       onInstallPluginUpdate: launch(() => this.installLatestUpdate()),
       onReloadPlugin: launch(() => this.reloadPlugin()),
+      onLoadFullChangelog: async () => {
+        try {
+          const path = pluginDirectory(this.plugin) + '/CHANGELOG.md';
+          return await this.plugin.app.vault.adapter.read(path);
+        } catch {
+          return null;
+        }
+      },
       onCustomModel: launch(value => this.selectOllama(value)),
       onSelectModel: launch(value => this.selectOllama(value)),
       onDiscoverModels: launch(() => this.discover()),

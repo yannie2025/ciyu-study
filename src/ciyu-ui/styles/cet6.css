@@ -2907,6 +2907,87 @@
   white-space: nowrap;
 }
 
+/* 窄宽播放器隐藏中间次要同步状态文字，防止挤压成「00:16 ... 句... 00:48」 */
+@container ciyu-root (max-width: 480px) {
+  .ciyu-ui .ciyu-audio-status-hint {
+    display: none;
+  }
+}
+
+@media (max-width: 960px) {
+  .ciyu-ui .ciyu-audio-status-hint {
+    display: none;
+  }
+}
+
+/* 精听区「去胶囊化」：只读状态标签与次要跳题链接回归纯排印层次，把胶囊边框严格留给主交互按钮 */
+.ciyu-ui .ciyu-meta-plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-text-tertiary);
+  white-space: nowrap;
+}
+
+.ciyu-ui .ciyu-meta-plain::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 999px;
+  background: currentColor;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-meta-plain--ok {
+  color: var(--ciyu-success);
+}
+
+.ciyu-ui .ciyu-meta-plain--accent {
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-meta-link {
+  height: auto;
+  min-height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 6px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  box-shadow: none;
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-text-secondary);
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-meta-link:hover {
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  background: var(--ciyu-accent-soft);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-time-jump-btn {
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 2px 5px;
+  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-time-jump-btn:hover {
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  background: var(--ciyu-accent-soft);
+}
+
 .ciyu-ui .ciyu-eq-bars {
   display: inline-flex;
   align-items: flex-end;

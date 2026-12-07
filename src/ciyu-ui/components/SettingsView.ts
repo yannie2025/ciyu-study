@@ -1,4 +1,4 @@
-import { CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, CIYU_VERSION } from '../changelog';
+import { CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, CIYU_VERSION, parseChangelogMarkdown } from '../changelog';
 import { el, applyCssProps, runAsync } from '../dom';
 import { createBrandLogo, createIcon, type IconName } from '../icons';
 import { getProMotionState, probeDisplayRefreshRate, subscribeProMotion } from '../promotion';
@@ -128,6 +128,8 @@ export function createSettingsView(
   let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'hotkeys';
   let narrowFilter: AppleSettingsCategory | 'all' = initialProps.requestedCategory ?? 'all';
   let aboutChangelogExpanded = false;
+  let fullChangelogEntries: ReadonlyArray<{ version: string; date: string; title: string; highlights: ReadonlyArray<string> }> | null = null;
+  let loadingFullChangelog = false;
   let recordingCommandId: string | null = null;
   let hotkeyCaptureCleanup: (() => void) | null = null;
 
@@ -2262,7 +2264,8 @@ export function createSettingsView(
         fw.appendChild(el('p', 'ciyu-changelog-foreword-text', para));
       }
       const list = el('ol', 'ciyu-changelog-list');
-      CIYU_CHANGELOG.forEach((entry, idx) => {
+      const displayEntries = fullChangelogEntries ?? CIYU_CHANGELOG;
+      displayEntries.forEach((entry, idx) => {
         const li = el('li', 'ciyu-changelog-item');
         const head = el('div', 'ciyu-changelog-item-head');
         head.append(
@@ -2280,6 +2283,33 @@ export function createSettingsView(
         list.appendChild(li);
       });
       logBoxRow.append(fw, list);
+      if (!fullChangelogEntries && callbacks.onLoadFullChangelog) {
+        const moreBtn = el(
+          'button',
+          'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
+          loadingFullChangelog ? '正在加载完整历史日志…' : '加载全部历史更新日志'
+        );
+        moreBtn.type = 'button';
+        moreBtn.disabled = loadingFullChangelog;
+        moreBtn.addEventListener('click', () => {
+          if (loadingFullChangelog) return;
+          loadingFullChangelog = true;
+          render();
+          void Promise.resolve(callbacks.onLoadFullChangelog?.())
+            .then((md) => {
+              if (md) {
+                const parsed = parseChangelogMarkdown(md);
+                if (parsed.length > 0) fullChangelogEntries = parsed;
+              }
+            })
+            .catch(() => {})
+            .finally(() => {
+              loadingFullChangelog = false;
+              render();
+            });
+        });
+        logBoxRow.appendChild(moreBtn);
+      }
       aboutRows.push(logBoxRow);
     }
 

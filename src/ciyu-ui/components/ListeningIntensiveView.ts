@@ -162,12 +162,14 @@ export function createListeningIntensiveView(
   let preReadRemainingSec = 0;
   let preReadGroupId = '';
   let preReadTimer: number | null = null;
+  let preReadTimerEl: HTMLElement | null = null;
 
   function stopPreReadCountdown(shouldRender = false): void {
     if (preReadTimer !== null) {
       window.clearInterval(preReadTimer);
       preReadTimer = null;
     }
+    preReadTimerEl = null;
     const wasActive = preReadRemainingSec > 0;
     preReadRemainingSec = 0;
     preReadGroupId = '';
@@ -191,7 +193,12 @@ export function createListeningIntensiveView(
         return;
       }
       preReadRemainingSec -= 1;
-      render();
+      // 局部就地更新倒计时数字，避免每秒整页重建 DOM
+      if (preReadTimerEl && preReadTimerEl.isConnected) {
+        preReadTimerEl.textContent = `${preReadRemainingSec}s`;
+      } else {
+        render();
+      }
     }, 1000);
     render();
   }
@@ -588,10 +595,10 @@ export function createListeningIntensiveView(
       const tsBadge = el(
         'span',
         tsLevel === 'sentence'
-          ? 'ciyu-badge ciyu-badge--ok'
+          ? 'ciyu-meta-plain ciyu-meta-plain--ok'
           : clip.hasGroupClip || tsLevel === 'paragraph'
-          ? 'ciyu-badge ciyu-badge--accent'
-          : 'ciyu-badge ciyu-badge--neutral',
+          ? 'ciyu-meta-plain ciyu-meta-plain--accent'
+          : 'ciyu-meta-plain',
         tsLevel === 'sentence'
           ? '句级时间戳'
           : clip.hasGroupClip
@@ -882,7 +889,7 @@ export function createListeningIntensiveView(
             const targetQ = activeGroup.questions.find((q) => q.number === firstQNo);
             const qJump = el(
               'button',
-              'ciyu-mini-btn',
+              'ciyu-meta-link',
               `对应第 ${seg.questionNumbers.join('、')} 题`
             );
             qJump.type = 'button';
@@ -2079,11 +2086,14 @@ export function createListeningIntensiveView(
       player.append(mainRow, toolsRow);
       root.appendChild(player);
 
+      preReadTimerEl = null;
       if (preReadRemainingSec > 0 && activeGroup) {
         const preBar = el('div', 'ciyu-listening-scaffold-bar ciyu-listening-scaffold-bar--preread');
         const lead = el('div', 'ciyu-scaffold-lead');
+        const timerSpan = el('span', 'ciyu-scaffold-timer', `${preReadRemainingSec}s`);
+        preReadTimerEl = timerSpan;
         lead.append(
-          el('span', 'ciyu-scaffold-timer', `${preReadRemainingSec}s`),
+          timerSpan,
           el('span', undefined, '考场预读中：快速扫读选项差异词并预测话题，归零后自动开播')
         );
         const acts = el('div', 'ciyu-paper-actions');
@@ -2629,6 +2639,14 @@ export function createListeningIntensiveView(
         activeEl.isContentEditable)
     ) {
       return;
+    }
+    // 双栏并存保护：若右侧「今日复习」正处于可见态且当前焦点不在精听面板内，将 Space / R 优先让渡给复习卡片
+    const reviewPane = root.ownerDocument?.querySelector<HTMLElement>('.ciyu-review-view');
+    if (reviewPane && !reviewPane.hidden) {
+      const rr = reviewPane.getBoundingClientRect();
+      if (rr.width > 0 && rr.height > 0 && (!activeEl || !root.contains(activeEl))) {
+        return;
+      }
     }
     if (e.code === 'Space' || e.key === ' ') {
       e.preventDefault();

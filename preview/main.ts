@@ -653,7 +653,7 @@ const app = document.getElementById('preview-app')!;
 
 const toolbar = el('header', 'pv-toolbar');
 const leftGroup = el('div', 'pv-group');
-leftGroup.appendChild(el('span', 'pv-title', '词屿 v0.5 · 六级全链路闭环预览'));
+leftGroup.appendChild(el('span', 'pv-title', '词屿 · 全链路交互预览'));
 const makePvBtn = (text: string, attrs: Record<string, string>) => {
   const b = el('button', 'pv-btn', text);
   b.type = 'button';
@@ -1530,7 +1530,21 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
       syncAll();
     },
   },
-  review: {},
+  review: {
+    onChangeMode(mode) {
+      sidebarState.review = { ...sidebarState.review, mode, revealed: false };
+      syncAll();
+    },
+    onReveal() {
+      sidebarState.review = { ...sidebarState.review, revealed: true };
+      syncAll();
+    },
+    onRate(_id, rating) {
+      logEvent('review.onRate', { rating });
+      sidebarState.review = { ...sidebarState.review, revealed: false };
+      syncAll();
+    },
+  },
   archive: {},
   settings: {
     onToggleLiquidGlass(enabled) {

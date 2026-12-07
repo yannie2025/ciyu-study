@@ -2388,16 +2388,47 @@ class StudyView extends ItemView {
   props() {
     const due = this.plugin.dueCards();
     const settings = this.plugin.modelUi.props();
-    const items = [...this.plugin.cards].sort((a, b) => b.created - a.created).map(card => ({
-      id: card.id, word: card.term, phonetic: card.pronunciation, partOfSpeech: card.partOfSpeech,
-      meaningZh: card.translation,
-      countability: Array.isArray(card.countability) && card.countability.length ? card.countability : undefined,
-      sourceSentence: card.context, sourceNotePath: card.source,
-      sourceNoteTitle: card.source?.split('/').pop(), nextReviewLabel: '下次 ' + reviewTimestamp(card.due),
-      dueToday: card.due <= Date.now(), createdAt: new Date(card.created).toISOString(),
-      searchableDetails: [...(card.countability || []), ...(card.derivatives || []), ...(card.phrases || [])],
-      isSpeaking: this.plugin.spokenTerm === card.term,
-    }));
+    const nowDay = localDay();
+    const vocabCacheKey = `${this.plugin.cards.length}|${due.length}|${this.plugin.spokenTerm || ''}|${nowDay}`;
+    let items;
+    if (
+      this._cachedVocabItems &&
+      this._cachedVocabCardsRef === this.plugin.cards &&
+      this._cachedVocabKey === vocabCacheKey
+    ) {
+      items = this._cachedVocabItems;
+    } else {
+      const nowMs = Date.now();
+      items = [...this.plugin.cards].sort((a, b) => b.created - a.created).map(card => ({
+        id: card.id, word: card.term, phonetic: card.pronunciation, partOfSpeech: card.partOfSpeech,
+        meaningZh: card.translation,
+        countability: Array.isArray(card.countability) && card.countability.length ? card.countability : undefined,
+        sourceSentence: card.context, sourceNotePath: card.source,
+        sourceNoteTitle: card.source?.split('/').pop(), nextReviewLabel: '下次 ' + reviewTimestamp(card.due),
+        dueToday: card.due <= nowMs, createdAt: new Date(card.created).toISOString(),
+        searchableDetails: [...(card.countability || []), ...(card.derivatives || []), ...(card.phrases || [])],
+        isSpeaking: this.plugin.spokenTerm === card.term,
+      }));
+      this._cachedVocabCardsRef = this.plugin.cards;
+      this._cachedVocabKey = vocabCacheKey;
+      this._cachedVocabItems = items;
+    }
+    const review = (this.tab === 'review' || !this._cachedReviewProps)
+      ? (this._cachedReviewProps = this.reviewProps(due))
+      : this._cachedReviewProps;
+    let examSlice = {};
+    if (this.plugin.cet6Controller) {
+      if (this.tab === 'exams' || !this._cachedExamSlice) {
+        this._cachedExamSlice = {
+          examSubView: this.plugin.cet6Controller.subView,
+          examBank: this.plugin.cet6Controller.examBankProps(),
+          examWorkspace: this.plugin.cet6Controller.examWorkspaceProps(),
+          listening: this.plugin.cet6Controller.listeningProps(false),
+          mistakes: this.plugin.cet6Controller.mistakesProps(),
+        };
+      }
+      examSlice = this._cachedExamSlice;
+    }
     return {
       activeTab: this.tab,
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
@@ -2411,7 +2442,7 @@ class StudyView extends ItemView {
         dueTodayCount: due.length,
         typography: normalizeStudyTypography(this.plugin.settings.studyTypography),
       },
-      review: this.reviewProps(due),
+      review,
       archive: {
         groups: this.groups,
         typography: normalizeStudyTypography(this.plugin.settings.studyTypography),
@@ -2433,13 +2464,7 @@ class StudyView extends ItemView {
       settings: this.requestedSettingsCategory
         ? { ...settings, requestedCategory: this.requestedSettingsCategory }
         : settings,
-      ...(this.plugin.cet6Controller ? {
-        examSubView: this.plugin.cet6Controller.subView,
-        examBank: this.plugin.cet6Controller.examBankProps(),
-        examWorkspace: this.plugin.cet6Controller.examWorkspaceProps(),
-        listening: this.plugin.cet6Controller.listeningProps(false),
-        mistakes: this.plugin.cet6Controller.mistakesProps(),
-      } : {}),
+      ...examSlice,
     };
   }
 

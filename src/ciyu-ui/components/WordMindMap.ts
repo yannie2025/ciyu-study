@@ -431,9 +431,7 @@ export function buildWordMindMapCompactCard(opts: WordMindMapCompactOptions): HT
     miniLegend.appendChild(item);
   }
 
-  const expandBadge = el('span', 'ciyu-og-mini-cta');
-  expandBadge.append(createIcon('maximize-2', 'sm'), el('span', undefined, '全屏星图'));
-  previewBtn.append(miniLegend, expandBadge);
+  previewBtn.appendChild(miniLegend);
   section.appendChild(previewBtn);
 
   // 4. 侧栏四维精简词胶囊（单击词条原地展开操作条：添加到派生词 / 跳转到此词）

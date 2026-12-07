@@ -394,6 +394,7 @@ export function createCiyuSidebar(
   let lastRenderedDictKey: string | undefined;
   let lastRenderedNotesKey: string | undefined;
   const dirtyPanels = new Set<string>();
+  const lastPanelSigs: Partial<Record<string, string>> = {};
 
   examsPanel.append(examSubNav, wideCompanionCard, legacyExamsCard);
   const archivePanel = el('section', 'ciyu-notes-view');
@@ -687,7 +688,25 @@ export function createCiyuSidebar(
       }
     }
 
-    const differs = (a: unknown, b: unknown) => JSON.stringify(a) !== JSON.stringify(b);
+    const differs = (a: unknown, b: unknown) => {
+      if (a === b) return false;
+      return JSON.stringify(a) !== JSON.stringify(b);
+    };
+    const panelChanged = (key: string, prev: unknown, next: unknown): boolean => {
+      if (prev !== next) {
+        const nextSig = JSON.stringify(next);
+        if (lastPanelSigs[key] === nextSig) return false;
+        lastPanelSigs[key] = nextSig;
+        return true;
+      }
+      const nextSig = JSON.stringify(next);
+      if (lastPanelSigs[key] !== nextSig) {
+        lastPanelSigs[key] = nextSig;
+        return true;
+      }
+      return false;
+    };
+    void differs;
     const visiblePanelId = inSettings ? 'settings' : props.activeTab;
 
     // 仅在当前处于「题库」页签时按需渲染/更新当前子视图，避免后台空转重建 DOM
@@ -829,11 +848,19 @@ export function createCiyuSidebar(
       callbacks.renderNotes?.(notesHost);
     }
 
-    if (!previous) return;
+    if (!previous) {
+      lastPanelSigs.lookup = JSON.stringify(props.lookup);
+      lastPanelSigs.vocabulary = JSON.stringify(props.vocabulary);
+      lastPanelSigs.review = JSON.stringify(props.review);
+      lastPanelSigs.archive = JSON.stringify(props.archive);
+      lastPanelSigs.settings = JSON.stringify(props.settings);
+      return;
+    }
 
     // 仅立即刷新当前可见页签；隐藏页签先标脏，切到该页签时再刷新
     if (visiblePanelId === 'lookup') {
-      if (dirtyPanels.delete('lookup') || differs(previous.lookup, props.lookup)) {
+      if (dirtyPanels.delete('lookup') || panelChanged('lookup', previous.lookup, props.lookup)) {
+        lastPanelSigs.lookup = JSON.stringify(props.lookup);
         lookupHandle.update(props.lookup);
       }
     } else if (previous.lookup !== props.lookup) {
@@ -841,7 +868,8 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'vocabulary') {
-      if (dirtyPanels.delete('vocabulary') || differs(previous.vocabulary, props.vocabulary)) {
+      if (dirtyPanels.delete('vocabulary') || panelChanged('vocabulary', previous.vocabulary, props.vocabulary)) {
+        lastPanelSigs.vocabulary = JSON.stringify(props.vocabulary);
         vocabHandle.update(props.vocabulary);
       }
     } else if (previous.vocabulary !== props.vocabulary) {
@@ -849,7 +877,8 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'review') {
-      if (dirtyPanels.delete('review') || differs(previous.review, props.review)) {
+      if (dirtyPanels.delete('review') || panelChanged('review', previous.review, props.review)) {
+        lastPanelSigs.review = JSON.stringify(props.review);
         reviewHandle.update(props.review);
       }
     } else if (previous.review !== props.review) {
@@ -857,7 +886,8 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'archive') {
-      if (dirtyPanels.delete('archive') || differs(previous.archive, props.archive)) {
+      if (dirtyPanels.delete('archive') || panelChanged('archive', previous.archive, props.archive)) {
+        lastPanelSigs.archive = JSON.stringify(props.archive);
         archiveHandle.update(props.archive);
       }
     } else if (previous.archive !== props.archive) {
@@ -868,8 +898,9 @@ export function createCiyuSidebar(
       if (
         dirtyPanels.delete('settings') ||
         previous.activeTab !== props.activeTab ||
-        differs(previous.settings, props.settings)
+        panelChanged('settings', previous.settings, props.settings)
       ) {
+        lastPanelSigs.settings = JSON.stringify(props.settings);
         settingsHandle.update({
           ...props.settings,
           dictionarySlot: dictionaryPanel,

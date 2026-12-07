@@ -188,12 +188,22 @@ module.exports = class CiyuPlugin extends Plugin {
       });
       menu.showAtMouseEvent(event);
     });
+    const hasActiveTextSelection = () => {
+      try {
+        const sel = document.getSelection?.();
+        return Boolean(sel && !sel.isCollapsed && sel.toString().trim());
+      } catch {
+        return true;
+      }
+    };
     this.registerDomEvent(document, 'mouseup', event => {
+      if (!hasActiveTextSelection()) return;
       window.requestAnimationFrame(() => {
         if (!this.lifecycle.signal.aborted) this.showSelectionButton(event);
       });
     });
     this.registerDomEvent(document, 'dblclick', event => {
+      if (!hasActiveTextSelection()) return;
       window.requestAnimationFrame(() => {
         if (!this.lifecycle.signal.aborted) this.showSelectionButton(event);
       });

@@ -749,6 +749,8 @@ export interface SettingsViewCallbacks {
   onGlassOpacityChange?: (opacityPercent: number) => void;
   onSelectColorTheme?: (themeId: CiyuColorThemeId) => void;
   onCustomThemeChange?: (colors: CiyuCustomThemeColors) => void;
+  /** 按需从插件目录异步读取完整 CHANGELOG.md，避免冷启动解析全部历史日志 */
+  onLoadFullChangelog?: () => Promise<string | null>;
 }
 
 /* ==================== 7. 六级闭环学习（题库一键下载 / 忠实原卷 / 听力三模对照精听 / 错题双向块跳转） ==================== */
