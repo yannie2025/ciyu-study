@@ -5,16 +5,23 @@ const {
 const randomUUID = createUuid;
 
 class Notice {
-  constructor(message, duration) {
+  constructor(message, durationOrOpts) {
     const ui = typeof CiyuUI !== 'undefined' ? CiyuUI : null;
+    const opts =
+      durationOrOpts && typeof durationOrOpts === 'object'
+        ? durationOrOpts
+        : { duration: durationOrOpts };
     if (typeof document !== 'undefined' && document.body && ui?.showCiyuToast) {
-      const handle = ui.showCiyuToast(String(message ?? ''), { duration });
+      const handle = ui.showCiyuToast(String(message ?? ''), opts);
       if (handle) {
         this._handle = handle;
         return;
       }
     }
-    this._fallback = new ObsidianNotice(message, duration);
+    this._fallback = new ObsidianNotice(
+      message,
+      typeof opts.duration === 'number' ? opts.duration : undefined
+    );
   }
   hide() {
     this._handle?.hide();
@@ -29,6 +36,124 @@ class Notice {
 
 const VIEW = 'ciyu-study';
 const MAX_SELECTION = 20000;
+
+const WORD_WISE_SKIP_TAGS = new Set([
+  'CODE', 'PRE', 'A', 'KBD', 'SCRIPT', 'STYLE', 'BUTTON', 'INPUT', 'TEXTAREA',
+  'SELECT', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'RUBY', 'RT', 'RP', 'SVG', 'MATH',
+]);
+const AUDIT_STOP_WORDS = new Set([
+  'the', 'and', 'for', 'that', 'with', 'this', 'from', 'have', 'are', 'was', 'were',
+  'been', 'has', 'had', 'not', 'but', 'you', 'your', 'they', 'their', 'them', 'she',
+  'her', 'his', 'him', 'its', 'our', 'who', 'what', 'when', 'where', 'which', 'will',
+  'would', 'could', 'should', 'can', 'may', 'might', 'into', 'about', 'over', 'after',
+  'before', 'more', 'most', 'some', 'such', 'than', 'then', 'there', 'here', 'also',
+  'only', 'just', 'very', 'much', 'many', 'make', 'made', 'like', 'time', 'well',
+  'even', 'back', 'good', 'each', 'both', 'other', 'does', 'did', 'done', 'being',
+]);
+
+function compactWordWiseGloss(rawTranslation) {
+  const first = String(rawTranslation || '')
+    .split(/\r?\n/u)
+    .map(s => s.trim())
+    .find(Boolean) || '';
+  if (!first) return '';
+  const body = first
+    .replace(/^(?:n|v|vt|vi|a|adj|ad|adv|prep|conj|pron|art|num|int|aux|modal|pl|abbr)\.\s*/iu, '')
+    .replace(/^\[[^\]]+\]\s*/u, '')
+    .replace(/[（(][^）)]*[）)]/gu, '')
+    .split(/[,，;；、]/u)[0]
+    .trim();
+  if (!body) return '';
+  return body.length > 6 ? body.slice(0, 6) : body;
+}
+
+function shouldAnnotateWordWise(word, level, cardMap, metaMap, knownSet = null) {
+  if (!level || level === 'off') return false;
+  const low = String(word || '').toLowerCase();
+  if (!/^[a-z]{4,24}$/u.test(low)) return false;
+  if (knownSet && knownSet.has(low)) return false;
+  const card = cardMap?.get(low);
+  if (card) {
+    const stability = Number(card.fsrs?.stability || 0);
+    // 已稳定掌握（stability >= 21 天）的词不再标注，保持阅读清爽
+    if (stability >= 21) return false;
+    return true;
+  }
+  if (level === 'vocab') return false;
+  const rec = metaMap?.[low];
+  if (!Array.isArray(rec) || rec.length < 3) return false;
+  const [collinsStar, examMask, freqRank] = rec;
+  if (collinsStar >= 5 || (freqRank > 0 && freqRank <= 1200) || (examMask & 1) !== 0) return false;
+  if (level === 'cet6') {
+    return (examMask & (8 | 16 | 32 | 64 | 128 | 256)) !== 0 && (examMask & (1 | 2 | 4)) === 0;
+  }
+  if (level === 'cet4') {
+    return (examMask & (4 | 8 | 16 | 32 | 64 | 128 | 256)) !== 0;
+  }
+  return false;
+}
+
+function analyzeEnglishNoteReadability(content, cards = [], metaMap = null, notePath = '', noteTitle = '') {
+  const stripped = String(content || '')
+    .replace(/^---[\s\S]*?---\r?\n/u, ' ')
+    .replace(/```[\s\S]*?```/gu, ' ')
+    .replace(/`[^`]+`/gu, ' ')
+    .replace(/https?:\/\/\S+/giu, ' ')
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/gu, '$2')
+    .replace(/\[\[([^\]]+)\]\]/gu, '$1')
+    .replace(/!\[[^\]]*\]\([^)]*\)/gu, ' ');
+  const tokens = stripped.match(/[A-Za-z][A-Za-z'-]{2,32}/gu) || [];
+  if (tokens.length < 40) return null;
+
+  const cardByNorm = new Map();
+  const now = Date.now();
+  for (const c of Array.isArray(cards) ? cards : []) {
+    const k = dictionaryKey(c?.term || '');
+    if (k) cardByNorm.set(k, c);
+  }
+
+  const unique = new Set();
+  const dueInNote = new Set();
+  const advancedNew = new Set();
+  for (const raw of tokens) {
+    const low = raw.toLowerCase().replace(/^'+|'+$/gu, '');
+    if (!/^[a-z]{3,28}$/u.test(low)) continue;
+    unique.add(low);
+    if (AUDIT_STOP_WORDS.has(low)) continue;
+    const card = cardByNorm.get(low);
+    if (card) {
+      const stability = Number(card.fsrs?.stability || 0);
+      if (card.due <= now || stability < 14) dueInNote.add(low);
+      continue;
+    }
+    if (metaMap && Array.isArray(metaMap[low])) {
+      const [star, mask, rank] = metaMap[low];
+      const isAdvExam = (mask & (8 | 16 | 32 | 64 | 128 | 256)) !== 0 && (mask & (1 | 2)) === 0;
+      const isRare = (star > 0 && star <= 3) && (rank === 0 || rank > 3500);
+      if (isAdvExam || isRare) advancedNew.add(low);
+    }
+  }
+  return {
+    notePath,
+    noteTitle,
+    wordCount: tokens.length,
+    uniqueCount: unique.size,
+    dueVocabCount: dueInNote.size,
+    advancedNewCount: advancedNew.size,
+  };
+}
+
+function extractAudioClipFromElement(el) {
+  const host = el?.closest?.('[data-ciyu-paper-id][data-start-sec][data-end-sec]');
+  if (!host) return null;
+  return normalizeAudioClip({
+    paperId: host.getAttribute('data-ciyu-paper-id'),
+    paperTitle: host.getAttribute('data-ciyu-paper-title') || '',
+    startSec: Number(host.getAttribute('data-start-sec')),
+    endSec: Number(host.getAttribute('data-end-sec')),
+    sentenceEn: host.getAttribute('data-sentence-en') || host.textContent?.trim() || '',
+  });
+}
 
 module.exports = class CiyuPlugin extends Plugin {
   async onload() {
@@ -164,6 +289,22 @@ module.exports = class CiyuPlugin extends Plugin {
       this.cet6Controller.notify();
     } });
     this.addCommand({ id: 'open-dictionaries', name: '打开词库', callback: () => this.showStudy('dictionaries').catch(reportError) });
+    this.addCommand({
+      id: 'toggle-word-wise',
+      name: '切换行间伴读（Word Wise）',
+      callback: async () => {
+        const order = ['off', 'vocab', 'cet6', 'cet4'];
+        const labels = { off: '已关闭', vocab: '生词本未掌握词', cet6: '六级及进阶词', cet4: '四级及以上' };
+        const cur = this.settings.wordWiseLevel || 'off';
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        await this.commit(draft => { draft.settings.wordWiseLevel = next; }, ['settings']);
+        this.refreshReadingViewsForWordWise();
+        new Notice(`行间伴读（Word Wise）：${labels[next]}`);
+      },
+    });
+    if (typeof this.registerMarkdownPostProcessor === 'function') {
+      this.registerMarkdownPostProcessor((el, ctx) => this.applyWordWisePostProcess(el, ctx));
+    }
     if (detectPlatform().isMacDesktop) {
       this.addCommand({
         id: 'capture-image-ocr',
@@ -248,6 +389,9 @@ module.exports = class CiyuPlugin extends Plugin {
         callback: () => void this.ipadPencil?.setReadingLock(!this.ipadPencil.readingLock),
       });
     }
+    if (!detectPlatform().isMobile) {
+      this.mountDesktopAltHoverPeek();
+    }
     void this.modelUi?.check?.();
     if (this.settings.autoCheckUpdates !== false && (this.settings.githubRepo || DEFAULT_SETTINGS.githubRepo)) {
       this.updateCheckTimer = window.setTimeout(() => {
@@ -283,6 +427,7 @@ module.exports = class CiyuPlugin extends Plugin {
     }
     this.lifecycle?.abort();
     this.removeReadingButton();
+    this.hideDesktopAltHoverPeek();
     this.closeSelection();
     this.modelUi?.destroy();
     this.cet6Controller?.destroy();
@@ -324,6 +469,7 @@ module.exports = class CiyuPlugin extends Plugin {
       leaf.view.refresh?.(panels);
     }
     if (panels.includes('settings')) this.refreshWideCet6Views();
+    if (panels.includes('dictionaries')) this.modelUi?.notify?.();
     if (panels.includes('lookup') || panels.includes('settings')) this.selectionPopup?.render();
   }
 
@@ -390,7 +536,11 @@ module.exports = class CiyuPlugin extends Plugin {
     const cleanTerm = normalizeStructuredSelection(term, MAX_SELECTION);
     if (!cleanTerm) return;
     this.ipadPencil?.clearOverlaysOnLookup?.();
-    const session = new LookupSession(this, cleanTerm, clean(sentence, 420));
+    const session = new LookupSession(this, {
+      term: cleanTerm,
+      context: clean(sentence, 420),
+      view: this.noteView(),
+    });
     await this.showStudy('lookup', session);
     await session.search(cleanTerm, false, false, isSentenceQuery(cleanTerm));
   }
@@ -463,14 +613,21 @@ module.exports = class CiyuPlugin extends Plugin {
     this.removeReadingButton();
     const button = document.body.createDiv({
       cls: 'ciyu-ui ciyu-selection-button',
-      attr: { role: 'group' },
+      attr: { role: 'group', 'aria-label': '词屿划词快捷栏' },
     });
     const lookupBtn = button.createEl('button', {
       cls: 'ciyu-selection-pill-action',
-      attr: { type: 'button' },
+      attr: { type: 'button', title: '打开词屿释义浮窗（按住 ⌥/Alt 划词可直出）' },
     });
     lookupBtn.append(CiyuUI.createIcon('languages', 'sm'));
-    lookupBtn.createSpan({ text: '翻译选中内容' });
+    lookupBtn.createSpan({ text: '翻译' });
+
+    const quickArchiveBtn = button.createEl('button', {
+      cls: 'ciyu-selection-pill-action ciyu-selection-pill-action--archive',
+      attr: { type: 'button', title: '不打开浮窗，直接归档到今日笔记' },
+    });
+    quickArchiveBtn.append(CiyuUI.createIcon('calendar-plus', 'sm'));
+    quickArchiveBtn.createSpan({ text: '归档' });
 
     const quickAddBtn = button.createEl('button', {
       cls: 'ciyu-selection-pill-action ciyu-selection-pill-action--add',
@@ -479,25 +636,50 @@ module.exports = class CiyuPlugin extends Plugin {
     quickAddBtn.append(CiyuUI.createIcon('bookmark', 'sm'));
     quickAddBtn.createSpan({ text: '+ 生词' });
 
-    const x = Math.max(8, Math.min(window.innerWidth - 230, (point?.x ?? 24) + 10));
-    const y = Math.max(8, Math.min(window.innerHeight - 44, (point?.y ?? 24) + 10));
+    const speakBtn = button.createEl('button', {
+      cls: 'ciyu-selection-pill-action ciyu-selection-pill-action--icon',
+      attr: { type: 'button', title: '朗读选中词句', 'aria-label': '朗读选中词句' },
+    });
+    speakBtn.append(CiyuUI.createIcon('volume-2', 'sm'));
+
+    const pillEstW = 248;
+    const pillEstH = 36;
+    const hasRect = point && typeof point.top === 'number' && typeof point.bottom === 'number';
+    const centerX = hasRect && typeof point.centerX === 'number'
+      ? point.centerX - pillEstW / 2
+      : (point?.x ?? 24);
+    const x = Math.max(8, Math.min(window.innerWidth - pillEstW - 8, Math.round(centerX)));
+    // 默认锚定在选区正上方 8px 避开下方阅读流，顶部空间不足时自动翻折到选区下方
+    const preferTop = hasRect ? point.top - pillEstH - 8 : (point?.y ?? 64) - pillEstH - 12;
+    const fallbackBottom = hasRect ? point.bottom + 8 : (point?.y ?? 24) + 10;
+    const y = preferTop >= 10
+      ? Math.round(preferTop)
+      : Math.max(8, Math.min(window.innerHeight - pillEstH - 8, Math.round(fallbackBottom)));
+
     button.style.left = x + 'px';
     button.style.top = y + 'px';
     button.addEventListener('mousedown', mouse => mouse.preventDefault());
     button.addEventListener('mouseup', mouse => mouse.stopPropagation());
     lookupBtn.addEventListener('click', () => {
       this.removeReadingButton();
-      this.lookup({ ...selected, point: { x, y } });
+      this.lookup({ ...selected, point: { x, y: hasRect ? point.bottom + 6 : y + pillEstH + 6 } });
+    });
+    quickArchiveBtn.addEventListener('click', () => {
+      this.removeReadingButton();
+      void this.quickArchiveSelection(selected).catch(reportError);
     });
     quickAddBtn.addEventListener('click', () => {
       this.removeReadingButton();
       void this.quickAddSelection(selected).catch(reportError);
     });
+    speakBtn.addEventListener('click', () => {
+      void Promise.resolve(this.speak(selected.term)).catch(reportError);
+    });
     this.selectionButton = button;
     this.selectionView = view;
   }
 
-  showSelectionPillForProse(term, context, rect) {
+  showSelectionPillForProse(term, context, rect, audioClip = null) {
     if (this.selectionPopup) {
       this.removeReadingButton();
       return;
@@ -505,10 +687,15 @@ module.exports = class CiyuPlugin extends Plugin {
     const cleaned = String(term || '').trim();
     if (!cleaned) return;
     const point = rect
-      ? { x: rect.left, y: rect.bottom }
+      ? { x: rect.left, y: rect.bottom, top: rect.top, bottom: rect.bottom, centerX: rect.left + rect.width / 2 }
       : { x: window.innerWidth / 2 - 110, y: window.innerHeight / 3 };
     this._lastProsePillStamp = Date.now();
-    this.mountSelectionPill({ term: cleaned, context: context || cleaned, view: null }, point, null);
+    this.mountSelectionPill({
+      term: cleaned,
+      context: context || cleaned,
+      view: null,
+      audioClip: normalizeAudioClip(audioClip),
+    }, point, null);
   }
 
   showSelectionButton(event) {
@@ -538,8 +725,21 @@ module.exports = class CiyuPlugin extends Plugin {
         return;
       }
       const rect = domSel.rangeCount > 0 ? domSel.getRangeAt(0).getBoundingClientRect() : null;
-      const point = rect && rect.width ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY };
-      this.mountSelectionPill({ term, context: proseHost.textContent?.trim() || term, view: null }, point, null);
+      const point = rect && rect.width
+        ? { x: rect.left, y: rect.bottom, top: rect.top, bottom: rect.bottom, centerX: rect.left + rect.width / 2 }
+        : { x: event.clientX, y: event.clientY };
+      const audioClip = extractAudioClipFromElement(anchorEl || targetEl);
+      const selectedPayload = {
+        term,
+        context: proseHost.textContent?.trim() || term,
+        view: null,
+        audioClip,
+      };
+      if (event.altKey) {
+        this.lookup({ ...selectedPayload, point: { x: point.x, y: point.y } });
+        return;
+      }
+      this.mountSelectionPill(selectedPayload, point, null);
       return;
     }
 
@@ -568,7 +768,14 @@ module.exports = class CiyuPlugin extends Plugin {
     const rect = domSel && domSel.rangeCount > 0 && !domSel.isCollapsed
       ? domSel.getRangeAt(0).getBoundingClientRect()
       : null;
-    const point = rect && rect.width ? { x: rect.left, y: rect.bottom } : { x: event.clientX, y: event.clientY };
+    const point = rect && rect.width
+      ? { x: rect.left, y: rect.bottom, top: rect.top, bottom: rect.bottom, centerX: rect.left + rect.width / 2 }
+      : { x: event.clientX, y: event.clientY };
+    // 按住 Option/Alt 划词直出释义浮窗（零点击模式）
+    if (event.altKey) {
+      this.lookup({ ...selected, point: { x: point.x, y: point.y } });
+      return;
+    }
     this.mountSelectionPill(selected, point, view);
   }
 
@@ -799,7 +1006,9 @@ module.exports = class CiyuPlugin extends Plugin {
     if (!this.studyFiles().includes(file) && !this.archiveFiles().includes(file)) throw new Error('该笔记不属于词屿管理。');
     await this.moveStudyNoteToTrash(file);
     this.noteChange({ file, restorePath: original });
-    new Notice('已移到词屿回收站。');
+    new Notice('已移到词屿回收站', {
+      action: { label: '撤销', onClick: () => void this.undoNote().catch(reportError) },
+    });
   }
 
   async undoNote() {
@@ -926,6 +1135,8 @@ module.exports = class CiyuPlugin extends Plugin {
       new Notice(`「${entry.term}」已在生词本中`);
       return 'duplicate';
     }
+    const clip = normalizeAudioClip(options?.audioClip);
+    if (clip && !entry.audioClip) entry = entryFields({ ...entry, audioClip: clip });
     await this.addCard(entry, source);
     const shortMeaning = entry.translation.split(/\r?\n/u)[0].slice(0, 36);
     new Notice(`✓ 已加入生词本：${entry.term} — ${shortMeaning}`);
@@ -944,8 +1155,77 @@ module.exports = class CiyuPlugin extends Plugin {
     });
   }
 
+  async quickArchiveSelection(options) {
+    const rawTerm = clean(options?.term || '', MAX_SELECTION);
+    if (!rawTerm) throw new Error('请先选中要归档到今日的单词或短语。');
+    const context = this.settings.useContext ? clean(options?.context || '', 1200) : '';
+    const source = options?.view?.file?.path || this.noteView()?.file?.path || '';
+
+    let entry = null;
+    const dictMatch = !isSentenceQuery(rawTerm) ? await this.dictionaries?.findAnyPack(rawTerm, context) : null;
+    if (dictMatch) {
+      entry = dictMatch.entry;
+    } else {
+      try {
+        const translated = await translateWithModel(
+          this.settings,
+          rawTerm,
+          context,
+          undefined,
+          false,
+          isSentenceQuery(rawTerm)
+        );
+        entry = entryFields({ ...translated, term: rawTerm, context });
+      } catch {
+        this.editEntry(entryFields({ term: rawTerm, context }), saved => this.archive(saved, source));
+        return 'manual';
+      }
+    }
+
+    const existingBefore = await this.findArchivedWord?.(entry.term);
+    const clip = normalizeAudioClip(options?.audioClip);
+    if (clip && !entry.audioClip) entry = entryFields({ ...entry, audioClip: clip });
+    await this.archive(entry, source);
+    const currentHit = await this.findArchivedWord?.(entry.term);
+    if (existingBefore?.isToday) {
+      this.notifyArchiveWithJump(`「${entry.term}」已在今日归档中，已合并更新。`, currentHit || existingBefore);
+    } else {
+      this.notifyArchiveWithJump(`✓ 已归档到今日：${entry.term}`, currentHit);
+    }
+    return 'archived';
+  }
+
   removeCard(id) {
-    return this.commit(draft => { draft.cards = draft.cards.filter(card => card.id !== id); });
+    const snapshot = this.cards.find(card => card.id === id);
+    const snapshotIndex = this.cards.findIndex(card => card.id === id);
+    return this.commit(draft => {
+      draft.cards = draft.cards.filter(card => card.id !== id);
+    }).then(() => {
+      if (snapshot) {
+        const cloned = structuredClone(snapshot);
+        new Notice(`已删除生词「${cloned.term}」`, {
+          duration: 7000,
+          action: {
+            label: '撤销',
+            onClick: () => void this.restoreCard(cloned, snapshotIndex).catch(reportError),
+          },
+        });
+      }
+    });
+  }
+
+  restoreCard(card, index = -1) {
+    if (!card?.id) return Promise.resolve();
+    return this.commit(draft => {
+      if (draft.cards.some(item => item.id === card.id)) return;
+      if (index >= 0 && index <= draft.cards.length) {
+        draft.cards.splice(index, 0, card);
+      } else {
+        draft.cards.push(card);
+      }
+    }).then(() => {
+      new Notice(`已恢复生词「${card.term}」`);
+    });
   }
 
   reviewScheduleOptions() {
@@ -1398,6 +1678,7 @@ module.exports = class CiyuPlugin extends Plugin {
   }
 
   stopSpeech() {
+    this.cet6Controller?.stopAudioSlice?.();
     this.speechSeq = (this.speechSeq || 0) + 1;
     const oldAudio = this.speechAudio;
     this.speechAudio = null;
@@ -1593,6 +1874,397 @@ module.exports = class CiyuPlugin extends Plugin {
     });
     child.stdin.on('error', () => {});
     child.stdin.end(term + '\n', 'utf8');
+  }
+
+  async auditActiveNote(file) {
+    if (!(file instanceof TFile) || file.extension !== 'md') return null;
+    if (this.settings.archiveFolder && file.path.startsWith(this.settings.archiveFolder + '/')) return null;
+    const mtime = Number(file.stat?.mtime || 0);
+    const cache = this._noteAuditCache;
+    if (cache && cache.path === file.path && cache.mtime === mtime && cache.cardCount === this.cards.length) {
+      return cache.result;
+    }
+    let content = '';
+    try {
+      content = this.app.vault.cachedRead
+        ? await this.app.vault.cachedRead(file)
+        : await this.app.vault.read(file);
+    } catch {
+      return null;
+    }
+    const metaMap = await this.dictionaries?.loadWordMeta?.().catch(() => null);
+    const result = analyzeEnglishNoteReadability(content, this.cards, metaMap, file.path, file.basename || file.name);
+    this._noteAuditCache = { path: file.path, mtime, cardCount: this.cards.length, result };
+    return result;
+  }
+
+  async markWordWiseKnown(term) {
+    const low = dictionaryKey(String(term || ''));
+    if (!low || !/^[a-z]{3,32}$/u.test(low)) return false;
+    // 0ms 立即在所有已打开阅读视图中拆除该词的 <ruby> 注释，无需等待整页重排
+    try {
+      const rubies = document.querySelectorAll('.ciyu-ww-ruby[data-ciyu-word]');
+      for (const ruby of rubies) {
+        if (String(ruby.dataset?.ciyuWord || '').toLowerCase() === low) {
+          const text = document.createTextNode(ruby.dataset.ciyuWord || low);
+          ruby.parentNode?.replaceChild(text, ruby);
+        }
+      }
+    } catch {}
+    const existing = new Set((this.settings.wordWiseKnownWords || []).map(w => String(w).toLowerCase()));
+    if (!existing.has(low)) {
+      await this.commit(draft => {
+        const cur = Array.isArray(draft.settings.wordWiseKnownWords) ? draft.settings.wordWiseKnownWords : [];
+        if (!cur.includes(low)) draft.settings.wordWiseKnownWords = [...cur.slice(-1999), low];
+      }, ['settings']);
+    }
+    new Notice(`已将「${low}」标为已掌握，伴读将不再标注`, 2800);
+    return true;
+  }
+
+  async recordCardEncounter(term, sentence, sourcePath) {
+    const norm = dictionaryKey(String(term || ''));
+    const cleanSent = clean(sentence, 420);
+    const cleanSrc = clean(sourcePath, 300);
+    if (!norm || (!cleanSent && !cleanSrc)) return null;
+    const match = this.cards.find(c => dictionaryKey(c.term) === norm);
+    if (!match) return null;
+    // 若与初遇来源完全相同且句首一致则无需重复记录
+    const initSrc = clean(match.source, 300).toLowerCase();
+    const initSent = clean(match.context, 420).toLowerCase().slice(0, 80);
+    const newSrcLow = cleanSrc.toLowerCase();
+    const newSentLow = cleanSent.toLowerCase().slice(0, 80);
+    if (newSrcLow === initSrc && (!newSentLow || newSentLow === initSent)) return null;
+    const existing = normalizeCardEncounters(match.encounters);
+    const sig = `${newSrcLow}::${newSentLow}`;
+    if (existing.some(e => `${e.source.toLowerCase()}::${e.sentence.toLowerCase().slice(0, 80)}` === sig)) {
+      return null;
+    }
+    const nextEncounters = normalizeCardEncounters([
+      { sentence: cleanSent, source: cleanSrc, at: Date.now() },
+      ...existing,
+    ]);
+    await this.commit(draft => {
+      const target = draft.cards.find(c => c.id === match.id);
+      if (target) target.encounters = nextEncounters;
+    }, ['vocabulary', 'review']);
+    const totalCount = nextEncounters.length + 1;
+    if (typeof CiyuUI !== 'undefined' && typeof CiyuUI.showCiyuToast === 'function') {
+      CiyuUI.showCiyuToast(`第 ${totalCount} 次在库内遇见「${match.term}」· 已收录新语境`, {
+        tone: 'info',
+        duration: 2800,
+      });
+    }
+    return totalCount;
+  }
+
+  refreshReadingViewsForWordWise() {
+    for (const leaf of this.app.workspace.getLeavesOfType('markdown') || []) {
+      try {
+        leaf.view?.previewMode?.rerender?.(true);
+      } catch {}
+    }
+  }
+
+  async applyWordWisePostProcess(el, ctx) {
+    const level = this.settings?.wordWiseLevel || 'off';
+    if (level === 'off' || !el || el.closest?.('.ciyu-ui')) return;
+    const srcPath = String(ctx?.sourcePath || '');
+    if (srcPath && this.settings.archiveFolder && srcPath.startsWith(this.settings.archiveFolder + '/')) return;
+
+    const cardMap = new Map();
+    for (const c of this.cards || []) {
+      const k = dictionaryKey(c?.term || '');
+      if (k) cardMap.set(k, c);
+    }
+    const metaMap = level === 'vocab' ? null : await this.dictionaries?.loadWordMeta?.().catch(() => null);
+    if (this.lifecycle?.signal.aborted || !el.isConnected) return;
+
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const textNodes = [];
+    let node;
+    while ((node = walker.nextNode())) {
+      const val = node.nodeValue || '';
+      if (!/[A-Za-z]{4,}/u.test(val)) continue;
+      let parent = node.parentElement;
+      let skip = false;
+      while (parent && parent !== el) {
+        if (
+          WORD_WISE_SKIP_TAGS.has(parent.tagName)
+          || parent.classList?.contains('math')
+          || parent.classList?.contains('MathJax')
+          || parent.classList?.contains('ciyu-ui')
+          || parent.classList?.contains('ciyu-ww-ruby')
+        ) {
+          skip = true;
+          break;
+        }
+        parent = parent.parentElement;
+      }
+      if (!skip) textNodes.push(node);
+    }
+    if (!textNodes.length) return;
+
+    const seenInBlock = new Set();
+    let annotatedCount = 0;
+    const MAX_PER_BLOCK = 40;
+    const knownSet = new Set(
+      (this.settings?.wordWiseKnownWords || []).map(w => String(w || '').toLowerCase())
+    );
+    const candidateWords = new Set();
+    for (const tn of textNodes) {
+      const matches = (tn.nodeValue || '').match(/\b[A-Za-z]{4,24}\b/gu) || [];
+      for (const w of matches) {
+        const low = w.toLowerCase();
+        if (shouldAnnotateWordWise(low, level, cardMap, metaMap, knownSet)) candidateWords.add(low);
+      }
+    }
+    if (!candidateWords.size) return;
+
+    const glossByWord = new Map();
+    for (const low of candidateWords) {
+      const card = cardMap.get(low);
+      if (card?.translation) {
+        const g = compactWordWiseGloss(card.translation);
+        if (g) { glossByWord.set(low, g); continue; }
+      }
+      const hit = await this.dictionaries?.findAnyPack?.(low, '').catch(() => null);
+      if (this.lifecycle?.signal.aborted || !el.isConnected) return;
+      const g = compactWordWiseGloss(hit?.entry?.translation || '');
+      if (g) glossByWord.set(low, g);
+    }
+    if (!glossByWord.size) return;
+
+    for (const tn of textNodes) {
+      if (annotatedCount >= MAX_PER_BLOCK) break;
+      if (!tn.parentNode) continue;
+      const text = tn.nodeValue || '';
+      const re = /\b([A-Za-z]{4,24})\b/gu;
+      let lastIndex = 0;
+      let m;
+      let replaced = false;
+      const frag = document.createDocumentFragment();
+      while ((m = re.exec(text)) !== null) {
+        const word = m[1];
+        const low = word.toLowerCase();
+        const gloss = glossByWord.get(low);
+        if (!gloss || seenInBlock.has(low) || annotatedCount >= MAX_PER_BLOCK) continue;
+        if (m.index > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
+        const ruby = document.createElement('ruby');
+        ruby.className = 'ciyu-ww-ruby';
+        ruby.dataset.ciyuWord = word;
+        const base = document.createElement('span');
+        base.className = 'ciyu-ww-base';
+        base.textContent = word;
+        const rt = document.createElement('rt');
+        rt.className = 'ciyu-ww-rt';
+        rt.textContent = gloss;
+        ruby.append(base, rt);
+        ruby.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const rect = ruby.getBoundingClientRect();
+          const sentence = ruby.closest('p, li, blockquote, td')?.textContent?.trim() || word;
+          this.lookup({ term: word, context: sentence.slice(0, 420), view: this.noteView(), point: { x: rect.left, y: rect.bottom + 6 } });
+        });
+        frag.appendChild(ruby);
+        seenInBlock.add(low);
+        annotatedCount++;
+        lastIndex = m.index + word.length;
+        replaced = true;
+      }
+      if (replaced) {
+        if (lastIndex < text.length) frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+        tn.parentNode.replaceChild(frag, tn);
+      }
+    }
+  }
+
+  extractWordAtClientPoint(x, y) {
+    let textNode = null;
+    let offset = 0;
+    if (typeof document.caretRangeFromPoint === 'function') {
+      const range = document.caretRangeFromPoint(x, y);
+      if (range?.startContainer?.nodeType === 3) {
+        textNode = range.startContainer;
+        offset = range.startOffset;
+      }
+    } else if (typeof document.caretPositionFromPoint === 'function') {
+      const pos = document.caretPositionFromPoint(x, y);
+      if (pos?.offsetNode?.nodeType === 3) {
+        textNode = pos.offsetNode;
+        offset = pos.offset;
+      }
+    }
+    if (!textNode) return null;
+    const text = textNode.nodeValue || '';
+    if (!text || offset < 0 || offset > text.length) return null;
+    const isWordChar = ch => /[A-Za-z'-]/u.test(ch);
+    let idx = offset;
+    if (idx === text.length || !isWordChar(text[idx])) {
+      if (idx > 0 && isWordChar(text[idx - 1])) idx--;
+      else return null;
+    }
+    let start = idx;
+    let end = idx + 1;
+    while (start > 0 && isWordChar(text[start - 1])) start--;
+    while (end < text.length && isWordChar(text[end])) end++;
+    const word = text.slice(start, end).replace(/^['-]+|['-]+$/gu, '');
+    if (!/^[A-Za-z][A-Za-z'-]{1,36}$/u.test(word)) return null;
+    const parentEl = textNode.parentElement;
+    const context = parentEl?.closest?.('p, li, blockquote, td, .cm-line')?.textContent?.trim() || '';
+    return { word, context: context.slice(0, 420) };
+  }
+
+  hideDesktopAltHoverPeek() {
+    if (this._altPeekTimer) {
+      window.clearTimeout(this._altPeekTimer);
+      this._altPeekTimer = null;
+    }
+    this._altPeekSeq = (this._altPeekSeq || 0) + 1;
+    this._altPeekLastWord = '';
+    this._altPeekCard?.remove();
+    this._altPeekCard = null;
+  }
+
+  mountDesktopAltHoverPeek() {
+    this._altPeekCard = null;
+    this._altPeekTimer = null;
+    this._altPeekSeq = 0;
+    this._altPeekLastWord = '';
+    this._altPeekPointerInCard = false;
+
+    this.registerDomEvent(document, 'mousemove', event => {
+      if (this.settings.desktopAltHoverPeek === false) return;
+      if (this.selectionPopup) {
+        if (this._altPeekCard) this.hideDesktopAltHoverPeek();
+        return;
+      }
+      const target = event.target instanceof Element ? event.target : null;
+      if (target && this._altPeekCard?.contains(target)) {
+        this._altPeekPointerInCard = true;
+        return;
+      }
+      this._altPeekPointerInCard = false;
+      // 非 Alt 态或正按住鼠标拖拽（如 Alt+划词），立即取消悬停速览避免冲突
+      if (!event.altKey || event.buttons !== 0) {
+        if (this._altPeekTimer) {
+          window.clearTimeout(this._altPeekTimer);
+          this._altPeekTimer = null;
+        }
+        return;
+      }
+      if (!target || !target.closest('.markdown-preview-view, .markdown-source-view')) return;
+      if (target.closest('.ciyu-ui, input, textarea, select, code, pre, .view-header, .metadata-container')) return;
+
+      const hit = this.extractWordAtClientPoint(event.clientX, event.clientY);
+      if (!hit) return;
+      const norm = hit.word.toLowerCase();
+      if (norm === this._altPeekLastWord && this._altPeekCard) return;
+
+      if (this._altPeekTimer) window.clearTimeout(this._altPeekTimer);
+      const cx = event.clientX;
+      const cy = event.clientY;
+      const seq = ++this._altPeekSeq;
+      this._altPeekTimer = window.setTimeout(async () => {
+        this._altPeekTimer = null;
+        if (seq !== this._altPeekSeq || this.lifecycle?.signal.aborted || this.selectionPopup) return;
+        const match = await this.dictionaries?.findAnyPack?.(hit.word, hit.context).catch(() => null);
+        if (seq !== this._altPeekSeq || !match?.entry || this.selectionPopup) return;
+        const meta = this.dictionaries?.getWordMetaSync?.(hit.word) || null;
+        this._altPeekLastWord = norm;
+        this.renderDesktopAltHoverPeek(match.entry, meta, cx, cy);
+      }, 160);
+    }, { passive: true });
+
+    this.registerDomEvent(document, 'keyup', event => {
+      if (event.key === 'Alt' && !this._altPeekPointerInCard) {
+        this.hideDesktopAltHoverPeek();
+      }
+    });
+    this.registerDomEvent(document, 'mousedown', event => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || !this._altPeekCard?.contains(target)) {
+        this.hideDesktopAltHoverPeek();
+      }
+    });
+    this.registerDomEvent(document, 'keydown', event => {
+      if (event.key === 'Escape' && this._altPeekCard) this.hideDesktopAltHoverPeek();
+    });
+    this.registerDomEvent(document, 'scroll', () => {
+      if (this._altPeekCard) this.hideDesktopAltHoverPeek();
+    }, { capture: true, passive: true });
+  }
+
+  renderDesktopAltHoverPeek(entry, meta, cx, cy) {
+    this._altPeekCard?.remove();
+    const card = document.body.createDiv({
+      cls: 'ciyu-ui ciyu-alt-peek-card',
+      attr: { role: 'dialog', 'aria-label': `快速预览 ${entry.term}` },
+    });
+    const top = card.createDiv({ cls: 'ciyu-alt-peek-head' });
+    top.createSpan({ cls: 'ciyu-alt-peek-word', text: entry.term });
+    if (entry.pronunciation) {
+      const cleanIpa = String(entry.pronunciation).trim().replace(/^\/+|\/+$/gu, '');
+      if (cleanIpa) top.createSpan({ cls: 'ciyu-alt-peek-ipa', text: `/${cleanIpa}/` });
+    }
+    if (meta?.collinsStar > 0) {
+      top.createSpan({
+        cls: 'ciyu-alt-peek-stars',
+        text: '★'.repeat(meta.collinsStar) + '☆'.repeat(5 - meta.collinsStar),
+      });
+    }
+    const gloss = String(entry.translation || '').split(/\r?\n/u).slice(0, 2).join(' · ');
+    card.createDiv({ cls: 'ciyu-alt-peek-meaning', text: gloss });
+
+    const actions = card.createDiv({ cls: 'ciyu-alt-peek-actions' });
+    const makeBtn = (label, primary, onClick) => {
+      const btn = actions.createEl('button', {
+        cls: primary ? 'ciyu-alt-peek-btn ciyu-alt-peek-btn--primary' : 'ciyu-alt-peek-btn',
+        text: label,
+        attr: { type: 'button' },
+      });
+      btn.addEventListener('click', ev => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        onClick();
+      });
+      return btn;
+    };
+    const view = this.noteView();
+    makeBtn('归档', false, () => {
+      this.hideDesktopAltHoverPeek();
+      void this.quickArchiveSelection({ term: entry.term, context: entry.context, view }).catch(reportError);
+    });
+    makeBtn('+ 生词', false, () => {
+      this.hideDesktopAltHoverPeek();
+      void this.quickAddSelection({ term: entry.term, context: entry.context, view }).catch(reportError);
+    });
+    if ((this.settings?.wordWiseLevel || 'off') !== 'off') {
+      makeBtn('已认识', false, () => {
+        this.hideDesktopAltHoverPeek();
+        void this.markWordWiseKnown(entry.term).catch(reportError);
+      });
+    }
+    makeBtn('详解', true, () => {
+      const rect = card.getBoundingClientRect();
+      this.hideDesktopAltHoverPeek();
+      this.lookup({ term: entry.term, context: entry.context, view, point: { x: rect.left, y: rect.top } });
+    });
+
+    card.addEventListener('mouseleave', () => {
+      this._altPeekPointerInCard = false;
+      this.hideDesktopAltHoverPeek();
+    });
+
+    const estW = 280;
+    const estH = 112;
+    const left = Math.max(12, Math.min(window.innerWidth - estW - 12, Math.round(cx - estW / 2)));
+    const preferTop = cy - estH - 14;
+    const topPos = preferTop >= 12 ? Math.round(preferTop) : Math.min(window.innerHeight - estH - 12, Math.round(cy + 16));
+    card.style.left = left + 'px';
+    card.style.top = topPos + 'px';
+    this._altPeekCard = card;
   }
 
 };

@@ -137,6 +137,10 @@ class ModelSettings {
       reviewScheduler: settings.reviewScheduler === 'classic' ? 'classic' : 'fsrs',
       fsrsDesiredRetention: Number(settings.fsrsDesiredRetention) || FSRS_DEFAULT_RETENTION,
       examTargetDate: clean(settings.examTargetDate || '', 20),
+      wordWiseLevel: settings.wordWiseLevel || 'off',
+      wordWiseKnownCount: Array.isArray(settings.wordWiseKnownWords) ? settings.wordWiseKnownWords.length : 0,
+      desktopAltHoverPeek: settings.desktopAltHoverPeek !== false,
+      pretestBlurVocabGloss: Boolean(settings.pretestBlurVocabGloss),
       connectionStatus: this.connectionStatus, connectionDetail: this.connectionDetail,
       models, selectedModelId: settings.model, download: this.download, deletingModelId: this.deletingModelId,
       discovery: this.discovery, inference: settings.inference,
@@ -911,6 +915,18 @@ class ModelSettings {
         if (cleaned && !/^\d{4}-\d{2}-\d{2}$/u.test(cleaned)) throw new Error('请输入 YYYY-MM-DD 格式的考试日期。');
         return this.save('examTargetDate', cleaned, ['review']);
       }),
+      onWordWiseLevelChange: launch(async level => {
+        const safeLevel = ['off', 'vocab', 'cet6', 'cet4'].includes(level) ? level : 'off';
+        await this.save('wordWiseLevel', safeLevel, []);
+        this.plugin.refreshReadingViewsForWordWise?.();
+      }),
+      onResetWordWiseKnown: launch(async () => {
+        await this.save('wordWiseKnownWords', [], []);
+        this.plugin.refreshReadingViewsForWordWise?.();
+        new Notice('已清空伴读忽略词表，阅读视图将恢复标注');
+      }),
+      onToggleDesktopAltHoverPeek: launch(enabled => this.save('desktopAltHoverPeek', Boolean(enabled), [])),
+      onTogglePretestBlurVocabGloss: launch(enabled => this.save('pretestBlurVocabGloss', Boolean(enabled), ['lookup'])),
       onPreviewSpeech: launch(sample => this.plugin.speak(sample, { force: true })),
       onArchiveFolderChange: launch(value => {
         if (!value || value.startsWith('/') || value.split('/').some(part => ['.', '..'].includes(part))
@@ -963,11 +979,22 @@ class CiyuSettings extends PluginSettingTab {
     this.containerEl.empty();
     const root = this.containerEl.createDiv({ cls: 'ciyu-ui ciyu-settings-host' });
     const model = this.plugin.modelUi;
-    this.handle = CiyuUI.createSettingsView(model.props(), model.callbacks());
+    const dictSlot = document.createElement('section');
+    dictSlot.className = 'ciyu-dictionaries-view';
+    const renderDictSlot = () => {
+      dictSlot.replaceChildren();
+      manageWordPacks(dictSlot, this.plugin);
+    };
+    renderDictSlot();
+    this.handle = CiyuUI.createSettingsView(
+      { ...model.props(), dictionarySlot: dictSlot },
+      model.callbacks()
+    );
     root.appendChild(this.handle.element);
     CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings));
     this.listener = () => {
-      this.handle.update(model.props());
+      renderDictSlot();
+      this.handle.update({ ...model.props(), dictionarySlot: dictSlot });
       CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings));
     };
     model.listeners.add(this.listener);

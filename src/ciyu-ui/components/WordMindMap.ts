@@ -231,7 +231,7 @@ export function buildWordMindMapCompactCard(opts: WordMindMapCompactOptions): HT
 
   const miniSvg = svgEl('svg', {
     class: 'ciyu-og-mini-svg',
-    viewBox: '0 0 360 156',
+    viewBox: '0 -12 360 180',
     'aria-hidden': 'true',
   });
 

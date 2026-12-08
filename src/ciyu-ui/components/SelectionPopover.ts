@@ -57,12 +57,27 @@ export function createSelectionPopover(
   const body = el('div', 'ciyu-popover-body');
   shell.append(header, body);
 
-  // 鼠标按住顶栏自由拖动
+  // 鼠标按住顶栏自由拖动（缓存初始尺寸 + rAF 合帧 GPU translate3d，120Hz 零同步回流）
   let dragState: {
     pointerId: number;
-    offsetX: number;
-    offsetY: number;
+    startClientX: number;
+    startClientY: number;
+    baseLeft: number;
+    baseTop: number;
+    width: number;
+    height: number;
+    lastX: number;
+    lastY: number;
+    rafId: number | null;
   } | null = null;
+
+  const commitDragTransform = () => {
+    if (!dragState) return;
+    dragState.rafId = null;
+    const dx = dragState.lastX - dragState.baseLeft;
+    const dy = dragState.lastY - dragState.baseTop;
+    shell.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+  };
 
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
@@ -70,35 +85,58 @@ export function createSelectionPopover(
     if (target?.closest('button, a, input, textarea, select')) return;
     const win = shell.ownerDocument.defaultView ?? window;
     const rect = shell.getBoundingClientRect();
+    const width = rect.width || 360;
+    const height = rect.height || 240;
+    const baseLeft = Math.max(8, Math.min(rect.left, win.innerWidth - width - 8));
+    const baseTop = Math.max(8, Math.min(rect.top, win.innerHeight - height - 8));
     dragState = {
       pointerId: e.pointerId,
-      offsetX: e.clientX - rect.left,
-      offsetY: e.clientY - rect.top,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      baseLeft,
+      baseTop,
+      width,
+      height,
+      lastX: baseLeft,
+      lastY: baseTop,
+      rafId: null,
     };
     shell.dataset.dragging = 'true';
     header.setPointerCapture?.(e.pointerId);
-    shell.style.left = `${Math.max(8, Math.min(rect.left, win.innerWidth - rect.width - 8))}px`;
-    shell.style.top = `${Math.max(8, Math.min(rect.top, win.innerHeight - rect.height - 8))}px`;
+    shell.style.left = `${baseLeft}px`;
+    shell.style.top = `${baseTop}px`;
+    shell.style.transform = 'translate3d(0, 0, 0)';
     e.preventDefault();
   };
 
   const onPointerMove = (e: PointerEvent) => {
     if (!dragState || e.pointerId !== dragState.pointerId) return;
     const win = shell.ownerDocument.defaultView ?? window;
-    const width = shell.offsetWidth || 360;
-    const height = shell.offsetHeight || 240;
-    const nextX = Math.max(8, Math.min(win.innerWidth - width - 8, e.clientX - dragState.offsetX));
-    const nextY = Math.max(8, Math.min(win.innerHeight - height - 8, e.clientY - dragState.offsetY));
-    shell.style.left = `${nextX}px`;
-    shell.style.top = `${nextY}px`;
-    callbacks.onDragMove?.({ x: nextX, y: nextY });
+    const rawX = dragState.baseLeft + (e.clientX - dragState.startClientX);
+    const rawY = dragState.baseTop + (e.clientY - dragState.startClientY);
+    dragState.lastX = Math.max(8, Math.min(win.innerWidth - dragState.width - 8, rawX));
+    dragState.lastY = Math.max(8, Math.min(win.innerHeight - dragState.height - 8, rawY));
+    if (dragState.rafId === null) {
+      dragState.rafId = win.requestAnimationFrame(commitDragTransform);
+    }
   };
 
   const endDrag = (e: PointerEvent) => {
     if (!dragState || e.pointerId !== dragState.pointerId) return;
+    const win = shell.ownerDocument.defaultView ?? window;
+    if (dragState.rafId !== null) {
+      win.cancelAnimationFrame(dragState.rafId);
+      dragState.rafId = null;
+    }
     if (header.hasPointerCapture?.(e.pointerId)) {
       header.releasePointerCapture(e.pointerId);
     }
+    const finalX = Math.round(dragState.lastX);
+    const finalY = Math.round(dragState.lastY);
+    shell.style.transform = '';
+    shell.style.left = `${finalX}px`;
+    shell.style.top = `${finalY}px`;
+    callbacks.onDragMove?.({ x: finalX, y: finalY });
     dragState = null;
     delete shell.dataset.dragging;
   };

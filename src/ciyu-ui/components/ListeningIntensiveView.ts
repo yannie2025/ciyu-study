@@ -143,7 +143,7 @@ function getSectionMeta(level?: 'cet6' | 'cet4') {
   return level === 'cet4' ? SECTION_META_CET4 : SECTION_META_CET6;
 }
 
-const RATES: ReadonlyArray<ListeningPlaybackRate> = [0.75, 1, 1.25, 1.5];
+const RATES: ReadonlyArray<ListeningPlaybackRate> = [0.75, 0.85, 1, 1.1, 1.25, 1.5];
 
 /**
  * 三、扩展内听力自查与逐段精听（支持按 Section / 题组精确截取音频片段 + 丝滑可拖动进度条 + 选项可划词）
@@ -159,6 +159,7 @@ export function createListeningIntensiveView(
   let keywordHighlightOn = true;
   let contentClozeOn = false;
   const revealedClozeKeys = new Set<string>();
+  const eliminatedOptions = new Set<string>();
   let preReadRemainingSec = 0;
   let preReadGroupId = '';
   let preReadTimer: number | null = null;
@@ -270,7 +271,20 @@ export function createListeningIntensiveView(
     if (!anchorEl || !anchorEl.closest('.ciyu-selectable-prose')) return;
     const contextText = anchorEl.closest('.ciyu-selectable-prose')?.textContent?.trim() ?? text;
     const rect = sel.rangeCount > 0 ? sel.getRangeAt(0).getBoundingClientRect() : undefined;
-    callbacks.onLookupSelection?.(text, contextText, rect);
+    const clipHost = anchorEl.closest<HTMLElement>('[data-ciyu-paper-id][data-start-sec][data-end-sec]');
+    const startSec = clipHost ? Number(clipHost.dataset.startSec) : NaN;
+    const endSec = clipHost ? Number(clipHost.dataset.endSec) : NaN;
+    const audioClip =
+      clipHost && Number.isFinite(startSec) && Number.isFinite(endSec) && endSec > startSec
+        ? {
+            paperId: clipHost.dataset.ciyuPaperId || props.paperId,
+            paperTitle: clipHost.dataset.ciyuPaperTitle || props.paperTitle,
+            startSec,
+            endSec,
+            sentenceEn: clipHost.dataset.sentenceEn || contextText,
+          }
+        : undefined;
+    callbacks.onLookupSelection?.(text, contextText, rect, audioClip);
   });
 
   function resolveActiveGroup(p: ListeningIntensiveProps): ListeningQuestionGroup | undefined {
@@ -942,6 +956,13 @@ export function createListeningIntensiveView(
               pair.dataset.active = String(isSentActive);
               pair.dataset.looping = String(isSentLooping);
               pair.dataset.sentenceId = sent.id;
+              if (typeof sent.startSec === 'number' && typeof sent.endSec === 'number' && sent.endSec > sent.startSec) {
+                pair.dataset.ciyuPaperId = props.paperId;
+                pair.dataset.ciyuPaperTitle = props.paperTitle;
+                pair.dataset.startSec = String(sent.startSec);
+                pair.dataset.endSec = String(sent.endSec);
+                pair.dataset.sentenceEn = sent.en;
+              }
 
               const pairBody = el('div', 'ciyu-sentence-pair-body');
               // 英文原文专用于阅读与划词/精读查词，支持生词/选项关键词轻亮与实词轻挖空
@@ -1037,6 +1058,13 @@ export function createListeningIntensiveView(
             item.appendChild(sentWrap);
           } else {
             const fallbackEn = el('p', 'ciyu-segment-en ciyu-selectable-prose');
+            if (typeof seg.startSec === 'number' && typeof seg.endSec === 'number' && seg.endSec > seg.startSec) {
+              fallbackEn.dataset.ciyuPaperId = props.paperId;
+              fallbackEn.dataset.ciyuPaperTitle = props.paperTitle;
+              fallbackEn.dataset.startSec = String(seg.startSec);
+              fallbackEn.dataset.endSec = String(seg.endSec);
+              fallbackEn.dataset.sentenceEn = seg.textEn;
+            }
             appendDecoratedEnglishText(
               fallbackEn,
               seg.textEn,
@@ -2440,7 +2468,10 @@ export function createListeningIntensiveView(
       const optList = el('div', 'ciyu-option-list');
       for (const opt of q.options) {
         const chosen = q.selectedKey === opt.key;
+        const elimKey = `${props.paperId}:${q.number}:${opt.key}`;
+        const eliminated = eliminatedOptions.has(elimKey);
         let optCls = 'ciyu-option-btn ciyu-selectable-prose';
+        if (eliminated && !chosen) optCls += ' ciyu-option-btn--eliminated';
         if (isGroupChecked) {
           if (opt.key === q.answerKey) {
             optCls += ' ciyu-option-btn--correct';
@@ -2453,6 +2484,7 @@ export function createListeningIntensiveView(
         optBtn.setAttribute('role', 'button');
         optBtn.tabIndex = 0;
         optBtn.setAttribute('aria-pressed', String(chosen));
+        optBtn.title = eliminated ? '已排除（右键恢复 / 左键选择）' : '左键选择 · 右键划掉排除干扰项';
         const optBody = el('div', 'ciyu-option-body');
         optBody.appendChild(el('span', 'ciyu-option-en', opt.text));
         const optZh = showTrans ? qTrans?.optionsZh?.[opt.key] : undefined;
@@ -2466,11 +2498,27 @@ export function createListeningIntensiveView(
         optBtn.addEventListener('click', () => {
           const sel = root.ownerDocument.getSelection();
           if (sel && !sel.isCollapsed) return;
+          eliminatedOptions.delete(elimKey);
           callbacks.onSelectOption?.(q.number, opt.key);
+        });
+        optBtn.addEventListener('contextmenu', (e) => {
+          const sel = root.ownerDocument.getSelection();
+          if (sel && !sel.isCollapsed) return;
+          e.preventDefault();
+          if (eliminatedOptions.has(elimKey)) {
+            eliminatedOptions.delete(elimKey);
+            optBtn.classList.remove('ciyu-option-btn--eliminated');
+            optBtn.title = '左键选择 · 右键划掉排除干扰项';
+          } else {
+            eliminatedOptions.add(elimKey);
+            optBtn.classList.add('ciyu-option-btn--eliminated');
+            optBtn.title = '已排除（右键恢复 / 左键选择）';
+          }
         });
         optBtn.addEventListener('keydown', (e) => {
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
+            eliminatedOptions.delete(elimKey);
             callbacks.onSelectOption?.(q.number, opt.key);
           }
         });
@@ -2682,6 +2730,93 @@ export function createListeningIntensiveView(
           callbacks.onPlayGroupClip(grp.id);
         } else if (typeof grp.startSec === 'number') {
           callbacks.onSeek?.(grp.startSec);
+        }
+      }
+      return;
+    }
+    if (e.key === '[' || e.key === ']') {
+      const idx = RATES.indexOf(props.playbackRate);
+      const curIdx = idx >= 0 ? idx : RATES.indexOf(1);
+      const nextIdx = e.key === '['
+        ? Math.max(0, curIdx - 1)
+        : Math.min(RATES.length - 1, curIdx + 1);
+      if (nextIdx !== curIdx && callbacks.onChangeRate) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        callbacks.onChangeRate(RATES[nextIdx]);
+      }
+      return;
+    }
+    if (e.key === 'c' || e.key === 'C') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (props.transcriptMode === 'bilingual' && callbacks.onToggleHideChinese) {
+        callbacks.onToggleHideChinese(!props.hideChineseInBilingual);
+      } else if (callbacks.onChangeTranscriptMode) {
+        callbacks.onChangeTranscriptMode(props.transcriptMode === 'bilingual' ? 'en' : 'bilingual');
+      }
+      return;
+    }
+    if (e.key === 'l' || e.key === 'L') {
+      const grp = resolveActiveGroup(props);
+      if (!grp) return;
+      const flatSents: Array<{ segId: string; id: string; startSec: number; endSec: number }> = [];
+      for (const seg of grp.segments) {
+        for (const sn of seg.sentences ?? []) {
+          if (typeof sn.startSec === 'number' && typeof sn.endSec === 'number' && sn.endSec > sn.startSec) {
+            flatSents.push({ segId: seg.id, id: sn.id, startSec: sn.startSec, endSec: sn.endSec });
+          }
+        }
+      }
+      const activeSent = flatSents.find((s) => s.id === props.activeSentenceId) ?? flatSents[0];
+      if (activeSent && callbacks.onToggleLoopSentence) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        callbacks.onToggleLoopSentence(activeSent.segId, activeSent.id, activeSent.startSec, activeSent.endSec);
+      } else if (props.activeSegmentId && callbacks.onToggleLoopSegment) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        callbacks.onToggleLoopSegment(props.activeSegmentId);
+      }
+      return;
+    }
+    if (e.key === 'j' || e.key === 'J' || e.key === 'k' || e.key === 'K') {
+      const grp = resolveActiveGroup(props);
+      if (!grp) return;
+      const delta = e.key === 'j' || e.key === 'J' ? 1 : -1;
+      const flatSents: Array<{ segId: string; id: string; startSec?: number }> = [];
+      for (const seg of grp.segments) {
+        for (const sn of seg.sentences ?? []) {
+          flatSents.push({ segId: seg.id, id: sn.id, startSec: sn.startSec });
+        }
+      }
+      if (flatSents.length > 0 && callbacks.onSelectSentence) {
+        const curIdx = flatSents.findIndex((s) => s.id === props.activeSentenceId);
+        const targetIdx = curIdx < 0
+          ? (delta > 0 ? 0 : flatSents.length - 1)
+          : Math.max(0, Math.min(flatSents.length - 1, curIdx + delta));
+        const target = flatSents[targetIdx];
+        if (target) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          callbacks.onSelectSentence(target.segId, target.id, target.startSec);
+        }
+      } else if (grp.segments.length > 0 && callbacks.onSelectSegment) {
+        const curIdx = grp.segments.findIndex((s) => s.id === props.activeSegmentId);
+        const targetIdx = curIdx < 0
+          ? 0
+          : Math.max(0, Math.min(grp.segments.length - 1, curIdx + delta));
+        const target = grp.segments[targetIdx];
+        if (target) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          callbacks.onSelectSegment(target.id, true);
         }
       }
     }

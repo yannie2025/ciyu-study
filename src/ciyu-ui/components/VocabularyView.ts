@@ -31,6 +31,11 @@ export function createVocabularyView(
   let props = initialProps;
   let editorMode: null | { type: 'add' } | { type: 'edit'; item: VocabularyItem } = null;
   let activeToolDrawer: null | 'typo' | 'doc' = null;
+  let statusFilter: 'all' | 'due' | 'learned' = 'all';
+  let sortMode: 'recent' | 'due' | 'alpha' = 'recent';
+  let compactDensity = true;
+  let visibleLimit = 40;
+  let loadMoreObserver: IntersectionObserver | null = null;
   let confirmingDeleteId: string | null = null;
   let confirmDeleteTimer: number | null = null;
 
@@ -88,10 +93,11 @@ export function createVocabularyView(
   stickySearchHost.appendChild(searchWrap);
 
   const summaryHost = el('div');
+  const filterHost = el('div', 'ciyu-vocab-filter-bar');
   const editorHost = el('div');
   const listHost = el('div');
 
-  root.append(summaryHost, stickySearchHost, editorHost, listHost);
+  root.append(summaryHost, stickySearchHost, filterHost, editorHost, listHost);
 
   function renderSummary(): void {
     summaryHost.replaceChildren();
@@ -164,9 +170,9 @@ export function createVocabularyView(
     );
     moreBtn.type = 'button';
     moreBtn.title = '文档互导 · 排版 Aa · 导出 Anki';
-    moreBtn.setAttribute('aria-label', '生词本更多操作');
+    moreBtn.setAttribute('aria-label', '生词本工具菜单');
     moreBtn.setAttribute('aria-haspopup', 'menu');
-    moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+    moreBtn.appendChild(createIcon('sliders', 'sm'));
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const moreItems: AppleMenuItem[] = [
@@ -383,11 +389,87 @@ export function createVocabularyView(
     window.requestAnimationFrame(() => wordInput.focus());
   }
 
+  function renderFilterBar(): void {
+    filterHost.replaceChildren();
+    if (props.items.length === 0) {
+      filterHost.hidden = true;
+      return;
+    }
+    filterHost.hidden = false;
+    const dueCount = props.items.filter((i) => i.dueToday).length;
+    const learnedCount = props.items.length - dueCount;
+
+    const pills = el('div', 'ciyu-vocab-filter-pills');
+    const filters: ReadonlyArray<{ id: 'all' | 'due' | 'learned'; label: string }> = [
+      { id: 'all', label: `全部 ${props.items.length}` },
+      { id: 'due', label: dueCount > 0 ? `待复习 ${dueCount}` : '待复习' },
+      { id: 'learned', label: `已排期 ${learnedCount}` },
+    ];
+    for (const f of filters) {
+      const btn = el(
+        'button',
+        statusFilter === f.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        f.label
+      );
+      btn.type = 'button';
+      btn.setAttribute('aria-pressed', String(statusFilter === f.id));
+      btn.addEventListener('click', () => {
+        if (statusFilter === f.id) return;
+        statusFilter = f.id;
+        renderFilterBar();
+        renderList();
+      });
+      pills.appendChild(btn);
+    }
+
+    const sortLabels: Record<'recent' | 'due' | 'alpha', string> = {
+      recent: '最近添加',
+      due: '复习优先',
+      alpha: 'A–Z',
+    };
+    const rightTools = el('div', 'ciyu-vocab-filter-right');
+    const sortBtn = el('button', 'ciyu-mini-btn ciyu-vocab-sort-btn');
+    sortBtn.type = 'button';
+    sortBtn.title = '切换生词排序方式';
+    sortBtn.append(el('span', 'ciyu-sort-glyph', '⇅'), el('span', undefined, sortLabels[sortMode]));
+    sortBtn.addEventListener('click', () => {
+      const order: Array<'recent' | 'due' | 'alpha'> = ['recent', 'due', 'alpha'];
+      sortMode = order[(order.indexOf(sortMode) + 1) % order.length];
+      visibleLimit = 40;
+      renderFilterBar();
+      renderList();
+    });
+
+    const densityBtn = el(
+      'button',
+      compactDensity ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+      compactDensity ? '紧凑' : '舒适'
+    );
+    densityBtn.type = 'button';
+    densityBtn.title = compactDensity ? '当前为紧凑 3 行扫读视图（点击切舒适）' : '当前为舒适宽松视图（点击切紧凑）';
+    densityBtn.addEventListener('click', () => {
+      compactDensity = !compactDensity;
+      renderFilterBar();
+      renderList();
+    });
+
+    rightTools.append(sortBtn, densityBtn);
+    filterHost.append(pills, rightTools);
+  }
+
+  function formatCleanSourceLabel(rawTitle?: string, rawPath?: string): string {
+    const raw = (rawTitle || rawPath || '').trim();
+    const base = raw.split('/').pop() || raw;
+    return base.replace(/\.md$/iu, '');
+  }
+
   function renderList(): void {
+    loadMoreObserver?.disconnect();
+    loadMoreObserver = null;
     listHost.replaceChildren();
 
     const q = props.searchQuery.trim().toLowerCase();
-    const filtered = q
+    let filtered = q
       ? props.items.filter(
           (item) =>
             item.word.toLowerCase().includes(q) ||
@@ -395,7 +477,19 @@ export function createVocabularyView(
             item.searchableDetails?.some(value => value.toLowerCase().includes(q)) ||
             (item.sourceNotePath ?? '').toLowerCase().includes(q)
         )
-      : props.items;
+      : [...props.items];
+
+    if (statusFilter === 'due') {
+      filtered = filtered.filter((i) => i.dueToday);
+    } else if (statusFilter === 'learned') {
+      filtered = filtered.filter((i) => !i.dueToday);
+    }
+
+    if (sortMode === 'due') {
+      filtered.sort((a, b) => Number(b.dueToday) - Number(a.dueToday) || a.word.localeCompare(b.word));
+    } else if (sortMode === 'alpha') {
+      filtered.sort((a, b) => a.word.localeCompare(b.word));
+    }
 
     if (filtered.length === 0) {
       const empty = el('div', 'ciyu-surface ciyu-state-card');
@@ -426,9 +520,12 @@ export function createVocabularyView(
       return;
     }
 
-    const ul = el('ul', 'ciyu-vocab-list');
+    const ul = el(
+      'ul',
+      compactDensity ? 'ciyu-vocab-list ciyu-vocab-list--compact' : 'ciyu-vocab-list'
+    );
 
-    for (const item of filtered) {
+    const buildVocabRow = (item: VocabularyItem): HTMLLIElement => {
       const li = el('li', 'ciyu-surface ciyu-vocab-item');
 
       const top = el('div', 'ciyu-vocab-top');
@@ -462,9 +559,20 @@ export function createVocabularyView(
       if (item.phonetic) {
         metaBadges.appendChild(el('span', 'ciyu-phonetic', item.phonetic));
       }
-      titleArea.appendChild(metaBadges);
 
       const tools = el('div', 'ciyu-card-tools');
+      if (callbacks.onSpeak) {
+        const speakIconBtn = el(
+          'button',
+          item.isSpeaking ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
+        );
+        speakIconBtn.type = 'button';
+        speakIconBtn.title = item.isSpeaking ? '停止朗读' : `朗读「${item.word}」`;
+        speakIconBtn.setAttribute('aria-label', item.isSpeaking ? `停止朗读 ${item.word}` : `朗读 ${item.word}`);
+        speakIconBtn.appendChild(createIcon('volume-2', 'sm'));
+        speakIconBtn.addEventListener('click', () => callbacks.onSpeak?.(item.word));
+        tools.appendChild(speakIconBtn);
+      }
       const editBtn = el('button', 'ciyu-icon-btn');
       editBtn.type = 'button';
       editBtn.title = '编辑词条';
@@ -533,14 +641,34 @@ export function createVocabularyView(
       }
 
       const footer = el('div', 'ciyu-vocab-meta');
-      if (callbacks.onSpeak) footer.appendChild(speechButton(item.word, Boolean(item.isSpeaking), () => callbacks.onSpeak?.(item.word)));
+      if (item.audioClip && callbacks.onPlayAudioClip) {
+        const clipBtn = el(
+          'button',
+          item.isPlayingAudioClip
+            ? 'ciyu-audio-clip-pill ciyu-audio-clip-pill--playing'
+            : 'ciyu-audio-clip-pill'
+        );
+        clipBtn.type = 'button';
+        clipBtn.title = item.audioClip.paperTitle
+          ? `播放原声例句 · ${item.audioClip.paperTitle}`
+          : '播放真题原声例句片段';
+        clipBtn.append(
+          createIcon(item.isPlayingAudioClip ? 'volume-2' : 'play', 'sm'),
+          el('span', undefined, item.isPlayingAudioClip ? '原声中' : '原声')
+        );
+        clipBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onPlayAudioClip?.(item.audioClip!);
+        });
+        footer.appendChild(clipBtn);
+      }
       if (item.sourceNotePath) {
         const noteBtn = el('button', 'ciyu-note-link');
         noteBtn.type = 'button';
         noteBtn.title = `跳转到来源笔记：${item.sourceNotePath}`;
         noteBtn.append(
           createIcon('file-text', 'sm'),
-          el('span', undefined, item.sourceNoteTitle ?? item.sourceNotePath)
+          el('span', undefined, formatCleanSourceLabel(item.sourceNoteTitle, item.sourceNotePath))
         );
         noteBtn.addEventListener('click', () =>
           callbacks.onOpenSourceNote?.(item.sourceNotePath!)
@@ -559,15 +687,61 @@ export function createVocabularyView(
       );
 
       if (cnListEl) {
-        li.append(top, meaning, cnListEl, footer);
+        li.append(top, metaBadges, meaning, cnListEl, footer);
       } else {
-        li.append(top, meaning, footer);
+        li.append(top, metaBadges, meaning, footer);
       }
 
-      ul.appendChild(li);
-    }
+      return li;
+    };
 
+    // 120Hz 渐进分批渲染：首屏先挂载 40 条，滚近底部无感追加，1500+ 生词丝滑零卡顿
+    const initialSlice = filtered.slice(0, visibleLimit);
+    let renderedCount = initialSlice.length;
+    for (const item of initialSlice) {
+      ul.appendChild(buildVocabRow(item));
+    }
     listHost.appendChild(ul);
+
+    if (renderedCount < filtered.length) {
+      const loadMoreWrap = el('div', 'ciyu-vocab-load-more');
+      const loadMoreBtn = el(
+        'button',
+        'ciyu-mini-btn',
+        `加载更多（已显示 ${renderedCount} / ${filtered.length}）`
+      );
+      loadMoreBtn.type = 'button';
+      const appendNextBatch = () => {
+        const nextBatch = filtered.slice(renderedCount, renderedCount + 40);
+        for (const item of nextBatch) {
+          ul.appendChild(buildVocabRow(item));
+        }
+        renderedCount += nextBatch.length;
+        visibleLimit = Math.max(visibleLimit, renderedCount);
+        if (renderedCount >= filtered.length) {
+          loadMoreObserver?.disconnect();
+          loadMoreObserver = null;
+          loadMoreWrap.remove();
+        } else {
+          loadMoreBtn.textContent = `加载更多（已显示 ${renderedCount} / ${filtered.length}）`;
+        }
+      };
+      loadMoreBtn.addEventListener('click', appendNextBatch);
+      loadMoreWrap.appendChild(loadMoreBtn);
+      listHost.appendChild(loadMoreWrap);
+
+      if (typeof IntersectionObserver !== 'undefined') {
+        loadMoreObserver = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((e) => e.isIntersecting)) {
+              appendNextBatch();
+            }
+          },
+          { rootMargin: '260px 0px' }
+        );
+        loadMoreObserver.observe(loadMoreWrap);
+      }
+    }
   }
 
   function renderAll(): void {
@@ -577,6 +751,7 @@ export function createVocabularyView(
       clearBtn.hidden = searchInput.value.length === 0;
     }
     renderSummary();
+    renderFilterBar();
     if (!editorMode) renderEditor();
     renderList();
   }
@@ -590,6 +765,8 @@ export function createVocabularyView(
       renderAll();
     },
     destroy() {
+      loadMoreObserver?.disconnect();
+      loadMoreObserver = null;
       clearConfirmDelete();
       root.remove();
     },

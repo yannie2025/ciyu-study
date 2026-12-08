@@ -527,11 +527,16 @@ export const INITIAL_PREVIEW_REVIEW: ReviewCardItem[] = [
   },
 ];
 
+const _todayPreview = (() => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+})();
+
 export const INITIAL_PREVIEW_ARCHIVE: DailyArchiveGroup[] = [
   {
-    date: '2026-11-27',
-    displayLabel: '今天 · 2026-11-27',
-    notePath: '词屿/每日词汇/2026-11-27.md',
+    date: _todayPreview,
+    displayLabel: `今天 · ${_todayPreview}`,
+    notePath: `词屿/每日词汇/${_todayPreview}.md`,
     entries: [{ id: 'pa-1', term: 'sustainable', meaningZh: '可持续的', timeLabel: '13:05' }],
   },
 ];

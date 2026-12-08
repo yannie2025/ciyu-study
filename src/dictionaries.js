@@ -1,12 +1,22 @@
 const WORD_PACKS = [
-  { id: 'common', label: '常用英汉词库', count: 27466 },
-  { id: 'cet4', label: '大学英语四级 CET-4', count: 3846 },
-  { id: 'cet6', label: '大学英语六级 CET-6', count: 5406 },
-  { id: 'ky', label: '考研英语', count: 4801 },
-  { id: 'ielts', label: '雅思 IELTS', count: 5040 },
-  { id: 'toefl', label: '托福 TOEFL', count: 6974 },
-  { id: 'gre', label: 'GRE 核心词库', count: 7504 },
-  { id: 'gk', label: '高考英语', count: 3674 },
+  { id: 'common', label: '常用英汉词库', count: 27466, sourceLabel: 'ECDICT 核心 24k · 内置' },
+  { id: 'oxford3000', label: '牛津 3000 核心词', count: 3461, sourceLabel: 'ECDICT Oxford 3000 · 可下载' },
+  { id: 'collins', label: '柯林斯星级核心词', count: 13607, sourceLabel: 'ECDICT Collins 1–5★ · 可下载' },
+  { id: 'extended', label: '外刊原著进阶词库', count: 29497, sourceLabel: 'ECDICT 24k–60k 频段 · 可下载' },
+  { id: 'zk', label: '中考英语', count: 1601, sourceLabel: 'ECDICT 中考大纲 · 可下载' },
+  { id: 'gk', label: '高考英语', count: 3674, sourceLabel: 'ECDICT 高考大纲 · 可下载' },
+  { id: 'cet4', label: '大学英语四级 CET-4', count: 3846, sourceLabel: 'ECDICT 四级核心 · 可下载' },
+  { id: 'cet6', label: '大学英语六级 CET-6', count: 5406, sourceLabel: 'ECDICT 六级核心 · 内置' },
+  { id: 'ky', label: '考研英语', count: 4801, sourceLabel: 'ECDICT 考研核心 · 可下载' },
+  { id: 'sat', label: 'SAT 核心词库', count: 4448, sourceLabel: 'SAT 词表 × ECDICT · 可下载' },
+  { id: 'ielts', label: '雅思 IELTS', count: 5040, sourceLabel: 'ECDICT 雅思核心 · 可下载' },
+  { id: 'toefl', label: '托福 TOEFL', count: 6974, sourceLabel: 'ECDICT 托福核心 · 可下载' },
+  { id: 'gre', label: 'GRE 核心词库', count: 7504, sourceLabel: 'ECDICT GRE 核心 · 可下载' },
+  { id: 'cs', label: '计算机与编程英语', count: 7000, sourceLabel: 'ECDICT [计] 专业精选 · 可下载' },
+  { id: 'econ', label: '经济与商务金融', count: 6500, sourceLabel: 'ECDICT [经/商] 专业精选 · 可下载' },
+  { id: 'law', label: '法律与政经文献', count: 5500, sourceLabel: 'ECDICT [法] 专业精选 · 可下载' },
+  { id: 'med', label: '医学与生命科学', count: 7500, sourceLabel: 'ECDICT [医/生] 专业精选 · 可下载' },
+  { id: 'stem', label: '理工与化电工程', count: 7500, sourceLabel: 'ECDICT [化/电/物/数] 精选 · 可下载' },
 ];
 const FORM_LABELS = {
   p: '过去式', d: '过去分词', i: '现在分词', 3: '第三人称',
@@ -493,6 +503,32 @@ function dictEntryTierPenalty(rawTranslation, inExamPack) {
   return isStandardPos ? 0 : 0.25;
 }
 
+const WORD_META_EXAM_BITS = [
+  [512, '牛津3000'],
+  [1, '中考'],
+  [2, '高考'],
+  [4, '四级'],
+  [8, '六级'],
+  [16, '考研'],
+  [32, '雅思'],
+  [64, '托福'],
+  [128, 'GRE'],
+  [256, 'SAT'],
+];
+
+function decodeWordMetaRecord(record) {
+  if (!Array.isArray(record) || record.length < 3) return null;
+  const collinsStar = Math.max(0, Math.min(5, Number(record[0]) || 0));
+  const examMask = Number(record[1]) || 0;
+  const freqRank = Number(record[2]) || 0;
+  const examTags = [];
+  for (const [bit, label] of WORD_META_EXAM_BITS) {
+    if ((examMask & bit) !== 0) examTags.push(label);
+  }
+  if (!collinsStar && !examTags.length && !freqRank) return null;
+  return { collinsStar, examMask, examTags, freqRank };
+}
+
 class Dictionaries {
   constructor(plugin) {
     this.plugin = plugin;
@@ -504,6 +540,205 @@ class Dictionaries {
     this._pinyinMapPromise = null;
     this._pinyinIndex = null;
     this._wordNetCorePromise = null;
+    this._wordMetaPromise = null;
+    this._wordMetaData = null;
+    this._wordOfDayCache = null;
+  }
+
+  allPacks() {
+    const custom = Array.isArray(this.plugin.settings?.customDictionaryPacks)
+      ? this.plugin.settings.customDictionaryPacks
+          .filter(p => p && typeof p.id === 'string' && p.id.startsWith('custom-'))
+          .map(p => ({ ...p, isCustom: true }))
+      : [];
+    return [...WORD_PACKS, ...custom];
+  }
+
+  async loadWordMeta() {
+    if (this._wordMetaData) return this._wordMetaData;
+    if (this._wordMetaPromise) return this._wordMetaPromise;
+    const root = pluginDirectory(this.plugin);
+    const adapter = this.plugin.app?.vault?.adapter;
+    const loadRaw = async () => {
+      if (!adapter) return null;
+      const gzPath = root + '/dictionaries/word-meta.json.gz';
+      const jsonPath = root + '/dictionaries/word-meta.json';
+      if (typeof adapter.readBinary === 'function') {
+        try {
+          const bin = await adapter.readBinary(gzPath);
+          if (bin && bin.byteLength > 0) {
+            return JSON.parse(await gunzipBytesToUtf8(bin));
+          }
+        } catch {}
+      }
+      if (typeof adapter.read === 'function') {
+        try {
+          return JSON.parse(await adapter.read(jsonPath));
+        } catch {}
+      }
+      return null;
+    };
+    this._wordMetaPromise = loadRaw()
+      .then(data => {
+        if (data && typeof data === 'object') {
+          this._wordMetaData = data;
+          return data;
+        }
+        return null;
+      })
+      .catch(() => {
+        this._wordMetaPromise = null;
+        return null;
+      });
+    return this._wordMetaPromise;
+  }
+
+  getWordMetaSync(term) {
+    if (!this._wordMetaData) return null;
+    const key = dictionaryKey(String(term || ''));
+    if (!key) return null;
+    return decodeWordMetaRecord(this._wordMetaData[key]);
+  }
+
+  async getWordMeta(term) {
+    const key = dictionaryKey(String(term || ''));
+    if (!key || !/^[a-z][a-z '-]{0,64}$/u.test(key)) return null;
+    const data = await this.loadWordMeta();
+    if (!data) return null;
+    const direct = decodeWordMetaRecord(data[key]);
+    if (direct) return direct;
+    // 若是屈折形态，尝试通过已加载词典还原原形后再查考纲标签
+    for (const [packId, loading] of this.loaded.entries()) {
+      try {
+        const entries = await loading;
+        if (!entries || typeof entries !== 'object') continue;
+        const rec = Object.hasOwn(entries, key) ? entries[key] : null;
+        const base = rec?.[2]?.['0']
+          ? dictionaryKey(rec[2]['0'])
+          : this.formAliases(packId, entries).get(key);
+        if (base && data[base]) return decodeWordMetaRecord(data[base]);
+      } catch {}
+    }
+    return null;
+  }
+
+  async getWordOfDay(dateStr = localDay()) {
+    if (this._wordOfDayCache && this._wordOfDayCache.date === dateStr) {
+      return this._wordOfDayCache;
+    }
+    const cet6 = await this.loadLocalOnly('cet6');
+    const poolDict = cet6 && Object.keys(cet6).length > 200 ? cet6 : await this.loadLocalOnly('common');
+    if (!poolDict) return null;
+    const metaMap = await this.loadWordMeta();
+    const candidates = [];
+    for (const [word, rec] of Object.entries(poolDict)) {
+      if (!/^[a-z]{5,14}$/u.test(word)) continue;
+      if (!Array.isArray(rec) || !rec[0] || !rec[1]) continue;
+      const firstLine = String(rec[1]).split(/\r?\n/u)[0].trim();
+      if (!firstLine || firstLine.length < 4 || /^\[(?:人名|地名|abbr)/u.test(firstLine)) continue;
+      if (metaMap) {
+        const m = metaMap[word];
+        if (!m || (m[0] < 2 && (m[1] & (8 | 16 | 32 | 64)) === 0)) continue;
+      }
+      candidates.push(word);
+    }
+    if (!candidates.length) return null;
+    // 基于本地日期确定性哈希，同一自然日稳定展示同一个精选词
+    let hash = 2166136261;
+    for (let i = 0; i < dateStr.length; i++) {
+      hash ^= dateStr.charCodeAt(i);
+      hash = Math.imul(hash, 16777619);
+    }
+    const pickedWord = candidates[(hash >>> 0) % candidates.length];
+    const rec = poolDict[pickedWord];
+    const rawTrans = String(rec[1] || '');
+    const posMatch = /^(?:([a-z]{1,6}\.)\s+)/iu.exec(rawTrans.trim());
+    const meta = metaMap ? decodeWordMetaRecord(metaMap[pickedWord]) : null;
+    const item = {
+      date: dateStr,
+      term: pickedWord,
+      phonetic: rec[0] || '',
+      partOfSpeech: posMatch ? posMatch[1] : '',
+      meaningZh: compactDictGloss(rawTrans),
+      collinsStar: meta?.collinsStar || 0,
+      examTags: (meta?.examTags || []).slice(0, 4),
+    };
+    this._wordOfDayCache = item;
+    return item;
+  }
+
+  async importCustomPack(fileName, rawText) {
+    const parsed = parseCustomDictionaryText(rawText);
+    const baseName = clean(String(fileName || '自定义词库').replace(/\.[^.]+$/u, ''), 48) || '自定义词库';
+    const asciiSlug = baseName.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '').slice(0, 20);
+    const id = `custom-${asciiSlug || 'dict'}-${Date.now().toString(36).slice(-5)}`;
+    const root = pluginDirectory(this.plugin);
+    const adapter = this.plugin.app?.vault?.adapter;
+    if (!adapter) throw new Error('当前环境不支持写入本地词库文件。');
+    const jsonText = JSON.stringify(parsed.entries);
+    const gzPath = `${root}/dictionaries/${id}.json.gz`;
+    const jsonPath = `${root}/dictionaries/${id}.json`;
+    if (typeof adapter.mkdir === 'function') {
+      try { await adapter.mkdir(`${root}/dictionaries`); } catch {}
+    }
+    let savedGz = false;
+    if (typeof adapter.writeBinary === 'function') {
+      const compressed = await gzipUtf8ToArrayBuffer(jsonText);
+      if (compressed) {
+        await adapter.writeBinary(gzPath, compressed);
+        savedGz = true;
+      }
+    }
+    if (!savedGz) {
+      if (typeof adapter.write !== 'function') throw new Error('无法保存自定义词库文件。');
+      await adapter.write(jsonPath, jsonText);
+    }
+    const fmtLabel = parsed.format === 'mdx-txt' ? 'MDX 文本' : parsed.format === 'json' ? 'JSON 词库' : 'TSV/TXT';
+    const meta = {
+      id,
+      label: baseName,
+      count: parsed.count,
+      sourceLabel: `自定义导入 · ${fmtLabel}`,
+      isCustom: true,
+    };
+    this.loaded.set(id, Promise.resolve(parsed.entries));
+    await this.plugin.commit(draft => {
+      draft.settings.customDictionaryPacks = [
+        ...(Array.isArray(draft.settings.customDictionaryPacks) ? draft.settings.customDictionaryPacks : []),
+        meta,
+      ];
+      const cur = Array.isArray(draft.settings.dictionaryPacks) ? draft.settings.dictionaryPacks : ['common'];
+      if (!cur.includes(id)) draft.settings.dictionaryPacks = [...cur, id];
+    }, ['dictionaries', 'lookup']);
+    this._suggestIndex = null;
+    this._zhIndex = null;
+    this._pinyinIndex = null;
+    return meta;
+  }
+
+  async deleteCustomPack(id) {
+    if (!id || !String(id).startsWith('custom-')) return null;
+    const customList = Array.isArray(this.plugin.settings?.customDictionaryPacks)
+      ? this.plugin.settings.customDictionaryPacks
+      : [];
+    const target = customList.find(p => p.id === id);
+    if (!target) return null;
+    const root = pluginDirectory(this.plugin);
+    const adapter = this.plugin.app?.vault?.adapter;
+    if (typeof adapter?.remove === 'function') {
+      try { await adapter.remove(`${root}/dictionaries/${id}.json.gz`); } catch {}
+      try { await adapter.remove(`${root}/dictionaries/${id}.json`); } catch {}
+    }
+    this.loaded.delete(id);
+    this.aliases.delete(id);
+    await this.plugin.commit(draft => {
+      draft.settings.customDictionaryPacks = (draft.settings.customDictionaryPacks || []).filter(p => p.id !== id);
+      draft.settings.dictionaryPacks = (draft.settings.dictionaryPacks || []).filter(v => v !== id);
+    }, ['dictionaries', 'lookup']);
+    this._suggestIndex = null;
+    this._zhIndex = null;
+    this._pinyinIndex = null;
+    return target;
   }
 
   async loadLocalOnly(id) {
@@ -569,38 +804,62 @@ class Dictionaries {
         return JSON.parse(text);
       } catch {}
 
+      // 自定义导入词库仅存在本地，绝不尝试从 GitHub 下载
+      if (String(id).startsWith('custom-')) {
+        throw new Error(`本地未找到自定义词库 ${id}，请重新导入。`);
+      }
+
       // 按需从镜像 / GitHub 仓库拉取可选词库并本地 gzip 缓存
       if (typeof requestUrl !== 'function') {
         throw new Error(`本地未找到词库 ${id}，且当前环境不支持在线下载。`);
       }
-      const repo = normalizeGithubRepo(this.plugin.settings?.githubRepo || DEFAULT_GITHUB_REPO) || DEFAULT_GITHUB_REPO;
+      const fallbackRepo = (typeof DEFAULT_SETTINGS !== 'undefined' && DEFAULT_SETTINGS?.githubRepo) || 'yannie2025/ciyu-study';
+      const repo = normalizeGithubRepo(this.plugin.settings?.githubRepo || fallbackRepo) || fallbackRepo;
+      const packInfo = this.allPacks().find(p => p.id === id);
+      const packLabel = packInfo?.label || id;
       const candidates = [
+        `https://fastly.jsdelivr.net/gh/${repo}@main/dictionaries/${id}.json`,
         `https://cdn.jsdelivr.net/gh/${repo}@main/dictionaries/${id}.json`,
         `https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`,
+        `https://ghfast.top/https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`,
         `https://gh-proxy.com/https://raw.githubusercontent.com/${repo}/main/dictionaries/${id}.json`,
       ];
       this.downloading.add(id);
       this.plugin.refresh?.(['dictionaries']);
+      const progressNotice = typeof Notice === 'function'
+        ? new Notice(`正在下载离线词库「${packLabel}」…`, 0)
+        : null;
       let text = '';
       let lastErr = null;
       try {
         for (const url of candidates) {
           try {
-            const res = await requestUrl({ url, method: 'GET', throw: false });
+            let timerId = null;
+            const res = await Promise.race([
+              requestUrl({ url, method: 'GET', throw: false }),
+              new Promise((_, reject) => {
+                timerId = setTimeout(() => reject(new Error('镜像响应超时')), 12000);
+              }),
+            ]).finally(() => {
+              if (timerId !== null) clearTimeout(timerId);
+            });
             if (res?.status >= 200 && res?.status < 300 && typeof res.text === 'string' && res.text.length > 1000) {
-              text = res.text;
-              break;
+              const trimmed = res.text.trimStart();
+              if (trimmed.startsWith('{')) {
+                text = res.text;
+                break;
+              }
             }
           } catch (err) {
             lastErr = err;
           }
         }
         if (!text) {
-          throw new Error(lastErr?.message || `词库 ${id} 下载失败，请检查网络后重试。`);
+          throw new Error(lastErr?.message || `词库「${packLabel}」下载失败，请检查网络连接后重试。`);
         }
         const parsed = JSON.parse(text);
         if (!parsed || typeof parsed !== 'object' || Object.keys(parsed).length < 100) {
-          throw new Error(`下载的词库 ${id} 内容无效。`);
+          throw new Error(`下载的词库「${packLabel}」内容无效。`);
         }
         try {
           if (typeof adapter.mkdir === 'function') await adapter.mkdir(root + '/dictionaries');
@@ -616,7 +875,14 @@ class Dictionaries {
             await adapter.write(jsonPath, text);
           }
         } catch {}
+        progressNotice?.hide?.();
+        if (typeof Notice === 'function') {
+          new Notice(`已下载并启用离线词库「${packLabel}」（${Object.keys(parsed).length.toLocaleString('zh-CN')} 词）`, 3500);
+        }
         return parsed;
+      } catch (err) {
+        progressNotice?.hide?.();
+        throw err;
       } finally {
         this.downloading.delete(id);
         this.plugin.refresh?.(['dictionaries']);
@@ -644,8 +910,9 @@ class Dictionaries {
     const key = dictionaryKey(term);
     if (!/^[a-z][a-z '-]{0,64}$/u.test(key)) return null;
     const packs = [];
+    const availablePacks = this.allPacks();
     for (const id of this.plugin.settings.dictionaryPacks || []) {
-      const pack = WORD_PACKS.find(item => item.id === id);
+      const pack = availablePacks.find(item => item.id === id);
       if (!pack) continue;
       try {
         const entries = await this.load(id);
@@ -686,10 +953,11 @@ class Dictionaries {
     if (!/^[a-z][a-z '-]{0,64}$/u.test(key)) return null;
     const enabled = new Set(this.plugin.settings.dictionaryPacks || []);
     const fallbackPacks = [];
-    for (const pack of WORD_PACKS) {
+    for (const pack of this.allPacks()) {
       if (enabled.has(pack.id)) continue;
       try {
-        const entries = await this.load(pack.id);
+        const entries = await this.loadLocalOnly(pack.id);
+        if (!entries || typeof entries !== 'object') continue;
         if (Object.hasOwn(entries, key)) return this.lookupResult(pack, entries[key], term, context);
         fallbackPacks.push({ pack, entries });
       } catch {}
@@ -720,9 +988,9 @@ class Dictionaries {
     if (!/^[a-z]{3,40}$/u.test(key)) return { roots: [], derivatives: [] };
 
     const loadedPacks = [];
-    for (const pack of WORD_PACKS) {
+    for (const pack of this.allPacks()) {
       try {
-        const entries = await this.load(pack.id);
+        const entries = await this.loadLocalOnly(pack.id);
         if (entries && typeof entries === 'object') loadedPacks.push({ id: pack.id, entries });
       } catch {}
     }
@@ -847,7 +1115,8 @@ class Dictionaries {
   }
 
   async ensureSuggestIndex() {
-    const packIds = (this.plugin.settings.dictionaryPacks || []).filter(id => WORD_PACKS.some(p => p.id === id));
+    const knownIds = new Set(this.allPacks().map(p => p.id));
+    const packIds = (this.plugin.settings.dictionaryPacks || []).filter(id => knownIds.has(id));
     const cacheKey = packIds.join(',');
     if (this._suggestIndex && this._suggestIndex.cacheKey === cacheKey) {
       return this._suggestIndex;
@@ -858,11 +1127,11 @@ class Dictionaries {
     const bySkel = new Map();
     const examWords = new Set();
 
-    // 仅使用已启用离线词库（绝不触发网络下载），保证毫秒级全离线体验
+    // 仅使用已启用且本地已缓存的离线词库（绝不触发网络下载），保证毫秒级全离线体验
     const loadedEntries = [];
     for (const id of packIds) {
       try {
-        const entries = await this.load(id);
+        const entries = await this.loadLocalOnly(id);
         if (entries && typeof entries === 'object') {
           loadedEntries.push({ id, entries });
           if (CORE_EXAM_PACKS.has(id)) {
@@ -1828,7 +2097,7 @@ class Dictionaries {
   }
 
   async change(id, operation) {
-    if (!WORD_PACKS.some(pack => pack.id === id)) return;
+    if (!this.allPacks().some(pack => pack.id === id)) return;
     if (operation !== 'remove') await this.load(id);
     await this.plugin.commit(draft => {
       const current = draft.settings.dictionaryPacks;
@@ -2401,6 +2670,146 @@ function extractNounMeaningFromText(text) {
   return first || '名词释义';
 }
 
+// 高频不规则、单复同形、-f/fe 变 -ves、-o 加 -es 与学术外来词复数表（离线兜底）
+const EXACT_NOUN_PLURALS = {
+  // 单复同形
+  sheep: 'sheep',
+  deer: 'deer',
+  species: 'species',
+  series: 'series',
+  means: 'means',
+  aircraft: 'aircraft',
+  spacecraft: 'spacecraft',
+  headquarters: 'headquarters',
+  crossroads: 'crossroads',
+  offspring: 'offspring',
+  salmon: 'salmon',
+  trout: 'trout',
+  bison: 'bison',
+  moose: 'moose',
+  swine: 'swine',
+  chinese: 'Chinese',
+  japanese: 'Japanese',
+  swiss: 'Swiss',
+  // 经典不规则变形
+  man: 'men',
+  woman: 'women',
+  child: 'children',
+  foot: 'feet',
+  tooth: 'teeth',
+  goose: 'geese',
+  mouse: 'mice',
+  louse: 'lice',
+  ox: 'oxen',
+  person: 'people',
+  die: 'dice',
+  // 学术拉丁/希腊词尾
+  analysis: 'analyses',
+  basis: 'bases',
+  crisis: 'crises',
+  diagnosis: 'diagnoses',
+  emphasis: 'emphases',
+  hypothesis: 'hypotheses',
+  oasis: 'oases',
+  parenthesis: 'parentheses',
+  synopsis: 'synopses',
+  synthesis: 'syntheses',
+  thesis: 'theses',
+  axis: 'axes',
+  criterion: 'criteria',
+  phenomenon: 'phenomena',
+  datum: 'data',
+  medium: 'media',
+  bacterium: 'bacteria',
+  curriculum: 'curricula',
+  memorandum: 'memoranda',
+  stratum: 'strata',
+  stimulus: 'stimuli',
+  alumnus: 'alumni',
+  fungus: 'fungi',
+  nucleus: 'nuclei',
+  radius: 'radii',
+  syllabus: 'syllabi',
+  focus: 'focuses / foci',
+  index: 'indexes / indices',
+  appendix: 'appendices',
+  matrix: 'matrices',
+  formula: 'formulas / formulae',
+  // -f / -fe 变 -ves
+  calf: 'calves',
+  elf: 'elves',
+  half: 'halves',
+  knife: 'knives',
+  leaf: 'leaves',
+  life: 'lives',
+  loaf: 'loaves',
+  self: 'selves',
+  sheaf: 'sheaves',
+  shelf: 'shelves',
+  thief: 'thieves',
+  wife: 'wives',
+  wolf: 'wolves',
+  // -o 加 -es（常见词）
+  hero: 'heroes',
+  potato: 'potatoes',
+  tomato: 'tomatoes',
+  echo: 'echoes',
+  veto: 'vetoes',
+  torpedo: 'torpedoes',
+  embargo: 'embargoes',
+  volcano: 'volcanoes',
+  mosquito: 'mosquitoes',
+  cargo: 'cargoes',
+  domino: 'dominoes',
+  buffalo: 'buffaloes',
+  // 双写 z 加 -es 与 -ch 发 /k/ 音直接加 -s
+  quiz: 'quizzes',
+  fez: 'fezzes',
+  stomach: 'stomachs',
+  monarch: 'monarchs',
+  epoch: 'epochs',
+};
+
+function inferEnglishNounPlural(word) {
+  const key = String(word || '').trim().toLowerCase();
+  if (!key) return '';
+  if (Object.prototype.hasOwnProperty.call(EXACT_NOUN_PLURALS, key)) {
+    return EXACT_NOUN_PLURALS[key];
+  }
+  // 辅音字母 + y 结尾 -> 去 y 改 i 加 -es（如 city -> cities, policy -> policies）
+  if (key.length > 2 && /[bcdfghjklmnpqrstvwxyz]y$/u.test(key)) {
+    return `${key.slice(0, -1)}ies`;
+  }
+  // 以 s / x / ch / sh / z 结尾 -> 直接加 -es（如 box -> boxes, watch -> watches）
+  if (/(?:s|x|ch|sh|z)$/u.test(key)) {
+    return `${key}es`;
+  }
+  return `${key}s`;
+}
+
+function describePluralUsageSuffix(baseWord, pluralForm) {
+  const b = String(baseWord || '').trim().toLowerCase();
+  const primary = String(pluralForm || '').split(/\s*\/\s*/u)[0]?.trim().toLowerCase() || '';
+  if (!b || !primary) return '';
+  if (primary === b) return `单复同形（${pluralForm}）`;
+  if (b.endsWith('y') && !/[aeiou]y$/u.test(b) && primary === `${b.slice(0, -1)}ies`) {
+    return `去 y 变 -ies：${pluralForm}`;
+  }
+  if ((b.endsWith('fe') && primary === `${b.slice(0, -2)}ves`) || (b.endsWith('f') && primary === `${b.slice(0, -1)}ves`)) {
+    return `变 f/fe 为 -ves：${pluralForm}`;
+  }
+  if (b.endsWith('is') && primary === `${b.slice(0, -2)}es`) {
+    return `词尾 -is 变 -es：${pluralForm}`;
+  }
+  if (primary === `${b}es` || (b.endsWith('z') && primary === `${b}zes`)) {
+    return `词尾加 -es：${pluralForm}`;
+  }
+  if (primary === `${b}s`) {
+    return `直接加 -s：${pluralForm}`;
+  }
+  return `不规则复数：${pluralForm}`;
+}
+
 function inferContextCountabilityHint(baseWord, pluralForm, sourceSentence) {
   const sentence = clean(sourceSentence || '', 400);
   if (!sentence || !baseWord) return null;
@@ -2511,9 +2920,12 @@ async function analyzeNounCountabilityOffline(store, entry, sourceSentence = '')
   const nounMeaning = extractNounMeaningFromText(rawTrans || entry?.translation || '');
   const looksAbstractUncountable = !dictPlural && /(?:ness|ism|ship|hood|dom|ity|ment|tion|sion|ance|ence|ology|graphy|ics)$/iu.test(key);
   const tag = dictPlural ? 'cn' : (looksAbstractUncountable ? 'un' : 'cn');
-  const pluralForm = dictPlural || (tag === 'cn' ? (key.endsWith('s') || key.endsWith('x') || key.endsWith('ch') || key.endsWith('sh') ? `${key}es` : `${key}s`) : undefined);
+  const pluralForm = tag === 'cn'
+    ? (dictPlural || inferEnglishNounPlural(key))
+    : undefined;
+  const pluralRuleNote = pluralForm ? describePluralUsageSuffix(key, pluralForm) : '';
   const usage = tag === 'cn'
-    ? (dictPlural ? `常规可数名词，复数形式：${dictPlural}` : '常规可数名词，可搭配 a/an 或复数形式')
+    ? (pluralRuleNote ? `常规可数名词，复数${pluralRuleNote}` : '常规可数名词，可搭配 a/an 或复数形式')
     : '词典未收录复数形态，多作抽象不可数名词使用（特殊情景可点下方 AI 补充辨析）';
   const contextHint = inferContextCountabilityHint(key, pluralForm, ctxText);
 

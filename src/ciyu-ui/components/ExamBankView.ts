@@ -190,6 +190,40 @@ export function createExamBankView(
         }
       }
 
+      const readingTransCount = props.readingTransInstalledCount ?? 0;
+      const readingTransTotal = props.readingTransTotalCount ?? props.totalCount;
+      const readingTransBusy = props.readingTransBatchBusy ?? null;
+      const allReadingTransInstalled = readingTransTotal > 0 && readingTransCount >= readingTransTotal;
+
+      if (callbacks.onBatchDownloadReadingTranslations || callbacks.onBatchUninstallReadingTranslations) {
+        items.push({ type: 'separator' });
+        if (callbacks.onBatchDownloadReadingTranslations) {
+          items.push({
+            label:
+              readingTransBusy === 'downloading'
+                ? '正在下载阅读译文库…'
+                : allReadingTransInstalled
+                ? `${levelLabel}阅读译文库已就绪`
+                : `一键下载${levelLabel}阅读译文对照库`,
+            subtitle: `已安装 ${readingTransCount} / ${readingTransTotal} 套完整文章译文 · 宽屏右侧秒开对照`,
+            icon: allReadingTransInstalled ? 'check' : 'languages',
+            checked: allReadingTransInstalled,
+            disabled: Boolean(readingTransBusy) || isDownloading || allReadingTransInstalled,
+            onSelect: () => callbacks.onBatchDownloadReadingTranslations?.(examLevel),
+          });
+        }
+        if (callbacks.onBatchUninstallReadingTranslations && readingTransCount > 0) {
+          items.push({
+            label: `一键删除${levelLabel}阅读译文库 (${readingTransCount})`,
+            subtitle: '释放库内阅读译文文件，随时可离线重新下载',
+            icon: 'trash-2',
+            destructive: true,
+            disabled: Boolean(readingTransBusy) || isDownloading,
+            onSelect: () => callbacks.onBatchUninstallReadingTranslations?.(examLevel),
+          });
+        }
+      }
+
       items.push(
         { type: 'separator' },
         {
@@ -254,6 +288,7 @@ export function createExamBankView(
         `  ${isCet4 ? '四级题库' : '六级题库'}/\n` +
         `    真题索引.md\n` +
         `    历年真题/\n` +
+        `    阅读译文/\n` +
         `    听力原文/\n` +
         `    听力音频/\n` +
         `  错题本/\n` +
@@ -267,6 +302,14 @@ export function createExamBankView(
       m.append(el('span', 'ciyu-spinner'), el('span', undefined, props.audioBatchProgressText));
       audioProg.appendChild(m);
       root.appendChild(audioProg);
+    }
+
+    if (props.readingTransBatchBusy && props.readingTransBatchProgressText) {
+      const rtProg = el('div', 'ciyu-banner ciyu-banner--info');
+      const m = el('div', 'ciyu-banner-main');
+      m.append(el('span', 'ciyu-spinner'), el('span', undefined, props.readingTransBatchProgressText));
+      rtProg.appendChild(m);
+      root.appendChild(rtProg);
     }
 
     // 2. 导入成功即时直达横幅（「打开试卷」与「打开索引」）

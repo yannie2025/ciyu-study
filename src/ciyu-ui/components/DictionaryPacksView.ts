@@ -9,15 +9,28 @@ import type {
 
 type SquircleTone = 'blue' | 'cyan' | 'pink' | 'indigo' | 'purple' | 'orange' | 'green' | 'gray';
 
-const PACK_META: Record<string, { group: 'base' | 'domestic' | 'abroad'; tone: SquircleTone; icon: IconName }> = {
+const PACK_META: Record<
+  string,
+  { group: 'base' | 'domestic' | 'abroad' | 'domain'; tone: SquircleTone; icon: IconName }
+> = {
   common: { group: 'base', tone: 'blue', icon: 'database' },
+  oxford3000: { group: 'base', tone: 'indigo', icon: 'sparkles' },
+  collins: { group: 'base', tone: 'orange', icon: 'book-open' },
+  extended: { group: 'base', tone: 'purple', icon: 'layers' },
+  zk: { group: 'domestic', tone: 'green', icon: 'book-open' },
   gk: { group: 'domestic', tone: 'green', icon: 'book-open' },
   cet4: { group: 'domestic', tone: 'cyan', icon: 'book-open' },
   cet6: { group: 'domestic', tone: 'indigo', icon: 'book-open' },
   ky: { group: 'domestic', tone: 'orange', icon: 'sparkles' },
+  sat: { group: 'abroad', tone: 'blue', icon: 'languages' },
   ielts: { group: 'abroad', tone: 'pink', icon: 'languages' },
   toefl: { group: 'abroad', tone: 'purple', icon: 'languages' },
   gre: { group: 'abroad', tone: 'gray', icon: 'layers' },
+  cs: { group: 'domain', tone: 'indigo', icon: 'cpu' },
+  econ: { group: 'domain', tone: 'orange', icon: 'layers' },
+  law: { group: 'domain', tone: 'gray', icon: 'file-text' },
+  med: { group: 'domain', tone: 'pink', icon: 'sparkles' },
+  stem: { group: 'domain', tone: 'cyan', icon: 'database' },
 };
 
 function createSquircle(icon: IconName, tone: SquircleTone): HTMLSpanElement {
@@ -39,7 +52,9 @@ export function createDictionaryPacksView(
   const root = el('section', 'ciyu-dict-packs-view');
 
   function renderPackRow(pack: DictionaryPackItem): HTMLDivElement {
-    const metaInfo = PACK_META[pack.id] ?? { group: 'base', tone: 'blue', icon: 'book-open' };
+    const metaInfo = pack.isCustom
+      ? { group: 'custom' as const, tone: 'purple' as SquircleTone, icon: 'file-text' as IconName }
+      : (PACK_META[pack.id] ?? { group: 'base' as const, tone: 'blue' as SquircleTone, icon: 'book-open' as IconName });
     const row = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
 
     const lead = el('div', 'ciyu-apple-row-lead');
@@ -72,6 +87,15 @@ export function createDictionaryPacksView(
       primaryBtn.type = 'button';
       primaryBtn.addEventListener('click', () => callbacks.onSetPrimary?.(pack.id));
       actions.appendChild(primaryBtn);
+    }
+    if (pack.isCustom && callbacks.onDeleteCustomPack) {
+      const delBtn = el('button', 'ciyu-icon-btn');
+      delBtn.type = 'button';
+      delBtn.title = `删除自定义词库「${pack.label}」`;
+      delBtn.setAttribute('aria-label', `删除自定义词库 ${pack.label}`);
+      delBtn.appendChild(createIcon('trash-2', 'sm'));
+      delBtn.addEventListener('click', () => callbacks.onDeleteCustomPack?.(pack.id));
+      actions.appendChild(delBtn);
     }
 
     const sw = el('button', 'ciyu-switch');
@@ -117,18 +141,24 @@ export function createDictionaryPacksView(
     root.appendChild(subbar);
 
     // 2. Apple Inset Grouped 分组列表
-    const sections: Array<{ key: 'base' | 'domestic' | 'abroad'; title: string; footer?: string }> = [
-      { key: 'base', title: '基础通用' },
+    const sections: Array<{
+      key: 'base' | 'domestic' | 'abroad' | 'domain';
+      title: string;
+      footer?: string;
+    }> = [
+      { key: 'base', title: '基础通用与分级词频' },
       { key: 'domestic', title: '国内升学与四六级考研' },
+      { key: 'abroad', title: '出国留学考试' },
       {
-        key: 'abroad',
-        title: '出国留学考试',
-        footer: '所有词库均存储在本地插件目录，启用或停用仅影响查词检索范围，不会修改已收藏的生词本与笔记。',
+        key: 'domain',
+        title: '专业学科与职场领域',
+        footer:
+          '点击开关即可按需高速下载并本地 gzip 压缩缓存；启用或停用仅影响查词检索范围，不会修改已收藏的生词本与笔记。',
       },
     ];
 
     for (const sec of sections) {
-      const items = props.packs.filter((p) => (PACK_META[p.id]?.group ?? 'base') === sec.key);
+      const items = props.packs.filter((p) => !p.isCustom && (PACK_META[p.id]?.group ?? 'base') === sec.key);
       if (items.length === 0) continue;
       const group = el('section', 'ciyu-apple-group');
       group.appendChild(el('h4', 'ciyu-apple-group-header', sec.title));
@@ -141,6 +171,55 @@ export function createDictionaryPacksView(
         group.appendChild(el('p', 'ciyu-apple-group-footer', sec.footer));
       }
       root.appendChild(group);
+    }
+
+    // 3. 欧路 / Mdict 风格自定义离线词库导入区（Apple Inset Grouped）
+    const customPacks = props.packs.filter((p) => p.isCustom);
+    if (callbacks.onImportCustomPack || customPacks.length > 0) {
+      const customGroup = el('section', 'ciyu-apple-group');
+      customGroup.appendChild(el('h4', 'ciyu-apple-group-header', '自定义导入词库'));
+      const customCard = el('div', 'ciyu-surface ciyu-apple-group-card');
+      for (const pack of customPacks) {
+        customCard.appendChild(renderPackRow(pack));
+      }
+      if (callbacks.onImportCustomPack) {
+        const importRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
+        const lead = el('div', 'ciyu-apple-row-lead');
+        lead.appendChild(createSquircle('upload', 'purple'));
+        const text = el('div', 'ciyu-toggle-text');
+        text.append(
+          el('strong', 'ciyu-toggle-title', '导入本地词典文件'),
+          el('span', 'ciyu-toggle-desc', '支持 MDX/欧路导出 .txt（</> 分隔）、JSON 或 TSV 词表，本地压缩常驻')
+        );
+        lead.appendChild(text);
+
+        const fileInput = el('input', 'ciyu-visually-hidden');
+        fileInput.type = 'file';
+        fileInput.hidden = true;
+        fileInput.accept = '.json,.txt,.tsv,.csv';
+        fileInput.addEventListener('change', () => {
+          const file = fileInput.files?.[0];
+          fileInput.value = '';
+          if (!file) return;
+          void file.text().then((content) => callbacks.onImportCustomPack?.(file.name, content));
+        });
+
+        const importBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm ciyu-dict-import-btn', '选择文件');
+        importBtn.type = 'button';
+        importBtn.addEventListener('click', () => fileInput.click());
+
+        importRow.append(lead, importBtn, fileInput);
+        customCard.appendChild(importRow);
+      }
+      customGroup.appendChild(customCard);
+      customGroup.appendChild(
+        el(
+          'p',
+          'ciyu-apple-group-footer',
+          '可用 MdxExport / 欧路词典将 .mdx 导出为文本后导入；导入文件会自动 gzip 压缩存在插件目录，iPad 与电脑均完全离线可用。'
+        )
+      );
+      root.appendChild(customGroup);
     }
   }
 

@@ -64,7 +64,7 @@ const FSRS6_DEFAULT_WEIGHTS = [
 const FSRS_GRADES = { again: 1, hard: 2, good: 3, easy: 4 };
 const FSRS_DEFAULT_RETENTION = 0.9;
 const DEFAULT_SETTINGS = {
-  dictionaryPacks: ['common'], inference: null,
+  dictionaryPacks: ['common'], customDictionaryPacks: [], inference: null,
   model: 'qwen2.5:1.5b', port: 11434, baseUrl: '', archiveFolder: '词屿/每日词汇',
   examImportFolder: '词屿/六级题库/文字版', lastExamNote: '',
   cet6CatalogFolder: '词屿/六级题库/文字版/历年真题', lastCet6Index: '',
@@ -72,6 +72,10 @@ const DEFAULT_SETTINGS = {
   reviewScheduler: 'fsrs',
   fsrsDesiredRetention: 0.9,
   examTargetDate: '',
+  wordWiseLevel: 'off',
+  wordWiseKnownWords: [],
+  desktopAltHoverPeek: true,
+  pretestBlurVocabGloss: false,
   colorTheme: 'system',
   customTheme: { accent: '#007aff', canvasBg: '#f2f2f7', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
   studyTypography: { preset: 'memory-editorial', termSize: 16, bodySize: 14, lineHeight: 1.65 },
@@ -127,6 +131,24 @@ function normalizeStructuredSelection(value, limit = 2000) {
   return text.replace(/[ \t]+\n/gu, '\n').replace(/\n[ \t]+/gu, '\n').trim();
 }
 
+function normalizeAudioClip(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const paperId = clean(String(raw.paperId || ''), 80);
+  const startSec = Number(raw.startSec);
+  const endSec = Number(raw.endSec);
+  if (!paperId || !Number.isFinite(startSec) || !Number.isFinite(endSec) || endSec <= startSec || startSec < 0) {
+    return null;
+  }
+  const clip = {
+    paperId,
+    paperTitle: clean(String(raw.paperTitle || ''), 120) || undefined,
+    startSec: Number(startSec.toFixed(2)),
+    endSec: Number(endSec.toFixed(2)),
+    sentenceEn: clean(String(raw.sentenceEn || ''), 400) || undefined,
+  };
+  return clip;
+}
+
 function entryFields(raw = {}) {
   const result = {};
   for (const field of Object.keys(FIELD_LABELS)) {
@@ -140,6 +162,8 @@ function entryFields(raw = {}) {
   if (typeof raw.mindmapMermaid === 'string' && raw.mindmapMermaid.trim()) {
     result.mindmapMermaid = raw.mindmapMermaid.trim().slice(0, 4000);
   }
+  const audioClip = normalizeAudioClip(raw.audioClip);
+  if (audioClip) result.audioClip = audioClip;
   return result;
 }
 
@@ -167,6 +191,11 @@ function initialData(raw) {
   const settings = { ...DEFAULT_SETTINGS, ...data.settings };
   settings.customTheme = { ...DEFAULT_SETTINGS.customTheme, ...(data.settings?.customTheme || {}) };
   if (!Array.isArray(settings.dictionaryPacks)) settings.dictionaryPacks = ['common'];
+  if (!Array.isArray(settings.customDictionaryPacks)) settings.customDictionaryPacks = [];
+  if (!['off', 'vocab', 'cet6', 'cet4'].includes(settings.wordWiseLevel)) settings.wordWiseLevel = 'off';
+  if (!Array.isArray(settings.wordWiseKnownWords)) settings.wordWiseKnownWords = [];
+  if (typeof settings.desktopAltHoverPeek !== 'boolean') settings.desktopAltHoverPeek = true;
+  if (typeof settings.pretestBlurVocabGloss !== 'boolean') settings.pretestBlurVocabGloss = false;
   return {
     version: 1,
     settings,
@@ -446,6 +475,444 @@ function reviewDelay(now, due) {
   return `${Math.max(1, days)} 天`;
 }
 
+/**
+ * 六级/四级选词填空（Banked Cloze）0ms 离线词性提取器：
+ * 从词典多行释义中提取核心词性（n. / v. / adj. / adv.），无命中时按常见构词后缀兜底
+ */
+function extractWordBankPosTags(rawTranslation, word = '') {
+  const tags = [];
+  const push = tag => {
+    if (tag && !tags.includes(tag)) tags.push(tag);
+  };
+  const lines = String(rawTranslation || '').split(/\r?\n/u);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const m = /^(n|v|vt|vi|a|adj|ad|adv|prep|conj|pron|pl)\.\s*/iu.exec(line);
+    if (!m) continue;
+    const tok = m[1].toLowerCase();
+    if (tok === 'n' || tok === 'pl') push('n.');
+    else if (tok === 'v' || tok === 'vt' || tok === 'vi') push('v.');
+    else if (tok === 'a' || tok === 'adj') push('adj.');
+    else if (tok === 'ad' || tok === 'adv') push('adv.');
+  }
+  const w = String(word || '').trim().toLowerCase();
+  if (tags.length === 0 && /^[a-z-]+$/u.test(w)) {
+    if (w.endsWith('ly') && w.length > 4) push('adv.');
+    else if (/(?:tion|sion|ment|ness|ity|ship|ance|ence|ism|ist)$/u.test(w)) push('n.');
+    else if (/(?:ous|ive|ful|less|able|ible|al|ic)$/u.test(w)) push('adj.');
+    else if (/(?:ize|ise|ify|ate)$/u.test(w)) push('v.');
+    else if (/(?:ed|ing)$/u.test(w)) { push('v.'); push('adj.'); }
+  }
+  return tags.slice(0, 2);
+}
+
+/**
+ * 六级/四级选词填空 0ms 本地语法信号分析器（析）：
+ * 依据空格前后 2–3 词的句法结构，给出目标词性建议与考场判断思路
+ */
+function analyzeBankedBlankCue(sentenceWithBlank, blankNumber) {
+  const text = String(sentenceWithBlank || '');
+  const markerRe = new RegExp(`(?:〔${blankNumber}〕|\\(${blankNumber}\\)|__${blankNumber}__|\\b${blankNumber}\\b)`, 'u');
+  const m = markerRe.exec(text);
+  if (!m) {
+    return {
+      targetPos: 'all',
+      label: '结合主谓结构判断词性',
+      reason: '先找本句主语和谓语动词，再看该空充当的语法成分。',
+    };
+  }
+  const before = text.slice(0, m.index).trim();
+  const after = text.slice(m.index + m[0].length).trim();
+  const prevWords = (before.match(/[A-Za-z'’-]+/gu) || []).map(w => w.toLowerCase());
+  const nextWords = (after.match(/[A-Za-z'’-]+/gu) || []).map(w => w.toLowerCase());
+  const prev1 = prevWords[prevWords.length - 1] || '';
+  const prev2 = prevWords[prevWords.length - 2] || '';
+  const next1 = nextWords[0] || '';
+  const nextChar = after.charAt(0);
+  const atSentenceStart = prevWords.length === 0;
+
+  const MODALS = new Set(['can', 'could', 'may', 'might', 'must', 'shall', 'should', 'will', 'would', 'do', 'does', 'did', 'cannot', "don't", "doesn't", "didn't", "won't", "can't", "shouldn't"]);
+  const DETS = new Set(['a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'some', 'any', 'each', 'every', 'many', 'much', 'several', 'such', 'no']);
+  const BE_VERBS = new Set(['be', 'am', 'is', 'are', 'was', 'were', 'been', 'being']);
+  const LINK_VERBS = new Set(['become', 'becomes', 'became', 'remain', 'remains', 'remained', 'seem', 'seems', 'seemed', 'appear', 'appears', 'feel', 'feels', 'felt', 'look', 'looks', 'grow', 'grew', 'stay', 'stays']);
+  const DEGREE_ADVS = new Set(['very', 'so', 'quite', 'rather', 'more', 'most', 'less', 'least', 'extremely', 'highly', 'increasingly', 'particularly', 'especially', 'too', 'fairly', 'remarkably']);
+  const PREPS = new Set(['of', 'in', 'on', 'at', 'for', 'with', 'without', 'by', 'from', 'about', 'into', 'onto', 'through', 'during', 'between', 'among', 'under', 'over', 'against', 'toward', 'towards', 'as']);
+  const HAVE_VERBS = new Set(['have', 'has', 'had', 'having']);
+
+  if (atSentenceStart && nextChar === ',') {
+    return {
+      targetPos: 'adv.',
+      label: '大概率缺副词 (adv.)',
+      reason: '位于句首且紧跟逗号，通常是修饰全句的副词（如 However / Fortunately / Increasingly）。',
+    };
+  }
+  if (prev1 === 'to' && !PREPS.has(next1) && next1 && !DETS.has(next1)) {
+    return {
+      targetPos: 'v.',
+      label: '大概率缺动词原形 (v.)',
+      reason: 'to 后紧跟宾语或副词成分，常见为动词不定式 to + 动词原形（若后接介词短语也可能是名词）。',
+    };
+  }
+  if (MODALS.has(prev1) || (prev1 === 'not' && MODALS.has(prev2))) {
+    return {
+      targetPos: 'v.',
+      label: '大概率缺动词原形 (v.)',
+      reason: `情态/助动词「${MODALS.has(prev1) ? prev1 : prev2}」后优先填动词原形（若其后已有动词原形则填副词）。`,
+    };
+  }
+  if (HAVE_VERBS.has(prev1) || (prev1 === 'not' && HAVE_VERBS.has(prev2))) {
+    return {
+      targetPos: 'v.',
+      label: '大概率缺过去分词 (v.-ed) 或名词',
+      reason: 'have/has/had 后常接过去分词构成完成时；若该空作宾语且后面无动词，则考虑名词。',
+    };
+  }
+  if (BE_VERBS.has(prev1) && (next1 === 'by' || next1 === 'to' || next1 === 'with' || next1 === 'in' || next1 === 'as' || next1 === 'from')) {
+    return {
+      targetPos: 'v.',
+      label: '大概率缺过去分词 / 形容词',
+      reason: `「${prev1} + 空 + ${next1}」是经典被动语态或固定系表搭配，优先找 -ed 分词或形容词。`,
+    };
+  }
+  if (DEGREE_ADVS.has(prev1) || LINK_VERBS.has(prev1) || BE_VERBS.has(prev1)) {
+    return {
+      targetPos: 'adj.',
+      label: '大概率缺形容词 (adj.)',
+      reason: `「${prev1}」后常接形容词作表语或定语；若后面已有形容词/分词，则改找副词修饰它。`,
+    };
+  }
+  if (DETS.has(prev1)) {
+    const afterEndsClause = !next1 || PREPS.has(next1) || ['and', 'or', 'but', 'that', 'which', 'who', 'is', 'are', 'was', 'were', 'has', 'have', 'had', 'can', 'will', 'would'].includes(next1) || /[,.;:!?]/u.test(nextChar);
+    if (afterEndsClause) {
+      return {
+        targetPos: 'n.',
+        label: '大概率缺名词 (n.)',
+        reason: `限定词「${prev1}」后且紧接介词/谓语/标点，此处必为名词中心词。`,
+      };
+    }
+    return {
+      targetPos: 'adj.',
+      label: '缺形容词 (adj.) 或名词 (n.)',
+      reason: `限定词「${prev1}」与后方词「${next1}」之间，若「${next1}」是名词则填形容词修饰它，否则填名词。`,
+    };
+  }
+  if (PREPS.has(prev1)) {
+    const endsAfter =
+      !next1 ||
+      PREPS.has(next1) ||
+      ['and', 'or', 'but', 'that', 'which', 'who', 'is', 'are', 'was', 'were', 'has', 'have', 'had', 'can', 'will', 'would'].includes(next1) ||
+      /[,.;:!?]/u.test(nextChar);
+    if (!endsAfter) {
+      return {
+        targetPos: 'adj.',
+        label: '大概率缺形容词 (adj.) 或名词',
+        reason: `介词「${prev1}」与「${next1}」之间，常填形容词修饰后面名词（如 into active inquiry）。`,
+      };
+    }
+    return {
+      targetPos: 'n.',
+      label: '大概率缺名词 (n.) 或动名词 (-ing)',
+      reason: `介词「${prev1}」后需接名词性成分（名词或 -ing 动名词）作宾语。`,
+    };
+  }
+  if (prev1 && /(?:ed|ing)$/u.test(next1) && !DETS.has(prev1)) {
+    return {
+      targetPos: 'adv.',
+      label: '大概率缺副词 (adv.)',
+      reason: `位于动词/分词「${next1}」之前，优先考虑副词修饰动作或状态。`,
+    };
+  }
+  return {
+    targetPos: 'all',
+    label: '先判空前后主谓关系',
+    reason: `前词「${prev1 || '句首'}」、后词「${next1 || '句末'}」：先划出本句谓语动词，再看空格缺主宾（名词）、谓语（动词）还是修饰语（形/副）。`,
+  };
+}
+
+/**
+ * 将选词填空自然段切分为可读句子数组（保留 〔26〕 空格标记并避开常见缩写误切）
+ */
+function splitBankedParagraphSentences(paragraph) {
+  const raw = String(paragraph || '').trim();
+  if (!raw) return [];
+  const ABBR = /(?:Mr|Mrs|Ms|Dr|Prof|Jr|Sr|St|vs|etc|e\.g|i\.e|U\.S|U\.K|No|Fig|Vol)\.$/u;
+  const out = [];
+  let buf = '';
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    buf += ch;
+    if ((ch === '.' || ch === '!' || ch === '?') && i + 1 < raw.length) {
+      let nextIdx = i + 1;
+      while (nextIdx < raw.length && /["”'’)\]]/u.test(raw[nextIdx])) {
+        buf += raw[nextIdx];
+        i = nextIdx;
+        nextIdx++;
+      }
+      if (nextIdx < raw.length && /\s/u.test(raw[nextIdx])) {
+        const trimmed = buf.trim();
+        if (ch === '.' && ABBR.test(trimmed)) continue;
+        // 避免把单字母缩写（如 A. B.）误切
+        if (ch === '.' && /\b[A-Z]\.$/u.test(trimmed)) continue;
+        out.push(trimmed);
+        buf = '';
+      }
+    }
+  }
+  if (buf.trim()) out.push(buf.trim());
+  return out.length ? out : [raw];
+}
+
+function normalizeCardEncounters(raw) {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set();
+  const out = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const sentence = clean(item.sentence, 420);
+    const source = clean(item.source, 300);
+    if (!sentence && !source) continue;
+    const sig = `${source.toLowerCase()}::${sentence.toLowerCase().slice(0, 80)}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    out.push({
+      sentence,
+      source,
+      at: Number(item.at) || Date.now(),
+    });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+/**
+ * 心流波浪复习排卡器（Flow Queue Shaping）：
+ * - 开场热身（Endowed Progress · Kivetz et al. 2006）：首卡优先抽 1 张高可提取性顺手词，3 秒建立胜任感
+ * - 峰终收官（Peak-End Rule · Kahneman 1993）：末卡预留 1 张高把握词收尾，保护次日复习正反馈
+ * - 中段交错（Interleaving · Kornell & Bjork 2008）：打散同来源笔记与同 4 字母词干，制造合意辨析难度
+ */
+function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
+  if (!Array.isArray(dueCards) || dueCards.length <= 2) {
+    return Array.isArray(dueCards) ? [...dueCards] : [];
+  }
+  const scored = dueCards.map((card, idx) => {
+    const metrics = cardMemoryMetrics(card, now);
+    const r = metrics.retrievability === null ? 0.62 : metrics.retrievability;
+    const src = String(card?.source || '').toLowerCase();
+    const stem = String(card?.term || '').toLowerCase().replace(/[^a-z]/gu, '').slice(0, 4);
+    return { card, idx, r, src, stem };
+  });
+
+  // 选 1 张最适合开场热身的顺手词（R 最高但未完全过期溢出，优先 0.65–0.95）
+  let warmupIdx = 0;
+  let bestWarmupScore = -Infinity;
+  for (let i = 0; i < scored.length; i++) {
+    const { r } = scored[i];
+    const score = r <= 0.96 ? r : 0.96 - (r - 0.96);
+    if (score > bestWarmupScore) {
+      bestWarmupScore = score;
+      warmupIdx = i;
+    }
+  }
+  const [warmup] = scored.splice(warmupIdx, 1);
+
+  // 选 1 张高把握词作峰终收官（若总卡数 >= 4）
+  let closer = null;
+  if (scored.length >= 3) {
+    let closerIdx = 0;
+    let bestCloser = -Infinity;
+    for (let i = 0; i < scored.length; i++) {
+      if (scored[i].r > bestCloser) {
+        bestCloser = scored[i].r;
+        closerIdx = i;
+      }
+    }
+    [closer] = scored.splice(closerIdx, 1);
+  }
+
+  // 中段贪心交错：尽量避免连续两卡来自同一篇笔记或相同前 4 字母词干
+  const middle = [];
+  let prev = warmup;
+  while (scored.length > 0) {
+    let pickIdx = 0;
+    let bestPenalty = Infinity;
+    for (let i = 0; i < scored.length; i++) {
+      const cand = scored[i];
+      let penalty = 0;
+      if (prev.src && cand.src && prev.src === cand.src) penalty += 2;
+      if (prev.stem.length >= 4 && cand.stem === prev.stem) penalty += 3;
+      // 保留原始到期先后作为轻微决胜序
+      penalty += i * 0.001;
+      if (penalty < bestPenalty) {
+        bestPenalty = penalty;
+        pickIdx = i;
+      }
+    }
+    const [picked] = scored.splice(pickIdx, 1);
+    middle.push(picked);
+    prev = picked;
+  }
+
+  const ordered = [warmup, ...middle];
+  if (closer) ordered.push(closer);
+  return ordered.map(item => item.card);
+}
+
+function computeReviewForecast7d(cards = [], now = Date.now()) {
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+  const startOfToday = new Date(now);
+  startOfToday.setHours(0, 0, 0, 0);
+  const baseMs = startOfToday.getTime();
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    const d = new Date(baseMs);
+    d.setDate(d.getDate() + i);
+    const startMs = d.getTime();
+    const nextD = new Date(d);
+    nextD.setDate(nextD.getDate() + 1);
+    const endMs = nextD.getTime();
+    days.push({
+      date: localDay(d),
+      label: i === 0 ? '今' : i === 1 ? '明' : `周${weekdays[d.getDay()]}`,
+      count: 0,
+      isToday: i === 0,
+      isPeak: false,
+      _startMs: startMs,
+      _endMs: endMs,
+    });
+  }
+  const day0End = days[0]._endMs;
+  const day6End = days[6]._endMs;
+  for (const card of Array.isArray(cards) ? cards : []) {
+    const due = Number(card?.due);
+    if (!Number.isFinite(due)) continue;
+    if (due < day0End) {
+      days[0].count++;
+    } else if (due < day6End) {
+      for (let i = 1; i < 7; i++) {
+        if (due >= days[i]._startMs && due < days[i]._endMs) {
+          days[i].count++;
+          break;
+        }
+      }
+    }
+  }
+  return days.map(({ date, label, count, isToday }) => ({
+    date,
+    label,
+    count,
+    isToday,
+    isPeak: count > 30,
+  }));
+}
+
+function stripSimpleHtml(raw) {
+  return String(raw || '')
+    .replace(/<(?:script|style)[^>]*>[\s\S]*?<\/(?:script|style)>/giu, ' ')
+    .replace(/<br\s*\/?>/giu, '\n')
+    .replace(/<\/(?:p|div|li|tr|h[1-6])>/giu, '\n')
+    .replace(/<[^>]+>/gu, ' ')
+    .replace(/&nbsp;/giu, ' ')
+    .replace(/&amp;/giu, '&')
+    .replace(/&lt;/giu, '<')
+    .replace(/&gt;/giu, '>')
+    .replace(/&quot;/giu, '"')
+    .replace(/&#39;/giu, "'")
+    .replace(/[ \t]+\n/gu, '\n')
+    .replace(/\n{3,}/gu, '\n\n')
+    .replace(/[ \t]{2,}/gu, ' ')
+    .trim();
+}
+
+function parseCustomDictionaryText(rawText) {
+  const text = String(rawText || '').replace(/^\uFEFF/u, '').trim();
+  if (!text) throw new Error('词库文件内容为空。');
+  const entries = {};
+  let count = 0;
+  let format = 'tsv';
+
+  const putEntry = (rawWord, rawPhonetic, rawMeaning, rawForms) => {
+    const key = String(rawWord || '').normalize('NFKC').toLowerCase().trim()
+      .replace(/[‘’]/gu, "'").replace(/^[("'“]+|[.!?,;:)"'”]+$/gu, '').replace(/\s+/gu, ' ');
+    if (!key || key.length > 64 || !/^[a-z][a-z '-]{0,63}$/u.test(key)) return;
+    const meaning = clean(stripSimpleHtml(rawMeaning), 600);
+    if (!meaning) return;
+    const phonetic = clean(String(rawPhonetic || ''), 60).replace(/^\/+|\/+$/gu, '');
+    const forms = rawForms && typeof rawForms === 'object' && !Array.isArray(rawForms) ? rawForms : {};
+    if (!Object.hasOwn(entries, key)) count++;
+    entries[key] = [phonetic, meaning, forms];
+  };
+
+  if (text.startsWith('{') || text.startsWith('[')) {
+    try {
+      const parsed = JSON.parse(text);
+      format = 'json';
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (!item || typeof item !== 'object') continue;
+          const word = item.word || item.term || item.headword || item.name || '';
+          const phonetic = item.phonetic || item.ipa || item.usphone || item.ukphone || item.pronunciation || '';
+          const meaning = item.translation || item.meaning || item.meaningZh || item.definition || item.trans || '';
+          putEntry(word, phonetic, Array.isArray(meaning) ? meaning.join('\n') : meaning, item.forms);
+        }
+      } else if (parsed && typeof parsed === 'object') {
+        for (const [k, v] of Object.entries(parsed)) {
+          if (Array.isArray(v)) {
+            putEntry(k, v[0] || '', v[1] || '', v[2]);
+          } else if (typeof v === 'string') {
+            putEntry(k, '', v, {});
+          } else if (v && typeof v === 'object') {
+            const meaning = v.translation || v.meaning || v.meaningZh || v.definition || '';
+            putEntry(k, v.phonetic || v.ipa || v.pronunciation || '', Array.isArray(meaning) ? meaning.join('\n') : meaning, v.forms);
+          }
+        }
+      }
+      if (count > 0) return { entries, count, format };
+    } catch {
+      // Fallback to text parsers below
+    }
+  }
+
+  // MDX / Mdict / 欧路导出文本格式：词头\n释义\n</>
+  if (/(?:^|\r?\n)<\/>(?:\r?\n|$)/u.test(text)) {
+    format = 'mdx-txt';
+    const blocks = text.split(/\r?\n<\/>(?:\r?\n|$)/u);
+    for (const block of blocks) {
+      const trimmed = block.trim();
+      if (!trimmed) continue;
+      const nlIdx = trimmed.indexOf('\n');
+      if (nlIdx < 1) continue;
+      const headword = trimmed.slice(0, nlIdx).trim();
+      const plainBody = stripSimpleHtml(trimmed.slice(nlIdx + 1));
+      let phonetic = '';
+      const ipaMatch = /\/([^/\n]{1,40})\//u.exec(plainBody);
+      if (ipaMatch) phonetic = ipaMatch[1].trim();
+      putEntry(headword, phonetic, plainBody, {});
+    }
+    if (count > 0) return { entries, count, format };
+  }
+
+  // TSV / 管道 / 制表符文本格式：word \t meaning 或 word \t phonetic \t meaning
+  format = 'tsv';
+  const lines = text.split(/\r?\n/u);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#') || line.startsWith('//')) continue;
+    const cols = line.includes('\t')
+      ? line.split('\t').map(s => s.trim())
+      : line.split(/\s*(?:\||::)\s*/u).map(s => s.trim());
+    if (cols.length >= 3) {
+      putEntry(cols[0], cols[1], cols.slice(2).join('\n'), {});
+    } else if (cols.length === 2) {
+      putEntry(cols[0], '', cols[1], {});
+    }
+  }
+  if (count === 0) {
+    throw new Error('未识别到有效英文词条（支持 JSON、TSV/TXT 或 MDX 导出的 </> 文本词典）。');
+  }
+  return { entries, count, format };
+}
+
 function clozeSentence(card, options = {}) {
   const term = clean(card?.term);
   if (!term) return null;
@@ -469,6 +936,11 @@ function clozeSentence(card, options = {}) {
   };
 
   pushCandidate(card?.context, '初遇原句', true);
+  // 跨笔记多语境遇词轨迹（Adelman et al. 2006 语境多样性效应）：优先轮换用户在 Vault 多篇真实笔记里遇见的原句
+  for (const enc of normalizeCardEncounters(card?.encounters)) {
+    const noteTitle = enc.source ? enc.source.split('/').pop().replace(/\.md$/iu, '') : '';
+    pushCandidate(enc.sentence, noteTitle ? `笔记 · ${noteTitle}` : '库内新语境', false);
+  }
   for (const line of (card?.examples || [])) {
     pushCandidate(line, '拓展例句', false);
   }

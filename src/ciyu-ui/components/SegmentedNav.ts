@@ -10,6 +10,7 @@ export interface SegmentedNavProps {
 
 export interface SegmentedNavCallbacks {
   onTabChange?: (tab: CiyuTabId) => void;
+  onReselectActiveTab?: (tab: CiyuTabId) => void;
 }
 
 const NAV_ITEMS: ReadonlyArray<{
@@ -417,8 +418,12 @@ export function createSegmentedNav(
       triggerGlideHighlight();
     }
     positionLensToIndex(targetIdx, false);
-    if (commit && targetItem && targetItem.id !== props.activeTab) {
-      callbacks.onTabChange?.(targetItem.id);
+    if (commit && targetItem) {
+      if (targetItem.id !== props.activeTab) {
+        callbacks.onTabChange?.(targetItem.id);
+      } else if (!wasDragging) {
+        callbacks.onReselectActiveTab?.(targetItem.id);
+      }
     }
   };
 
@@ -434,6 +439,8 @@ export function createSegmentedNav(
         triggerGlideHighlight();
         positionLensToIndex(i, false);
         callbacks.onTabChange?.(item.id);
+      } else {
+        callbacks.onReselectActiveTab?.(item.id);
       }
     });
   });

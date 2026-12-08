@@ -30,6 +30,12 @@ export function createResultCard(
   let activeCompactMindMapNodeId: string | null = null;
   let countabilityPopover: CountabilityPopoverHandle | null = null;
   let lastRenderedSig = '';
+  let lastAnimatedEntryId: string | null = null;
+  let prevArchivedToday = Boolean(initialProps.entry.savedToday || initialProps.entry.archivedMatch?.isToday);
+  let prevInVocabulary = Boolean(initialProps.entry.inVocabulary);
+  let optimisticArchivedId: string | null = null;
+  let optimisticVocabId: string | null = null;
+  let pretestRevealedEntryId: string | null = null;
 
   function closeCountabilityPopover(): void {
     countabilityPopover?.destroy();
@@ -100,8 +106,15 @@ export function createResultCard(
     root.replaceChildren();
     const { entry, targetNotePath, isSpeaking } = props;
 
-    // 1. Apple Dictionary 风格无框纯阅读纸面
-    const reading = el('div', 'ciyu-surface ciyu-result-reading ciyu-result-reading--apple-paper');
+    // 1. Apple Dictionary 风格无框纯阅读纸面（仅切入新词时触发一次轻柔入场，避免点击按钮时重复闪烁）
+    const isFreshEntry = lastAnimatedEntryId !== entry.id;
+    lastAnimatedEntryId = entry.id;
+    const reading = el(
+      'div',
+      isFreshEntry
+        ? 'ciyu-surface ciyu-result-reading ciyu-result-reading--apple-paper ciyu-result-reading--entering'
+        : 'ciyu-surface ciyu-result-reading ciyu-result-reading--apple-paper'
+    );
     const isSentenceCard = entry.kind === 'sentence';
     const fullMeaningZh = entry.senses.map((s) => s.meaningZh).filter(Boolean).join('\n');
     const bilingualRows =
@@ -124,13 +137,15 @@ export function createResultCard(
     headwordRow.appendChild(headword);
     if (!isSentenceCard && !bilingualRows && entry.nounCountability) {
       headwordRow.appendChild(
-        buildCountabilityBadge(entry.nounCountability, () => openCountabilityPopover())
+        buildCountabilityBadge(entry.nounCountability, () => openCountabilityPopover(), entry.term)
       );
     }
     titleWrap.appendChild(headwordRow);
 
     let metaRow: HTMLElement | null = null;
-    if (entry.phonetic || entry.phoneticUs || entry.phoneticUk || entry.partsOfSpeech.length > 0) {
+    const sensesHavePos = entry.senses.some((s) => Boolean(s.partOfSpeech));
+    const showHeaderPos = !sensesHavePos && entry.partsOfSpeech.length > 0;
+    if (entry.phonetic || entry.phoneticUs || entry.phoneticUk || showHeaderPos) {
       metaRow = el('div', 'ciyu-phonetic-row');
       if (entry.phonetic) metaRow.appendChild(el('span', 'ciyu-phonetic', entry.phonetic));
       if (entry.phoneticUs) {
@@ -139,8 +154,10 @@ export function createResultCard(
       if (entry.phoneticUk) {
         metaRow.appendChild(el('span', 'ciyu-phonetic', `英 ${entry.phoneticUk}`));
       }
-      for (const pos of entry.partsOfSpeech) {
-        metaRow.appendChild(el('span', 'ciyu-pos-tag', pos));
+      if (showHeaderPos) {
+        for (const pos of entry.partsOfSpeech) {
+          metaRow.appendChild(el('span', 'ciyu-pos-tag', pos));
+        }
       }
     }
 
@@ -148,27 +165,65 @@ export function createResultCard(
     tools.setAttribute('role', 'group');
 
     if (callbacks.onSaveToToday) {
-      const archivedToday = Boolean(entry.savedToday || entry.archivedMatch?.isToday);
+      const selectedMorphemeIds = (entry.morphemeAssist?.items ?? [])
+        .filter((item) => item.selected)
+        .map((item) => `m:${item.id}`);
+      const selectedCountabilityIds = (entry.nounCountability?.scenarios ?? [])
+        .filter((s) => s.selected)
+        .map((s) => `c:${s.id}`);
+      const selectedAddonIds = [...selectedMorphemeIds, ...selectedCountabilityIds];
+      const selectedAddonCount = selectedAddonIds.length;
+      const currentAddonSig = selectedAddonIds.join(',');
+      const archivedToday = Boolean(
+        entry.savedToday || entry.archivedMatch?.isToday || optimisticArchivedId === entry.id
+      );
+      const hasPendingUpdates =
+        archivedToday &&
+        optimisticArchivedId !== entry.id &&
+        selectedAddonCount > 0 &&
+        entry.savedArchiveSig !== currentAddonSig;
+      const isLockedSaved = Boolean(entry.savedToday || optimisticArchivedId === entry.id) && !hasPendingUpdates;
+
+      const isSavedVisual = archivedToday && !hasPendingUpdates;
+      const justArchivedPop = !isFreshEntry && isSavedVisual && !prevArchivedToday;
+      prevArchivedToday = isSavedVisual;
+
       const headArchiveBtn = el(
         'button',
-        archivedToday
-          ? 'ciyu-head-archive-btn ciyu-head-archive-btn--saved'
+        isSavedVisual
+          ? justArchivedPop
+            ? 'ciyu-head-archive-btn ciyu-head-archive-btn--saved ciyu-motion-confirm-pop'
+            : 'ciyu-head-archive-btn ciyu-head-archive-btn--saved'
           : 'ciyu-head-archive-btn'
       );
       headArchiveBtn.type = 'button';
-      headArchiveBtn.disabled = Boolean(entry.savedToday);
-      headArchiveBtn.setAttribute('aria-pressed', String(archivedToday));
-      headArchiveBtn.title = entry.savedToday
-        ? '已归档到今日'
+      headArchiveBtn.disabled = isLockedSaved;
+      headArchiveBtn.setAttribute('aria-pressed', String(archivedToday && !hasPendingUpdates));
+      const labelText = hasPendingUpdates
+        ? `更新 +${selectedAddonCount}`
+        : archivedToday
+        ? '已归档'
+        : selectedAddonCount > 0
+        ? `归档 +${selectedAddonCount}`
+        : '归档今日';
+      headArchiveBtn.title = isLockedSaved
+        ? '已归档到今日（继续勾选词根或可数性模块可一键更新）'
+        : hasPendingUpdates
+        ? `已新增勾选 ${selectedAddonCount} 项，点击一键合并更新至今日归档`
         : entry.archivedMatch?.isToday
-        ? '今日归档中已有该词块 · 点击可合并补充当前已勾选内容'
+        ? '今日归档中已有该词块 · 点击可合并补充当前内容'
         : '一键归档到今日（自动带上已勾选的词根、派生词与可数性）';
-      headArchiveBtn.setAttribute('aria-label', archivedToday ? '已归档到今日' : '归档到今日');
+      headArchiveBtn.setAttribute('aria-label', labelText);
       headArchiveBtn.append(
-        createIcon(archivedToday ? 'calendar-check' : 'calendar-plus', 'sm'),
-        el('span', 'ciyu-head-archive-label', archivedToday ? '已归档' : '归档今日')
+        createIcon(archivedToday && !hasPendingUpdates ? 'calendar-check' : 'calendar-plus', 'sm'),
+        el('span', 'ciyu-head-archive-label', labelText)
       );
-      headArchiveBtn.addEventListener('click', () => callbacks.onSaveToToday?.(entry));
+      headArchiveBtn.addEventListener('click', () => {
+        // 0ms 乐观反馈（Card et al. 1991 · 100ms 感知即时性法则）
+        optimisticArchivedId = entry.id;
+        render();
+        callbacks.onSaveToToday?.(entry);
+      });
       tools.appendChild(headArchiveBtn);
     }
 
@@ -249,6 +304,15 @@ export function createResultCard(
         });
       }
 
+      if (!isSentenceCard && entry.wordWiseActive && callbacks.onMarkWordWiseKnown) {
+        menuItems.push({
+          label: '我已认识 · 伴读不再标',
+          subtitle: '立即移除阅读视图中的行间中文注释',
+          icon: 'check',
+          onSelect: () => callbacks.onMarkWordWiseKnown?.(entry.term),
+        });
+      }
+
       if (callbacks.onNativeLookup) {
         menuItems.push({ type: 'separator' });
         const nativeList: Array<{ id: 'youdao' | 'easydict' | 'apple'; label: string; sub: string }> = [
@@ -273,6 +337,40 @@ export function createResultCard(
     header.append(titleWrap, tools);
     reading.appendChild(header);
     if (metaRow) reading.appendChild(metaRow);
+
+    // 柯林斯词频星级 + 考纲信号（克制单行 Apple 排版，绝不堆砌彩色胶囊）
+    if (!isSentenceCard && !bilingualRows && entry.wordMeta) {
+      const wm = entry.wordMeta;
+      if (wm.collinsStar > 0 || (wm.examTags && wm.examTags.length > 0)) {
+        const metaStrip = el('div', 'ciyu-word-meta-strip');
+        if (wm.collinsStar > 0) {
+          const stars = el(
+            'span',
+            'ciyu-word-meta-stars',
+            '★'.repeat(wm.collinsStar) + '☆'.repeat(5 - wm.collinsStar)
+          );
+          stars.title = `柯林斯星级 ${wm.collinsStar} / 5${wm.freqRank ? ` · 词频第 ${wm.freqRank.toLocaleString('zh-CN')} 位` : ''}`;
+          metaStrip.appendChild(stars);
+        }
+        if (wm.examTags && wm.examTags.length > 0) {
+          const tagsText = wm.examTags.slice(0, 5).join(' · ');
+          metaStrip.appendChild(el('span', 'ciyu-word-meta-exams', tagsText));
+        }
+        reading.appendChild(metaStrip);
+      }
+    }
+
+    // 「熟词遭遇战」跨场景个人记忆回响（曾收入生词本或跨笔记重复遇见时的温和锚点）
+    if (!isSentenceCard && !bilingualRows && entry.memoryEcho) {
+      const echo = entry.memoryEcho;
+      const echoParts: string[] = [`第 ${echo.encounterCount} 次遇见它`];
+      if (echo.lastSource) echoParts.push(`曾见于 ${echo.lastSource}`);
+      if (echo.lapses && echo.lapses > 0) echoParts.push(`曾遗忘 ${echo.lapses} 次`);
+      else if (echo.reviewReps && echo.reviewReps > 0) echoParts.push(`已复习 ${echo.reviewReps} 次`);
+      const echoBar = el('div', 'ciyu-memory-echo-bar');
+      echoBar.append(createIcon('sparkles', 'sm'), el('span', undefined, echoParts.join(' · ')));
+      reading.appendChild(echoBar);
+    }
 
     // 历史 / 今日归档查重提示条 + 一键跳转已有词块按钮
     if (entry.archivedMatch) {
@@ -457,7 +555,33 @@ export function createResultCard(
         li.appendChild(el('span', undefined, sense.meaningZh));
         senseList.appendChild(li);
       }
-      reading.appendChild(senseList);
+      // 预测试盲猜磨砂条（Laufer & Hulstijn 2001 / Kornell & Bjork 2009）
+      if (entry.pretestBlurGloss && pretestRevealedEntryId !== entry.id && !isSentenceCard) {
+        const pretestWrap = el('div', 'ciyu-pretest-wrap');
+        senseList.classList.add('ciyu-sense-list--veiled');
+        const veilBtn = el('button', 'ciyu-pretest-veil');
+        veilBtn.type = 'button';
+        veilBtn.title = '先花 1 秒回想释义，点按或按 Space 立即揭晓';
+        veilBtn.append(
+          createIcon('eye', 'sm'),
+          el('span', undefined, '先回想 1 秒 · 点按揭晓释义')
+        );
+        const revealPretest = () => {
+          pretestRevealedEntryId = entry.id;
+          render();
+        };
+        veilBtn.addEventListener('click', revealPretest);
+        veilBtn.addEventListener('keydown', (ev) => {
+          if (ev.code === 'Space' || ev.key === ' ' || ev.key === 'Enter') {
+            ev.preventDefault();
+            revealPretest();
+          }
+        });
+        pretestWrap.append(senseList, veilBtn);
+        reading.appendChild(pretestWrap);
+      } else {
+        reading.appendChild(senseList);
+      }
 
       // 个人备注（若有）
       if (entry.note) {
@@ -477,6 +601,25 @@ export function createResultCard(
       label.appendChild(createIcon('file-text', 'sm'));
       label.appendChild(document.createTextNode('来源句'));
       sourceTop.appendChild(label);
+
+      if (entry.audioClip && callbacks.onPlayAudioClip) {
+        const clipBtn = el(
+          'button',
+          entry.isPlayingAudioClip
+            ? 'ciyu-audio-clip-pill ciyu-audio-clip-pill--playing'
+            : 'ciyu-audio-clip-pill'
+        );
+        clipBtn.type = 'button';
+        clipBtn.title = entry.audioClip.paperTitle
+          ? `播放真题原声片段 · ${entry.audioClip.paperTitle}`
+          : '播放真题原声例句片段';
+        clipBtn.append(
+          createIcon(entry.isPlayingAudioClip ? 'volume-2' : 'play', 'sm'),
+          el('span', undefined, entry.isPlayingAudioClip ? '原声中' : '原声例句')
+        );
+        clipBtn.addEventListener('click', () => callbacks.onPlayAudioClip?.(entry.audioClip!));
+        sourceTop.appendChild(clipBtn);
+      }
 
       if (entry.sourceNotePath) {
         const srcBtn = el('button', 'ciyu-target-file-link');
@@ -498,6 +641,46 @@ export function createResultCard(
       appendHighlightedText(quote, entry.sourceSentence, entry.term);
       sourceBox.append(sourceTop, quote);
       reading.appendChild(sourceBox);
+    }
+
+    // 跨笔记多语境遇词轨迹（Adelman, Brown & Quesada 2006 语境多样性）
+    if (!isSentenceCard && !bilingualRows && entry.encounters && entry.encounters.length > 0) {
+      const encStrip = el('div', 'ciyu-encounter-strip');
+      encStrip.appendChild(
+        el('span', 'ciyu-encounter-label', `库内遇见 ${entry.encounters.length + 1} 处`)
+      );
+      const encList = el('div', 'ciyu-encounter-links');
+      const seenNotes = new Set<string>();
+      for (const enc of entry.encounters.slice(0, 4)) {
+        if (!enc.source || seenNotes.has(enc.source)) continue;
+        seenNotes.add(enc.source);
+        const title = enc.noteTitle || enc.source.split('/').pop()?.replace(/\.md$/iu, '') || enc.source;
+        const btn = el('button', 'ciyu-encounter-link', title);
+        btn.type = 'button';
+        btn.title = enc.sentence ? `${enc.source}\n「${enc.sentence}」` : enc.source;
+        btn.addEventListener('click', () => callbacks.onOpenSourceNote?.(enc.source));
+        encList.appendChild(btn);
+      }
+      if (encList.childElementCount > 0) {
+        encStrip.appendChild(encList);
+        reading.appendChild(encStrip);
+      }
+    }
+
+    // 熟词串记：仅当生词本已有相关熟词时展示克制单行关联条（0 匹配时完全不占空间）
+    if (!isSentenceCard && !bilingualRows && entry.knownAnchors && entry.knownAnchors.length > 0) {
+      const anchorBar = el('div', 'ciyu-known-anchors');
+      anchorBar.appendChild(el('span', 'ciyu-known-anchors-label', '熟词关联'));
+      const anchorLinks = el('div', 'ciyu-known-anchors-list');
+      for (const anchor of entry.knownAnchors.slice(0, 5)) {
+        const aBtn = el('button', 'ciyu-known-anchor-btn', anchor.word);
+        aBtn.type = 'button';
+        aBtn.title = `${anchor.relation} · ${anchor.meaningZh || '点击查看该熟词'}`;
+        aBtn.addEventListener('click', () => callbacks.onJumpWord?.(anchor.word));
+        anchorLinks.appendChild(aBtn);
+      }
+      anchorBar.appendChild(anchorLinks);
+      reading.appendChild(anchorBar);
     }
 
     // 本地模型自动解析：词根词尾与派生词可勾选模块（点击勾选后一键写入目标笔记或今日归档）
@@ -723,21 +906,38 @@ export function createResultCard(
       details.id = detailsId;
       details.hidden = !detailsExpanded;
 
-      // 派生词
+      // 派生词（支持轻点直接跳查）
       if (entry.derivatives.length > 0) {
         const block = el('section', 'ciyu-detail-block');
         block.appendChild(el('span', 'ciyu-section-label', '派生词'));
         const list = el('ul', 'ciyu-chip-list');
+        const jumpHandler = callbacks.onJumpWord ?? callbacks.onJumpMindMapWord;
         for (const item of entry.derivatives) {
-          const li = el('li', 'ciyu-chip');
-          li.appendChild(el('span', undefined, item.word));
-          li.appendChild(
-            el(
-              'span',
-              'ciyu-chip-meta',
-              item.meaningZh ? `${item.partOfSpeech} ${item.meaningZh}` : item.partOfSpeech
-            )
-          );
+          const li = el('li', jumpHandler ? 'ciyu-chip ciyu-chip--clickable' : 'ciyu-chip');
+          if (jumpHandler) {
+            const btn = el('button', 'ciyu-chip-jump-btn');
+            btn.type = 'button';
+            btn.title = `点击直查「${item.word}」`;
+            btn.appendChild(el('span', undefined, item.word));
+            btn.appendChild(
+              el(
+                'span',
+                'ciyu-chip-meta',
+                item.meaningZh ? `${item.partOfSpeech} ${item.meaningZh}` : item.partOfSpeech
+              )
+            );
+            btn.addEventListener('click', () => jumpHandler(item.word));
+            li.appendChild(btn);
+          } else {
+            li.appendChild(el('span', undefined, item.word));
+            li.appendChild(
+              el(
+                'span',
+                'ciyu-chip-meta',
+                item.meaningZh ? `${item.partOfSpeech} ${item.meaningZh}` : item.partOfSpeech
+              )
+            );
+          }
           list.appendChild(li);
         }
         block.appendChild(list);
@@ -797,7 +997,22 @@ export function createResultCard(
     }
 
     if (entry.forms?.length) {
-      const forms = el('p', 'ciyu-toggle-desc ciyu-apple-forms', '词形：' + entry.forms.join(' · '));
+      const jumpHandler = callbacks.onJumpWord ?? callbacks.onJumpMindMapWord;
+      const forms = el('div', 'ciyu-toggle-desc ciyu-apple-forms');
+      forms.appendChild(el('span', 'ciyu-apple-forms-label', '词形：'));
+      entry.forms.forEach((formItem, idx) => {
+        if (idx > 0) forms.appendChild(document.createTextNode(' · '));
+        const wordMatch = formItem.match(/[A-Za-z][A-Za-z'-]{1,}/u);
+        if (jumpHandler && wordMatch) {
+          const fBtn = el('button', 'ciyu-form-jump-btn', formItem);
+          fBtn.type = 'button';
+          fBtn.title = `点击直查「${wordMatch[0]}」`;
+          fBtn.addEventListener('click', () => jumpHandler(wordMatch[0]));
+          forms.appendChild(fBtn);
+        } else {
+          forms.appendChild(document.createTextNode(formItem));
+        }
+      });
       reading.appendChild(forms);
     }
     const showQuickDerivRow =
@@ -827,8 +1042,13 @@ export function createResultCard(
     }
     root.appendChild(reading);
 
-    // 2. 极简苹果底栏：仅 1 颗填色主按钮（插入笔记），其余为无框蓝色文字动作
-    const actionBar = el('footer', 'ciyu-apple-result-footer');
+    // 2. 极简苹果底部操作条：自然落底不与底部悬浮 Dock 叠成双层死区，保证正文与双语例句零遮挡
+    const actionBar = el(
+      'footer',
+      props.compact
+        ? 'ciyu-apple-result-footer ciyu-apple-result-footer--compact'
+        : 'ciyu-apple-result-footer'
+    );
     actionBar.setAttribute('role', 'toolbar');
 
     const targetRow = el('div', 'ciyu-target-file');
@@ -862,41 +1082,34 @@ export function createResultCard(
       callbacks.onInsertToNote?.(entry, targetNotePath)
     );
 
+    const inVocabVisual = Boolean(entry.inVocabulary || optimisticVocabId === entry.id);
+    const justVocabPop = !isFreshEntry && inVocabVisual && !prevInVocabulary;
+    prevInVocabulary = inVocabVisual;
     const vocabBtn = el(
       'button',
-      entry.inVocabulary
-        ? 'ciyu-apple-text-btn ciyu-apple-text-btn--saved'
+      inVocabVisual
+        ? justVocabPop
+          ? 'ciyu-apple-text-btn ciyu-apple-text-btn--saved ciyu-motion-confirm-pop'
+          : 'ciyu-apple-text-btn ciyu-apple-text-btn--saved'
         : 'ciyu-apple-text-btn'
     );
     vocabBtn.type = 'button';
-    vocabBtn.disabled = Boolean(entry.inVocabulary);
-    vocabBtn.setAttribute('aria-pressed', String(Boolean(entry.inVocabulary)));
+    vocabBtn.disabled = inVocabVisual;
+    vocabBtn.setAttribute('aria-pressed', String(inVocabVisual));
     vocabBtn.appendChild(
-      createIcon(entry.inVocabulary ? 'bookmark-check' : 'bookmark', 'sm')
+      createIcon(inVocabVisual ? 'bookmark-check' : 'bookmark', 'sm')
     );
     vocabBtn.appendChild(
-      el('span', undefined, entry.inVocabulary ? '已收藏' : '生词本')
+      el('span', undefined, inVocabVisual ? '已收藏' : '生词本')
     );
-    vocabBtn.addEventListener('click', () => callbacks.onAddToVocabulary?.(entry));
+    vocabBtn.addEventListener('click', () => {
+      // 0ms 乐观反馈（Card et al. 1991 · 100ms 感知即时性）
+      optimisticVocabId = entry.id;
+      render();
+      callbacks.onAddToVocabulary?.(entry);
+    });
 
-    const todayBtn = el(
-      'button',
-      entry.savedToday
-        ? 'ciyu-apple-text-btn ciyu-apple-text-btn--saved'
-        : 'ciyu-apple-text-btn'
-    );
-    todayBtn.type = 'button';
-    todayBtn.disabled = Boolean(entry.savedToday);
-    todayBtn.setAttribute('aria-pressed', String(Boolean(entry.savedToday)));
-    todayBtn.appendChild(
-      createIcon(entry.savedToday ? 'calendar-check' : 'calendar-plus', 'sm')
-    );
-    todayBtn.appendChild(
-      el('span', undefined, entry.savedToday ? '已归档' : '存今日')
-    );
-    todayBtn.addEventListener('click', () => callbacks.onSaveToToday?.(entry));
-
-    actionRow.append(insertBtn, vocabBtn, todayBtn);
+    actionRow.append(insertBtn, vocabBtn);
     actionBar.append(targetRow, actionRow);
     root.appendChild(actionBar);
   }
@@ -910,6 +1123,8 @@ export function createResultCard(
       if (nextProps.entry.id !== props.entry.id) {
         editing = false;
         activeCompactMindMapNodeId = null;
+        prevArchivedToday = Boolean(nextProps.entry.savedToday || nextProps.entry.archivedMatch?.isToday);
+        prevInVocabulary = Boolean(nextProps.entry.inVocabulary);
         closeCountabilityPopover();
       }
       if (nextProps.detailsExpanded !== undefined) {

@@ -33,13 +33,15 @@ function manageStudyNotes(root, plugin) {
 
 function manageWordPacks(root, plugin) {
   const selected = plugin.settings.dictionaryPacks || [];
-  const packs = WORD_PACKS.map(pack => ({
+  const all = typeof plugin.dictionaries?.allPacks === 'function' ? plugin.dictionaries.allPacks() : WORD_PACKS;
+  const packs = all.map(pack => ({
     id: pack.id,
     label: pack.label,
     count: pack.count,
-    sourceLabel: 'ECDICT 离线词库',
+    sourceLabel: pack.sourceLabel || 'ECDICT 离线词库',
     enabled: selected.includes(pack.id),
     isPrimary: selected[0] === pack.id,
+    isCustom: Boolean(pack.isCustom),
     downloading: Boolean(plugin.dictionaries?.downloading?.has(pack.id)),
   }));
 
@@ -47,6 +49,14 @@ function manageWordPacks(root, plugin) {
     onSetPrimary: packId => safeUi(() => plugin.dictionaries.change(packId, 'primary')),
     onAddPack: packId => safeUi(() => plugin.dictionaries.change(packId, 'add')),
     onRemovePack: packId => safeUi(() => plugin.dictionaries.change(packId, 'remove')),
+    onImportCustomPack: (fileName, text) => safeUi(async () => {
+      const meta = await plugin.dictionaries.importCustomPack(fileName, text);
+      new Notice(`已导入自定义词库「${meta.label}」（${meta.count.toLocaleString('zh-CN')} 词）`);
+    }),
+    onDeleteCustomPack: packId => safeUi(async () => {
+      const removed = await plugin.dictionaries.deleteCustomPack(packId);
+      if (removed) new Notice(`已删除自定义词库「${removed.label}」`);
+    }),
   });
   root.appendChild(handle.element);
 }

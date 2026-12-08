@@ -141,6 +141,13 @@ export function createLookupView(
   }
 
   function syncActiveSuggestionDom(): void {
+    const heroBtn = stage.querySelector<HTMLButtonElement>('.ciyu-dym-hero-btn[data-suggest-idx]');
+    if (heroBtn) {
+      const isAct = Number(heroBtn.dataset.suggestIdx) === activeSuggestionIndex;
+      heroBtn.classList.toggle('ciyu-dym-hero-btn--active', isAct);
+      heroBtn.setAttribute('aria-selected', String(isAct));
+      if (isAct) heroBtn.scrollIntoView({ block: 'nearest' });
+    }
     const buttons = stage.querySelectorAll<HTMLButtonElement>('.ciyu-suggest-item[data-suggest-idx]');
     buttons.forEach((btn) => {
       const idx = Number(btn.dataset.suggestIdx);
@@ -190,7 +197,27 @@ export function createLookupView(
   }
 
   input.addEventListener('keydown', (e: KeyboardEvent) => {
-    const sugs = props.status === 'empty' ? (props.suggestions ?? []) : [];
+    if (e.key === 'Escape') {
+      if (activeSuggestionIndex >= 0) {
+        e.preventDefault();
+        activeSuggestionIndex = -1;
+        syncActiveSuggestionDom();
+        return;
+      }
+      if (input.value.length > 0) {
+        e.preventDefault();
+        input.value = '';
+        clearBtn.hidden = true;
+        callbacks.onClearQuery?.();
+        return;
+      }
+      input.blur();
+      return;
+    }
+    const sugs =
+      props.status === 'empty' || props.status === 'miss'
+        ? (props.suggestions ?? [])
+        : [];
     if (!sugs.length) return;
     if (e.key === 'ArrowDown') {
       e.preventDefault();
@@ -200,10 +227,9 @@ export function createLookupView(
       e.preventDefault();
       activeSuggestionIndex = activeSuggestionIndex <= 0 ? sugs.length - 1 : activeSuggestionIndex - 1;
       syncActiveSuggestionDom();
-    } else if (e.key === 'Escape' && activeSuggestionIndex >= 0) {
+    } else if (e.key === 'Enter' && e.shiftKey && props.status === 'miss' && callbacks.onQuickTranslate) {
       e.preventDefault();
-      activeSuggestionIndex = -1;
-      syncActiveSuggestionDom();
+      callbacks.onQuickTranslate(props.query || input.value.trim());
     } else if (e.key === 'Enter' && activeSuggestionIndex >= 0 && sugs[activeSuggestionIndex]) {
       e.preventDefault();
       pickSuggestion(sugs[activeSuggestionIndex].word);
@@ -364,16 +390,30 @@ export function createLookupView(
   function renderReverseBackBar(): void {
     const backQuery = props.status === 'success' ? props.reverseBackQuery : null;
     const mindMapBack = props.status === 'success' ? props.mindMapBackWord : null;
+    const lookupBack = props.status === 'success' ? props.lookupBackWord : null;
     const hasReverseBack = Boolean(backQuery && callbacks.onReturnToReverse);
     const hasMindMapBack = Boolean(mindMapBack && callbacks.onJumpMindMapWord);
+    const hasLookupBack = Boolean(lookupBack && callbacks.onReturnToPreviousWord);
 
-    if (!hasReverseBack && !hasMindMapBack) {
+    if (!hasReverseBack && !hasMindMapBack && !hasLookupBack) {
       reverseBackBar.hidden = true;
       reverseBackBar.replaceChildren();
       return;
     }
     reverseBackBar.hidden = false;
     reverseBackBar.replaceChildren();
+
+    if (hasLookupBack && lookupBack) {
+      const prevBtn = el('button', 'ciyu-reverse-back-btn');
+      prevBtn.type = 'button';
+      prevBtn.title = `返回上一个查询词（⌥←）`;
+      prevBtn.append(
+        createIcon('arrow-left', 'sm'),
+        el('span', undefined, `返回「${lookupBack}」`)
+      );
+      prevBtn.addEventListener('click', () => callbacks.onReturnToPreviousWord?.());
+      reverseBackBar.appendChild(prevBtn);
+    }
 
     if (hasMindMapBack && mindMapBack) {
       const mmBackBtn = el('button', 'ciyu-reverse-back-btn');
@@ -740,7 +780,7 @@ export function createLookupView(
     const nextSugSig = `${props.status}::${props.suggestionsKind ?? ''}::${sugs.map((s) => s.word).join('|')}`;
     if (nextSugSig !== lastSuggestionsSig) {
       lastSuggestionsSig = nextSugSig;
-      activeSuggestionIndex = -1;
+      activeSuggestionIndex = props.status === 'miss' && sugs.length > 0 ? 0 : -1;
     }
 
     if (props.status === 'reverse' && props.reverseResult) {
@@ -846,6 +886,90 @@ export function createLookupView(
 
         stage.appendChild(card);
         return;
+      }
+
+      const hasTypedQuery = Boolean((props.query || input.value).trim());
+
+      // 1. 当前笔记生词体检条（Comprehensible Input HUD：仅完全未输入且英文笔记 >= 40 词时出现）
+      if (!hasTypedQuery && props.noteAudit && props.noteAudit.wordCount >= 40) {
+        const audit = props.noteAudit;
+        const auditPill = el('div', 'ciyu-surface ciyu-note-audit-pill');
+        const auditLeft = el('div', 'ciyu-note-audit-info');
+        auditLeft.append(
+          el('span', 'ciyu-note-audit-title', audit.noteTitle || '当前笔记'),
+          el(
+            'span',
+            'ciyu-note-audit-stats',
+            `${audit.wordCount} 词 · 待复习 ${audit.dueVocabCount} · 进阶生词 ${audit.advancedNewCount}`
+          )
+        );
+        auditPill.appendChild(auditLeft);
+        if (callbacks.onOpenNoteAuditImport) {
+          const auditBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '提取生词');
+          auditBtn.type = 'button';
+          auditBtn.addEventListener('click', () => callbacks.onOpenNoteAuditImport?.());
+          auditPill.appendChild(auditBtn);
+        }
+        stage.appendChild(auditPill);
+      }
+
+      // 2. LookUp 风格「今日一词」极简卡（仅完全未输入时呈现，首键即刻退场）
+      if (!hasTypedQuery && props.wordOfDay) {
+        const wotd = props.wordOfDay;
+        const wotdCard = el('article', 'ciyu-surface ciyu-wotd-card');
+        const wotdTop = el('div', 'ciyu-wotd-top');
+        wotdTop.append(
+          el('span', 'ciyu-wotd-eyebrow', '今日一词'),
+          el('span', 'ciyu-wotd-date', wotd.date)
+        );
+        const wotdHead = el('div', 'ciyu-wotd-head');
+        const wotdWordBtn = el('button', 'ciyu-wotd-word', wotd.term);
+        wotdWordBtn.type = 'button';
+        wotdWordBtn.title = `查看「${wotd.term}」完整释义`;
+        wotdWordBtn.addEventListener('click', () => {
+          input.value = wotd.term;
+          clearBtn.hidden = false;
+          callbacks.onSearch?.(wotd.term);
+        });
+        wotdHead.appendChild(wotdWordBtn);
+        if (callbacks.onSpeakQuery) {
+          const speakWotd = speechButton(wotd.term, false, () => callbacks.onSpeakQuery?.(wotd.term));
+          wotdHead.appendChild(speakWotd);
+        }
+
+        const wotdMeta = el('div', 'ciyu-wotd-meta');
+        if (wotd.phonetic) wotdMeta.appendChild(el('span', 'ciyu-phonetic', `/${wotd.phonetic}/`));
+        if (wotd.collinsStar && wotd.collinsStar > 0) {
+          wotdMeta.appendChild(
+            el('span', 'ciyu-word-meta-stars', '★'.repeat(wotd.collinsStar) + '☆'.repeat(5 - wotd.collinsStar))
+          );
+        }
+        if (wotd.examTags && wotd.examTags.length > 0) {
+          wotdMeta.appendChild(el('span', 'ciyu-word-meta-exams', wotd.examTags.slice(0, 3).join(' · ')));
+        }
+
+        const wotdMeaning = el('p', 'ciyu-wotd-meaning', wotd.meaningZh);
+
+        const wotdActions = el('div', 'ciyu-wotd-actions');
+        const openBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '查看词条');
+        openBtn.type = 'button';
+        openBtn.addEventListener('click', () => {
+          input.value = wotd.term;
+          clearBtn.hidden = false;
+          callbacks.onSearch?.(wotd.term);
+        });
+        wotdActions.appendChild(openBtn);
+        if (callbacks.onArchiveWordOfDay) {
+          const archBtn = el('button', 'ciyu-mini-btn', '归档今日');
+          archBtn.type = 'button';
+          archBtn.addEventListener('click', () => callbacks.onArchiveWordOfDay?.(wotd));
+          wotdActions.appendChild(archBtn);
+        }
+
+        wotdCard.append(wotdTop, wotdHead);
+        if (wotdMeta.childElementCount > 0) wotdCard.appendChild(wotdMeta);
+        wotdCard.append(wotdMeaning, wotdActions);
+        stage.appendChild(wotdCard);
       }
 
       const card = el('div', 'ciyu-surface ciyu-state-card ciyu-state-card--quiet');
@@ -958,8 +1082,15 @@ export function createLookupView(
           )
         );
 
-        const heroBtn = el('button', 'ciyu-dym-hero-btn');
+        const heroBtn = el(
+          'button',
+          activeSuggestionIndex === 0
+            ? 'ciyu-dym-hero-btn ciyu-dym-hero-btn--active'
+            : 'ciyu-dym-hero-btn'
+        );
         heroBtn.type = 'button';
+        heroBtn.dataset.suggestIdx = '0';
+        heroBtn.setAttribute('aria-selected', String(activeSuggestionIndex === 0));
         const heroLeft = el('div', 'ciyu-dym-hero-main');
         const heroTop = el('div', 'ciyu-suggest-top');
         heroTop.appendChild(el('strong', 'ciyu-dym-hero-word', top.word));
@@ -977,7 +1108,11 @@ export function createLookupView(
           heroLeft.appendChild(heroGloss);
         }
         const heroRight = el('span', 'ciyu-dym-hero-cta');
-        heroRight.append(el('span', undefined, '直查'), createIcon('arrow-up-right', 'sm'));
+        heroRight.append(
+          el('span', undefined, '直查'),
+          el('kbd', 'ciyu-kbd', '↵'),
+          createIcon('arrow-up-right', 'sm')
+        );
         heroBtn.append(heroLeft, heroRight);
         heroBtn.addEventListener('click', () => pickSuggestion(top.word));
 
@@ -1003,9 +1138,9 @@ export function createLookupView(
           );
           const list = el('ul', 'ciyu-suggest-list');
           list.setAttribute('role', 'listbox');
-          for (const item of sugs.slice(1)) {
-            list.appendChild(buildSuggestionRow(item, undefined, missHlTokens));
-          }
+          sugs.slice(1).forEach((item, offset) => {
+            list.appendChild(buildSuggestionRow(item, offset + 1, missHlTokens));
+          });
           moreWrap.appendChild(list);
           card.appendChild(moreWrap);
         }
@@ -1138,6 +1273,37 @@ export function createLookupView(
     }
   }
 
+  const onLookupGlobalKeydown = (e: KeyboardEvent) => {
+    if (!root.isConnected || root.hidden) return;
+    const rect = root.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
+    const inEditable = Boolean(
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.isContentEditable)
+    );
+    if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft') {
+      if (props.status === 'success' && props.lookupBackWord && callbacks.onReturnToPreviousWord) {
+        e.preventDefault();
+        callbacks.onReturnToPreviousWord();
+      }
+      return;
+    }
+    if (!inEditable && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '/') {
+      const sidebar = root.closest('.ciyu-sidebar');
+      if (!sidebar || !activeEl || sidebar.contains(activeEl) || activeEl === root.ownerDocument?.body) {
+        e.preventDefault();
+        input.focus();
+        input.select();
+      }
+    }
+  };
+  const lookupKeyDoc = root.ownerDocument;
+  lookupKeyDoc?.addEventListener('keydown', onLookupGlobalKeydown, true);
+
   input.value = props.query;
   renderStage();
 
@@ -1148,6 +1314,7 @@ export function createLookupView(
       renderStage();
     },
     destroy() {
+      lookupKeyDoc?.removeEventListener('keydown', onLookupGlobalKeydown, true);
       closeMindMapFullscreen();
       reverseFilterLens?.destroy?.();
       reverseFilterLens = null;

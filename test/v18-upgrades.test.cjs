@@ -1,0 +1,454 @@
+const assert = require('node:assert/strict');
+const { readFileSync, existsSync } = require('node:fs');
+const path = require('node:path');
+const { createRequire } = require('node:module');
+const { test } = require('node:test');
+
+class TFile {
+  constructor(p) {
+    this.path = p;
+    this.name = p.split('/').pop();
+    this.basename = this.name.replace(/\.md$/, '');
+    this.extension = 'md';
+  }
+}
+class TFolder {
+  constructor(p) {
+    this.path = p;
+    this.children = [];
+  }
+}
+
+function loadRuntime() {
+  const file = path.join(__dirname, '../dist/ciyu-study/main.js');
+  const source = readFileSync(file, 'utf8');
+  const obsidian = {
+    Plugin: class {}, ItemView: class {}, Modal: class {}, PluginSettingTab: class {},
+    FuzzySuggestModal: class {}, Notice: class {}, TFile, TFolder,
+    normalizePath: p => p,
+    requestUrl: (...args) => globalThis.requestUrl(...args),
+  };
+  const localRequire = createRequire(file);
+  const requireMock = name => (name === 'obsidian' ? obsidian : localRequire(name));
+  const module = { exports: {} };
+  return new Function('require', 'module', 'process', source + `
+    return {
+      Plugin: module.exports, CiyuUI, entryFields, normalizeAudioClip, computeReviewForecast7d,
+      shapeFlowReviewQueue, normalizeCardEncounters, clozeSentence,
+      extractWordBankPosTags, analyzeBankedBlankCue, splitBankedParagraphSentences, Cet6StudyController,
+      parseCustomDictionaryText, decodeWordMetaRecord, Dictionaries, initialData, localDay,
+      compactWordWiseGloss, shouldAnnotateWordWise, analyzeEnglishNoteReadability,
+    };
+  `)(requireMock, module, { platform: process.platform });
+}
+
+const runtime = loadRuntime();
+
+test('word-meta.json.gz is bundled and decodes Collins stars & exam tags', async () => {
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  assert.ok(existsSync(path.join(distDir, 'dictionaries/word-meta.json.gz')), 'word-meta.json.gz must be bundled');
+
+  const plugin = {
+    manifest: { dir: distDir },
+    settings: runtime.initialData({}).settings,
+    app: {
+      vault: {
+        adapter: {
+          readBinary: async p => readFileSync(p),
+          read: async p => readFileSync(p, 'utf8'),
+        },
+      },
+    },
+  };
+  const dicts = new runtime.Dictionaries(plugin);
+  const expMeta = await dicts.getWordMeta('experience');
+  assert.ok(expMeta, 'experience must have wordMeta');
+  assert.ok(expMeta.collinsStar >= 4, 'experience must have >=4 Collins stars');
+  assert.ok(expMeta.examTags.includes('牛津3000'), 'experience must include 牛津3000');
+
+  const resMeta = await dicts.getWordMeta('resilience');
+  assert.ok(resMeta, 'resilience must have wordMeta');
+  assert.ok(resMeta.examTags.length > 0, 'resilience must include exam tags');
+});
+
+test('getWordOfDay returns deterministic daily entry for the same calendar date', async () => {
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  const plugin = {
+    manifest: { dir: distDir },
+    settings: runtime.initialData({}).settings,
+    app: {
+      vault: {
+        adapter: {
+          readBinary: async p => readFileSync(p),
+          read: async p => readFileSync(p, 'utf8'),
+        },
+      },
+    },
+  };
+  const dicts = new runtime.Dictionaries(plugin);
+  const dayA1 = await dicts.getWordOfDay('2026-12-08');
+  dicts._wordOfDayCache = null;
+  const dayA2 = await dicts.getWordOfDay('2026-12-08');
+  const dayB = await dicts.getWordOfDay('2026-12-09');
+  assert.ok(dayA1 && dayA1.term && dayA1.meaningZh, 'Word of Day must have term & gloss');
+  assert.equal(dayA1.term, dayA2.term, 'Same calendar date must yield identical Word of Day');
+  assert.notEqual(dayA1.term, dayB.term, 'Different calendar dates should pick distinct words');
+});
+
+test('parseCustomDictionaryText parses JSON, MDX </> txt, and TSV formats cleanly', () => {
+  const mdxSample = [
+    'serendipity',
+    '<i>n.</i> /ˌserənˈdɪpəti/ 意外发现珍奇事物的运气<br>机缘巧合',
+    '</>',
+    'ubiquitous',
+    '<b>adj.</b> 无处不在的',
+    '</>',
+  ].join('\n');
+  const mdxRes = runtime.parseCustomDictionaryText(mdxSample);
+  assert.equal(mdxRes.format, 'mdx-txt');
+  assert.equal(mdxRes.count, 2);
+  assert.equal(mdxRes.entries.serendipity[0], 'ˌserənˈdɪpəti');
+  assert.ok(mdxRes.entries.serendipity[1].includes('意外发现'), 'HTML tags stripped & meaning preserved');
+  assert.ok(!mdxRes.entries.serendipity[1].includes('<i>'), 'HTML tags must be stripped');
+
+  const jsonRes = runtime.parseCustomDictionaryText(JSON.stringify([
+    { word: 'ephemeral', phonetic: 'ɪˈfemərəl', meaning: 'adj. 短暂的，转瞬即逝的' },
+  ]));
+  assert.equal(jsonRes.format, 'json');
+  assert.equal(jsonRes.count, 1);
+  assert.equal(jsonRes.entries.ephemeral[0], 'ɪˈfemərəl');
+
+  const tsvRes = runtime.parseCustomDictionaryText('pragmatic\tpræɡˈmætɪk\tadj. 务实的；实用的\n');
+  assert.equal(tsvRes.format, 'tsv');
+  assert.equal(tsvRes.count, 1);
+  assert.equal(tsvRes.entries.pragmatic[0], 'præɡˈmætɪk');
+});
+
+test('audioClip normalization & persistence on entryFields', () => {
+  const valid = runtime.normalizeAudioClip({
+    paperId: '202606-1',
+    paperTitle: '2026 年 6 月六级真题 · 第 1 套',
+    startSec: 12.345,
+    endSec: 18.9,
+    sentenceEn: 'Test sentence.',
+  });
+  assert.ok(valid);
+  assert.equal(valid.startSec, 12.35);
+  assert.equal(valid.endSec, 18.9);
+
+  assert.equal(runtime.normalizeAudioClip({ paperId: '202606-1', startSec: 10, endSec: 5 }), null);
+  assert.equal(runtime.normalizeAudioClip({ paperId: '', startSec: 1, endSec: 5 }), null);
+
+  const entry = runtime.entryFields({
+    term: 'resilience',
+    translation: 'n. 韧性',
+    audioClip: valid,
+  });
+  assert.deepEqual(entry.audioClip, valid);
+});
+
+test('computeReviewForecast7d buckets overdue + 7 days and flags >30 peak days', () => {
+  const base = new Date(2026, 11, 8, 10, 0, 0).getTime(); // 2026-12-08 10:00 local
+  const dayMs = 86_400_000;
+  const cards = [];
+  // 2 overdue + 1 due today -> day 0 count = 3
+  cards.push({ due: base - 2 * dayMs });
+  cards.push({ due: base - 3600_000 });
+  cards.push({ due: base + 3600_000 });
+  // 35 cards due in 2 days -> day 2 peak
+  for (let i = 0; i < 35; i++) {
+    cards.push({ due: base + 2 * dayMs });
+  }
+  const forecast = runtime.computeReviewForecast7d(cards, base);
+  assert.equal(forecast.length, 7);
+  assert.equal(forecast[0].isToday, true);
+  assert.equal(forecast[0].count, 3);
+  assert.equal(forecast[0].isPeak, false);
+  assert.equal(forecast[2].count, 35);
+  assert.equal(forecast[2].isPeak, true);
+});
+
+test('Word Wise rules skip mastered/basic words and analyzeEnglishNoteReadability audits long notes', () => {
+  assert.equal(runtime.compactWordWiseGloss('adj. 可持续的，能长期维持的（环保）'), '可持续的');
+  const cardMap = new Map([
+    ['mastered', { term: 'mastered', fsrs: { stability: 30 } }],
+    ['learning', { term: 'learning', fsrs: { stability: 3 } }],
+  ]);
+  const metaMap = {
+    ubiquitous: [2, 8 | 16, 9800], // CET-6 + KY
+    apple: [5, 1 | 2, 400],        // Basic zk + 5-star
+  };
+  assert.equal(runtime.shouldAnnotateWordWise('mastered', 'cet6', cardMap, metaMap), false, 'Mastered card must NOT be annotated');
+  assert.equal(runtime.shouldAnnotateWordWise('learning', 'vocab', cardMap, metaMap), true, 'Unmastered vocab card must be annotated');
+  assert.equal(runtime.shouldAnnotateWordWise('ubiquitous', 'cet6', cardMap, metaMap), true, 'CET-6 word annotated in cet6 mode');
+  assert.equal(runtime.shouldAnnotateWordWise('ubiquitous', 'vocab', cardMap, metaMap), false, 'Non-vocab word skipped in vocab-only mode');
+  assert.equal(runtime.shouldAnnotateWordWise('apple', 'cet4', cardMap, metaMap), false, 'Ultra-basic 5-star word skipped');
+
+  assert.equal(runtime.analyzeEnglishNoteReadability('Too short note.', [], metaMap), null);
+  const longNote = [
+    '```js\nconst ubiquitous = 1;\n```',
+    'Modern urban planners emphasize resilience and ubiquitous transit systems across growing metropolitan regions. '.repeat(6),
+    'Learning strategies help students retain vocabulary over long horizons.',
+  ].join('\n');
+  const audit = runtime.analyzeEnglishNoteReadability(
+    longNote,
+    [{ term: 'learning', due: Date.now() - 1000, fsrs: { stability: 2 } }],
+    metaMap,
+    'notes/urban.md',
+    'urban'
+  );
+  assert.ok(audit && audit.wordCount >= 40);
+  assert.equal(audit.dueVocabCount, 1);
+  assert.equal(audit.advancedNewCount, 1);
+});
+
+test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing custom pack never trigger network downloads', async () => {
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  let networkHits = 0;
+  const prevRequestUrl = globalThis.requestUrl;
+  globalThis.requestUrl = async () => {
+    networkHits++;
+    throw new Error('unexpected network download');
+  };
+  try {
+    const settings = runtime.initialData({}).settings;
+    settings.customDictionaryPacks = [
+      { id: 'custom-missing-999', label: 'Missing Custom', count: 10, isCustom: true },
+    ];
+    settings.dictionaryPacks = ['common', 'custom-missing-999'];
+    const plugin = {
+      manifest: { dir: distDir },
+      settings,
+      app: {
+        vault: {
+          adapter: {
+            readBinary: async p => readFileSync(p),
+            read: async p => readFileSync(p, 'utf8'),
+          },
+        },
+      },
+    };
+    const dicts = new runtime.Dictionaries(plugin);
+    await assert.rejects(() => dicts.load('custom-missing-999'), /本地未找到自定义词库/u);
+    const miss = await dicts.findAnyPack('xyznonexistentwordabc', '');
+    assert.equal(miss, null);
+    const fam = await dicts.analyzeWordFamily('sustainable');
+    assert.ok(Array.isArray(fam.derivatives));
+    const idx = await dicts.ensureSuggestIndex();
+    assert.ok(idx.items.length > 1000);
+    assert.equal(networkHits, 0, 'Offline dictionary fallbacks must never call requestUrl');
+  } finally {
+    globalThis.requestUrl = prevRequestUrl;
+  }
+});
+
+test('CHANGELOG.md parses cleanly with v1.8.0 through v1.8.7 and matches manifest version', () => {
+  const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
+  const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
+  const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
+  const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
+  const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
+  assert.equal(manifest.version, '1.8.7');
+  assert.equal(pkg.version, '1.8.7');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '1.8.7');
+  for (const v of ['1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7']) {
+    assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
+    const entry = parsed.find(item => item.version === v);
+    assert.ok(entry && entry.highlights.length >= 2, `CHANGELOG.md must parse entry for v${v}`);
+  }
+  assert.equal(parsed[0].version, '1.8.7');
+});
+
+test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
+  const obsTheme = runtime.CiyuUI.CIYU_COLOR_THEMES.find(t => t.id === 'obsidian');
+  assert.ok(obsTheme && obsTheme.name.includes('Obsidian'), 'obsidian native theme preset must be registered');
+  const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  assert.equal((css.match(/!important/g) || []).length, 0, 'zero !important');
+  assert.equal((css.match(/:has\(/g) || []).length, 0, 'zero :has(');
+  assert.equal((css.match(/cubic-bezier\([^)]*(?:1\.[1-9]|-[0-9])/g) || []).length, 0, 'zero overshoot springs');
+  assert.equal((css.match(/transition\s*:[^;]*\ball\b/g) || []).length, 0, 'zero transition: all');
+});
+
+test('psychology engines: Flow Queue Shaping, Cross-Note Encounters Cloze, and Word Wise knownSet skip', () => {
+  const now = Date.now();
+  const day = 86_400_000;
+  // 1. Flow Queue Shaping (Kivetz Goal-Gradient warmup + Kahneman Peak-End closer + Kornell Interleaving)
+  const dueCards = [
+    { id: 'hard-1', term: 'obfuscate', source: 'noteA.md', due: now - 4 * day, fsrs: { stability: 1, difficulty: 8, reps: 2, lapses: 1, lastReview: now - 5 * day } },
+    { id: 'hard-2', term: 'obfuscation', source: 'noteA.md', due: now - 3 * day, fsrs: { stability: 1.2, difficulty: 7.5, reps: 2, lapses: 1, lastReview: now - 4 * day } },
+    { id: 'mid-1', term: 'catalyst', source: 'noteB.md', due: now - 2 * day, fsrs: { stability: 4, difficulty: 5, reps: 3, lapses: 0, lastReview: now - 3 * day } },
+    { id: 'easy-1', term: 'resilient', source: 'noteC.md', due: now - 1000, fsrs: { stability: 12, difficulty: 3.5, reps: 4, lapses: 0, lastReview: now - 1 * day } },
+    { id: 'easy-2', term: 'lucid', source: 'noteD.md', due: now - 500, fsrs: { stability: 10, difficulty: 3.8, reps: 4, lapses: 0, lastReview: now - 1 * day } },
+  ];
+  const shaped = runtime.shapeFlowReviewQueue(dueCards, now);
+  assert.equal(shaped.length, 5);
+  assert.ok(['easy-1', 'easy-2'].includes(shaped[0].id), 'Warmup opener must pick a high-retrievability card');
+  assert.ok(['easy-1', 'easy-2'].includes(shaped[4].id), 'Peak-End closer must reserve a high-retrievability card');
+  // Middle should interleave noteA cards with noteB rather than clustering obfuscate/obfuscation back-to-back
+  assert.equal(shaped[2].id, 'mid-1', 'Middle cards must interleave different source/stem');
+
+  // 2. Cross-Note Contextual Diversity (Adelman et al. 2006) feeds Cloze Stage 2 rotation
+  const multiCard = {
+    term: 'resilient',
+    context: 'Original anchor sentence with resilient materials.',
+    fsrs: { stability: 8, difficulty: 4, reps: 3, lapses: 0, lastReview: now - day },
+    encounters: [
+      { sentence: 'Second note showed resilient coastal ecosystems.', source: 'notes/ecology.md', at: now },
+      { sentence: 'Second note showed resilient coastal ecosystems.', source: 'notes/ecology.md', at: now + 1 }, // dup
+    ],
+  };
+  const deduped = runtime.normalizeCardEncounters(multiCard.encounters);
+  assert.equal(deduped.length, 1, 'Duplicate encounters must be deduplicated');
+  const cloze = runtime.clozeSentence(multiCard, { preferVariation: true });
+  assert.ok(cloze && cloze.sourceLabel.includes('ecology'), 'Stage 2 Cloze must rotate to user cross-note encounter');
+
+  // 3. Word Wise knownSet immediately skips user-marked known words
+  const metaMap = { ubiquitous: [2, 8 | 16, 9800] };
+  assert.equal(runtime.shouldAnnotateWordWise('ubiquitous', 'cet6', new Map(), metaMap, new Set()), true);
+  assert.equal(runtime.shouldAnnotateWordWise('ubiquitous', 'cet6', new Map(), metaMap, new Set(['ubiquitous'])), false);
+});
+
+test('CET-6 Banked Cloze helpers: offline POS extraction, 0ms grammar cues, and sentence splitting', () => {
+  assert.deepEqual(runtime.extractWordBankPosTags('v. 适应；改编\nn. 改编本', 'adapt'), ['v.', 'n.']);
+  assert.deepEqual(runtime.extractWordBankPosTags('', 'dramatically'), ['adv.']);
+  assert.deepEqual(runtime.extractWordBankPosTags('', 'resilience'), ['n.']);
+
+  const cueVerb = runtime.analyzeBankedBlankCue('Researchers aim to 〔26〕 long-term memory stability.', 26);
+  assert.equal(cueVerb.targetPos, 'v.');
+  const cueNoun = runtime.analyzeBankedBlankCue('The 〔27〕 of urban green roofs has expanded rapidly.', 27);
+  assert.equal(cueNoun.targetPos, 'n.');
+  const cueAdj = runtime.analyzeBankedBlankCue('The method became increasingly 〔28〕 among teachers.', 28);
+  assert.equal(cueAdj.targetPos, 'adj.');
+  const cuePrepAdj = runtime.analyzeBankedBlankCue('Students moved into 〔26〕 inquiry quickly.', 26);
+  assert.equal(cuePrepAdj.targetPos, 'adj.');
+  const cueAdv = runtime.analyzeBankedBlankCue('〔29〕, few students tracked their daily progress.', 29);
+  assert.equal(cueAdv.targetPos, 'adv.');
+
+  const sents = runtime.splitBankedParagraphSentences('Dr. Lin studied 〔26〕 habits. Yet 〔27〕 results varied in the U.S. cohort!');
+  assert.equal(sents.length, 2);
+  assert.ok(sents[0].includes('Dr. Lin') && sents[0].includes('〔26〕'));
+  assert.ok(sents[1].includes('U.S. cohort'));
+});
+
+test('Bundled CET-6 & CET-4 reading translation packs decompress cleanly and support 1-click download & uninstall', async () => {
+  const { gunzipSync } = require('node:zlib');
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  const cet6Gz = readFileSync(path.join(distDir, 'transcripts/cet6-reading-trans.json.gz'));
+  const cet4Gz = readFileSync(path.join(distDir, 'transcripts/cet4-reading-trans.json.gz'));
+  const cet6Data = JSON.parse(gunzipSync(cet6Gz).toString('utf8'));
+  const cet4Data = JSON.parse(gunzipSync(cet4Gz).toString('utf8'));
+
+  assert.equal(Object.keys(cet6Data.papers).length, 15, 'CET-6 reading translations must cover all 15 papers');
+  assert.equal(Object.keys(cet4Data.papers).length, 18, 'CET-4 reading translations must cover all 18 papers');
+  const sample = cet6Data.papers['202606-1'];
+  assert.ok(sample && sample.banked.length >= 4 && sample.matching.length >= 10 && sample.careful.length === 2);
+  assert.ok(sample.banked.join('').includes('〔26〕') && sample.banked.join('').includes('〔35〕'));
+
+  // End-to-end controller download -> verify vault files -> 1-click uninstall -> verify cleanup
+  const files = new Map();
+  const vault = {
+    getName: () => 'TestVault',
+    getAbstractFileByPath: p => files.get(p) || null,
+    create: async (p, _content) => {
+      const f = new TFile(p);
+      files.set(p, f);
+      return f;
+    },
+    delete: async f => {
+      files.delete(f.path);
+    },
+    adapter: {
+      readBinary: async p => readFileSync(p),
+      read: async p => readFileSync(p, 'utf8'),
+    },
+  };
+  const plugin = {
+    manifest: { dir: distDir },
+    settings: runtime.initialData({}).settings,
+    data: runtime.initialData({}),
+    cards: [],
+    lifecycle: { signal: { aborted: false } },
+    app: { vault, workspace: { getLeavesOfType: () => [] } },
+    ensureFolder: async () => {},
+    refresh: () => {},
+    refreshWideCet6Views: () => {},
+  };
+  const ctrl = new runtime.Cet6StudyController(plugin);
+  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 0);
+  await ctrl.batchDownloadReadingTranslations('cet6');
+  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 15, 'all 15 CET-6 reading translation notes must be created');
+  assert.ok(ctrl.readingTransDocCache.get('202606-1')?.matching?.length >= 10);
+
+  await ctrl.batchUninstallReadingTranslations('cet6');
+  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 0, '1-click uninstall must remove all 15 reading translation notes');
+  assert.equal(ctrl.readingTransDocCache.has('202606-1'), false);
+
+  // Per-section answer check, empty clear deletion, and reset preserving other graded sections
+  const wsCbs = ctrl.examWorkspaceCallbacks(true);
+  wsCbs.onAnswerObjective(26, 'J');
+  wsCbs.onAnswerObjective(26, '');
+  assert.equal(ctrl.userAnswers(ctrl.activePaperId).has(26), false, 'clearing single answer must delete key instead of storing empty string');
+  wsCbs.onAnswerObjective(26, 'J');
+  wsCbs.onAnswerObjective(36, 'D');
+  wsCbs.onCheckReadingSection('banked');
+  assert.deepEqual(ctrl.examWorkspaceProps(true).checkedSections, ['banked']);
+  assert.equal(ctrl.examWorkspaceProps(true).graded, false, 'checking banked cloze must not grade whole paper');
+  wsCbs.onResetReadingSection('banked');
+  assert.deepEqual(ctrl.examWorkspaceProps(true).checkedSections, []);
+  assert.equal(ctrl.userAnswers(ctrl.activePaperId).has(26), false, 'reset banked must clear blank 26');
+  assert.equal(ctrl.userAnswers(ctrl.activePaperId).get(36), 'D', 'reset banked must preserve matching Q36');
+
+  // Resetting one reading section after full-paper grading preserves other reading sections' graded highlight
+  wsCbs.onSubmitGrading();
+  assert.equal(ctrl.examWorkspaceProps(true).graded, true);
+  wsCbs.onResetReadingSection('banked');
+  assert.equal(ctrl.examWorkspaceProps(true).graded, false);
+  const preserved = ctrl.examWorkspaceProps(true).checkedSections.slice().sort();
+  assert.deepEqual(preserved, ['careful', 'matching']);
+});
+
+test('regression: optional dictionary pack download works with empty githubRepo, emits downloading refresh, and saves locally', async () => {
+  const savedFiles = new Map();
+  const refreshLog = [];
+  const fakeDict = {};
+  for (let i = 0; i < 120; i++) fakeDict[`word${i}`] = ['', `n. 释义${i}`];
+  const fakeJson = JSON.stringify(fakeDict);
+  const prevRequestUrl = globalThis.requestUrl;
+  let fetchedUrl = '';
+  globalThis.requestUrl = async ({ url }) => {
+    fetchedUrl = url;
+    return { status: 200, text: fakeJson };
+  };
+  try {
+    const settings = runtime.initialData({}).settings;
+    settings.githubRepo = '';
+    const plugin = {
+      manifest: { dir: '/tmp/ciyu-test-dict' },
+      settings,
+      refresh: panels => refreshLog.push(panels),
+      commit: async (fn, panels) => {
+        fn({ settings });
+        refreshLog.push(panels);
+      },
+      app: {
+        vault: {
+          adapter: {
+            readBinary: async () => { throw new Error('ENOENT'); },
+            read: async () => { throw new Error('ENOENT'); },
+            mkdir: async () => {},
+            writeBinary: async (p, buf) => savedFiles.set(p, buf),
+            write: async (p, text) => savedFiles.set(p, text),
+          },
+        },
+      },
+    };
+    const dicts = new runtime.Dictionaries(plugin);
+    await dicts.change('zk', 'add');
+    assert.ok(fetchedUrl.includes('yannie2025/ciyu-study') && fetchedUrl.includes('dictionaries/zk.json'));
+    assert.ok(settings.dictionaryPacks.includes('zk'), 'zk pack must be enabled after download');
+    assert.ok(refreshLog.some(p => Array.isArray(p) && p.includes('dictionaries')), 'must refresh dictionaries UI');
+    assert.ok(savedFiles.size >= 1, 'downloaded dictionary must be cached locally');
+  } finally {
+    globalThis.requestUrl = prevRequestUrl;
+  }
+});

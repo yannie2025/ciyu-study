@@ -70,7 +70,11 @@ class EntryModal {
     this.handle = CiyuUI.createEntryEditorModal(props, {
       onClose: () => this.close(),
       onSave: async values => {
-        const entry = entryFields(values);
+        const entry = entryFields({
+          ...values,
+          audioClip: this.entry?.audioClip,
+          mindmapMermaid: this.entry?.mindmapMermaid,
+        });
         if (!entry.term || !entry.translation) throw new Error('请填写原词和中文释义。');
         await this.onSave(entry);
         this.close();

@@ -11,6 +11,8 @@ export interface AttachLiquidLensOptions {
   activeIndex: number;
   cacheKey: string;
   onSelect: (index: number) => void;
+  /** 允许重复点击当前激活项时也触发 onSelect（适用于页内目录跳转） */
+  allowReselect?: boolean;
 }
 
 export interface LiquidLensHandle {
@@ -23,7 +25,7 @@ export interface LiquidLensHandle {
  * 为任意横向分段栏挂载 iOS 27 悬浮液态玻璃透镜（纯白银亮高光边、零重排 rAF 合帧、全局 window 防丢追踪）
  */
 export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHandle {
-  const { container, buttons, activeIndex, cacheKey, onSelect } = options;
+  const { container, buttons, activeIndex, cacheKey, onSelect, allowReselect = false } = options;
   if (!container || !Array.isArray(buttons) || buttons.length === 0) {
     return { setActive: () => {}, destroy: () => {} };
   }
@@ -241,6 +243,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   }
 
   let lastMoveTime = 0;
+  let lastVelocity = 0;
   const onWinMove = (e: PointerEvent) => {
     if (!pointerDown || e.pointerId !== activePointerId) return;
     if (!container.isConnected) {
@@ -255,6 +258,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     const dt = lastMoveTime > 0 ? now - lastMoveTime : 16.67;
     lastMoveTime = now;
     const vx = normalizeDragVelocity(e.clientX - lastX, dt);
+    lastVelocity = vx;
     lastX = e.clientX;
     if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 3) {
       if (holdTimer) {
@@ -301,6 +305,11 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     buttons.forEach((b) => delete b.dataset.dragHover);
     const targetIdx = wasDrag ? indexFromClientX(lastX) : currentActive;
     cachedRect = null;
+    // 依据松手瞬间拖拽速度自适应弹簧吸附时长（快甩 125ms 利落吸住，轻拖 205ms 顺滑归位）
+    const speedRatio = Math.min(1, Math.abs(lastVelocity) / 22);
+    const settleMs = Math.round(205 - speedRatio * 80);
+    lastVelocity = 0;
+    lens.style.setProperty('--ciyu-lens-settle-ms', `${settleMs}ms`);
     positionLens(targetIdx, false);
     if (targetIdx !== currentActive) {
       currentActive = targetIdx;
@@ -358,8 +367,8 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       currentActive = targetIdx;
       prevLensIndexMap.set(cacheKey, targetIdx);
       buttons.forEach((b, i) => {
-        if (b.hasAttribute('aria-selected')) b.setAttribute('aria-selected', String(i === targetIdx));
-        if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(i === targetIdx));
+        if (b.hasAttribute?.('aria-selected')) b.setAttribute('aria-selected', String(i === targetIdx));
+        if (b.hasAttribute?.('aria-pressed')) b.setAttribute('aria-pressed', String(i === targetIdx));
       });
       if (!wasDrag) {
         recentGlideMap.set(cacheKey, { fromIdx: prevActive, toIdx: targetIdx, ts: Date.now() });
@@ -372,8 +381,13 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
         recentGlideMap.delete(cacheKey);
       }
     }
+    // 依据松手瞬间拖拽速度自适应弹簧吸附时长（快甩 125ms 利落吸住，轻拖 205ms 顺滑归位）
+    const speedRatio = Math.min(1, Math.abs(lastVelocity) / 22);
+    const settleMs = Math.round(205 - speedRatio * 80);
+    lastVelocity = 0;
+    lens.style.setProperty('--ciyu-lens-settle-ms', `${settleMs}ms`);
     positionLens(targetIdx, false);
-    if (changed) {
+    if (changed || (commit && allowReselect && !wasDrag)) {
       if (typeof requestAnimationFrame === 'function') {
         window.requestAnimationFrame(() => onSelect(targetIdx));
       } else {
@@ -421,11 +435,13 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   // 键盘无障碍直触 click
   buttons.forEach((btn, idx) => {
     btn.addEventListener('click', (e) => {
-      if (e.detail === 0 && idx !== currentActive) {
+      if (e.detail === 0 && (idx !== currentActive || allowReselect)) {
         const prevActive = currentActive;
         currentActive = idx;
         prevLensIndexMap.set(cacheKey, idx);
-        recentGlideMap.set(cacheKey, { fromIdx: prevActive, toIdx: idx, ts: Date.now() });
+        if (prevActive !== idx) {
+          recentGlideMap.set(cacheKey, { fromIdx: prevActive, toIdx: idx, ts: Date.now() });
+        }
         positionLens(idx, false);
         onSelect(idx);
       }
@@ -535,8 +551,8 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       currentActive = clamped;
       prevLensIndexMap.set(cacheKey, clamped);
       buttons.forEach((b, i) => {
-        if (b.hasAttribute('aria-selected')) b.setAttribute('aria-selected', String(i === clamped));
-        if (b.hasAttribute('aria-pressed')) b.setAttribute('aria-pressed', String(i === clamped));
+        if (b.hasAttribute?.('aria-selected')) b.setAttribute('aria-selected', String(i === clamped));
+        if (b.hasAttribute?.('aria-pressed')) b.setAttribute('aria-pressed', String(i === clamped));
       });
       if (changed && !instant) {
         container.dataset.gliding = 'true';

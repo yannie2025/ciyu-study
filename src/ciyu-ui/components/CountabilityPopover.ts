@@ -16,6 +16,246 @@ export interface ParsedCountabilityLine {
   text: string;
 }
 
+export type PluralRuleKind =
+  | 's'
+  | 'es'
+  | 'ies'
+  | 'ves'
+  | 'is_es'
+  | 'irregular'
+  | 'same'
+  | 'none';
+
+export interface NounPluralRuleInfo {
+  kind: PluralRuleKind;
+  /** 单词旁 cn/un 徽标上的极简复数变形标签（如 +s / +es / -ies / -ves / 不规则 / 同形） */
+  shortTag: string;
+  /** 卡片内醒目规则标签（如 词尾 +s / 词尾 +es / 去 y 变 -ies / 变 f/fe 为 -ves） */
+  ruleLabel: string;
+  /** 一句话变形规则与避坑说明 */
+  explanation: string;
+  /** 原词规范小写形式 */
+  singular: string;
+  /** 复数词干（不变部分） */
+  stem: string;
+  /** 复数变形高亮尾缀（如 s / es / ies / ves / ren） */
+  ending: string;
+  /** 主复数完整拼写 */
+  primaryPlural: string;
+  /** 其余常见合法复数写法（如 fish / fishes 中的 fishes） */
+  altPlurals: string[];
+}
+
+/**
+ * 离线解析英语名词复数变形规律（+s / +es / 去 y 变 -ies / 变 f/fe 为 -ves / -is 变 -es / 不规则 / 单复同形）
+ */
+export function analyzeNounPluralRule(
+  term: string,
+  pluralForm?: string,
+  badge?: NounCountabilityState['badge']
+): NounPluralRuleInfo | null {
+  const singularRaw = String(term || '').trim();
+  const b = singularRaw.toLowerCase();
+  const parts = String(pluralForm || '')
+    .split(/\s*[/／、,，]\s*/u)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  if (parts.length === 0) {
+    if (badge === 'un') {
+      return {
+        kind: 'none',
+        shortTag: '',
+        ruleLabel: '无复数',
+        explanation: '不可数名词不可直接加 -s / -es，计量需搭配量词（如 a piece of）',
+        singular: singularRaw,
+        stem: '',
+        ending: '',
+        primaryPlural: '',
+        altPlurals: [],
+      };
+    }
+    return null;
+  }
+
+  const primaryRaw = parts[0];
+  const p = primaryRaw.toLowerCase();
+  const altPlurals = parts.slice(1);
+
+  if (!b) {
+    return {
+      kind: 's',
+      shortTag: '复数',
+      ruleLabel: '复数形式',
+      explanation: `常见复数拼写：${primaryRaw}`,
+      singular: '',
+      stem: primaryRaw,
+      ending: '',
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 1. 单复同形（如 sheep -> sheep, fish -> fish / fishes）
+  if (p === b) {
+    return {
+      kind: 'same',
+      shortTag: '同形',
+      ruleLabel: '单复同形',
+      explanation:
+        altPlurals.length > 0
+          ? `常规单复同形不加 -s（指不同种类时可用 ${altPlurals.join(' / ')}）`
+          : '单数与复数同形，不加 -s / -es',
+      singular: singularRaw,
+      stem: primaryRaw,
+      ending: '',
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 2. 辅音 + y -> 去 y 改 i 加 -es（如 city -> cities, policy -> policies, difficulty -> difficulties）
+  if (b.endsWith('y') && !/[aeiou]y$/u.test(b) && p === `${b.slice(0, -1)}ies`) {
+    return {
+      kind: 'ies',
+      shortTag: '-ies',
+      ruleLabel: '去 y 变 -ies',
+      explanation: '辅音字母 + y 结尾，去掉 y 改为 i 再加 -es',
+      singular: singularRaw,
+      stem: primaryRaw.slice(0, -3),
+      ending: primaryRaw.slice(-3),
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 3. 以 f / fe 结尾 -> 改 f / fe 为 v 再加 -es（如 life -> lives, leaf -> leaves, knife -> knives）
+  if (
+    (b.endsWith('fe') && p === `${b.slice(0, -2)}ves`) ||
+    (b.endsWith('f') && p === `${b.slice(0, -1)}ves`)
+  ) {
+    return {
+      kind: 'ves',
+      shortTag: '-ves',
+      ruleLabel: 'f/fe 变 -ves',
+      explanation: '以 f / fe 结尾，改 f / fe 为 v 再加 -es',
+      singular: singularRaw,
+      stem: primaryRaw.slice(0, -3),
+      ending: primaryRaw.slice(-3),
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 4. 学术外来词 -is 变 -es（如 crisis -> crises, analysis -> analyses, basis -> bases）
+  if (b.length > 3 && b.endsWith('is') && p === `${b.slice(0, -2)}es`) {
+    return {
+      kind: 'is_es',
+      shortTag: '-es',
+      ruleLabel: '-is 变 -es',
+      explanation: '希腊 / 拉丁学术词尾，将 -is 改为 -es',
+      singular: singularRaw,
+      stem: primaryRaw.slice(0, -2),
+      ending: primaryRaw.slice(-2),
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 5. 双写 z 加 -es（如 quiz -> quizzes）
+  if (b.endsWith('z') && p === `${b}zes`) {
+    return {
+      kind: 'es',
+      shortTag: '+es',
+      ruleLabel: '双写 z 加 -es',
+      explanation: '短元音 + z 结尾，双写 z 再加 -es',
+      singular: singularRaw,
+      stem: primaryRaw.slice(0, -3),
+      ending: primaryRaw.slice(-3),
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 6. 词尾加 -es（如 box -> boxes, glass -> glasses, speech -> speeches, tomato -> tomatoes）
+  if (p === `${b}es`) {
+    let explanation = '词尾直接加 -es';
+    if (/(?:s|x|ch|sh|z)$/u.test(b)) {
+      explanation = '以 s / x / ch / sh / z 结尾，词尾加 -es';
+    } else if (b.endsWith('o')) {
+      explanation = '以辅音 + o 结尾的常用词，复数加 -es';
+    }
+    return {
+      kind: 'es',
+      shortTag: '+es',
+      ruleLabel: '词尾 +es',
+      explanation,
+      singular: singularRaw,
+      stem: primaryRaw.slice(0, -2),
+      ending: primaryRaw.slice(-2),
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 7. 词尾直接加 -s（含元音+y / 部分 f/fe / 外来 -o 避坑提示）
+  if (p === `${b}s`) {
+    let explanation = '常规规则名词，词尾直接加 -s';
+    if (/[aeiou]y$/u.test(b)) {
+      explanation = '元音字母 + y 结尾，直接加 -s（不要变 -ies）';
+    } else if (/(?:f|fe)$/u.test(b)) {
+      explanation = '虽以 f / fe 结尾，但直接加 -s（不变 -ves）';
+    } else if (b.endsWith('o')) {
+      explanation = '以 o 结尾的常见词 / 外来词，直接加 -s（不加 -es）';
+    } else if (b.endsWith('ch')) {
+      explanation = '词尾 ch 发 /k/ 音，直接加 -s（不加 -es）';
+    }
+    return {
+      kind: 's',
+      shortTag: '+s',
+      ruleLabel: '词尾 +s',
+      explanation,
+      singular: singularRaw,
+      stem: primaryRaw.slice(0, -1),
+      ending: primaryRaw.slice(-1),
+      primaryPlural: primaryRaw,
+      altPlurals,
+    };
+  }
+
+  // 8. 其他不规则 / 学术拉丁复数变形（求最长公共前缀高亮变形尾缀）
+  let prefixLen = 0;
+  const minLen = Math.min(b.length, p.length);
+  while (prefixLen < minLen && b[prefixLen] === p[prefixLen]) {
+    prefixLen += 1;
+  }
+  const stem = prefixLen >= 2 ? primaryRaw.slice(0, prefixLen) : '';
+  const ending = prefixLen >= 2 ? primaryRaw.slice(prefixLen) : primaryRaw;
+
+  let explanation = '不规则复数变形，需单独记忆';
+  if ((b.endsWith('on') || b.endsWith('um')) && p.endsWith('a')) {
+    explanation = '学术外来词复数变形（-on / -um → -a）';
+  } else if (b.endsWith('us') && p.endsWith('i')) {
+    explanation = '拉丁词源复数变形（-us → -i）';
+  } else if ((b.endsWith('ix') || b.endsWith('ex')) && p.endsWith('ices')) {
+    explanation = '学术词尾变形（-ix / -ex → -ices）';
+  } else if (prefixLen < 2) {
+    explanation = '内部元音或词形整体变化，需单独记忆';
+  }
+
+  return {
+    kind: 'irregular',
+    shortTag: '不规则',
+    ruleLabel: '不规则变形',
+    explanation,
+    singular: singularRaw,
+    stem,
+    ending: ending || primaryRaw,
+    primaryPlural: primaryRaw,
+    altPlurals,
+  };
+}
+
 /**
  * 解析已保存到笔记/卡片中的单条可数性文本（如 "un · 经验（抽象总称）" 或 "[cn] 经历"）
  */
@@ -50,13 +290,17 @@ export function inferCountabilityBadgeFromLines(
 }
 
 /**
- * 渲染单词旁精致的 cn / un / cn/un 小徽标按钮
+ * 渲染单词旁精致的 cn / un / cn/un 小徽标按钮（附精简复数变形提示如 +s / +es / -ies）
  */
 export function buildCountabilityBadge(
   state: NounCountabilityState,
-  onClick: () => void
+  onClick: () => void,
+  term?: string
 ): HTMLButtonElement {
   const pickedCount = state.scenarios.filter((s) => s.selected).length;
+  const pluralRule = state.pluralForm
+    ? analyzeNounPluralRule(term || '', state.pluralForm, state.badge)
+    : null;
   const cls = [
     'ciyu-cn-badge',
     state.badge === 'cn'
@@ -72,6 +316,11 @@ export function buildCountabilityBadge(
   const btn = el('button', cls);
   btn.type = 'button';
   btn.setAttribute('aria-haspopup', 'dialog');
+  const pluralHint = pluralRule?.primaryPlural
+    ? ` · 复数 ${pluralRule.primaryPlural}（${pluralRule.ruleLabel}）`
+    : state.pluralForm
+    ? ` · 复数 ${state.pluralForm}`
+    : '';
   const pickedHint =
     pickedCount > 0 ? ` · 已勾选 ${pickedCount} 条（插入笔记/加入生词本时自动写入）` : '';
   btn.title =
@@ -79,7 +328,9 @@ export function buildCountabilityBadge(
       ? '名词既可数又不可数（按情景区分）· 点击查看并勾选加入笔记'
       : state.badge === 'un'
       ? '不可数名词（un）· 点击查看用法避坑并勾选加入笔记'
-      : '可数名词（cn）· 点击查看情景用法并勾选加入笔记') + pickedHint;
+      : '可数名词（cn）· 点击查看情景用法并勾选加入笔记') +
+    pluralHint +
+    pickedHint;
 
   if (state.badge === 'cn/un') {
     btn.append(
@@ -93,6 +344,16 @@ export function buildCountabilityBadge(
         'span',
         state.badge === 'cn' ? 'ciyu-cn-tok ciyu-cn-tok--cn' : 'ciyu-cn-tok ciyu-cn-tok--un',
         state.badge
+      )
+    );
+  }
+
+  if (pluralRule && pluralRule.shortTag) {
+    btn.appendChild(
+      el(
+        'span',
+        `ciyu-cn-plural-tag ciyu-cn-plural-tag--${pluralRule.kind}`,
+        pluralRule.shortTag
       )
     );
   }
@@ -170,12 +431,6 @@ export function createCountabilityPopover(
     );
     headLeft.appendChild(badgePill);
 
-    if (state.pluralForm) {
-      headLeft.appendChild(
-        el('span', 'ciyu-cn-pop-plural', `复数 ${state.pluralForm}`)
-      );
-    }
-
     const headRight = el('div', 'ciyu-cn-pop-head-actions');
     if (callbacks.onAnalyzeCountabilityAi) {
       const aiBtn = el('button', 'ciyu-cn-pop-ai-btn');
@@ -223,6 +478,60 @@ export function createCountabilityPopover(
         : '词典形态识别 · 可勾选写入或点击 AI 补充多情景';
     subRow.appendChild(el('span', 'ciyu-cn-pop-source', sourceText));
     card.appendChild(subRow);
+
+    // 2.5 复数变形规律卡片（直观标出 +s / +es / 去 y 变 -ies / f/fe 变 -ves / 不规则 / 单复同形 / 无复数）
+    const pluralRule = analyzeNounPluralRule(entry.term, state.pluralForm, state.badge);
+    if (pluralRule) {
+      const pluralCard = el(
+        'div',
+        `ciyu-cn-plural-card ciyu-cn-plural-card--${pluralRule.kind}`
+      );
+      const topLine = el('div', 'ciyu-cn-plural-top');
+      topLine.appendChild(
+        el(
+          'span',
+          `ciyu-cn-plural-rule-pill ciyu-cn-plural-rule-pill--${pluralRule.kind}`,
+          pluralRule.ruleLabel
+        )
+      );
+
+      if (pluralRule.primaryPlural) {
+        const morph = el('span', 'ciyu-cn-plural-morph');
+        if (pluralRule.singular) {
+          morph.append(
+            el('span', 'ciyu-cn-plural-base', pluralRule.singular),
+            el('span', 'ciyu-cn-plural-arrow', '→')
+          );
+        }
+        const formed = el('span', 'ciyu-cn-plural-formed');
+        if (pluralRule.stem) {
+          formed.appendChild(el('span', 'ciyu-cn-plural-stem', pluralRule.stem));
+        }
+        if (pluralRule.ending) {
+          formed.appendChild(
+            el(
+              'span',
+              `ciyu-cn-plural-ending ciyu-cn-plural-ending--${pluralRule.kind}`,
+              pluralRule.ending
+            )
+          );
+        }
+        morph.appendChild(formed);
+        if (pluralRule.altPlurals.length > 0) {
+          morph.appendChild(
+            el(
+              'span',
+              'ciyu-cn-plural-alt',
+              `（另：${pluralRule.altPlurals.join(' / ')}）`
+            )
+          );
+        }
+        topLine.appendChild(morph);
+      }
+      pluralCard.appendChild(topLine);
+      pluralCard.appendChild(el('div', 'ciyu-cn-plural-explain', pluralRule.explanation));
+      card.appendChild(pluralCard);
+    }
 
     if (state.contextHint) {
       const hintBar = el('div', 'ciyu-cn-context-hint');

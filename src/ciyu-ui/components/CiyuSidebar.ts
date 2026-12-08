@@ -13,6 +13,7 @@ import { closeActiveAppleMenu, toggleAppleMenu, type AppleMenuItem } from './App
 import { createArchiveView } from './ArchiveView';
 import { createExamBankView } from './ExamBankView';
 import { createExamWorkspaceView } from './ExamWorkspaceView';
+import { createPaperCompanionView } from './PaperCompanionView';
 import { attachLiquidLens } from './LiquidSegmented';
 import { createListeningIntensiveView } from './ListeningIntensiveView';
 import { createLookupView } from './LookupView';
@@ -189,6 +190,339 @@ export function createCiyuSidebar(
   moreStatusDot.hidden = true;
   moreMenuBtn.appendChild(moreStatusDot);
 
+  let shortcutsOverlay: HTMLDivElement | null = null;
+  const closeShortcutsCheatsheet = () => {
+    shortcutsOverlay?.remove();
+    shortcutsOverlay = null;
+  };
+  const openShortcutsCheatsheet = () => {
+    if (shortcutsOverlay) {
+      closeShortcutsCheatsheet();
+      return;
+    }
+    const overlay = el('div', 'ciyu-ui ciyu-shortcuts-overlay');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', '词屿快捷键速查');
+
+    const card = el('div', 'ciyu-surface ciyu-shortcuts-card');
+    const head = el('div', 'ciyu-shortcuts-head');
+    head.appendChild(el('strong', 'ciyu-shortcuts-title', '快捷键速查'));
+    const closeBtn = el('button', 'ciyu-icon-btn');
+    closeBtn.type = 'button';
+    closeBtn.setAttribute('aria-label', '关闭快捷键速查');
+    closeBtn.appendChild(createIcon('x', 'sm'));
+    closeBtn.addEventListener('click', closeShortcutsCheatsheet);
+    head.appendChild(closeBtn);
+    card.appendChild(head);
+
+    const groups: ReadonlyArray<{ title: string; rows: ReadonlyArray<[string, string]> }> = [
+      {
+        title: '全局导航与极速命令',
+        rows: [
+          ['⌘ K / Ctrl K', '打开全站微命令面板（秒跳查词/套卷/复习）'],
+          ['⌥ 1 – 5', '切换 查词 / 生词 / 复习 / 归档 / 题库'],
+          ['/', '聚焦查词输入框并全选旧词'],
+          ['↑ / ↓ / Enter', '选择联想词或拼写纠错首推词'],
+          ['⌥ ←', '返回上一个查询词'],
+          ['?', '打开 / 关闭本快捷键速查卡'],
+        ],
+      },
+      {
+        title: '划词浮窗（正文阅读）',
+        rows: [
+          ['⌥ + 悬停', '桌面端轻量速览当前光标英文词'],
+          ['⌥ + 划词', '跳过胶囊，直出释义浮窗'],
+          ['Esc', '任意位置立即关闭划词浮窗'],
+          ['A / S / I / R / P', '归档今日 / 生词本 / 插笔记 / 朗读 / 固定侧栏'],
+        ],
+      },
+      {
+        title: '今日复习 & 沉浸盲打',
+        rows: [
+          ['Space / 点卡片', '揭晓释义 / 进入下一题'],
+          ['1 – 4 / A – D', '快速评分（忘/模/记/轻）或选选项'],
+          ['Tab / ⇧R', '拼写槽提示 1 字母 / 播放真题原声例句'],
+          ['R / E / Z', '重听发音 / 原地编辑 / 撤销上次评分'],
+        ],
+      },
+      {
+        title: '选词填空心流 & 听力精听',
+        rows: [
+          ['A – O', '选词填空直接填入当前空并跳下一空'],
+          ['← / → / Tab', '选词切上一空/下一空 · 精听快退快进 5 秒'],
+          ['Backspace / Enter', '清空当前空 / 填满后直接核对判分'],
+          ['R / L / C / [ ]', '精听重听本组 / 单句循环 / 显隐译文 / 调倍速'],
+          ['右键选项或空格', '考场排除法（划掉干扰项或清空空格）'],
+        ],
+      },
+    ];
+
+    const bodyGrid = el('div', 'ciyu-shortcuts-body');
+    for (const grp of groups) {
+      const sec = el('div', 'ciyu-shortcuts-section');
+      sec.appendChild(el('span', 'ciyu-section-label', grp.title));
+      const ul = el('ul', 'ciyu-shortcuts-list');
+      for (const [keys, desc] of grp.rows) {
+        const li = el('li', 'ciyu-shortcuts-row');
+        li.append(el('span', 'ciyu-shortcuts-desc', desc), el('kbd', 'ciyu-kbd ciyu-shortcuts-kbd', keys));
+        ul.appendChild(li);
+      }
+      sec.appendChild(ul);
+      bodyGrid.appendChild(sec);
+    }
+    card.appendChild(bodyGrid);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (e) => {
+      if (e.target === overlay) closeShortcutsCheatsheet();
+    });
+    const hostDoc = root.ownerDocument || document;
+    hostDoc.body.appendChild(overlay);
+    shortcutsOverlay = overlay;
+  };
+
+  // 全站 Apple Spotlight 风格「微命令面板」（⌘K / Ctrl+K 秒跳任意功能）
+  let paletteOverlay: HTMLDivElement | null = null;
+  const closeCommandPalette = () => {
+    paletteOverlay?.remove();
+    paletteOverlay = null;
+  };
+  const openCommandPalette = () => {
+    if (paletteOverlay) {
+      closeCommandPalette();
+      return;
+    }
+    closeShortcutsCheatsheet();
+    closeActiveAppleMenu();
+
+    interface PaletteAction {
+      id: string;
+      label: string;
+      subtitle: string;
+      shortcut?: string;
+      keywords: string;
+      run: () => void;
+    }
+
+    const actions: PaletteAction[] = [
+      {
+        id: 'go-lookup',
+        label: '查词与搜索',
+        subtitle: '切到查词页并立刻聚焦输入框',
+        shortcut: '⌥1',
+        keywords: 'lookup search 查词 翻译 搜索',
+        run: () => {
+          callbacks.onTabChange?.('lookup');
+          window.requestAnimationFrame(() => {
+            root.querySelector<HTMLInputElement>('.ciyu-lookup-view .ciyu-search-input')?.focus();
+          });
+        },
+      },
+      {
+        id: 'go-vocab',
+        label: '打开生词本',
+        subtitle: '浏览、筛选与导出已收藏生词',
+        shortcut: '⌥2',
+        keywords: 'vocab vocabulary 生词本 单词',
+        run: () => callbacks.onTabChange?.('vocabulary'),
+      },
+      {
+        id: 'go-review',
+        label: '开始今日复习',
+        subtitle: `当前待复习 ${props.dueTodayCount} 词（原词 / 挖空 / 听音 / 拼写）`,
+        shortcut: '⌥3',
+        keywords: 'review fsrs 复习 背词 拼写',
+        run: () => callbacks.onTabChange?.('review'),
+      },
+      {
+        id: 'go-review-spell',
+        label: '盲打拼写复习模式',
+        subtitle: '直接切到今日复习并启用沉浸字母槽盲打',
+        shortcut: 'Tab',
+        keywords: 'spell 拼写 盲打 默写 复习',
+        run: () => {
+          callbacks.onTabChange?.('review');
+          callbacks.review.onChangeMode?.('spell');
+        },
+      },
+      {
+        id: 'go-archive',
+        label: '每日学习归档',
+        subtitle: '查看 28 天热力图与每日词汇笔记',
+        shortcut: '⌥4',
+        keywords: 'archive heatmap 归档 日记 热力图',
+        run: () => callbacks.onTabChange?.('archive'),
+      },
+      {
+        id: 'go-exams-banked',
+        label: '打开四六级真题 · 选词填空',
+        subtitle: '跳到题库原卷并定位选词填空（支持 A–O 键盘流）',
+        shortcut: '⌥5',
+        keywords: 'cet6 cet4 exam banked 题库 真题 选词填空 阅读',
+        run: () => {
+          callbacks.onTabChange?.('exams');
+          callbacks.onExamSubViewChange?.('paper');
+          callbacks.examWorkspace?.onJumpSection?.('banked');
+        },
+      },
+      {
+        id: 'go-exams-listening',
+        label: '进入三模精听对照',
+        subtitle: '真题音频逐句精听与中英原文对照',
+        keywords: 'listening audio 精听 听力',
+        run: () => {
+          callbacks.onTabChange?.('exams');
+          callbacks.onExamSubViewChange?.('listening');
+        },
+      },
+      ...(callbacks.lookup.onCaptureImageOcr
+        ? [
+            {
+              id: 'ocr',
+              label: '截图识词（OCR）',
+              subtitle: '截取屏幕任意英文区域自动识别查词',
+              keywords: 'ocr capture 截图 识词 图片',
+              run: () => callbacks.lookup.onCaptureImageOcr?.(),
+            },
+          ]
+        : []),
+      {
+        id: 'toggle-glass',
+        label: '切换液态玻璃材质',
+        subtitle: props.preferences.liquidGlass ? '当前已开启 · 点击切哑光' : '当前哑光 · 点击开启玻璃',
+        keywords: 'glass liquid 玻璃 材质 透明',
+        run: () => {
+          const nextOn = !(props.preferences.liquidGlass && !props.preferences.reducedTransparency);
+          callbacks.onToggleLiquidGlass?.(nextOn);
+        },
+      },
+      {
+        id: 'go-settings',
+        label: '设置与离线词库',
+        subtitle: '外观主题、快捷键绑定、AI 模型与 18 套离线词包',
+        keywords: 'settings theme hotkey dict 设置 主题 词库 模型',
+        run: () => callbacks.onTabChange?.('settings'),
+      },
+      {
+        id: 'shortcuts',
+        label: '查看全部快捷键速查卡',
+        subtitle: '按 ? 随时呼出全站热键指南',
+        shortcut: '?',
+        keywords: 'hotkey shortcut keyboard 快捷键 热键 帮助',
+        run: () => openShortcutsCheatsheet(),
+      },
+    ];
+
+    const overlay = el('div', 'ciyu-ui ciyu-palette-overlay');
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', '词屿快捷命令面板');
+
+    const card = el('div', 'ciyu-surface ciyu-palette-card');
+    const searchRow = el('div', 'ciyu-palette-search');
+    searchRow.appendChild(createIcon('search', 'sm'));
+    const pInput = el('input', 'ciyu-palette-input');
+    pInput.type = 'text';
+    pInput.placeholder = '输入命令或目标页面（如 拼写 / 选词 / 精听 / 快捷键）…';
+    pInput.autocomplete = 'off';
+    const escBadge = el('kbd', 'ciyu-kbd', 'Esc');
+    searchRow.append(pInput, escBadge);
+
+    const listEl = el('div', 'ciyu-palette-list');
+    listEl.setAttribute('role', 'listbox');
+
+    let selectedIdx = 0;
+    let filteredActions = actions;
+
+    const renderList = () => {
+      listEl.replaceChildren();
+      const q = pInput.value.trim().toLowerCase();
+      filteredActions = q
+        ? actions.filter(
+            (a) =>
+              a.label.toLowerCase().includes(q) ||
+              a.subtitle.toLowerCase().includes(q) ||
+              a.keywords.toLowerCase().includes(q)
+          )
+        : actions;
+      selectedIdx = Math.max(0, Math.min(selectedIdx, Math.max(0, filteredActions.length - 1)));
+      if (filteredActions.length === 0) {
+        listEl.appendChild(el('div', 'ciyu-palette-empty', '没有匹配的快捷命令'));
+        return;
+      }
+      filteredActions.forEach((act, idx) => {
+        const btn = el(
+          'button',
+          idx === selectedIdx ? 'ciyu-palette-item ciyu-palette-item--active' : 'ciyu-palette-item'
+        );
+        btn.type = 'button';
+        btn.setAttribute('role', 'option');
+        btn.setAttribute('aria-selected', String(idx === selectedIdx));
+        const textCol = el('div', 'ciyu-palette-item-text');
+        textCol.append(
+          el('span', 'ciyu-palette-item-label', act.label),
+          el('span', 'ciyu-palette-item-sub', act.subtitle)
+        );
+        btn.appendChild(textCol);
+        if (act.shortcut) {
+          btn.appendChild(el('kbd', 'ciyu-kbd', act.shortcut));
+        }
+        btn.addEventListener('pointerenter', () => {
+          if (selectedIdx !== idx) {
+            selectedIdx = idx;
+            renderList();
+          }
+        });
+        btn.addEventListener('click', () => {
+          closeCommandPalette();
+          act.run();
+        });
+        listEl.appendChild(btn);
+      });
+    };
+
+    pInput.addEventListener('input', () => {
+      selectedIdx = 0;
+      renderList();
+    });
+    pInput.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeCommandPalette();
+      } else if (ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        if (filteredActions.length > 0) {
+          selectedIdx = (selectedIdx + 1) % filteredActions.length;
+          renderList();
+        }
+      } else if (ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (filteredActions.length > 0) {
+          selectedIdx = (selectedIdx - 1 + filteredActions.length) % filteredActions.length;
+          renderList();
+        }
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const picked = filteredActions[selectedIdx];
+        if (picked) {
+          closeCommandPalette();
+          picked.run();
+        }
+      }
+    });
+
+    card.append(searchRow, listEl);
+    overlay.appendChild(card);
+    overlay.addEventListener('click', (ev) => {
+      if (ev.target === overlay) closeCommandPalette();
+    });
+    renderList();
+    const hostDoc = root.ownerDocument || document;
+    hostDoc.body.appendChild(overlay);
+    paletteOverlay = overlay;
+    window.requestAnimationFrame(() => pInput.focus());
+  };
+
   moreMenuBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     const cloudActive = Boolean(
@@ -226,6 +560,7 @@ export function createCiyuSidebar(
     const glassOn =
       props.preferences.liquidGlass && !props.preferences.reducedTransparency;
     const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
+    const lockOn = Boolean(props.readingLock);
 
     const items: AppleMenuItem[] = [
       {
@@ -270,6 +605,34 @@ export function createCiyuSidebar(
           callbacks.onToggleLiquidGlass?.(nextOn);
         },
       },
+      ...(!props.settings.isMobile
+        ? [
+            {
+              label: '笔尖精读锁',
+              subtitle: lockOn ? '已锁定阅读态（点击解锁编辑）' : '单点查词防误触编辑',
+              checked: lockOn,
+              icon: 'book-open' as const,
+              onSelect: () => {
+                const next = !lockOn;
+                props = { ...props, readingLock: next };
+                sync();
+                callbacks.onToggleReadingLock?.(next);
+              },
+            },
+          ]
+        : []),
+      {
+        label: '快捷命令面板 (⌘K)',
+        subtitle: '敲两字秒跳查词、盲打拼写、选词填空与设置',
+        icon: 'search',
+        onSelect: openCommandPalette,
+      },
+      {
+        label: '快捷键速查 (?)',
+        subtitle: '按 ? 随时查看查词、选词、复习与精听热键',
+        icon: 'keyboard',
+        onSelect: openShortcutsCheatsheet,
+      },
       { type: 'separator' },
       {
         label: '重新加载插件',
@@ -278,11 +641,22 @@ export function createCiyuSidebar(
         onSelect: () => callbacks.onReloadApp?.(),
       },
     ];
-    toggleAppleMenu(moreMenuBtn, items, { align: 'right', minWidth: 232, ariaLabel: '词屿菜单' });
+    toggleAppleMenu(moreMenuBtn, items, { align: 'right', minWidth: 236, ariaLabel: '词屿菜单' });
   });
 
-  // 苹果原生极简顶栏：左大标题 + 右「精读」「•••」与「收起侧栏」轻控件
-  rightTools.append(readingLockBtn, moreMenuBtn);
+  const shortcutQuickBtn = el('button', 'ciyu-nav-kbd-btn');
+  shortcutQuickBtn.type = 'button';
+  shortcutQuickBtn.title = '快捷键速查（按 ?）· 命令面板（⌘K）';
+  shortcutQuickBtn.setAttribute('aria-label', '快捷键速查');
+  shortcutQuickBtn.appendChild(createIcon('keyboard', 'sm'));
+  shortcutQuickBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeActiveAppleMenu();
+    openShortcutsCheatsheet();
+  });
+
+  // 苹果原生极简顶栏：左大标题 + 右「精读」「快捷键」「•••」与「收起侧栏」轻控件
+  rightTools.append(readingLockBtn, shortcutQuickBtn, moreMenuBtn);
   if (callbacks.onCollapseSidebar) {
     const collapseSidebarBtn = el('button', 'ciyu-nav-collapse-btn');
     collapseSidebarBtn.type = 'button';
@@ -305,6 +679,13 @@ export function createCiyuSidebar(
     },
     {
       onTabChange: callbacks.onTabChange,
+      onReselectActiveTab: () => {
+        const reduce =
+          props.preferences.reducedMotion ||
+          (typeof window !== 'undefined' &&
+            window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
+        body.scrollTo?.({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+      },
     }
   );
 
@@ -388,18 +769,20 @@ export function createCiyuSidebar(
 
   let examBankHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['examBank']>> | null = null;
   let examWorkspaceHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['examWorkspace']>> | null = null;
+  let paperCompanionHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['examWorkspace']>> | null = null;
   let listeningHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['listening']>> | null = null;
   let mistakesHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['mistakes']>> | null = null;
   let lastExamSubNavSig = '';
-  let lastRenderedDictKey: string | undefined;
-  let lastRenderedNotesKey: string | undefined;
+  let lastRenderedDictKey: string | undefined = '__unrendered__';
+  let lastRenderedNotesKey: string | undefined = '__unrendered__';
   const dirtyPanels = new Set<string>();
   const lastPanelSigs: Partial<Record<string, string>> = {};
 
   examsPanel.append(examSubNav, wideCompanionCard, legacyExamsCard);
   const archivePanel = el('section', 'ciyu-notes-view');
   const notesHost = el('div', 'ciyu-note-manager');
-  archivePanel.append(notesHost, archiveHandle.element);
+  // 归档搜索框与热力图置顶，次级「词屿笔记」列表自然跟在下方，建立正确信息主次
+  archivePanel.append(archiveHandle.element, notesHost);
   const panelMap = {
     lookup: lookupHandle.element,
     vocabulary: vocabHandle.element,
@@ -647,6 +1030,77 @@ export function createCiyuSidebar(
 
   root.append(touchResizer, header, body, bottomDock);
 
+  const tabScrollTops: Partial<Record<string, number>> = {};
+
+  const STUDY_TAB_ORDER: ReadonlyArray<CiyuSidebarProps['activeTab']> = [
+    'lookup',
+    'vocabulary',
+    'review',
+    'archive',
+    'exams',
+  ];
+
+  const onSidebarKeydown = (e: KeyboardEvent) => {
+    if (paletteOverlay && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeCommandPalette();
+      return;
+    }
+    if (shortcutsOverlay && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      closeShortcutsCheatsheet();
+      return;
+    }
+    if (!root.isConnected) return;
+    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
+    const insideSidebar = Boolean(
+      activeEl && (root.contains(activeEl) || activeEl === root.ownerDocument?.body)
+    );
+    if (!insideSidebar) return;
+
+    // ⌘K / Ctrl+K 打开全站微命令面板（即使焦点在输入框也可迅速呼出）
+    if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      openCommandPalette();
+      return;
+    }
+
+    const inEditable = Boolean(
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.isContentEditable)
+    );
+    if (inEditable) return;
+
+    if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
+      let digit = -1;
+      if (e.code?.startsWith('Digit') && e.code.length === 6) {
+        digit = Number(e.code.slice(5));
+      } else if (/^[1-5]$/.test(e.key)) {
+        digit = Number(e.key);
+      }
+      if (digit >= 1 && digit <= 5) {
+        const targetTab = STUDY_TAB_ORDER[digit - 1];
+        if (targetTab) {
+          e.preventDefault();
+          callbacks.onTabChange?.(targetTab);
+        }
+      }
+      return;
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === '?') {
+      e.preventDefault();
+      openShortcutsCheatsheet();
+    }
+  };
+  const sidebarKeyDoc = root.ownerDocument;
+  sidebarKeyDoc?.addEventListener('keydown', onSidebarKeydown, true);
+
   function sync(previous?: CiyuSidebarProps): void {
     syncHostSplitClass();
     applyGlassPreferences(root, props.preferences);
@@ -671,21 +1125,49 @@ export function createCiyuSidebar(
     moreStatusDot.hidden = !isDisconnected;
     moreMenuBtn.title = isDisconnected
       ? '更多选项（AI 模型未连接 · 点击配置）'
-      : '更多选项（AI 模型 · 液态玻璃 · 设置）';
+      : '更多选项（AI 模型 · 液态玻璃 · 设置 · 快捷键）';
 
     const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
     if (!inSettings) lastStudyTab = props.activeTab;
     backFromSettingsBtn.hidden = !inSettings;
-    readingLockBtn.hidden = inSettings;
+    header.dataset.pushed = String(inSettings);
+    // 桌面端默认把「精读锁」收进 ••• 菜单减轻顶栏噪声；移动端/iPadOS 或已开启精读锁时顶栏直显
+    readingLockBtn.hidden = inSettings || (!props.settings.isMobile && !lockOn);
+    shortcutQuickBtn.hidden = inSettings || Boolean(props.settings.isMobile);
+    const reviewTakeover =
+      props.activeTab === 'review' &&
+      props.review.status === 'active' &&
+      Boolean(props.review.revealed);
+    // 二级页面（设置）及复习揭晓评分区由下方操作条优雅接管，彻底消除双底栏重叠与死区
+    bottomDock.hidden = inSettings || reviewTakeover;
+    root.classList.toggle('ciyu-dock-hidden', inSettings || reviewTakeover);
     navTitleEl.textContent = NAV_TITLES[props.activeTab] ?? '词屿';
 
     if (!previous || previous.activeTab !== props.activeTab || previous.dueTodayCount !== props.dueTodayCount) {
+      if (previous && previous.activeTab !== props.activeTab) {
+        const prevPanelId =
+          previous.activeTab === 'settings' || previous.activeTab === 'dictionaries'
+            ? 'settings'
+            : previous.activeTab;
+        tabScrollTops[prevPanelId] = body.scrollTop;
+      }
       const navFocused = navHandle.element.contains(root.ownerDocument.activeElement);
       navHandle.update({ activeTab: props.activeTab, dueTodayCount: props.dueTodayCount });
       if (navFocused) navHandle.element.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       const visiblePanelId = inSettings ? 'settings' : props.activeTab;
       for (const tabId of Object.keys(panelMap) as Array<keyof typeof panelMap>) {
         panelMap[tabId].hidden = tabId !== visiblePanelId;
+      }
+      if (previous && previous.activeTab !== props.activeTab) {
+        // 进入设置页或复习页始终置顶；其余学习页按 Tab 独立恢复原滚动位
+        const savedScroll =
+          visiblePanelId === 'settings' || visiblePanelId === 'review'
+            ? 0
+            : (tabScrollTops[visiblePanelId] ?? 0);
+        body.scrollTop = savedScroll;
+        window.requestAnimationFrame(() => {
+          body.scrollTop = savedScroll;
+        });
       }
     }
 
@@ -722,17 +1204,50 @@ export function createCiyuSidebar(
       const hasRichExams = Boolean(
         props.examBank || props.examWorkspace || props.listening || props.mistakes
       );
-      const wideOpenNonListening = hasRichExams && Boolean(props.listening?.isWideOpen) && subView !== 'listening';
+      const wideOpenDualPaper =
+        hasRichExams &&
+        Boolean(props.examWorkspace?.isWideOpen || props.listening?.isWideOpen) &&
+        subView === 'paper' &&
+        Boolean(props.examWorkspace?.activePaper);
+      const wideOpenNonListening =
+        hasRichExams &&
+        Boolean(props.listening?.isWideOpen) &&
+        subView !== 'listening' &&
+        !wideOpenDualPaper;
       legacyExamsCard.hidden = hasRichExams;
       wideCompanionCard.hidden = !wideOpenNonListening;
-      examSubNav.hidden = !hasRichExams || wideOpenNonListening;
+      examSubNav.hidden = !hasRichExams || wideOpenNonListening || wideOpenDualPaper;
+
+      if (wideOpenDualPaper && props.examWorkspace) {
+        if (examBankHandle) examBankHandle.element.hidden = true;
+        if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = true;
+        if (listeningHandle) listeningHandle.element.hidden = true;
+        if (mistakesHandle) mistakesHandle.element.hidden = true;
+        const compProps = {
+          ...props.examWorkspace,
+          mode: 'paper' as const,
+          dualPaneRole: 'companion' as const,
+        };
+        if (!paperCompanionHandle) {
+          paperCompanionHandle = createPaperCompanionView(compProps, {
+            ...callbacks.examWorkspace,
+            onEnterDualListening: () => callbacks.onExamSubViewChange?.('listening'),
+          });
+          examsPanel.appendChild(paperCompanionHandle.element);
+        } else {
+          paperCompanionHandle.update(compProps);
+        }
+        paperCompanionHandle.element.hidden = false;
+      } else {
+        if (paperCompanionHandle) paperCompanionHandle.element.hidden = true;
+      }
 
       if (wideOpenNonListening) {
         if (examBankHandle) examBankHandle.element.hidden = true;
         if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = true;
         if (listeningHandle) listeningHandle.element.hidden = true;
         if (mistakesHandle) mistakesHandle.element.hidden = true;
-      } else if (hasRichExams) {
+      } else if (!wideOpenDualPaper && hasRichExams) {
         const mistakeTotal = props.mistakes?.items.length ?? props.examBank?.mistakeCount ?? 0;
         const subNavSig = `${subView}::${mistakeTotal}`;
         if (subNavSig !== lastExamSubNavSig) {
@@ -778,7 +1293,7 @@ export function createCiyuSidebar(
         }
       }
 
-      if (!wideOpenNonListening) {
+      if (!wideOpenNonListening && !wideOpenDualPaper) {
         if (subView === 'bank' && props.examBank) {
           if (!examBankHandle) {
             examBankHandle = createExamBankView(props.examBank, {
@@ -850,18 +1365,18 @@ export function createCiyuSidebar(
     }
 
     if (!previous) {
-      lastPanelSigs.lookup = JSON.stringify(props.lookup);
-      lastPanelSigs.vocabulary = JSON.stringify(props.vocabulary);
-      lastPanelSigs.review = JSON.stringify(props.review);
-      lastPanelSigs.archive = JSON.stringify(props.archive);
-      lastPanelSigs.settings = JSON.stringify(props.settings);
+      // 懒序列化：首屏只缓存当前可见页签签名，避免挂载时同步序列化隐藏的千条生词与归档数据
+      if (visiblePanelId === 'lookup') lastPanelSigs.lookup = JSON.stringify(props.lookup);
+      else if (visiblePanelId === 'vocabulary') lastPanelSigs.vocabulary = JSON.stringify(props.vocabulary);
+      else if (visiblePanelId === 'review') lastPanelSigs.review = JSON.stringify(props.review);
+      else if (visiblePanelId === 'archive') lastPanelSigs.archive = JSON.stringify(props.archive);
+      else if (visiblePanelId === 'settings') lastPanelSigs.settings = JSON.stringify(props.settings);
       return;
     }
 
-    // 仅立即刷新当前可见页签；隐藏页签先标脏，切到该页签时再刷新
+    // 仅立即刷新当前可见页签；隐藏页签先标脏，切到该页签时再刷新（避免双次 JSON.stringify）
     if (visiblePanelId === 'lookup') {
       if (dirtyPanels.delete('lookup') || panelChanged('lookup', previous.lookup, props.lookup)) {
-        lastPanelSigs.lookup = JSON.stringify(props.lookup);
         lookupHandle.update(props.lookup);
       }
     } else if (previous.lookup !== props.lookup) {
@@ -870,7 +1385,6 @@ export function createCiyuSidebar(
 
     if (visiblePanelId === 'vocabulary') {
       if (dirtyPanels.delete('vocabulary') || panelChanged('vocabulary', previous.vocabulary, props.vocabulary)) {
-        lastPanelSigs.vocabulary = JSON.stringify(props.vocabulary);
         vocabHandle.update(props.vocabulary);
       }
     } else if (previous.vocabulary !== props.vocabulary) {
@@ -879,7 +1393,6 @@ export function createCiyuSidebar(
 
     if (visiblePanelId === 'review') {
       if (dirtyPanels.delete('review') || panelChanged('review', previous.review, props.review)) {
-        lastPanelSigs.review = JSON.stringify(props.review);
         reviewHandle.update(props.review);
       }
     } else if (previous.review !== props.review) {
@@ -888,7 +1401,6 @@ export function createCiyuSidebar(
 
     if (visiblePanelId === 'archive') {
       if (dirtyPanels.delete('archive') || panelChanged('archive', previous.archive, props.archive)) {
-        lastPanelSigs.archive = JSON.stringify(props.archive);
         archiveHandle.update(props.archive);
       }
     } else if (previous.archive !== props.archive) {
@@ -929,6 +1441,9 @@ export function createCiyuSidebar(
       sync(previous);
     },
     destroy() {
+      sidebarKeyDoc?.removeEventListener('keydown', onSidebarKeydown, true);
+      closeCommandPalette();
+      closeShortcutsCheatsheet();
       closeActiveAppleMenu();
       detachResizerShield();
       detachProMotion();
@@ -940,6 +1455,7 @@ export function createCiyuSidebar(
       settingsHandle.destroy();
       examBankHandle?.destroy();
       examWorkspaceHandle?.destroy();
+      paperCompanionHandle?.destroy();
       listeningHandle?.destroy();
       mistakesHandle?.destroy();
       root.remove();

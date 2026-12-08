@@ -99,6 +99,7 @@ function cet6VaultPaths(rootFolder = '词屿', examLevel = 'cet6') {
     papersFolder: `${root}/${label}题库/历年真题`,
     transcriptsFolder: `${root}/${label}题库/听力原文`,
     audioFolder: `${root}/${label}题库/听力音频`,
+    readingTransFolder: `${root}/${label}题库/阅读译文`,
     mistakeIndexNote: `${root}/错题本/${label}错题索引.md`,
   };
 }
@@ -282,6 +283,14 @@ class Cet6StudyController {
     this.errorMessage = '';
     this.audioBatchBusy = null;
     this.audioBatchProgressText = '';
+    this.bundledReadingTransCache = new Map();
+    this.readingTransDocCache = new Map();
+    this.readingTransBatchBusy = null;
+    this.readingTransBatchProgressText = '';
+    this.activeBankedNo = null;
+    this.bankedStudyMode = false;
+    this.paperCompanionTab = 'questions';
+    this.checkedReadingSections = new Map();
     this.justImported = null;
     this.duplicateClickNotice = null;
     this.justDeleted = null;
@@ -350,6 +359,7 @@ class Cet6StudyController {
         papersFolder: customFolder,
         transcriptsFolder: `${customFolder}/听力原文`,
         audioFolder: `${customFolder}/听力音频`,
+        readingTransFolder: `${customFolder}/阅读译文`,
         mistakeIndexNote: `词屿/错题本/六级错题索引.md`,
       };
     }
@@ -388,6 +398,7 @@ class Cet6StudyController {
 
   destroy() {
     this.stopAudio();
+    this.stopAudioSlice();
     for (const url of this.audioBlobUrls.values()) {
       try { URL.revokeObjectURL(url); } catch {}
     }
@@ -556,6 +567,231 @@ class Cet6StudyController {
       if (typeof map[siblingId] === 'string' && map[siblingId].trim()) return map[siblingId];
     }
     return '';
+  }
+
+  // ==================== 内置完整阅读文章翻译对照库（一键下载 / 一键删除） ====================
+
+  readingTransPathFor(paper) {
+    const level = examLevelOf(paper);
+    const p = this.paths(level);
+    const folder = p.readingTransFolder || `${p.rootFolder}/${examLevelLabel(level)}题库/阅读译文`;
+    return `${folder}/${paper.title} · 阅读译文.md`;
+  }
+
+  hasSavedReadingTrans(paper) {
+    if (!paper) return false;
+    const target = this.readingTransPathFor(paper);
+    return this.plugin.app?.vault?.getAbstractFileByPath?.(target) instanceof TFile;
+  }
+
+  offlineReadingTransStats(level = this.examLevel) {
+    const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const catalog = examCatalogFor(targetLevel);
+    let installed = 0;
+    for (const paper of catalog) {
+      if (this.hasSavedReadingTrans(paper)) installed++;
+    }
+    return {
+      installedCount: installed,
+      totalCount: catalog.length,
+    };
+  }
+
+  async loadBundledReadingTranslations(level = 'cet6') {
+    const key = level === 'cet4' ? 'cet4' : 'cet6';
+    if (this.bundledReadingTransCache.has(key)) return this.bundledReadingTransCache.get(key);
+    const loading = (async () => {
+      try {
+        const root = pluginDirectory(this.plugin);
+        const adapter = this.plugin.app?.vault?.adapter;
+        if (!adapter) return null;
+        const gzPath = `${root}/transcripts/${key}-reading-trans.json.gz`;
+        const jsonPath = `${root}/transcripts/${key}-reading-trans.json`;
+        if (typeof adapter.readBinary === 'function') {
+          try {
+            const bin = await adapter.readBinary(gzPath);
+            if (bin && bin.byteLength > 0) {
+              const text = await gunzipBytesToUtf8(bin);
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') return parsed;
+            }
+          } catch {}
+        }
+        if (typeof adapter.read === 'function') {
+          try {
+            const text = await adapter.read(jsonPath);
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') return parsed;
+          } catch {}
+        }
+      } catch {}
+      return null;
+    })();
+    this.bundledReadingTransCache.set(key, loading);
+    return loading;
+  }
+
+  async ensureActiveReadingTranslationLoaded(paperId = this.activePaperId) {
+    const paper = findExamPaper(paperId);
+    if (!paper) return null;
+    if (!this.hasSavedReadingTrans(paper)) {
+      this.readingTransDocCache.delete(paper.id);
+      return null;
+    }
+    if (this.readingTransDocCache.has(paper.id)) {
+      return this.readingTransDocCache.get(paper.id);
+    }
+    const level = examLevelOf(paper);
+    const bundle = await this.loadBundledReadingTranslations(level);
+    const raw = bundle?.papers?.[paper.id];
+    if (!raw) return null;
+    const doc = {
+      paperId: paper.id,
+      banked: Array.isArray(raw.banked) ? raw.banked : [],
+      matching: Array.isArray(raw.matching) ? raw.matching : [],
+      careful: Array.isArray(raw.careful) ? raw.careful : [],
+      notePath: this.readingTransPathFor(paper),
+    };
+    this.readingTransDocCache.set(paper.id, doc);
+    this.notify();
+    return doc;
+  }
+
+  formatReadingTranslationMarkdown(paper, raw) {
+    const lines = [
+      `# ${paper.title} · 阅读完整译文对照`,
+      '',
+      `> 来源：词屿内置离线阅读译文对照库（支持宽屏右侧对照与一键删除）`,
+      '',
+      '## Part III · Section A（选词填空 · 全文译文）',
+      '',
+    ];
+    for (const [idx, p] of (raw.banked || []).entries()) {
+      lines.push(`**第 ${idx + 1} 段**：${p}`, '');
+    }
+    lines.push('## Part III · Section B（段落匹配 · A–N 全文译文）', '');
+    for (const item of (raw.matching || [])) {
+      lines.push(`**${item.letter})** ${item.zh}`, '');
+    }
+    lines.push('## Part III · Section C（仔细阅读 · 全文译文）', '');
+    for (const psg of (raw.careful || [])) {
+      lines.push(`### ${psg.title || 'Passage'}`, '');
+      for (const para of (psg.paragraphs || [])) {
+        lines.push(para, '');
+      }
+    }
+    return lines.join('\n').trimEnd() + '\n';
+  }
+
+  async batchDownloadReadingTranslations(level = this.examLevel) {
+    const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const label = examLevelLabel(targetLevel);
+    if (this.readingTransBatchBusy) {
+      new Notice('正在处理阅读译文对照库，请稍候…');
+      return;
+    }
+    this.readingTransBatchBusy = 'downloading';
+    this.readingTransBatchProgressText = `正在加载内置${label}完整阅读译文库…`;
+    this.notify();
+    try {
+      const bundle = await this.loadBundledReadingTranslations(targetLevel);
+      const papersMap = bundle?.papers && typeof bundle.papers === 'object' ? bundle.papers : null;
+      if (!papersMap) {
+        new Notice(`未找到内置${label}阅读译文包，请确认插件文件完整。`);
+        return;
+      }
+      const catalog = examCatalogFor(targetLevel);
+      const p = this.paths(targetLevel);
+      const folder = p.readingTransFolder || `${p.rootFolder}/${label}题库/阅读译文`;
+      await this.plugin.ensureFolder(folder);
+      const { vault } = this.plugin.app;
+      let created = 0;
+      let skipped = 0;
+      for (let i = 0; i < catalog.length; i++) {
+        const paper = catalog[i];
+        const raw = papersMap[paper.id];
+        if (!raw) continue;
+        this.readingTransBatchProgressText = `正在导入${label}阅读译文 ${i + 1} / ${catalog.length}：${paper.session} 卷${paper.set}…`;
+        const targetPath = this.readingTransPathFor(paper);
+        if (vault.getAbstractFileByPath(targetPath) instanceof TFile) {
+          skipped++;
+        } else {
+          const md = this.formatReadingTranslationMarkdown(paper, raw);
+          await vault.create(targetPath, md);
+          created++;
+        }
+        this.readingTransDocCache.set(paper.id, {
+          paperId: paper.id,
+          banked: Array.isArray(raw.banked) ? raw.banked : [],
+          matching: Array.isArray(raw.matching) ? raw.matching : [],
+          careful: Array.isArray(raw.careful) ? raw.careful : [],
+          notePath: targetPath,
+        });
+      }
+      new Notice(
+        `${label}完整阅读译文库已就绪：新增 ${created} 套${skipped > 0 ? `（保留已有 ${skipped} 套）` : ''}，宽屏右侧可立即对照。`
+      );
+    } catch (err) {
+      reportError(err);
+    } finally {
+      this.readingTransBatchBusy = null;
+      this.readingTransBatchProgressText = '';
+      this.notify();
+    }
+  }
+
+  async batchUninstallReadingTranslations(level = this.examLevel) {
+    const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const label = examLevelLabel(targetLevel);
+    if (this.readingTransBatchBusy) {
+      new Notice('正在处理阅读译文对照库，请稍候…');
+      return;
+    }
+    const p = this.paths(targetLevel);
+    const folder = p.readingTransFolder || `${p.rootFolder}/${label}题库/阅读译文`;
+    const { vault } = this.plugin.app;
+    const filesToDelete = new Map();
+    const dir = vault.getAbstractFileByPath(folder);
+    if (dir instanceof TFolder && Array.isArray(dir.children)) {
+      for (const child of dir.children) {
+        if (child instanceof TFile && child.extension === 'md') {
+          filesToDelete.set(child.path, child);
+        }
+      }
+    }
+    for (const paper of examCatalogFor(targetLevel)) {
+      const targetPath = this.readingTransPathFor(paper);
+      const f = vault.getAbstractFileByPath(targetPath);
+      if (f instanceof TFile) filesToDelete.set(f.path, f);
+    }
+    if (filesToDelete.size === 0) {
+      new Notice(`当前没有已下载的${label}阅读译文文件。`);
+      return;
+    }
+    this.readingTransBatchBusy = 'uninstalling';
+    this.readingTransBatchProgressText = `正在一键删除${label}阅读译文库（共 ${filesToDelete.size} 套）…`;
+    this.notify();
+    let removed = 0;
+    try {
+      for (const [filePath, file] of filesToDelete.entries()) {
+        try {
+          if (vault.delete) await vault.delete(file, true);
+          else if (vault.trash) await vault.trash(file, true);
+          else if (vault.adapter?.remove) await vault.adapter.remove(filePath);
+          removed++;
+        } catch {}
+      }
+      for (const paper of examCatalogFor(targetLevel)) {
+        this.readingTransDocCache.delete(paper.id);
+      }
+      new Notice(`已一键删除${label}阅读译文对照库（共 ${removed} 套），随时可在宽屏右侧或题库菜单重新离线下载。`);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      this.readingTransBatchBusy = null;
+      this.readingTransBatchProgressText = '';
+      this.notify();
+    }
   }
 
   /**
@@ -1444,6 +1680,100 @@ class Cet6StudyController {
       if (p && typeof p.catch === 'function') p.catch(() => {});
     }
     this.notify();
+  }
+
+  stopAudioSlice() {
+    this._slicePlaySeq = (this._slicePlaySeq || 0) + 1;
+    const old = this._sliceAudio;
+    this._sliceAudio = null;
+    const wasPlaying = Boolean(this.playingAudioClipKey);
+    this.playingAudioClipKey = '';
+    if (old) {
+      try {
+        old.pause();
+        old.removeAttribute?.('src');
+        old.src = '';
+      } catch {}
+    }
+    if (wasPlaying && !this.plugin.lifecycle?.signal.aborted) {
+      this.plugin.refresh(['review', 'vocabulary', 'lookup']);
+    }
+  }
+
+  async playAudioSlice(clip) {
+    const normalized = normalizeAudioClip(clip);
+    if (!normalized || typeof Audio === 'undefined') return;
+    const key = `${normalized.paperId}:${normalized.startSec}:${normalized.endSec}`;
+    if (this.playingAudioClipKey === key && this._sliceAudio && !this._sliceAudio.paused) {
+      this.stopAudioSlice();
+      return;
+    }
+    // 停止 TTS 与主听力播放器，避免音频叠音冲突
+    this.plugin.stopSpeech?.();
+    if (this.audio && !this.audio.paused) {
+      try { this.audio.pause(); } catch {}
+    }
+    this.stopAudioSlice();
+    const seq = (this._slicePlaySeq = (this._slicePlaySeq || 0) + 1);
+
+    const paper = findExamPaper(normalized.paperId);
+    let src = '';
+    if (paper) {
+      const offlinePath = this.audioPathFor(paper);
+      const offlineFile = this.plugin.app.vault.getAbstractFileByPath(offlinePath);
+      if (offlineFile && this.plugin.app.vault.adapter.getResourcePath) {
+        src = this.plugin.app.vault.adapter.getResourcePath(offlinePath);
+      } else if (this.audioBlobUrls.has(paper.id)) {
+        src = this.audioBlobUrls.get(paper.id);
+      } else {
+        const doc = this.docCache.get(paper.id) || await this.ensurePaperLoaded(paper.id).catch(() => null);
+        if (this._slicePlaySeq !== seq || this.plugin.lifecycle?.signal.aborted) return;
+        if (doc?.audioUrl) src = doc.audioUrl;
+      }
+    }
+    if (!src) {
+      new Notice('暂未找到该原声例句对应的听力音频，可在题库中下载离线音频后重试。');
+      return;
+    }
+
+    const audio = new Audio(src);
+    audio.preload = 'auto';
+    audio.playsInline = true;
+    this._sliceAudio = audio;
+    this.playingAudioClipKey = key;
+    this.plugin.refresh(['review', 'vocabulary', 'lookup']);
+
+    const startAt = Math.max(0, normalized.startSec - 0.08);
+    const stopAt = normalized.endSec + 0.15;
+    const finish = () => {
+      if (this._sliceAudio !== audio) return;
+      this.stopAudioSlice();
+    };
+    audio.addEventListener('timeupdate', () => {
+      if (this._sliceAudio !== audio) return;
+      if (audio.currentTime >= stopAt) finish();
+    });
+    audio.addEventListener('ended', finish);
+    audio.addEventListener('error', () => {
+      if (this._sliceAudio !== audio) return;
+      this.stopAudioSlice();
+      new Notice('原声片段加载失败，请检查网络或下载离线听力音频。');
+    });
+
+    const beginPlay = () => {
+      if (this._sliceAudio !== audio || this._slicePlaySeq !== seq) return;
+      try { audio.currentTime = startAt; } catch {}
+      const p = audio.play?.();
+      if (p && typeof p.catch === 'function') {
+        p.catch(() => finish());
+      }
+    };
+    if (audio.readyState >= 1) {
+      beginPlay();
+    } else {
+      audio.addEventListener('loadedmetadata', beginPlay, { once: true });
+      try { audio.load(); } catch {}
+    }
   }
 
   stopAudio() {
@@ -2677,6 +3007,7 @@ class Cet6StudyController {
     const p = this.paths();
     const catalog = this.activeCatalog();
     const audioStats = this.offlineAudioStats(this.examLevel);
+    const readingTransStats = this.offlineReadingTransStats(this.examLevel);
     const indexExists = this.plugin.app.vault.getAbstractFileByPath(p.examIndexNote) instanceof TFile ||
       (this.examLevel === 'cet6' && this.plugin.settings.lastCet6Index && this.plugin.app.vault.getAbstractFileByPath(this.plugin.settings.lastCet6Index) instanceof TFile);
     return {
@@ -2704,6 +3035,10 @@ class Cet6StudyController {
       offlineAudioUniqueTotal: audioStats.uniqueTotal,
       audioBatchBusy: this.audioBatchBusy,
       audioBatchProgressText: this.audioBatchProgressText,
+      readingTransInstalledCount: readingTransStats.installedCount,
+      readingTransTotalCount: readingTransStats.totalCount,
+      readingTransBatchBusy: this.readingTransBatchBusy,
+      readingTransBatchProgressText: this.readingTransBatchProgressText,
     };
   }
 
@@ -2746,6 +3081,8 @@ class Cet6StudyController {
       },
       onBatchDownloadAudio: level => void this.batchDownloadListeningAudio(level || this.examLevel),
       onBatchUninstallAudio: level => void this.batchUninstallListeningAudio(level || this.examLevel),
+      onBatchDownloadReadingTranslations: level => void this.batchDownloadReadingTranslations(level || this.examLevel),
+      onBatchUninstallReadingTranslations: level => void this.batchUninstallReadingTranslations(level || this.examLevel),
       onDownloadSinglePaper: id => void this.handleSinglePaperDownload(id),
       onRequestBatchDeletePapers: ids => this.openDeleteConfirmModal(ids),
       onRequestDeleteSinglePaper: id => this.openDeleteConfirmModal([id]),
@@ -2796,6 +3133,13 @@ class Cet6StudyController {
       selectedKey: ansMap.get(q.number),
     });
 
+    const vocabNormSet = new Set(
+      (this.plugin.cards || []).map(c => dictionaryKey(c?.term || '')).filter(Boolean)
+    );
+    const wordMetaMap = this.bankedWordMetaCache?.get(paperId);
+    if (!wordMetaMap && raw.bankedCloze?.wordBank?.length) {
+      void this.hydrateBankedWordBankMeta(paperId, raw);
+    }
     return {
       ...raw,
       notePath: saved?.path,
@@ -2816,6 +3160,17 @@ class Cet6StudyController {
       },
       bankedCloze: {
         ...raw.bankedCloze,
+        wordBank: (raw.bankedCloze?.wordBank || []).map(wb => {
+          const low = dictionaryKey(wb.word || '');
+          const meta = wordMetaMap?.get(low);
+          return {
+            ...wb,
+            phonetic: meta?.phonetic || undefined,
+            posTags: meta?.posTags || extractWordBankPosTags('', wb.word),
+            gloss: meta?.gloss || undefined,
+            inVocabulary: vocabNormSet.has(low),
+          };
+        }),
         questions: raw.bankedCloze.questions.map(q => ({
           ...q,
           selectedKey: ansMap.get(q.number),
@@ -2838,10 +3193,35 @@ class Cet6StudyController {
     };
   }
 
-  examWorkspaceProps() {
+  examWorkspaceProps(inWideLeaf = false) {
     const p = this.paths();
+    const hasWide = Boolean(this.plugin.app?.workspace?.getLeavesOfType?.(CET6_WIDE_VIEW)?.length);
+    const isWideOpen = Boolean(inWideLeaf || hasWide);
+    const activePaper = findExamPaper(this.activePaperId);
+    const level = activePaper ? examLevelOf(activePaper) : this.examLevel;
+    const rtStats = this.offlineReadingTransStats(level);
+    const rtInstalled = activePaper ? this.hasSavedReadingTrans(activePaper) : rtStats.installedCount > 0;
+    if (rtInstalled && activePaper && !this.readingTransDocCache.has(activePaper.id)) {
+      void this.ensureActiveReadingTranslationLoaded(activePaper.id);
+    }
+    const dualPaneRole =
+      isWideOpen && this.workspaceMode === 'paper'
+        ? (inWideLeaf ? 'passage' : 'companion')
+        : 'standalone';
     return {
       mode: this.workspaceMode,
+      examLevel: level,
+      isWideOpen,
+      dualPaneRole,
+      activeBankedNo: this.activeBankedNo,
+      bankedStudyMode: this.bankedStudyMode,
+      companionTab: this.paperCompanionTab,
+      readingTranslation: rtInstalled && activePaper ? (this.readingTransDocCache.get(activePaper.id) || null) : null,
+      readingTransInstalled: rtInstalled,
+      readingTransInstalledCount: rtStats.installedCount,
+      readingTransTotalCount: rtStats.totalCount,
+      readingTransBatchBusy: this.readingTransBatchBusy,
+      readingTransBatchProgressText: this.readingTransBatchProgressText,
       vaultName: this.plugin.app.vault.getName?.() || '当前库',
       targetFolder: p.papersFolder,
       indexNotePath: p.examIndexNote,
@@ -2852,11 +3232,131 @@ class Cet6StudyController {
       activeSection: this.activePaperSection,
       answersExpanded: this.paperAnswersExpanded,
       graded: this.gradedPapers.has(this.activePaperId),
+      checkedSections: [...(this.checkedReadingSections.get(this.activePaperId) || [])],
       uncertainQuestions: [...this.uncertainQuestions(this.activePaperId)],
       mistakeByQuestion: this.mistakeMapForPaper(this.activePaperId),
       questionTranslations: this.questionTranslationMap(),
+      bankedSentenceTranslations: this.bankedSentenceTranslationMap(),
       highlightedQuestionBlockId: this.highlightedQuestionBlockId,
     };
+  }
+
+  bankedSentenceTranslationMap() {
+    this.bankedSentenceTranslations ??= new Map();
+    const out = {};
+    for (const [k, entry] of this.bankedSentenceTranslations.entries()) {
+      out[k] = { ...entry };
+    }
+    // 补充本地持久化过的选词填空译文（默认折叠，点击「译」0ms 展开）
+    const persisted = this.plugin.data?.questionTranslations || {};
+    for (const [rawKey, val] of Object.entries(persisted)) {
+      if (!rawKey.startsWith('bc:') || !val?.stemZh) continue;
+      const sentKey = rawKey.slice(3);
+      if (!out[sentKey]) {
+        out[sentKey] = { status: 'ready', visible: false, zh: val.stemZh };
+      }
+    }
+    return out;
+  }
+
+  async hydrateBankedWordBankMeta(paperId, rawDoc) {
+    this.bankedWordMetaCache ??= new Map();
+    if (this.bankedWordMetaCache.has(paperId)) return;
+    const words = rawDoc?.bankedCloze?.wordBank || [];
+    if (!words.length) return;
+    const metaMap = new Map();
+    this.bankedWordMetaCache.set(paperId, metaMap);
+    for (const wb of words) {
+      const low = dictionaryKey(wb.word || '');
+      if (!low || metaMap.has(low)) continue;
+      try {
+        const hit = await this.plugin.dictionaries?.findAnyPack?.(wb.word, '');
+        const rawTrans = hit?.entry?.translation || '';
+        const firstLine = String(rawTrans).split(/\r?\n/u).map(s => s.trim()).filter(Boolean)[0] || '';
+        metaMap.set(low, {
+          phonetic: hit?.entry?.pronunciation ? String(hit.entry.pronunciation).replace(/^\/+|\/+$/gu, '') : '',
+          posTags: extractWordBankPosTags(rawTrans, wb.word),
+          gloss: firstLine.slice(0, 48),
+        });
+      } catch {
+        metaMap.set(low, {
+          phonetic: '',
+          posTags: extractWordBankPosTags('', wb.word),
+          gloss: '',
+        });
+      }
+    }
+    this.notify();
+  }
+
+  async toggleBankedSentenceTranslation(paperId, sentenceKey, englishSentence) {
+    if (!sentenceKey || !englishSentence) return;
+    this.bankedSentenceTranslations ??= new Map();
+    const storeKey = `bc:${sentenceKey}`;
+    let existing = this.bankedSentenceTranslations.get(sentenceKey);
+    if (!existing) {
+      const persisted = this.plugin.data?.questionTranslations?.[storeKey];
+      if (persisted?.stemZh) {
+        existing = { status: 'ready', visible: false, zh: persisted.stemZh };
+        this.bankedSentenceTranslations.set(sentenceKey, existing);
+      }
+    }
+    if (existing?.status === 'loading') return;
+    if (existing?.status === 'ready') {
+      this.bankedSentenceTranslations.set(sentenceKey, { ...existing, visible: !existing.visible });
+      this.notify();
+      return;
+    }
+    this.bankedSentenceTranslations.set(sentenceKey, { status: 'loading', visible: true });
+    this.notify();
+    try {
+      const cleanEn = String(englishSentence)
+        .replace(/〔(\d+)〕/gu, '____')
+        .replace(/\s+/gu, ' ')
+        .trim();
+      const res = await translateWithModel(this.plugin.settings, cleanEn, '', undefined, false, true);
+      const zh = clean(res?.translation || '', 600);
+      if (!zh) throw new Error('模型未返回有效译文，请检查本地或云端 AI 配置。');
+      const ready = { status: 'ready', visible: true, zh };
+      this.bankedSentenceTranslations.set(sentenceKey, ready);
+      void this.plugin.commit?.(draft => {
+        if (!draft.questionTranslations || typeof draft.questionTranslations !== 'object') {
+          draft.questionTranslations = {};
+        }
+        draft.questionTranslations[storeKey] = { stemZh: zh, optionsZh: {} };
+      }, []).catch(() => {});
+      this.notify();
+    } catch (err) {
+      const msg = err?.message || '请先在「设置」连接本地 Ollama 或云端 AI 模型后再逐句翻译。';
+      this.bankedSentenceTranslations.set(sentenceKey, { status: 'error', visible: true, error: msg });
+      this.notify();
+    }
+  }
+
+  async batchAddBankedWordsToVocab(paperId, items) {
+    if (!Array.isArray(items) || !items.length) return;
+    const paper = findExamPaper(paperId);
+    const sourcePath = paper ? this.paperPathFor(paper) : '';
+    let added = 0;
+    let skipped = 0;
+    for (const item of items) {
+      const word = clean(item?.word || '', 80);
+      if (!word) continue;
+      const context = clean(item?.sentence || '', 420);
+      const res = await this.plugin.quickAddSelection?.({
+        term: word,
+        context,
+        sourcePath,
+      }).catch(() => 'error');
+      if (res === 'added') added++;
+      else if (res === 'duplicate') skipped++;
+    }
+    if (added > 0) {
+      new Notice(`已将 ${added} 个选词填空生词收入生词本${skipped > 0 ? `（跳过 ${skipped} 个已收藏）` : ''}`);
+    } else if (skipped > 0) {
+      new Notice(`所选 ${skipped} 个词汇均已在生词本中`);
+    }
+    this.notify();
   }
 
   questionTranslationMap() {
@@ -2972,12 +3472,20 @@ class Cet6StudyController {
     }
   }
 
-  examWorkspaceCallbacks() {
+  examWorkspaceCallbacks(inWideLeaf = false) {
     return {
       onBackToBank: () => {
         this.subView = 'bank';
         this.notify();
       },
+      onOpenInWideWorkspace: (paperId, section) => safeUi(async () => {
+        const hasWide = Boolean(this.plugin.app?.workspace?.getLeavesOfType?.(CET6_WIDE_VIEW)?.length);
+        if (inWideLeaf || hasWide) {
+          return this.plugin.closeWideCet6Workspace();
+        }
+        if (section) this.activePaperSection = section;
+        return this.plugin.openWideCet6Workspace('paper', paperId || this.activePaperId);
+      }),
       onChangeMode: mode => {
         this.workspaceMode = mode;
         this.subView = mode === 'paper' ? 'paper' : 'index';
@@ -3012,13 +3520,42 @@ class Cet6StudyController {
         this.activePaperSection = sec;
         this.notify();
       },
+      onSelectBankedBlank: blankNo => {
+        this.activeBankedNo = blankNo;
+        this.notify();
+      },
+      onToggleBankedStudyMode: enabled => {
+        this.bankedStudyMode = Boolean(enabled);
+        this.notify();
+      },
+      onChangeCompanionTab: tab => {
+        this.paperCompanionTab = tab === 'translation' ? 'translation' : 'questions';
+        if (this.paperCompanionTab === 'translation') {
+          void this.ensureActiveReadingTranslationLoaded(this.activePaperId);
+        }
+        this.notify();
+      },
+      onScrollLeftToParagraph: (section, anchorKey) => {
+        if (section) this.activePaperSection = section;
+        if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('ciyu:scroll-paper-anchor', { detail: { section, anchorKey } }));
+        }
+      },
+      onBatchDownloadReadingTranslations: level => void this.batchDownloadReadingTranslations(level || this.examLevel),
+      onBatchUninstallReadingTranslations: level => void this.batchUninstallReadingTranslations(level || this.examLevel),
+      onEnterDualListening: () => {
+        this.subView = 'listening';
+        this.notify();
+      },
       onToggleEmbeddedPlay: () => this.toggleAudioPlay(),
       onStepEmbeddedAudio: delta => this.seekAudio(this.audioCurrentTime + delta),
       onDownloadTranscriptMarkdown: id => void this.downloadTranscriptMarkdown(id),
       onDownloadAudioOffline: id => void this.downloadAudioOffline(id),
       onRemoveAudioOffline: id => void this.removeAudioOffline(id),
       onAnswerObjective: (qNo, key) => {
-        this.userAnswers(this.activePaperId).set(qNo, key);
+        const ans = this.userAnswers(this.activePaperId);
+        if (key) ans.set(qNo, key);
+        else ans.delete(qNo);
         this.notify();
       },
       onToggleUncertainQuestion: qNo => {
@@ -3028,6 +3565,85 @@ class Cet6StudyController {
         this.gradedPapers.add(this.activePaperId);
         this.notify();
       },
+      onCheckReadingSection: section => {
+        if (!['banked', 'matching', 'careful'].includes(section)) return;
+        let set = this.checkedReadingSections.get(this.activePaperId);
+        if (!set) {
+          set = new Set();
+          this.checkedReadingSections.set(this.activePaperId, set);
+        }
+        set.add(section);
+        this.notify();
+      },
+      onResetReadingSection: section => {
+        if (!['banked', 'matching', 'careful'].includes(section)) return;
+        let set = this.checkedReadingSections.get(this.activePaperId);
+        if (this.gradedPapers.has(this.activePaperId)) {
+          // 整卷判分后仅重做某一阅读模块时，保留其余阅读模块的判分高亮，避免误清其他模块状态
+          if (!set) {
+            set = new Set();
+            this.checkedReadingSections.set(this.activePaperId, set);
+          }
+          for (const other of ['banked', 'matching', 'careful']) {
+            if (other !== section) set.add(other);
+          }
+          this.gradedPapers.delete(this.activePaperId);
+        }
+        set?.delete(section);
+        const ans = this.userAnswers(this.activePaperId);
+        const doc = this.docCache.get(this.activePaperId);
+        if (section === 'banked') {
+          for (const q of (doc?.bankedCloze?.questions || [])) ans.delete(q.number);
+          for (let n = 26; n <= 35; n++) ans.delete(n);
+          this.activeBankedNo = 26;
+        } else if (section === 'matching') {
+          for (const q of (doc?.matching?.questions || [])) ans.delete(q.number);
+          for (let n = 36; n <= 45; n++) ans.delete(n);
+        } else if (section === 'careful') {
+          for (const p of (doc?.carefulReading?.passages || [])) {
+            for (const q of (p.questions || [])) ans.delete(q.number);
+          }
+          for (let n = 46; n <= 55; n++) ans.delete(n);
+        }
+        this.notify();
+      },
+      onAddSectionWrongToMistakes: section => safeUi(async () => {
+        const doc = this.decoratedPaperDoc(this.activePaperId);
+        if (!doc) return;
+        const collect = [];
+        if (section === 'banked') {
+          doc.bankedCloze.questions.forEach(q => {
+            if (q.selectedKey !== q.answerKey) {
+              collect.push({ q, type: 'banked_cloze', stem: `选词填空 〔${q.number}〕`, answer: `${q.answerKey} (${q.answerWord})` });
+            }
+          });
+        } else if (section === 'matching') {
+          doc.matching.questions.forEach(q => {
+            if (q.selectedKey !== q.answerKey) {
+              collect.push({ q, type: 'matching', stem: q.statement, answer: q.answerKey });
+            }
+          });
+        } else if (section === 'careful') {
+          doc.carefulReading.passages.forEach(p => p.questions.forEach(q => {
+            if (q.selectedKey !== q.answerKey) {
+              collect.push({ q, type: 'careful_reading', stem: q.stem, options: q.options, answer: q.answerKey });
+            }
+          }));
+        }
+        for (const item of collect) {
+          await this.addMistakeEntry({
+            paperId: this.activePaperId,
+            questionNumber: item.q.number,
+            blockId: item.q.blockId,
+            questionType: item.type,
+            stemPreview: item.stem,
+            options: item.options,
+            myAnswer: item.q.selectedKey || '未作答',
+            correctAnswer: item.answer,
+          });
+        }
+        new Notice(collect.length ? `已将该题型 ${collect.length} 道错题收入错题本。` : '本题型全部答对，没有错题！');
+      }),
       onAddAllWrongToMistakes: () => safeUi(async () => {
         const doc = this.decoratedPaperDoc(this.activePaperId);
         if (!doc) return;
@@ -3098,12 +3714,17 @@ class Cet6StudyController {
       },
       onToggleQuestionTranslation: q => void this.toggleQuestionTranslation(q),
       onToggleGroupTranslations: (questions, show) => void this.toggleGroupTranslations(questions, show),
+      onToggleBankedSentenceTranslation: (paperId, sentenceKey, englishSentence) =>
+        void this.toggleBankedSentenceTranslation(paperId, sentenceKey, englishSentence),
+      onAddBankedWordsToVocab: (paperId, items) =>
+        void this.batchAddBankedWordsToVocab(paperId, items),
+      onSpeakWord: word => safeUi(() => this.plugin.speak(word)),
       onToggleAnswers: exp => {
         this.paperAnswersExpanded = exp;
         this.notify();
       },
-      onLookupSelection: (term, contextSentence, rect) => {
-        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect);
+      onLookupSelection: (term, contextSentence, rect, audioClip) => {
+        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect, audioClip);
       },
     };
   }
@@ -3479,8 +4100,8 @@ class Cet6StudyController {
         this.listeningAnswersExpanded = exp;
         this.notify();
       },
-      onLookupSelection: (term, contextSentence, rect) => {
-        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect);
+      onLookupSelection: (term, contextSentence, rect, audioClip) => {
+        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect, audioClip);
       },
     };
   }
@@ -3527,6 +4148,21 @@ class Cet6StudyController {
         this.notify();
       },
       onJumpToOriginalQuestion: item => safeUi(() => this.jumpToOriginalQuestion(item)),
+      onPlayQuestionAudio: item => safeUi(async () => {
+        if (!item?.paperId) return;
+        const doc = await this.ensurePaperLoaded(item.paperId);
+        const grp = doc?.listening?.groups?.find(g =>
+          g.questions?.some(q => q.number === item.questionNumber)
+        );
+        if (!grp) {
+          new Notice('暂未找到该错题对应的听力音频片段。');
+          return;
+        }
+        this.activePaperId = item.paperId;
+        this.listeningSection = grp.section;
+        this.listeningGroupId = grp.id;
+        this.syncAudioToActiveGroup(true);
+      }),
       onToggleMistakeStatus: (id, nextStatus) => safeUi(async () => {
         await this.plugin.commit(draft => {
           const target = (draft.mistakes || []).find(m => m.id === id);
@@ -3804,10 +4440,10 @@ class CiyuCet6WorkspaceView extends ItemView {
       }
     } else if (activeView === 'index' || activeView === 'paper') {
       if (!this.workspaceHandle) {
-        this.workspaceHandle = CiyuUI.createExamWorkspaceView(ctrl.examWorkspaceProps(), ctrl.examWorkspaceCallbacks());
+        this.workspaceHandle = CiyuUI.createExamWorkspaceView(ctrl.examWorkspaceProps(true), ctrl.examWorkspaceCallbacks(true));
         this.body.appendChild(this.workspaceHandle.element);
       } else {
-        this.workspaceHandle.update(ctrl.examWorkspaceProps());
+        this.workspaceHandle.update(ctrl.examWorkspaceProps(true));
       }
     } else if (activeView === 'listening') {
       if (!this.listeningHandle) {

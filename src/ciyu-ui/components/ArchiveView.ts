@@ -84,8 +84,42 @@ export function createArchiveView(
   let confirmingDeleteId: string | null = null;
   let deletingEntryId: string | null = null;
   let activeToolDrawer: null | 'typo' | 'doc' = null;
+  let archiveSearchQuery = '';
 
   const root = el('section', 'ciyu-archive-view');
+
+  // 持久胶囊搜索框（过滤日期组与词块时不丢失输入焦点）
+  const searchWrap = el('div', 'ciyu-glass ciyu-glass-refract ciyu-search-capsule ciyu-archive-search-capsule');
+  searchWrap.setAttribute('role', 'search');
+  const sIcon = createIcon('search', 'sm');
+  sIcon.classList.add('ciyu-search-icon');
+  const searchInput = el('input', 'ciyu-search-input');
+  searchInput.type = 'search';
+  searchInput.placeholder = '搜索归档单词、释义、词根或日期…';
+  const searchClearBtn = el('button', 'ciyu-icon-btn');
+  searchClearBtn.type = 'button';
+  searchClearBtn.title = '清除搜索';
+  searchClearBtn.appendChild(createIcon('x', 'sm'));
+  searchClearBtn.hidden = true;
+  searchClearBtn.addEventListener('click', () => {
+    archiveSearchQuery = '';
+    searchInput.value = '';
+    searchClearBtn.hidden = true;
+    renderContent();
+    searchInput.focus();
+  });
+  searchInput.addEventListener('input', () => {
+    archiveSearchQuery = searchInput.value;
+    searchClearBtn.hidden = archiveSearchQuery.length === 0;
+    renderContent();
+  });
+  searchWrap.append(sIcon, searchInput, searchClearBtn);
+
+  const topHost = el('div', 'ciyu-archive-top-host');
+  const searchHost = el('div', 'ciyu-archive-search-host');
+  searchHost.appendChild(searchWrap);
+  const contentHost = el('div', 'ciyu-archive-content-host');
+  root.append(topHost, searchHost, contentHost);
 
   function disarmAllDeleteConfirm(): void {
     confirmingDeleteId = null;
@@ -107,9 +141,9 @@ export function createArchiveView(
 
   function render(): void {
     applyStudyTypographyVars(root, props.typography);
-    root.replaceChildren();
+    topHost.replaceChildren();
 
-    // 苹果原生极简单行工具栏：左统计信息，右「•••」弹出带注释 UIMenu
+    // 苹果原生极简单行工具栏：左统计信息，右工具菜单
     const totalCount = props.groups.reduce((sum, g) => sum + g.entries.length, 0);
     const subbar = el('div', 'ciyu-apple-subbar ciyu-archive-toolbar');
     const leftCluster = el('div', 'ciyu-apple-subbar-left');
@@ -158,16 +192,16 @@ export function createArchiveView(
 
     rightCluster.appendChild(moreBtn);
     subbar.append(leftCluster, rightCluster);
-    root.appendChild(subbar);
+    topHost.appendChild(subbar);
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
-      root.appendChild(
+      topHost.appendChild(
         buildTypographyPanel(resolveUiTypography(props.typography), (next) =>
           callbacks.onChangeTypography?.(next)
         )
       );
     } else if (activeToolDrawer === 'doc') {
-      root.appendChild(
+      topHost.appendChild(
         buildDocExchangePanel({
           scopeLabel: '每日归档',
           hasRecords: totalCount > 0,
@@ -176,6 +210,13 @@ export function createArchiveView(
         })
       );
     }
+
+    searchHost.hidden = props.groups.length === 0;
+    renderContent();
+  }
+
+  function renderContent(): void {
+    contentHost.replaceChildren();
 
     if (props.groups.length === 0) {
       const empty = el('div', 'ciyu-surface ciyu-state-card');
@@ -187,10 +228,10 @@ export function createArchiveView(
         el(
           'p',
           'ciyu-state-desc',
-          '在查词或划词结果卡中点击「保存到今日」，每个单词会自动按独立词块归档到每日笔记，并支持补充词根词缀与派生词。'
+          '在查词或划词结果卡中点击「归档今日」，每个单词会自动按独立词块归档到每日笔记，并支持补充词根词缀与派生词。'
         )
       );
-      root.appendChild(empty);
+      contentHost.appendChild(empty);
       return;
     }
 
@@ -206,71 +247,112 @@ export function createArchiveView(
       retBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '返回原笔记'));
       retBtn.addEventListener('click', () => callbacks.onReturnToOriginNote?.());
       retBar.append(retInfo, retBtn);
-      root.appendChild(retBar);
+      contentHost.appendChild(retBar);
     }
 
-    const { days, streak, total28 } = buildHeatmapDays(props.groups);
-    const heatCard = el('div', 'ciyu-surface ciyu-heatmap-card');
-    const heatHead = el('div', 'ciyu-heatmap-head');
-    const heatTitleWrap = el('div', 'ciyu-heatmap-title-wrap');
-    heatTitleWrap.append(
-      createIcon('sparkles', 'sm'),
-      el('span', 'ciyu-heatmap-title', '近 28 天学习热力图')
-    );
-    const heatBadges = el('div', 'ciyu-heatmap-badges');
-    if (streak > 0) {
-      heatBadges.appendChild(
-        el('span', 'ciyu-badge ciyu-badge--accent ciyu-streak-badge', `连续 ${streak} 天`)
+    const q = archiveSearchQuery.trim().toLowerCase();
+    if (!q) {
+      const { days, streak, total28 } = buildHeatmapDays(props.groups);
+      const heatCard = el('div', 'ciyu-surface ciyu-heatmap-card');
+      const heatHead = el('div', 'ciyu-heatmap-head');
+      const heatTitleWrap = el('div', 'ciyu-heatmap-title-wrap');
+      heatTitleWrap.append(
+        createIcon('sparkles', 'sm'),
+        el('span', 'ciyu-heatmap-title', '近 28 天学习热力图')
       );
-    }
-    heatBadges.appendChild(el('span', 'ciyu-count-pill', `${total28} 词`));
-    heatHead.append(heatTitleWrap, heatBadges);
-
-    const heatGrid = el('div', 'ciyu-heatmap-grid');
-    heatGrid.setAttribute('role', 'list');
-    for (const cell of days) {
-      const btn = el('button', 'ciyu-heatmap-cell');
-      btn.type = 'button';
-      btn.dataset.level = String(cell.level);
-      if (cell.isToday) btn.dataset.today = 'true';
-      btn.title = `${cell.date} · ${cell.count > 0 ? `归档 ${cell.count} 词` : '暂无记录'}`;
-      btn.setAttribute('aria-label', btn.title);
-      if (cell.count === 0) {
-        btn.disabled = true;
-      } else {
-        btn.addEventListener('click', () => {
-          const target = root.querySelector<HTMLElement>(
-            `.ciyu-archive-group[data-archive-date="${cell.date}"]`
-          );
-          if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            target.classList.remove('ciyu-archive-group--pulse');
-            void target.offsetWidth;
-            target.classList.add('ciyu-archive-group--pulse');
-          }
-        });
+      const heatBadges = el('div', 'ciyu-heatmap-badges');
+      if (streak > 0) {
+        heatBadges.appendChild(
+          el('span', 'ciyu-badge ciyu-badge--accent ciyu-streak-badge', `连续 ${streak} 天`)
+        );
       }
-      heatGrid.appendChild(btn);
-    }
-    const heatLegend = el('div', 'ciyu-heatmap-legend');
-    heatLegend.appendChild(el('span', 'ciyu-heatmap-legend-hint', '点击有记录的日期可快速跳转'));
-    const legendScale = el('span', 'ciyu-heatmap-legend-scale');
-    legendScale.appendChild(el('span', undefined, '少'));
-    for (let lv = 0; lv <= 4; lv++) {
-      const swatch = el('span', 'ciyu-heatmap-swatch');
-      swatch.dataset.level = String(lv);
-      swatch.setAttribute('aria-hidden', 'true');
-      legendScale.appendChild(swatch);
-    }
-    legendScale.appendChild(el('span', undefined, '多'));
-    heatLegend.appendChild(legendScale);
+      heatBadges.appendChild(el('span', 'ciyu-count-pill', `${total28} 词`));
+      heatHead.append(heatTitleWrap, heatBadges);
 
-    heatCard.append(heatHead, heatGrid, heatLegend);
-    root.appendChild(heatCard);
+      const heatGrid = el('div', 'ciyu-heatmap-grid');
+      heatGrid.setAttribute('role', 'list');
+      for (const cell of days) {
+        const btn = el('button', 'ciyu-heatmap-cell');
+        btn.type = 'button';
+        btn.dataset.level = String(cell.level);
+        if (cell.isToday) btn.dataset.today = 'true';
+        btn.title = `${cell.date} · ${cell.count > 0 ? `归档 ${cell.count} 词` : '暂无记录'}`;
+        btn.setAttribute('aria-label', btn.title);
+        if (cell.count === 0) {
+          btn.disabled = true;
+        } else {
+          btn.addEventListener('click', () => {
+            const target = root.querySelector<HTMLElement>(
+              `.ciyu-archive-group[data-archive-date="${cell.date}"]`
+            );
+            if (target) {
+              target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              target.classList.remove('ciyu-archive-group--pulse');
+              void target.offsetWidth;
+              target.classList.add('ciyu-archive-group--pulse');
+            }
+          });
+        }
+        heatGrid.appendChild(btn);
+      }
+      const heatRange = el('div', 'ciyu-heatmap-axis');
+      const firstDate = days[0]?.date?.slice(5) || '';
+      const lastDate = days[days.length - 1]?.date?.slice(5) || '';
+      heatRange.append(
+        el('span', undefined, firstDate),
+        el('span', undefined, '一 · 三 · 五 · 日'),
+        el('span', undefined, `${lastDate} (今)`)
+      );
+
+      const heatLegend = el('div', 'ciyu-heatmap-legend');
+      heatLegend.appendChild(el('span', 'ciyu-heatmap-legend-hint', '点击有记录的日期可快速跳转'));
+      const legendScale = el('span', 'ciyu-heatmap-legend-scale');
+      legendScale.appendChild(el('span', undefined, '少'));
+      for (let lv = 0; lv <= 4; lv++) {
+        const swatch = el('span', 'ciyu-heatmap-swatch');
+        swatch.dataset.level = String(lv);
+        swatch.setAttribute('aria-hidden', 'true');
+        legendScale.appendChild(swatch);
+      }
+      legendScale.appendChild(el('span', undefined, '多'));
+      heatLegend.appendChild(legendScale);
+
+      heatCard.append(heatHead, heatGrid, heatRange, heatLegend);
+      contentHost.appendChild(heatCard);
+    }
+
+    const filteredGroups = q
+      ? props.groups
+          .map((g) => {
+            const dateMatch =
+              g.date.toLowerCase().includes(q) || g.displayLabel.toLowerCase().includes(q);
+            const entries = dateMatch
+              ? g.entries
+              : g.entries.filter(
+                  (e) =>
+                    e.term.toLowerCase().includes(q) ||
+                    (e.meaningZh ?? '').toLowerCase().includes(q) ||
+                    (e.roots ?? []).some((r) => r.toLowerCase().includes(q)) ||
+                    (e.derivatives ?? []).some((d) => d.toLowerCase().includes(q))
+                );
+            return { ...g, entries };
+          })
+          .filter((g) => g.entries.length > 0)
+      : props.groups;
+
+    if (q && filteredGroups.length === 0) {
+      const noMatch = el('div', 'ciyu-surface ciyu-state-card');
+      noMatch.append(
+        el('h3', 'ciyu-state-title', '没有匹配的归档词块'),
+        el('p', 'ciyu-state-desc', `未找到包含「${archiveSearchQuery.trim()}」的归档记录。`)
+      );
+      contentHost.appendChild(noMatch);
+      return;
+    }
 
     const list = el('ul', 'ciyu-archive-list');
 
-    for (const group of props.groups) {
+    for (const group of filteredGroups) {
       const item = el('li', 'ciyu-surface ciyu-archive-group');
       item.dataset.archiveDate = group.date;
 
@@ -284,7 +366,11 @@ export function createArchiveView(
         createIcon('calendar-days', 'sm'),
         el('span', undefined, group.displayLabel)
       );
-      left.append(dateRow, el('span', 'ciyu-archive-sub', group.notePath));
+      const cleanNoteLabel = (group.notePath || '')
+        .split('/')
+        .pop()
+        ?.replace(/\.md$/iu, '') || group.date;
+      left.append(dateRow, el('span', 'ciyu-archive-sub', `每日词汇 · ${cleanNoteLabel}`));
 
       const right = el('div', 'ciyu-archive-right');
       right.append(
@@ -333,6 +419,37 @@ export function createArchiveView(
           }
 
           const actions = el('div', 'ciyu-archive-block-actions');
+
+          if (callbacks.onSpeak) {
+            const speakBtn = el('button', 'ciyu-icon-btn');
+            speakBtn.type = 'button';
+            speakBtn.title = `朗读 ${entry.term}`;
+            speakBtn.setAttribute('aria-label', `朗读 ${entry.term}`);
+            speakBtn.appendChild(createIcon('volume-2', 'sm'));
+            speakBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              callbacks.onSpeak?.(entry.term);
+            });
+            actions.appendChild(speakBtn);
+          }
+
+          if (callbacks.onAddToVocabulary) {
+            const inVocab = Boolean(entry.inVocabulary);
+            const vocabBtn = el(
+              'button',
+              inVocab ? 'ciyu-icon-btn ciyu-icon-btn--saved' : 'ciyu-icon-btn'
+            );
+            vocabBtn.type = 'button';
+            vocabBtn.disabled = inVocab;
+            vocabBtn.title = inVocab ? `「${entry.term}」已在生词本` : `将「${entry.term}」加入生词本`;
+            vocabBtn.setAttribute('aria-label', inVocab ? `${entry.term} 已在生词本` : `加入生词本 ${entry.term}`);
+            vocabBtn.appendChild(createIcon(inVocab ? 'bookmark-check' : 'bookmark', 'sm'));
+            vocabBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              void callbacks.onAddToVocabulary?.(entry, group.notePath);
+            });
+            actions.appendChild(vocabBtn);
+          }
 
           if (callbacks.onUpdateEntryMeta) {
             const editMetaBtn = el(
@@ -581,7 +698,7 @@ export function createArchiveView(
       list.appendChild(item);
     }
 
-    root.appendChild(list);
+    contentHost.appendChild(list);
   }
 
   render();

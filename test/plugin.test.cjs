@@ -2010,11 +2010,69 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
   const curState = await plugin.dictionaries.analyzeNounCountability(curHit.entry, '');
   assert.equal(curState, null);
 
-  // 4. Regular countable noun via dictionary plural form
+  // 4. Regular countable noun via dictionary plural form + plural inflection rule classification (+s / +es / -ies / -ves / irregular / same)
   const stuHit = await plugin.dictionaries.find('student', '');
   const stuState = await plugin.dictionaries.analyzeNounCountability(stuHit.entry, '');
   assert.equal(stuState.badge, 'cn');
   assert.equal(stuState.pluralForm, 'students');
+
+  // Verify plural inflection rule classifier across all English plural patterns
+  const ruleS = runtime.CiyuUI.analyzeNounPluralRule('student', 'students', 'cn');
+  assert.equal(ruleS.kind, 's');
+  assert.equal(ruleS.shortTag, '+s');
+  assert.equal(ruleS.stem, 'student');
+  assert.equal(ruleS.ending, 's');
+
+  const ruleVowelY = runtime.CiyuUI.analyzeNounPluralRule('survey', 'surveys', 'cn');
+  assert.equal(ruleVowelY.kind, 's');
+  assert.ok(ruleVowelY.explanation.includes('元音字母 + y'));
+
+  const ruleEs = runtime.CiyuUI.analyzeNounPluralRule('glass', 'glasses', 'cn/un');
+  assert.equal(ruleEs.kind, 'es');
+  assert.equal(ruleEs.shortTag, '+es');
+  assert.equal(ruleEs.stem, 'glass');
+  assert.equal(ruleEs.ending, 'es');
+
+  const ruleIes = runtime.CiyuUI.analyzeNounPluralRule('policy', 'policies', 'cn');
+  assert.equal(ruleIes.kind, 'ies');
+  assert.equal(ruleIes.shortTag, '-ies');
+  assert.equal(ruleIes.stem, 'polic');
+  assert.equal(ruleIes.ending, 'ies');
+
+  const ruleVes = runtime.CiyuUI.analyzeNounPluralRule('life', 'lives', 'cn/un');
+  assert.equal(ruleVes.kind, 'ves');
+  assert.equal(ruleVes.shortTag, '-ves');
+  assert.equal(ruleVes.stem, 'li');
+  assert.equal(ruleVes.ending, 'ves');
+
+  const ruleIsEs = runtime.CiyuUI.analyzeNounPluralRule('crisis', 'crises', 'cn');
+  assert.equal(ruleIsEs.kind, 'is_es');
+  assert.equal(ruleIsEs.stem, 'cris');
+  assert.equal(ruleIsEs.ending, 'es');
+
+  const ruleIrreg = runtime.CiyuUI.analyzeNounPluralRule('child', 'children', 'cn');
+  assert.equal(ruleIrreg.kind, 'irregular');
+  assert.equal(ruleIrreg.stem, 'child');
+  assert.equal(ruleIrreg.ending, 'ren');
+
+  const ruleSame = runtime.CiyuUI.analyzeNounPluralRule('fish', 'fish / fishes', 'cn/un');
+  assert.equal(ruleSame.kind, 'same');
+  assert.equal(ruleSame.shortTag, '同形');
+  assert.deepEqual(ruleSame.altPlurals, ['fishes']);
+
+  const ruleNone = runtime.CiyuUI.analyzeNounPluralRule('information', undefined, 'un');
+  assert.equal(ruleNone.kind, 'none');
+  assert.equal(ruleNone.ruleLabel, '无复数');
+
+  // Verify offline fallback plural generator produces -ies / -es / -ves / irregular instead of naive +s
+  const policyState = await plugin.dictionaries.analyzeNounCountability({ term: 'subsidy', translation: 'n. 补贴' }, '');
+  assert.equal(policyState.pluralForm, 'subsidies');
+  const boxState = await plugin.dictionaries.analyzeNounCountability({ term: 'watch', translation: 'n. 手表' }, '');
+  assert.equal(boxState.pluralForm, 'watches');
+  const leafState = await plugin.dictionaries.analyzeNounCountability({ term: 'leaf', translation: 'n. 树叶' }, '');
+  assert.equal(leafState.pluralForm, 'leaves');
+  const tomatoState = await plugin.dictionaries.analyzeNounCountability({ term: 'tomato', translation: 'n. 西红柿' }, '');
+  assert.equal(tomatoState.pluralForm, 'tomatoes');
 
   // 5. Session end-to-end: inserting with 0 selected scenarios writes NO 可数性 line; selecting 1 writes ONLY that 1; selecting 2nd merges cleanly without duplicate heading
   const noteFile = await store.app.vault.create('notes/grammar.md', '# Grammar Notes\n\n');
@@ -2152,6 +2210,7 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
     );
     const badge = findByClass(card.element, 'ciyu-cn-badge');
     assert.ok(badge, 'noun entry must render cn/un badge beside headword');
+    assert.ok(findByClass(badge, 'ciyu-cn-plural-tag'), 'cn/un badge must display compact plural rule tag');
     let docKeydown = null;
     const origAdd = globalThis.document.addEventListener;
     globalThis.document.addEventListener = (ev, fn) => { if (ev === 'keydown') docKeydown = fn; };
@@ -2159,6 +2218,8 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
     globalThis.document.addEventListener = origAdd;
     const pop = bodyEl.children.find(c => String(c.className || '').includes('ciyu-cn-popover-backdrop'));
     assert.ok(pop, 'clicking cn/un badge must open scenario popover');
+    assert.ok(findByClass(pop, 'ciyu-cn-plural-card'), 'popover must render plural inflection rule card');
+    assert.ok(findByClass(pop, 'ciyu-cn-plural-ending'), 'popover must highlight plural suffix ending');
     assert.ok(findByClass(pop, 'ciyu-cn-scenario'), 'popover must list selectable countability scenarios');
 
     // Verify Escape stops propagation so parent SelectionPopover does not close

@@ -62,7 +62,8 @@ export type IconName =
   | 'panel-right-close'
   | 'network'
   | 'maximize-2'
-  | 'activity-rings';
+  | 'activity-rings'
+  | 'keyboard';
 
 const ICON_PATHS: Record<IconName, string> = {
   search:
@@ -183,6 +184,8 @@ const ICON_PATHS: Record<IconName, string> = {
     '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
   'activity-rings':
     '<path d="M12 2.5a9.5 9.5 0 1 1-6.7 2.8"/><path d="M12 6a6 6 0 1 1-4.8 2.4"/><path d="M12 9.5a2.5 2.5 0 1 1-2.2 1.3"/>',
+  keyboard:
+    '<rect width="20" height="16" x="2" y="4" rx="2"/><path d="M6 8h.01"/><path d="M10 8h.01"/><path d="M14 8h.01"/><path d="M18 8h.01"/><path d="M8 12h.01"/><path d="M12 12h.01"/><path d="M16 12h.01"/><path d="M7 16h10"/>',
 };
 
 /**

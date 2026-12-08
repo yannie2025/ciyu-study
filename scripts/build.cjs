@@ -41,7 +41,7 @@ for (const packId of ['common', 'cet6']) {
   const srcJson = readFileSync(join(project, 'dictionaries', `${packId}.json`));
   writeFileSync(join(dictOut, `${packId}.json.gz`), gzipSync(srcJson, { level: 9 }));
 }
-for (const extra of ['pinyin-map', 'wordnet-core']) {
+for (const extra of ['pinyin-map', 'wordnet-core', 'word-meta']) {
   try {
     const extraSrc = readFileSync(join(project, 'dictionaries', `${extra}.json`));
     writeFileSync(join(dictOut, `${extra}.json.gz`), gzipSync(extraSrc, { level: 9 }));
@@ -52,7 +52,7 @@ for (const extra of ['pinyin-map', 'wordnet-core']) {
 const transcriptSrcDir = join(project, 'transcripts');
 const transcriptOutDir = join(output, 'transcripts');
 rmSync(transcriptOutDir, { recursive: true, force: true });
-for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans']) {
+for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans']) {
   const srcPath = join(transcriptSrcDir, `${name}.json`);
   try {
     const raw = readFileSync(srcPath);

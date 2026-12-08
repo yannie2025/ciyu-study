@@ -3,9 +3,15 @@ import { createIcon, type IconName } from './icons';
 
 export type CiyuToastTone = 'success' | 'error' | 'warning' | 'info';
 
+export interface CiyuToastAction {
+  label: string;
+  onClick: () => void;
+}
+
 export interface CiyuToastOptions {
   duration?: number;
   tone?: CiyuToastTone;
+  action?: CiyuToastAction;
 }
 
 export interface CiyuToastHandle {
@@ -196,12 +202,13 @@ export function showCiyuToast(
   if (!text) return null;
 
   const tone = options.tone ?? inferTone(text);
+  const defaultDuration = options.action ? 5200 : 3600;
   const duration =
     typeof options.duration === 'number'
       ? options.duration === 0
         ? 0
         : Math.max(1200, options.duration)
-      : 3600;
+      : defaultDuration;
 
   const node = el('div', `ciyu-sonner-toast ciyu-sonner-toast--${tone}`);
   node.setAttribute('role', 'status');
@@ -217,7 +224,17 @@ export function showCiyuToast(
   closeBtn.setAttribute('aria-label', '关闭提示');
   closeBtn.appendChild(createIcon('x', 'sm'));
 
-  node.append(iconWrap, textEl, closeBtn);
+  let actionBtn: HTMLButtonElement | null = null;
+  if (options.action?.label) {
+    actionBtn = el('button', 'ciyu-sonner-action', options.action.label);
+    actionBtn.type = 'button';
+  }
+
+  if (actionBtn) {
+    node.append(iconWrap, textEl, actionBtn, closeBtn);
+  } else {
+    node.append(iconWrap, textEl, closeBtn);
+  }
   if (duration > 0) {
     const bar = el('span', 'ciyu-sonner-progress');
     bar.setAttribute('aria-hidden', 'true');
@@ -236,6 +253,19 @@ export function showCiyuToast(
     dismissed: false,
   };
 
+  if (actionBtn && options.action) {
+    const onAction = options.action.onClick;
+    actionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      dismissToast(item);
+      try {
+        onAction();
+      } catch {
+        // 动作回调内部自行处理错误提示
+      }
+    });
+  }
+
   closeBtn.addEventListener('click', (e) => {
     e.stopPropagation();
     dismissToast(item);
@@ -245,7 +275,7 @@ export function showCiyuToast(
   let swipeStartX = 0;
   let swiping = false;
   node.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || (e.target as HTMLElement)?.closest('.ciyu-sonner-close')) return;
+    if (e.button !== 0 || (e.target as HTMLElement)?.closest('.ciyu-sonner-close, .ciyu-sonner-action')) return;
     swipeStartX = e.clientX;
     swiping = true;
     try {

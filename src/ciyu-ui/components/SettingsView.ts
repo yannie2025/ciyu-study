@@ -128,10 +128,12 @@ export function createSettingsView(
   let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'hotkeys';
   let narrowFilter: AppleSettingsCategory | 'all' = initialProps.requestedCategory ?? 'all';
   let aboutChangelogExpanded = false;
+  let allThemesExpanded = false;
   let fullChangelogEntries: ReadonlyArray<{ version: string; date: string; title: string; highlights: ReadonlyArray<string> }> | null = null;
   let loadingFullChangelog = false;
   let recordingCommandId: string | null = null;
   let hotkeyCaptureCleanup: (() => void) | null = null;
+  let settingsSearchQuery = '';
 
   function stopHotkeyRecording(): void {
     recordingCommandId = null;
@@ -234,6 +236,115 @@ export function createSettingsView(
 
   const root = el('section', 'ciyu-settings-view ciyu-apple-settings');
 
+  // 持久设置页实时检索栏（跨 7 大分类即时过滤，输入不失焦）
+  const searchBarHost = el('div', 'ciyu-settings-search-host');
+  const searchCapsule = el('div', 'ciyu-glass ciyu-glass-refract ciyu-search-capsule ciyu-settings-search-capsule');
+  searchCapsule.setAttribute('role', 'search');
+  const searchIcon = createIcon('search', 'sm');
+  searchIcon.classList.add('ciyu-search-icon');
+  const searchInput = el('input', 'ciyu-search-input');
+  searchInput.type = 'search';
+  searchInput.placeholder = '搜索设置项（归档、快捷键、玻璃、发音…）';
+  searchInput.setAttribute('aria-label', '搜索设置项');
+  const searchBadge = el('span', 'ciyu-settings-search-count');
+  searchBadge.hidden = true;
+  const searchClearBtn = el('button', 'ciyu-icon-btn');
+  searchClearBtn.type = 'button';
+  searchClearBtn.title = '清空搜索';
+  searchClearBtn.appendChild(createIcon('x', 'sm'));
+  searchClearBtn.hidden = true;
+  searchCapsule.append(searchIcon, searchInput, searchBadge, searchClearBtn);
+  searchBarHost.appendChild(searchCapsule);
+
+  const settingsBodyHost = el('div', 'ciyu-settings-body-host');
+  const searchEmptyState = el('div', 'ciyu-surface ciyu-state-card ciyu-settings-search-empty');
+  searchEmptyState.hidden = true;
+  searchEmptyState.append(
+    el('h3', 'ciyu-state-title', '没有找到匹配的设置项'),
+    el('p', 'ciyu-state-desc', '试试搜索“归档”“玻璃”“快捷键”“发音”“模型”或“更新”。')
+  );
+  root.append(searchBarHost, searchEmptyState, settingsBodyHost);
+
+  function applySettingsSearchFilter(): void {
+    const q = settingsSearchQuery.trim().toLowerCase();
+    searchClearBtn.hidden = q.length === 0;
+    const detail = settingsBodyHost.querySelector<HTMLElement>('.ciyu-apple-settings-detail');
+    const narrowBar = settingsBodyHost.querySelector<HTMLElement>('.ciyu-apple-narrow-pills');
+    const sideNav = settingsBodyHost.querySelector<HTMLElement>('.ciyu-apple-settings-nav');
+    if (!detail) return;
+
+    if (!q) {
+      delete detail.dataset.searching;
+      if (narrowBar) narrowBar.hidden = false;
+      if (sideNav) sideNav.hidden = false;
+      searchBadge.hidden = true;
+      searchEmptyState.hidden = true;
+      detail.querySelectorAll<HTMLElement>('.ciyu-apple-pane, .ciyu-apple-group, .ciyu-apple-row').forEach((node) => {
+        node.hidden = false;
+      });
+      return;
+    }
+
+    detail.dataset.searching = 'true';
+    if (narrowBar) narrowBar.hidden = true;
+    if (sideNav) sideNav.hidden = true;
+
+    let matchRows = 0;
+    detail.querySelectorAll<HTMLElement>('.ciyu-apple-pane').forEach((pane) => {
+      const paneTitle = (pane.querySelector('.ciyu-apple-pane-title')?.textContent || '').toLowerCase();
+      const paneMatchAll = paneTitle.includes(q);
+      let paneHasHit = false;
+      const groups = pane.querySelectorAll<HTMLElement>('.ciyu-apple-group');
+      if (groups.length === 0) {
+        const hit = paneMatchAll || (pane.textContent || '').toLowerCase().includes(q);
+        pane.hidden = !hit;
+        if (hit) matchRows += 1;
+        return;
+      }
+      groups.forEach((grp) => {
+        const grpHead = (grp.querySelector('.ciyu-apple-group-header')?.textContent || '').toLowerCase();
+        const grpMatchAll = paneMatchAll || grpHead.includes(q);
+        let grpHasHit = false;
+        const rows = grp.querySelectorAll<HTMLElement>('.ciyu-apple-row');
+        if (rows.length === 0) {
+          const hit = grpMatchAll || (grp.textContent || '').toLowerCase().includes(q);
+          grp.hidden = !hit;
+          if (hit) {
+            grpHasHit = true;
+            matchRows += 1;
+          }
+        } else {
+          rows.forEach((row) => {
+            const hit = grpMatchAll || (row.textContent || '').toLowerCase().includes(q);
+            row.hidden = !hit;
+            if (hit) {
+              grpHasHit = true;
+              matchRows += 1;
+            }
+          });
+          grp.hidden = !grpHasHit;
+        }
+        if (grpHasHit) paneHasHit = true;
+      });
+      pane.hidden = !paneHasHit;
+    });
+
+    searchBadge.textContent = `${matchRows} 项`;
+    searchBadge.hidden = false;
+    searchEmptyState.hidden = matchRows > 0;
+  }
+
+  searchInput.addEventListener('input', () => {
+    settingsSearchQuery = searchInput.value;
+    applySettingsSearchFilter();
+  });
+  searchClearBtn.addEventListener('click', () => {
+    settingsSearchQuery = '';
+    searchInput.value = '';
+    applySettingsSearchFilter();
+    searchInput.focus();
+  });
+
   function createToggleRow(options: {
     title: string;
     description?: string;
@@ -269,7 +380,7 @@ export function createSettingsView(
   }
 
   function render(): void {
-    root.replaceChildren();
+    settingsBodyHost.replaceChildren();
 
     const categories: Array<{
       id: AppleSettingsCategory;
@@ -881,10 +992,17 @@ export function createSettingsView(
     });
     themeGrid.appendChild(appleCard);
 
-    for (const preset of CIYU_COLOR_THEMES) {
-      if (preset.id === 'system' || preset.id === 'apple-light' || preset.id === 'apple-dark') {
-        continue;
-      }
+    const otherThemes = CIYU_COLOR_THEMES.filter(
+      (p) => p.id !== 'system' && p.id !== 'apple-light' && p.id !== 'apple-dark'
+    );
+    const CORE_THEME_COUNT = 5; // 加上首位 Apple 黑白玻璃 = 精选 6 套默认呈现，折叠其余终端/复古主题
+    const activeIsExtra = otherThemes
+      .slice(CORE_THEME_COUNT)
+      .some((p) => p.id === activeThemeId);
+    const showAllThemes = allThemesExpanded || activeIsExtra;
+    const visibleThemes = showAllThemes ? otherThemes : otherThemes.slice(0, CORE_THEME_COUNT);
+
+    for (const preset of visibleThemes) {
       const isSelected = activeThemeId === preset.id;
       const swatchBtn = el(
         'button',
@@ -895,14 +1013,27 @@ export function createSettingsView(
       swatchBtn.setAttribute('aria-pressed', String(isSelected));
       swatchBtn.title = preset.source ? `${preset.name}（${preset.source}）` : preset.name;
 
-      const canvasHex =
-        preset.id === 'custom' ? currentCustom.canvasBg : preset.colors!.canvasBg;
-      const surfHex =
-        preset.id === 'custom' ? currentCustom.surfaceBg : preset.colors!.surfaceBg;
-      const accentHex =
-        preset.id === 'custom' ? currentCustom.accent : preset.colors!.accent;
-      const textHex =
-        preset.id === 'custom' ? currentCustom.textPrimary : preset.colors!.textPrimary;
+      const isObsidianNative = preset.id === 'obsidian';
+      const canvasHex = isObsidianNative
+        ? 'var(--background-secondary, #f2f2f7)'
+        : preset.id === 'custom'
+          ? currentCustom.canvasBg
+          : preset.colors!.canvasBg;
+      const surfHex = isObsidianNative
+        ? 'var(--background-primary, #ffffff)'
+        : preset.id === 'custom'
+          ? currentCustom.surfaceBg
+          : preset.colors!.surfaceBg;
+      const accentHex = isObsidianNative
+        ? 'var(--interactive-accent, #7c3aed)'
+        : preset.id === 'custom'
+          ? currentCustom.accent
+          : preset.colors!.accent;
+      const textHex = isObsidianNative
+        ? 'var(--text-normal, #1c1c1e)'
+        : preset.id === 'custom'
+          ? currentCustom.textPrimary
+          : preset.colors!.textPrimary;
 
       const winPreview = el('div', 'ciyu-mini-win');
       winPreview.style.background = canvasHex;
@@ -928,6 +1059,22 @@ export function createSettingsView(
       themeGrid.appendChild(swatchBtn);
     }
     paletteRow.appendChild(themeGrid);
+
+    if (otherThemes.length > CORE_THEME_COUNT && !activeIsExtra) {
+      const moreThemesBtn = el(
+        'button',
+        'ciyu-mini-btn ciyu-theme-expand-btn',
+        showAllThemes
+          ? '收起其余主题'
+          : `展开全部 ${otherThemes.length + 1} 套主题（含终端与护眼预设）`
+      );
+      moreThemesBtn.type = 'button';
+      moreThemesBtn.addEventListener('click', () => {
+        allThemesExpanded = !allThemesExpanded;
+        render();
+      });
+      paletteRow.appendChild(moreThemesBtn);
+    }
 
     const themeRows: HTMLElement[] = [paletteRow];
     const activePreset = CIYU_COLOR_THEMES.find((t) => t.id === activeThemeId);
@@ -1121,7 +1268,7 @@ export function createSettingsView(
     const opacityHead = el('div', 'ciyu-slider-head');
     const opacityLead = el('div', 'ciyu-apple-row-lead');
     opacityLead.append(
-      createSquircleIcon('sparkles', 'cyan'),
+      createSquircleIcon('sliders', 'cyan'),
       (() => {
         const t = el('div', 'ciyu-toggle-text');
         t.append(
@@ -1176,13 +1323,13 @@ export function createSettingsView(
       callbacks.onGlassOpacityChange?.(Number(opacitySlider.value))
     );
 
-    const quickRow = el('div', 'ciyu-theme-actions');
+    const quickRow = el('div', 'ciyu-opacity-presets-row');
     for (const p of [
-      { label: '极透 24%', val: 24 },
-      { label: '清透 42%', val: 42 },
-      { label: '默认 58%', val: 58 },
-      { label: '柔和 76%', val: 76 },
-      { label: '实色 94%', val: 94 },
+      { label: '极透', val: 24 },
+      { label: '清透', val: 42 },
+      { label: '默认', val: 58 },
+      { label: '柔和', val: 76 },
+      { label: '实色', val: 94 },
     ]) {
       const qBtn = el(
         'button',
@@ -1937,7 +2084,7 @@ export function createSettingsView(
         (() => {
           const t = el('div', 'ciyu-toggle-text');
           t.append(
-            el('span', 'ciyu-toggle-title', '间隔重复调度算法'),
+            el('span', 'ciyu-toggle-title', '记忆调度算法'),
             el('span', 'ciyu-toggle-desc', 'FSRS-6 按难度/稳定度动态排期并自动当轮回炉遗忘词')
           );
           return t;
@@ -2041,6 +2188,86 @@ export function createSettingsView(
         fsrsRows.push(examRow);
       }
       vaultPane.appendChild(createAppleGroup('记忆调度（FSRS-6）', fsrsRows));
+
+      // 阅读伴读（Word Wise）与桌面 Alt 悬停速览
+      const wwLevel = props.wordWiseLevel ?? 'off';
+      const wwRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+      const wwLead = el('div', 'ciyu-apple-row-lead');
+      wwLead.append(
+        createSquircleIcon('book-open', 'green'),
+        (() => {
+          const t = el('div', 'ciyu-toggle-text');
+          t.append(
+            el('span', 'ciyu-toggle-title', '行间伴读（Word Wise）'),
+            el('span', 'ciyu-toggle-desc', '阅读视图中自动为未掌握的进阶词加轻巧中文行间注音，已掌握词自动隐退')
+          );
+          return t;
+        })()
+      );
+      const wwOptions: ReadonlyArray<{ id: 'off' | 'vocab' | 'cet6' | 'cet4'; label: string }> = [
+        { id: 'off', label: '关闭' },
+        { id: 'vocab', label: '生词' },
+        { id: 'cet6', label: '六级+' },
+        { id: 'cet4', label: '四级+' },
+      ];
+      const wwSeg = createAppleSegmented(
+        wwOptions,
+        wwLevel,
+        (next) => callbacks.onWordWiseLevelChange?.(next),
+        '行间伴读难度级别'
+      );
+      wwRow.append(wwLead, wwSeg);
+
+      const readingAssistRows: HTMLElement[] = [wwRow];
+      if ((props.wordWiseKnownCount ?? 0) > 0 && callbacks.onResetWordWiseKnown) {
+        const resetKnownRow = el('div', 'ciyu-apple-row');
+        const resetLead = el('div', 'ciyu-apple-row-lead');
+        resetLead.append(
+          createSquircleIcon('check', 'green'),
+          (() => {
+            const copy = el('div', 'ciyu-toggle-text');
+            copy.append(
+              el('span', 'ciyu-toggle-title', `伴读已忽略 ${props.wordWiseKnownCount} 个熟词`),
+              el('span', 'ciyu-toggle-desc', '已点「我已认识」的词不会再标行间中文，可随时清空恢复')
+            );
+            return copy;
+          })()
+        );
+        const resetBtn = el('button', 'ciyu-mini-btn', '恢复标注');
+        resetBtn.type = 'button';
+        resetBtn.addEventListener('click', () => callbacks.onResetWordWiseKnown?.());
+        resetKnownRow.append(resetLead, resetBtn);
+        readingAssistRows.push(resetKnownRow);
+      }
+      if (!props.isMobile) {
+        readingAssistRows.push(
+          createToggleRow({
+            title: '按住 ⌥/Alt 悬停查词',
+            description: '阅读笔记时按住 Alt 并将光标悬停在英文词上 0.16 秒弹出精简释义卡（不影响 Alt+划词）',
+            icon: 'search',
+            tone: 'cyan',
+            checked: props.desktopAltHoverPeek !== false,
+            onChange: (next) => callbacks.onToggleDesktopAltHoverPeek?.(next),
+          })
+        );
+      }
+      readingAssistRows.push(
+        createToggleRow({
+          title: '遇熟词先盲猜（预测试磨砂条）',
+          description: '二次查到生词本里尚未掌握的词时，默认轻遮中文释义，点按或按 Space 瞬时掀开（预测试效应提升留存）',
+          icon: 'eye',
+          tone: 'indigo',
+          checked: Boolean(props.pretestBlurVocabGloss),
+          onChange: (next) => callbacks.onTogglePretestBlurVocabGloss?.(next),
+        })
+      );
+      vaultPane.appendChild(
+        createAppleGroup(
+          '伴读与悬停速览',
+          readingAssistRows,
+          '行间注音已自动忽略代码块、标题与链接，且不参与划词与复制，不会干扰正常查词。'
+        )
+      );
 
       if (!props.isMobile) {
         vaultPane.appendChild(
@@ -2331,7 +2558,8 @@ export function createSettingsView(
 
     detail.append(hotkeysPane, appearancePane, dictionariesPane, speechPane, modelPane, vaultPane, aboutPane);
     layout.append(sideNav, detail);
-    root.append(narrowBar, layout);
+    settingsBodyHost.append(narrowBar, layout);
+    applySettingsSearchFilter();
   }
 
   render();

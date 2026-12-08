@@ -8,7 +8,7 @@ import './styles/ciyu-ui.css';
 import './styles/cet6.css';
 
 export * from './types';
-export { CIYU_VERSION, CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD } from './changelog';
+export { CIYU_VERSION, CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, parseChangelogMarkdown } from './changelog';
 export { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, applyColorTheme, resolveThemeColors } from './themes';
 export { createIcon, createBrandLogo, CIYU_BRAND_ICON_INNER, type IconName } from './icons';
 export { ensureLiquidGlassFilter, applyGlassPreferences } from './glass';
@@ -18,6 +18,7 @@ export { createSegmentedNav, type SegmentedNavProps, type SegmentedNavCallbacks 
 export { attachLiquidLens } from './components/LiquidSegmented';
 export { toggleAppleMenu, closeActiveAppleMenu, type AppleMenuItem, type AppleMenuOptions } from './components/AppleMenu';
 export { createResultCard } from './components/ResultCard';
+export { analyzeNounPluralRule, type PluralRuleKind, type NounPluralRuleInfo } from './components/CountabilityPopover';
 export { createLookupView } from './components/LookupView';
 export { createSelectionPopover } from './components/SelectionPopover';
 export { createVocabularyView } from './components/VocabularyView';
@@ -30,6 +31,7 @@ export { createExamDownloadImportModal } from './components/ExamDownloadImportMo
 export { createExamDeleteConfirmModal } from './components/ExamDeleteConfirmModal';
 export { createListeningIntensiveView } from './components/ListeningIntensiveView';
 export { createExamWorkspaceView } from './components/ExamWorkspaceView';
+export { createPaperCompanionView } from './components/PaperCompanionView';
 export { createMistakeBookView } from './components/MistakeBookView';
 export { createDictionaryPacksView } from './components/DictionaryPacksView';
 export { createStudyNotesManagerView } from './components/StudyNotesManagerView';

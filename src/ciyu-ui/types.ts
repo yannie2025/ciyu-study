@@ -110,6 +110,63 @@ export interface NounCountabilityState {
   scenarios: NounCountabilityScenario[];
 }
 
+export interface AudioClipRef {
+  paperId: string;
+  paperTitle?: string;
+  startSec: number;
+  endSec: number;
+  sentenceEn?: string;
+}
+
+export interface WordMetaInfo {
+  collinsStar: number;
+  examTags: string[];
+  freqRank: number;
+  examMask?: number;
+}
+
+export interface KnownWordAnchor {
+  word: string;
+  meaningZh: string;
+  relation: string;
+}
+
+export interface CardEncounterRef {
+  sentence: string;
+  source: string;
+  noteTitle?: string;
+  at: number;
+}
+
+export interface WordOfDayItem {
+  date: string;
+  term: string;
+  phonetic?: string;
+  partOfSpeech?: string;
+  meaningZh: string;
+  collinsStar?: number;
+  examTags?: string[];
+}
+
+export interface NoteAuditSummary {
+  notePath: string;
+  noteTitle: string;
+  wordCount: number;
+  uniqueCount: number;
+  dueVocabCount: number;
+  advancedNewCount: number;
+}
+
+export interface ReviewForecastDay {
+  date: string;
+  label: string;
+  count: number;
+  isToday: boolean;
+  isPeak: boolean;
+}
+
+export type WordWiseLevel = 'off' | 'vocab' | 'cet6' | 'cet4';
+
 export interface WordEntry {
   id: string;
   term: string;
@@ -128,8 +185,26 @@ export interface WordEntry {
   note?: string;
   lookupProvider?: string;
   forms?: string[];
+  audioClip?: AudioClipRef;
+  isPlayingAudioClip?: boolean;
+  wordMeta?: WordMetaInfo | null;
+  knownAnchors?: KnownWordAnchor[];
+  /** 跨笔记多语境遇词轨迹（Adelman et al. 2006 语境多样性） */
+  encounters?: CardEncounterRef[];
+  /** 「熟词遭遇战」跨场景记忆回响（曾查/收藏/错过的温和私人记忆锚点） */
+  memoryEcho?: {
+    encounterCount: number;
+    lastSource?: string;
+    reviewReps?: number;
+    lapses?: number;
+  } | null;
+  /** 预测试盲猜磨砂遮罩（Laufer & Hulstijn 2001 / Kornell & Bjork 2009） */
+  pretestBlurGloss?: boolean;
+  /** 当前是否开启行间伴读（用于展示「已认识 · 不再标」快捷项） */
+  wordWiseActive?: boolean;
   inVocabulary?: boolean;
   savedToday?: boolean;
+  savedArchiveSig?: string;
   archivedMatch?: ArchiveMatchRef | null;
   morphemeAssist?: WordMorphemeAssistState | null;
   wordMindMap?: WordMindMapState | null;
@@ -158,6 +233,7 @@ export type NativeDictionary = 'youdao' | 'easydict' | 'apple';
 
 export interface ResultCardCallbacks {
   onSpeak?: (entry: WordEntry) => void;
+  onPlayAudioClip?: (clip: AudioClipRef) => void;
   onNativeLookup?: (term: string, provider: NativeDictionary) => void;
   onEnrich?: (entry: WordEntry) => void;
   onToggleDetails?: (expanded: boolean) => void;
@@ -171,6 +247,7 @@ export interface ResultCardCallbacks {
   onToggleAllMorphemeModules?: (entryId: string, selected: boolean) => void;
   onRetryMorphemeAssist?: (entry: WordEntry) => void;
   onAddSelectedMorphemes?: (entry: WordEntry, target: 'note' | 'archive') => void;
+  onJumpWord?: (word: string) => void;
   onJumpMindMapWord?: (word: string) => void;
   onToggleMindMapNode?: (entryId: string, nodeId: string) => void;
   onToggleMindMapDerivative?: (entryId: string, nodeId: string) => void;
@@ -190,6 +267,7 @@ export interface ResultCardCallbacks {
   onAnalyzeCountabilityAi?: (entry: WordEntry) => void;
   onOpenTargetNote?: (notePath: string) => void;
   onOpenSourceNote?: (notePath: string) => void;
+  onMarkWordWiseKnown?: (term: string) => void;
 }
 
 /* ==================== 1. 查词侧栏 ==================== */
@@ -249,6 +327,7 @@ export interface LookupViewProps {
   reverseBackCount?: number;
   mindMapBackWord?: string | null;
   mindMapRootWord?: string | null;
+  lookupBackWord?: string | null;
   errorMessage?: string;
   errorDetail?: string;
   checkingDictionary?: boolean;
@@ -267,6 +346,8 @@ export interface LookupViewProps {
   activeModelName?: string;
   ocrBusy?: boolean;
   ocrResult?: LookupOcrResult | null;
+  wordOfDay?: WordOfDayItem | null;
+  noteAudit?: NoteAuditSummary | null;
 }
 
 export interface LookupViewCallbacks extends ResultCardCallbacks {
@@ -275,6 +356,7 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
   onPickPinyinCandidate?: (zh: string, openFull?: boolean) => void;
   onInspectReverseWord?: (word: string) => void;
   onReturnToReverse?: () => void;
+  onReturnToPreviousWord?: () => void;
   onQuickAddReverseWord?: (word: string) => void;
   onClearQuery?: () => void;
   onRemoveRecentQuery?: (query: string) => void;
@@ -289,6 +371,8 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
   onCaptureImageOcr?: () => void;
   onPasteImageOcr?: (bytes: Uint8Array) => void;
   onDismissOcrResult?: () => void;
+  onArchiveWordOfDay?: (item: WordOfDayItem) => void;
+  onOpenNoteAuditImport?: () => void;
 }
 
 /* ==================== 2. 划词浮窗 ==================== */
@@ -317,6 +401,8 @@ export interface VocabularyItem {
   sourceNotePath?: string;
   sourceNoteTitle?: string;
   searchableDetails?: string[];
+  audioClip?: AudioClipRef;
+  isPlayingAudioClip?: boolean;
   isSpeaking?: boolean;
   nextReviewLabel: string;
   dueToday: boolean;
@@ -356,6 +442,7 @@ export interface VocabularyViewProps {
 
 export interface VocabularyViewCallbacks {
   onSpeak?: (term: string) => void;
+  onPlayAudioClip?: (clip: AudioClipRef) => void;
   onSearchChange?: (query: string) => void;
   onAddItem?: (draft: VocabularyDraft) => void | Promise<void>;
   onAutoFillDraft?: (word: string) => Promise<Partial<VocabularyDraft> | null>;
@@ -436,7 +523,7 @@ export interface VocabQuickImportModalCallbacks {
 
 /* ==================== 4. 今日复习 ==================== */
 
-export type ReviewMode = 'word' | 'cloze' | 'listen';
+export type ReviewMode = 'word' | 'cloze' | 'listen' | 'spell';
 export type ReviewRating = 'again' | 'hard' | 'good' | 'easy';
 export type ReviewSessionStatus = 'active' | 'empty' | 'completed';
 export type ReviewSchedulerMode = 'fsrs' | 'classic';
@@ -459,6 +546,7 @@ export interface ReviewCardItem {
   maskedSentence?: string;
   sourceNotePath?: string;
   sourceNoteTitle?: string;
+  audioClip?: AudioClipRef;
   intervals: ReviewIntervalHints;
   /** FSRS-6 当前可提取性百分比（0–100），新词为 null */
   retrievabilityPct?: number | null;
@@ -489,9 +577,14 @@ export interface ReviewViewProps {
   currentIndex: number;
   totalCount: number;
   currentCard?: ReviewCardItem | null;
+  /** 10 词微冲刺进度（Goal-Gradient Hypothesis · Kivetz et al. 2006） */
+  sprintSize?: number;
+  sprintCurrent?: number;
   summary?: ReviewSessionSummary;
   nextUpcomingHint?: string;
   isSpeaking?: boolean;
+  isPlayingAudioClip?: boolean;
+  forecast7d?: ReviewForecastDay[];
   /** 本轮仍待回炉巩固的遗忘卡数量 */
   relearnPendingCount?: number;
   /** S2D2 正向努力反馈（如回炉成功/克服模糊后的记忆稳定度增幅） */
@@ -500,13 +593,18 @@ export interface ReviewViewProps {
   sleepConsolidationHint?: string;
   /** 可选目标考期收敛提示（如「距考期 42 天 · 间隔已自动收敛」） */
   examCountdownLabel?: string;
+  /** 是否允许撤销上一张卡片的评分 */
+  canUndoLastRating?: boolean;
 }
 
 export interface ReviewViewCallbacks {
   onChangeMode?: (mode: ReviewMode) => void;
   onReveal?: () => void;
   onRate?: (cardId: string, rating: ReviewRating) => void;
+  onUndoLastRating?: () => void;
+  onEditCard?: (cardId: string) => void;
   onSpeak?: (word: string) => void;
+  onPlayAudioClip?: (clip: AudioClipRef) => void;
   onOpenSourceNote?: (notePath: string) => void;
   onRestartPractice?: () => void;
   onGoToVocabulary?: () => void;
@@ -525,6 +623,7 @@ export interface DailyArchiveItem {
   blockId?: string;
   line?: number;
   timeLabel: string;
+  inVocabulary?: boolean;
 }
 
 export interface DailyArchiveGroup {
@@ -548,6 +647,8 @@ export interface ArchiveViewProps {
 export interface ArchiveViewCallbacks {
   onOpenArchiveNote?: (date: string, notePath: string) => void;
   onSelectEntry?: (term: string, notePath: string, entryId: string) => void;
+  onSpeak?: (term: string) => void;
+  onAddToVocabulary?: (item: DailyArchiveItem, notePath: string) => Promise<void> | void;
   onJumpToEntryBlock?: (item: DailyArchiveItem, notePath: string) => void;
   onReturnToOriginNote?: () => void;
   onDeleteEntryBlock?: (item: DailyArchiveItem, notePath: string) => Promise<void> | void;
@@ -592,6 +693,7 @@ export interface TranslationTestState {
 
 export type CiyuColorThemeId =
   | 'system'
+  | 'obsidian'
   | 'apple-light'
   | 'apple-dark'
   | 'pure-white'
@@ -691,6 +793,10 @@ export interface SettingsViewProps {
   reviewScheduler?: ReviewSchedulerMode;
   fsrsDesiredRetention?: number;
   examTargetDate?: string;
+  wordWiseLevel?: WordWiseLevel;
+  wordWiseKnownCount?: number;
+  desktopAltHoverPeek?: boolean;
+  pretestBlurVocabGloss?: boolean;
   connectionStatus: OllamaConnectionStatus;
   connectionDetail?: string;
   models: OllamaModelOption[];
@@ -722,6 +828,10 @@ export interface SettingsViewCallbacks {
   onReviewSchedulerChange?: (mode: ReviewSchedulerMode) => void;
   onFsrsRetentionChange?: (retention: number) => void;
   onExamTargetDateChange?: (dateStr: string) => void;
+  onWordWiseLevelChange?: (level: WordWiseLevel) => void;
+  onResetWordWiseKnown?: () => void;
+  onToggleDesktopAltHoverPeek?: (enabled: boolean) => void;
+  onTogglePretestBlurVocabGloss?: (enabled: boolean) => void;
   onPreviewSpeech?: (sample: string) => void;
   onEndpointChange?: (endpoint: string) => void;
   onInstallOllama?: () => void;
@@ -781,6 +891,7 @@ export interface Cet6VaultPaths {
   papersFolder: string;
   transcriptsFolder: string;
   audioFolder: string;
+  readingTransFolder?: string;
   mistakeIndexNote: string;
 }
 
@@ -859,6 +970,13 @@ export interface ExamBankViewProps {
   /** 批量下载/卸载离线听力状态 */
   audioBatchBusy?: 'downloading' | 'uninstalling' | null;
   audioBatchProgressText?: string;
+  /** 当前级别已下载到库的完整阅读翻译对照套卷数 */
+  readingTransInstalledCount?: number;
+  /** 当前级别内置可供下载的完整阅读翻译对照总套数 */
+  readingTransTotalCount?: number;
+  /** 批量下载/删除阅读译文库状态 */
+  readingTransBatchBusy?: 'downloading' | 'uninstalling' | null;
+  readingTransBatchProgressText?: string;
 }
 
 export interface ExamBankViewCallbacks {
@@ -897,6 +1015,10 @@ export interface ExamBankViewCallbacks {
   onBatchDownloadAudio?: (level: ExamLevel) => void;
   /** 一键卸载当前级别（四级/六级）全部离线听力音频以释放空间 */
   onBatchUninstallAudio?: (level: ExamLevel) => void;
+  /** 一键下载当前级别（四级/六级）完整阅读文章翻译对照库 */
+  onBatchDownloadReadingTranslations?: (level: ExamLevel) => void;
+  /** 一键删除当前级别（四级/六级）完整阅读文章翻译对照库 */
+  onBatchUninstallReadingTranslations?: (level: ExamLevel) => void;
   /** 在 Obsidian 主阅读区独立宽窗口中打开听力自查或试卷 */
   onOpenInWideWorkspace?: (target: 'listening' | 'paper' | 'index' | 'mistakes', paperId?: string) => void;
 }
@@ -1010,7 +1132,7 @@ export interface ExamModalCallbacks {
 /* ---------- 听力播放与三模对照逐段精听 ---------- */
 
 export type ListeningSectionId = 'A' | 'B' | 'C';
-export type ListeningPlaybackRate = 0.75 | 1 | 1.25 | 1.5;
+export type ListeningPlaybackRate = 0.75 | 0.85 | 1 | 1.1 | 1.25 | 1.5;
 export type ListeningAudioState =
   | 'ready'
   | 'audio_error'
@@ -1261,8 +1383,18 @@ export interface ListeningIntensiveCallbacks {
   onViewMistakeRecord?: (mistakeRef: MistakeLinkRef) => void;
   onToggleQuestionTranslation?: (question: ExamChoiceQuestion) => void;
   onToggleGroupTranslations?: (questions: ExamChoiceQuestion[], show: boolean) => void;
+  onToggleBankedSentenceTranslation?: (
+    paperId: string,
+    sentenceKey: string,
+    englishSentence: string
+  ) => void;
+  onAddBankedWordsToVocab?: (
+    paperId: string,
+    items: Array<{ word: string; sentence?: string }>
+  ) => void;
+  onSpeakWord?: (word: string) => void;
   onToggleAnswers?: (expanded: boolean) => void;
-  onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect) => void;
+  onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect, audioClip?: AudioClipRef) => void;
 }
 
 /* ---------- 忠实原卷单卷阅读与真题索引 ---------- */
@@ -1335,7 +1467,14 @@ export interface ExamPaperDocument {
   bankedCloze: {
     directions: string;
     paragraphsWithBlanks: string[];
-    wordBank: ReadonlyArray<{ key: string; word: string }>;
+    wordBank: ReadonlyArray<{
+      key: string;
+      word: string;
+      phonetic?: string;
+      posTags?: ReadonlyArray<'n.' | 'v.' | 'adj.' | 'adv.'>;
+      gloss?: string;
+      inVocabulary?: boolean;
+    }>;
     questions: BankedClozeQuestion[];
   };
   matching: {
@@ -1365,8 +1504,24 @@ export interface ExamPaperDocument {
   }>;
 }
 
+export interface PaperReadingTranslationDoc {
+  paperId: string;
+  /** 选词填空各段完整中文译文（与原文段落一一对应，保留 〔26〕–〔35〕 空号） */
+  banked: string[];
+  /** 长篇段落匹配 A–N 各段完整中文译文 */
+  matching: Array<{ letter: string; zh: string }>;
+  /** 仔细阅读 Passage 1 & Passage 2 完整中文译文 */
+  careful: Array<{ title: string; paragraphs: string[] }>;
+  /** 本地已写入的阅读译文笔记路径 */
+  notePath?: string;
+}
+
+export type ExamPaperDualRole = 'standalone' | 'passage' | 'companion';
+export type PaperCompanionTab = 'questions' | 'translation';
+
 export interface ExamWorkspaceProps {
   mode: ExamWorkspaceMode;
+  examLevel?: ExamLevel;
   vaultName: string;
   targetFolder: string;
   indexNotePath?: string;
@@ -1385,12 +1540,37 @@ export interface ExamWorkspaceProps {
   answersExpanded: boolean;
   /** 交卷自动判分状态 */
   graded: boolean;
+  /** 单题型独立核对答案状态（如仅核对选词填空 / 段落匹配 / 仔细阅读，无需整卷交卷） */
+  checkedSections?: Array<'banked' | 'matching' | 'careful'>;
   /** 用户作答时顺手标记为「拿不准 / 蒙的」的题号列表（元认知校准） */
   uncertainQuestions?: number[];
   /** 原题题号 -> 已加入的错题记录引用（用于渲染「查看错题记录」） */
   mistakeByQuestion: Record<number, MistakeLinkRef>;
   /** 原题块 ID -> 题目与选项中文翻译状态 */
   questionTranslations?: Record<string, QuestionTranslationState>;
+  /** 选词填空逐句中文译文状态（key: `${paperId}:${pIdx}:${sIdx}`） */
+  bankedSentenceTranslations?: Record<
+    string,
+    { status: 'loading' | 'ready' | 'error'; visible: boolean; zh?: string; error?: string }
+  >;
+  /** 是否已在 Obsidian 主阅读区独立宽窗口打开 */
+  isWideOpen?: boolean;
+  /** 双屏阅读角色：standalone（单栏完整） / passage（左屏原文） / companion（右屏题目与译文对照） */
+  dualPaneRole?: ExamPaperDualRole;
+  /** 双屏同步：选词填空当前激活空号（26–35） */
+  activeBankedNo?: number | null;
+  /** 双屏同步：选词填空是否开启「精学辅助」 */
+  bankedStudyMode?: boolean;
+  /** 右屏伴侣当前标签：做题（右题目） / 译文对照（完整文章） */
+  companionTab?: PaperCompanionTab;
+  /** 当前试卷的完整阅读文章翻译对照数据（安装阅读译文库后 0ms 秒开） */
+  readingTranslation?: PaperReadingTranslationDoc | null;
+  /** 当前级别阅读译文对照库是否已下载安装 */
+  readingTransInstalled?: boolean;
+  readingTransInstalledCount?: number;
+  readingTransTotalCount?: number;
+  readingTransBatchBusy?: 'downloading' | 'uninstalling' | null;
+  readingTransBatchProgressText?: string;
   /** 从错题本点击「回到原题」跳回时高亮定位的原题块 ID */
   highlightedQuestionBlockId?: string | null;
 }
@@ -1405,9 +1585,17 @@ export interface ExamWorkspaceCallbacks {
   onOpenIndexNote?: (notePath: string) => void;
   onOpenMistakeBook?: () => void;
   onSelectPaper?: (paperId: string) => void;
+  onOpenInWideWorkspace?: (paperId: string, section?: ExamPaperSectionId) => void;
   onOpenPaperListening?: (paperId: string, groupId?: string) => void;
   onOpenLocalNote?: (notePath: string) => void;
   onJumpSection?: (section: ExamPaperSectionId) => void;
+  onSelectBankedBlank?: (blankNo: number) => void;
+  onToggleBankedStudyMode?: (enabled: boolean) => void;
+  onChangeCompanionTab?: (tab: PaperCompanionTab) => void;
+  onScrollLeftToParagraph?: (section: 'banked' | 'matching' | 'careful', anchorKey?: string) => void;
+  onBatchDownloadReadingTranslations?: (level?: ExamLevel) => void;
+  onBatchUninstallReadingTranslations?: (level?: ExamLevel) => void;
+  onEnterDualListening?: () => void;
   onToggleEmbeddedPlay?: () => void;
   onStepEmbeddedAudio?: (deltaSec: number) => void;
   onDownloadTranscriptMarkdown?: (paperId: string) => void;
@@ -1415,6 +1603,12 @@ export interface ExamWorkspaceCallbacks {
   onAnswerObjective?: (questionNumber: number, answerKey: string) => void;
   onToggleUncertainQuestion?: (questionNumber: number) => void;
   onSubmitGrading?: () => void;
+  /** 单题型独立核对答案（如选词填空核对答案） */
+  onCheckReadingSection?: (section: 'banked' | 'matching' | 'careful') => void;
+  /** 重做单个阅读题型（清空本题型作答并恢复未核对状态） */
+  onResetReadingSection?: (section: 'banked' | 'matching' | 'careful') => void;
+  /** 将单个阅读题型的错题一键收入错题本 */
+  onAddSectionWrongToMistakes?: (section: 'banked' | 'matching' | 'careful') => void;
   onAddAllWrongToMistakes?: () => void;
   onAddLuckyGuessesToMistakes?: () => void;
   onAddQuestionToMistakes?: (payload: {
@@ -1431,6 +1625,16 @@ export interface ExamWorkspaceCallbacks {
   onViewMistakeRecord?: (mistakeRef: MistakeLinkRef) => void;
   onToggleQuestionTranslation?: (question: ExamChoiceQuestion) => void;
   onToggleGroupTranslations?: (questions: ExamChoiceQuestion[], show: boolean) => void;
+  onToggleBankedSentenceTranslation?: (
+    paperId: string,
+    sentenceKey: string,
+    englishSentence: string
+  ) => void;
+  onAddBankedWordsToVocab?: (
+    paperId: string,
+    items: Array<{ word: string; sentence?: string }>
+  ) => void;
+  onSpeakWord?: (word: string) => void;
   onToggleAnswers?: (expanded: boolean) => void;
   onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect) => void;
 }
@@ -1508,6 +1712,7 @@ export interface MistakeBookCallbacks {
   onUpdateMistakeNote?: (id: string, note: string) => void;
   onToggleCauseTag?: (id: string, tag: string) => void;
   onRecordMistakeRetest?: (id: string, correct: boolean, pickedKey: string) => void;
+  onPlayQuestionAudio?: (item: MistakeEntryItem) => void;
   onRemoveMistake?: (id: string) => void;
 }
 
@@ -1520,6 +1725,7 @@ export interface DictionaryPackItem {
   sourceLabel?: string;
   enabled: boolean;
   isPrimary: boolean;
+  isCustom?: boolean;
   downloading?: boolean;
 }
 
@@ -1531,6 +1737,8 @@ export interface DictionaryPacksViewCallbacks {
   onSetPrimary?: (packId: string) => void;
   onAddPack?: (packId: string) => void;
   onRemovePack?: (packId: string) => void;
+  onImportCustomPack?: (fileName: string, content: string) => void | Promise<void>;
+  onDeleteCustomPack?: (packId: string) => void | Promise<void>;
 }
 
 export interface StudyNoteFileItem {

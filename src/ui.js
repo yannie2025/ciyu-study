@@ -28,6 +28,7 @@ function displayWord(entry, id, source, state) {
       return { en, zh };
     }),
     forms: entry.forms || [], sourceSentence: entry.context, sourceNotePath: source || undefined, note: entry.note,
+    audioClip: entry.audioClip || undefined,
     ...state,
   };
 }
@@ -49,6 +50,7 @@ class LookupSession {
     this.target = this.initialTarget;
     this.source = this.initialTarget?.source || '';
     this.context = clean(options.context, 1200);
+    this.audioClip = normalizeAudioClip(options.audioClip);
     this.status = 'empty';
     this.expanded = true;
     this.runningActions = new Set();
@@ -63,8 +65,10 @@ class LookupSession {
     this.wordMindMap = null;
     this.mindMapRequest = null;
     this.mindMapTrail = [];
+    this.lookupTrail = [];
     this.nounCountability = null;
     this.countabilityRequest = null;
+    this.wordMeta = null;
     this._suggestSeq = 0;
     this._suggestTimer = null;
   }
@@ -213,6 +217,7 @@ class LookupSession {
     this.wordMindMap = null;
     this.nounCountability = null;
     this.mindMapTrail = [];
+    this.lookupTrail = [];
     this.archivedMatch = null;
     this.nativeError = '';
     this.error = '';
@@ -238,7 +243,7 @@ class LookupSession {
     this.update();
   }
 
-  async search(value, detailed = false, forceModel = false, forceSentence = false, keepReverseBack = false, keepMindMapTrail = false) {
+  async search(value, detailed = false, forceModel = false, forceSentence = false, keepReverseBack = false, keepMindMapTrail = false, keepLookupTrail = false) {
     const term = normalizeStructuredSelection(value, MAX_SELECTION);
     if (!term) return;
     this.clearPendingSuggestions();
@@ -252,6 +257,9 @@ class LookupSession {
     }
     if (!keepMindMapTrail && !detailed) {
       this.mindMapTrail = [];
+    }
+    if (!keepLookupTrail && !detailed) {
+      this.lookupTrail = [];
     }
     this.request?.abort();
     const request = new AbortController();
@@ -447,7 +455,11 @@ class LookupSession {
 
   setEntry(entry, source = this.source, options = {}) {
     this.enrichment = null;
-    this.entry = entryFields(entry);
+    const mergedEntry = (!entry.audioClip && this.audioClip && entry.term && this.initialTerm
+      && dictionaryKey(entry.term) === dictionaryKey(this.initialTerm))
+      ? { ...entry, audioClip: this.audioClip }
+      : entry;
+    this.entry = entryFields(mergedEntry);
     this.id = randomUUID();
     this.source = source;
     this.status = 'success';
@@ -459,9 +471,13 @@ class LookupSession {
       this.wordMindMap = null;
       this.countabilityRequest?.abort();
       this.nounCountability = null;
+      this.wordMeta = this.plugin.dictionaries?.getWordMetaSync?.(this.entry.term) || null;
     }
     this.update();
     void this.checkArchiveMatch(this.entry.term, this.id);
+    if (!options.keepMorphemeAssist && isSingleEnglishWord(this.entry.term) && (this.entry.context || this.context || source)) {
+      void this.plugin.recordCardEncounter?.(this.entry.term, this.entry.context || this.context, source).catch(() => {});
+    }
     if (!options.keepMorphemeAssist && isSingleEnglishWord(this.entry.term)) {
       const termClean = this.entry.term.trim();
       const idx = this.mindMapTrail.findIndex(w => w.toLowerCase() === termClean.toLowerCase());
@@ -470,10 +486,23 @@ class LookupSession {
       } else {
         this.mindMapTrail = [...this.mindMapTrail.slice(-4), termClean];
       }
+      void this.loadWordMetaFor(this.entry.term, this.id);
       void this.loadNounCountability(this.entry, this.id);
       void this.loadWordMindMap(this.entry.term, this.id);
       void this.loadMorphemeAssist(this.entry.term, this.id, false);
     }
+  }
+
+  async loadWordMetaFor(term, entryId) {
+    if (!isSingleEnglishWord(term) || typeof this.plugin.dictionaries?.getWordMeta !== 'function') return;
+    try {
+      const meta = await this.plugin.dictionaries.getWordMeta(term);
+      if (this.id !== entryId || this.plugin.lifecycle?.signal?.aborted) return;
+      if (JSON.stringify(meta) !== JSON.stringify(this.wordMeta)) {
+        this.wordMeta = meta || null;
+        this.update();
+      }
+    } catch {}
   }
 
   async loadNounCountability(entry, entryId) {
@@ -979,11 +1008,35 @@ class LookupSession {
     new Notice(`已将「${payload.term}」加入生词本。`);
   }
 
+  currentArchiveAddonSig() {
+    const morphIds = (this.morphemeAssist?.items || []).filter(i => i.selected).map(i => `m:${i.id}`);
+    const cnIds = (this.nounCountability?.scenarios || []).filter(s => s.selected).map(s => `c:${s.id}`);
+    return [...morphIds, ...cnIds].join(',');
+  }
+
+  jumpToWord(word) {
+    const next = clean(word, 120);
+    if (!next) return;
+    const prev = clean(this.entry?.term || this.query || '', 120);
+    if (prev && prev.toLowerCase() !== next.toLowerCase()) {
+      this.lookupTrail = [...(this.lookupTrail || []).filter(w => w.toLowerCase() !== prev.toLowerCase()), prev].slice(-20);
+    }
+    void this.search(next, false, false, false, false, false, true);
+  }
+
+  returnToPreviousWord() {
+    if (!this.lookupTrail?.length) return;
+    const prev = this.lookupTrail.pop();
+    if (!prev) return;
+    void this.search(prev, false, false, false, false, false, true);
+  }
+
   props() {
     const key = this.entry ? duplicateKey(this.entry) : '';
-    const vocabTerms = (this.reverseResult || this.wordMindMap)
-      ? new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')))
+    const vocabCardByNorm = (this.reverseResult || this.wordMindMap || this.entry)
+      ? new Map(this.plugin.cards.map(card => [dictionaryKey(card.term || ''), card]))
       : null;
+    const vocabTerms = vocabCardByNorm ? new Set(vocabCardByNorm.keys()) : null;
     let reverseResult = null;
     if (this.reverseResult) {
       reverseResult = {
@@ -1011,6 +1064,46 @@ class LookupSession {
         })),
       };
     }
+    // 熟词串记：当同源派生词或离线词网中存在用户生词本已收熟词时，提取最多 5 个作为轻关联锚点
+    const knownAnchors = [];
+    if (this.entry && vocabCardByNorm && vocabCardByNorm.size > 0) {
+      const selfNorm = dictionaryKey(this.entry.term || '');
+      const seenAnchor = new Set([selfNorm]);
+      const tryPushAnchor = (rawWord, relation) => {
+        if (knownAnchors.length >= 5) return;
+        const norm = dictionaryKey(String(rawWord || ''));
+        if (!norm || seenAnchor.has(norm)) return;
+        const card = vocabCardByNorm.get(norm);
+        if (!card) return;
+        seenAnchor.add(norm);
+        knownAnchors.push({
+          word: card.term,
+          meaningZh: String(card.translation || '').split(/\r?\n/u)[0].slice(0, 20),
+          relation,
+        });
+      };
+      for (const raw of this.entry.derivatives || []) {
+        const [w] = splitBilingual(String(raw || ''));
+        tryPushAnchor(w || raw, '同源');
+      }
+      for (const node of this.wordMindMap?.nodes || []) {
+        const rel = node.group === 'fam' ? '同源' : node.group === 'syn' ? '近义' : node.group === 'ant' ? '反义' : '形近';
+        tryPushAnchor(node.word, rel);
+      }
+    }
+    const clip = this.entry?.audioClip;
+    const playingClipKey = this.plugin.cet6Controller?.playingAudioClipKey || '';
+    const isPlayingAudioClip = Boolean(clip && playingClipKey === `${clip.paperId}:${clip.startSec}:${clip.endSec}`);
+    const matchedVocabCard = this.entry ? vocabCardByNorm.get(dictionaryKey(this.entry.term || '')) : null;
+    const isUnmasteredVocab = Boolean(matchedVocabCard && Number(matchedVocabCard.fsrs?.stability || 0) < 21);
+    const pretestBlurGloss = Boolean(this.plugin.settings?.pretestBlurVocabGloss && isUnmasteredVocab);
+    const cardEncounters = matchedVocabCard
+      ? normalizeCardEncounters(matchedVocabCard.encounters).map(e => ({
+          ...e,
+          noteTitle: e.source ? e.source.split('/').pop().replace(/\.md$/iu, '') : '',
+        }))
+      : [];
+    const wordWiseActive = (this.plugin.settings?.wordWiseLevel || 'off') !== 'off';
     return {
       query: this.query, status: this.status, errorDetail: this.error, nativeError: this.nativeError, checkingDictionary: this.checkingDictionary, sentenceTranslation: this.sentenceTranslation,
       detailsExpanded: this.expanded,
@@ -1030,23 +1123,52 @@ class LookupSession {
       mindMapRootWord: this.status === 'success' && this.mindMapTrail.length > 1
         ? this.mindMapTrail[0]
         : null,
+      lookupBackWord: this.status === 'success' && this.lookupTrail?.length > 0
+        ? this.lookupTrail[this.lookupTrail.length - 1]
+        : null,
       activeModelName: this.plugin.settings.inference?.model || this.plugin.settings.model,
       targetNotePath: this.target?.file.path || '',
       isSpeaking: this.plugin.spokenTerm === (this.entry?.term || this.query) && Boolean(this.plugin.spokenTerm),
       ocrBusy: Boolean(this.ocrBusy),
       ocrResult: this.ocrResult || null,
-      result: this.entry && displayWord(this.entry, this.id, this.source, {
-        lookupProvider: this.resultProvider,
-        ...(String(this.resultProvider || '').includes('整句翻译') ? { kind: 'sentence' } : {}),
-        inVocabulary: this.plugin.cards.some(card => duplicateKey(card) === key),
-        savedToday: (this.saved?.id === this.id && this.saved?.date === localDay()
-          && this.saved?.folder === this.plugin.settings.archiveFolder)
-          || Boolean(this.archivedMatch?.isToday),
-        archivedMatch: this.archivedMatch || null,
-        morphemeAssist: this.morphemeAssist || null,
-        wordMindMap,
-        nounCountability: this.nounCountability || null,
-      }),
+      result: this.entry && (() => {
+        const matchedCard = this.plugin.cards.find(card => duplicateKey(card) === key);
+        const encCount = Math.max(
+          matchedCard ? 1 : 0,
+          (matchedCard?.encounters?.length || 0) + (matchedCard ? 1 : 0),
+          cardEncounters.length
+        );
+        const rawLastSrc = matchedCard?.encounters?.[matchedCard.encounters.length - 1]?.source || matchedCard?.source || '';
+        const cleanLastSrc = rawLastSrc ? String(rawLastSrc).split('/').pop().replace(/\.md$/iu, '') : '';
+        const memoryEcho = matchedCard
+          ? {
+              encounterCount: Math.max(2, encCount),
+              lastSource: cleanLastSrc || undefined,
+              reviewReps: Number(matchedCard.fsrs?.reps ?? matchedCard.reviews ?? 0),
+              lapses: Number(matchedCard.fsrs?.lapses ?? 0),
+            }
+          : null;
+        return displayWord(this.entry, this.id, this.source, {
+          lookupProvider: this.resultProvider,
+          ...(String(this.resultProvider || '').includes('整句翻译') ? { kind: 'sentence' } : {}),
+          inVocabulary: Boolean(matchedCard),
+          savedToday: (this.saved?.id === this.id && this.saved?.date === localDay()
+            && this.saved?.folder === this.plugin.settings.archiveFolder)
+            || Boolean(this.archivedMatch?.isToday),
+          savedArchiveSig: this.saved?.id === this.id ? (this.saved?.sig ?? '') : '',
+          archivedMatch: this.archivedMatch || null,
+          morphemeAssist: this.morphemeAssist || null,
+          wordMindMap,
+          nounCountability: this.nounCountability || null,
+          wordMeta: this.wordMeta || null,
+          knownAnchors: knownAnchors.length ? knownAnchors : undefined,
+          encounters: cardEncounters.length ? cardEncounters : undefined,
+          memoryEcho,
+          pretestBlurGloss,
+          wordWiseActive,
+          isPlayingAudioClip,
+        });
+      })(),
     };
   }
 
@@ -1157,6 +1279,8 @@ class LookupSession {
       onPickPinyinCandidate: (zh, openFull) => void this.pickPinyinCandidate(zh, openFull),
       onInspectReverseWord: word => this.inspectReverseWord(word),
       onReturnToReverse: () => this.returnToReverse(),
+      onJumpWord: word => this.jumpToWord(word),
+      onReturnToPreviousWord: () => this.returnToPreviousWord(),
       onQuickAddReverseWord: word => safeUi(() => this.quickAddReverseWord(word)),
       onCancelSearch: () => this.cancel(),
       onRetrySearch: query => this.search(query, false, true),
@@ -1174,6 +1298,7 @@ class LookupSession {
         if (displayed.id === this.id) void this.search(this.entry.term, true);
       },
       onSpeak: entry => safeUi(() => this.plugin.speak(entry.term)),
+      onPlayAudioClip: clip => safeUi(() => this.plugin.cet6Controller?.playAudioSlice?.(clip)),
       onToggleDetails: expanded => { this.expanded = expanded; this.update(); },
       onEditEntry: (id, patch) => {
         if (id !== this.id) return;
@@ -1468,12 +1593,13 @@ class LookupSession {
           this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
         );
         const outcome = await this.plugin.insert(payload, target);
+        const undoAction = { action: { label: '撤销', onClick: () => void this.plugin.undoNote().catch(reportError) } };
         if (outcome === 'unchanged') {
           new Notice(`「${payload.term}」已在 ${target.file.name} 中，无需重复插入`);
         } else if (outcome === 'merged') {
-          new Notice(`已归类合并至 ${target.file.name} 的「${payload.term}」词条`);
+          new Notice(`已归类合并至 ${target.file.name} 的「${payload.term}」词条`, undoAction);
         } else {
-          new Notice('已插入 ' + target.file.name);
+          new Notice('已插入 ' + target.file.name, undoAction);
         }
       }),
       onAddToVocabulary: displayed => this.runAction('vocabulary', displayed, async entry => {
@@ -1491,7 +1617,7 @@ class LookupSession {
         const existingBefore = await this.plugin.findArchivedWord?.(payload.term);
         await this.plugin.archive(payload, this.source);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);
-        this.saved = { id, date, folder };
+        this.saved = { id, date, folder, sig: this.currentArchiveAddonSig() };
         if (currentHit) {
           this.archivedMatch = {
             date: currentHit.date,
@@ -1548,10 +1674,60 @@ class SelectionPopup {
     this.listening = new AbortController();
     const signal = this.listening.signal;
     this.document.addEventListener('keydown', event => {
-      if (event.key !== 'Escape' || !this.host?.contains(event.target)) return;
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      this.plugin.closeSelection();
+      if (!this.host?.isConnected) return;
+      // 有更上层弹窗/菜单时交由上层先响应 Esc
+      const hasUpperOverlay = Boolean(
+        this.document.querySelector('.modal-container, .ciyu-apple-menu, .ciyu-cn-popover')
+      );
+      if (event.key === 'Escape') {
+        if (hasUpperOverlay) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        this.plugin.closeSelection();
+        return;
+      }
+      if (hasUpperOverlay || event.metaKey || event.ctrlKey) return;
+      if (this.session.status !== 'success' || !this.session.entry) return;
+      const activeEl = this.document.activeElement;
+      const inEditable = Boolean(
+        activeEl && (
+          activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.tagName === 'SELECT' ||
+          activeEl.isContentEditable
+        )
+      );
+      // 编辑器聚焦时仅通过 Alt+键 触发快捷操作，非编辑态/浮窗内直接支持单键 A/S/I/R/P
+      const allowBareKey = !inEditable || this.host.contains(activeEl) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl?.tagName || '');
+      if (!allowBareKey && !event.altKey) return;
+      const k = event.key.toLowerCase();
+      const displayed = this.session.props().result;
+      if (!displayed) return;
+      const cbs = this.session.callbacks(() => {
+        this.plugin.closeSelection(false);
+        return safeUi(() => this.plugin.showStudy('settings'));
+      });
+      if (k === 'a') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cbs.onSaveToToday?.(displayed);
+      } else if (k === 's') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cbs.onAddToVocabulary?.(displayed);
+      } else if (k === 'i') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cbs.onInsertToNote?.(displayed);
+      } else if (k === 'r') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        cbs.onSpeak?.(displayed);
+      } else if (k === 'p') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void this.pinToSidebar();
+      }
     }, { capture: true, signal });
     this.document.addEventListener('pointerdown', event => {
       if (!this.host?.contains(event.target) && !event.target.closest?.('.modal-container')) {
@@ -2190,6 +2366,42 @@ class StudyView extends ItemView {
     this.ratings = [];
     this.relearnQueue = [];
     this.effortFeedback = '';
+    this.wordOfDay = null;
+    this.noteAudit = null;
+  }
+
+  ensureWordOfDay() {
+    const today = localDay();
+    if (this.wordOfDay?.date === today || this._wordOfDayLoading === today) return;
+    this._wordOfDayLoading = today;
+    void this.plugin.dictionaries?.getWordOfDay?.(today).then(item => {
+      if (this._wordOfDayLoading === today) this._wordOfDayLoading = '';
+      if (item && this.wordOfDay?.term !== item.term) {
+        this.wordOfDay = item;
+        if (this.tab === 'lookup' && this.lookupSession.status === 'empty') this.refresh();
+      }
+    }).catch(() => {
+      if (this._wordOfDayLoading === today) this._wordOfDayLoading = '';
+    });
+  }
+
+  ensureActiveNoteAudit() {
+    if (typeof this.plugin.auditActiveNote !== 'function') return;
+    const file = this.plugin.noteView?.()?.file;
+    if (!file) {
+      if (this.noteAudit) this.noteAudit = null;
+      return;
+    }
+    const sig = `${file.path}|${file.stat?.mtime || 0}|${this.plugin.cards.length}`;
+    if (this._noteAuditSig === sig) return;
+    this._noteAuditSig = sig;
+    void this.plugin.auditActiveNote(file).then(audit => {
+      if (this._noteAuditSig !== sig) return;
+      if (JSON.stringify(audit) !== JSON.stringify(this.noteAudit)) {
+        this.noteAudit = audit || null;
+        if (this.tab === 'lookup' && this.lookupSession.status === 'empty') this.refresh();
+      }
+    }).catch(() => {});
   }
 
   getViewType() { return VIEW; }
@@ -2244,7 +2456,8 @@ class StudyView extends ItemView {
       const affectsCurrent = panels.includes(this.tab)
         || panels.includes('settings')
         || panels.includes('vocabulary')
-        || panels.includes('review');
+        || panels.includes('review')
+        || (panels.includes('dictionaries') && (this.tab === 'settings' || this.tab === 'dictionaries'));
       if (!affectsCurrent) return;
       if (panels.length === 1 && panels[0] === 'exams' && this.tab === 'exams' && wideOpen && this._lastWideGuardOpen) {
         return;
@@ -2288,11 +2501,12 @@ class StudyView extends ItemView {
     const readyRelearn = this.relearnQueue.find(entry => entry.afterCount <= totalReviewed)
       || (due.length === 0 ? this.relearnQueue[0] : null);
 
+    const shapedDue = shapeFlowReviewQueue(due, now);
     const previous = this.reviewCard;
     let card = null;
     let isRelearn = false;
     if (previous) {
-      const sameInDue = due.find(item => item.id === previous.id && item.due === previous.due);
+      const sameInDue = shapedDue.find(item => item.id === previous.id && item.due === previous.due);
       const sameInRelearn = !sameInDue && this.relearnQueue.some(e => e.id === previous.id)
         ? cardMap.get(previous.id)
         : null;
@@ -2308,12 +2522,15 @@ class StudyView extends ItemView {
         card = cardMap.get(readyRelearn.id) || null;
         isRelearn = Boolean(card);
       } else {
-        card = due[0] || null;
+        card = shapedDue[0] || null;
       }
     }
     this.reviewCard = card;
     this.reviewCardIsRelearn = isRelearn;
-    if (previous?.id !== card?.id || previous?.due !== card?.due) this.revealed = false;
+    if (previous?.id !== card?.id || previous?.due !== card?.due) {
+      this.revealed = false;
+      this.plugin.cet6Controller?.stopAudioSlice?.();
+    }
 
     const summary = { totalReviewed, againCount: 0, hardCount: 0, goodCount: 0, easyCount: 0 };
     for (const grade of this.ratings) summary[grade + 'Count']++;
@@ -2344,14 +2561,26 @@ class StudyView extends ItemView {
       }
     }
 
+    const forecast7d = computeReviewForecast7d(this.plugin.cards, now);
+    const playingClipKey = this.plugin.cet6Controller?.playingAudioClipKey || '';
+    const cardClip = card?.audioClip || null;
+    const isPlayingAudioClip = Boolean(cardClip && playingClipKey === `${cardClip.paperId}:${cardClip.startSec}:${cardClip.endSec}`);
+
+    const totalCountAll = totalReviewed + pendingDueIds.size;
+    const sprintSize = totalCountAll > 10 ? 10 : undefined;
+    const sprintCurrent = sprintSize ? (totalReviewed % sprintSize) + 1 : undefined;
+
     return {
       status: card ? 'active' : totalReviewed ? 'completed' : 'empty',
       mode: this.reviewMode, revealed: this.revealed,
-      currentIndex: totalReviewed, totalCount: totalReviewed + pendingDueIds.size,
+      currentIndex: totalReviewed, totalCount: totalCountAll,
+      sprintSize,
+      sprintCurrent,
       relearnPendingCount: this.relearnQueue.length,
       effortFeedback: card ? this.effortFeedback : '',
       sleepConsolidationHint,
       examCountdownLabel,
+      forecast7d,
       summary, nextUpcomingHint: Number.isFinite(next) ? '下次复习：' + reviewTimestamp(next) : '',
       currentCard: card ? (() => {
         const metrics = cardMemoryMetrics(card, now);
@@ -2369,6 +2598,7 @@ class StudyView extends ItemView {
           contextSourceLabel: sentence?.sourceLabel || '',
           sourceNotePath: card.source,
           sourceNoteTitle: card.source?.split('/').pop(),
+          audioClip: cardClip || undefined,
           retrievabilityPct: metrics.retrievability === null ? null : Math.round(metrics.retrievability * 100),
           stabilityDays: metrics.stability,
           isRelearn,
@@ -2382,6 +2612,8 @@ class StudyView extends ItemView {
         };
       })() : null,
       isSpeaking: this.plugin.spokenTerm === card?.term && Boolean(this.plugin.spokenTerm),
+      isPlayingAudioClip,
+      canUndoLastRating: Boolean(this.lastReviewUndo),
     };
   }
 
@@ -2389,7 +2621,8 @@ class StudyView extends ItemView {
     const due = this.plugin.dueCards();
     const settings = this.plugin.modelUi.props();
     const nowDay = localDay();
-    const vocabCacheKey = `${this.plugin.cards.length}|${due.length}|${this.plugin.spokenTerm || ''}|${nowDay}`;
+    const playingClipKey = this.plugin.cet6Controller?.playingAudioClipKey || '';
+    const vocabCacheKey = `${this.plugin.cards.length}|${due.length}|${this.plugin.spokenTerm || ''}|${playingClipKey}|${nowDay}`;
     let items;
     if (
       this._cachedVocabItems &&
@@ -2407,6 +2640,8 @@ class StudyView extends ItemView {
         sourceNoteTitle: card.source?.split('/').pop(), nextReviewLabel: '下次 ' + reviewTimestamp(card.due),
         dueToday: card.due <= nowMs, createdAt: new Date(card.created).toISOString(),
         searchableDetails: [...(card.countability || []), ...(card.derivatives || []), ...(card.phrases || [])],
+        audioClip: card.audioClip || undefined,
+        isPlayingAudioClip: Boolean(card.audioClip && playingClipKey === `${card.audioClip.paperId}:${card.audioClip.startSec}:${card.audioClip.endSec}`),
         isSpeaking: this.plugin.spokenTerm === card.term,
       }));
       this._cachedVocabCardsRef = this.plugin.cards;
@@ -2429,13 +2664,22 @@ class StudyView extends ItemView {
       }
       examSlice = this._cachedExamSlice;
     }
+    if (this.tab === 'lookup' && this.lookupSession.status === 'empty') {
+      this.ensureWordOfDay();
+      this.ensureActiveNoteAudit();
+    }
+    const lookupProps = this.lookupSession.props();
+    if (lookupProps.status === 'empty') {
+      lookupProps.wordOfDay = this.wordOfDay || null;
+      lookupProps.noteAudit = this.noteAudit || null;
+    }
     return {
       activeTab: this.tab,
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
       readingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? this.plugin.settings.ipadReadingLock),
       dueTodayCount: due.length, connectionStatus: settings.connectionStatus,
       activeModelName: this.plugin.settings.inference?.model || settings.selectedModelId, preferences: settings.preferences,
-      lookup: this.lookupSession.props(),
+      lookup: lookupProps,
       vocabulary: {
         items,
         searchQuery: this.vocabularyQuery,
@@ -2444,7 +2688,16 @@ class StudyView extends ItemView {
       },
       review,
       archive: {
-        groups: this.groups,
+        groups: (() => {
+          const vocabSet = new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')));
+          return this.groups.map(group => ({
+            ...group,
+            entries: group.entries.map(entry => ({
+              ...entry,
+              inVocabulary: vocabSet.has(dictionaryKey(entry.term || '')),
+            })),
+          }));
+        })(),
         typography: normalizeStudyTypography(this.plugin.settings.studyTypography),
         returnTarget: this.plugin.archiveReturnTarget
           ? {
@@ -2454,7 +2707,11 @@ class StudyView extends ItemView {
             }
           : null,
       },
-      dictionaryKey: JSON.stringify(this.plugin.settings.dictionaryPacks),
+      dictionaryKey: JSON.stringify([
+        this.plugin.settings.dictionaryPacks,
+        this.plugin.settings.customDictionaryPacks || [],
+        [...(this.plugin.dictionaries?.downloading || [])].sort(),
+      ]),
       cet6IndexAvailable: this.app.vault.getAbstractFileByPath(this.plugin.settings.lastCet6Index) instanceof TFile,
       lastExamAvailable: this.app.vault.getAbstractFileByPath(this.plugin.settings.lastExamNote) instanceof TFile,
       examsAvailable: this.app.vault.getAbstractFileByPath(CET6_EXAM_BANK) instanceof TFile,
@@ -2564,9 +2821,26 @@ class StudyView extends ItemView {
         listening: this.plugin.cet6Controller.listeningCallbacks(false),
         mistakes: this.plugin.cet6Controller.mistakesCallbacks(),
       } : {}),
-      lookup,
+      lookup: {
+        ...lookup,
+        onArchiveWordOfDay: item => safeUi(async () => {
+          if (!item?.term) return;
+          const hit = await this.plugin.dictionaries?.findAnyPack(item.term, '');
+          const payload = hit?.entry || entryFields({
+            term: item.term,
+            pronunciation: item.phonetic || '',
+            partOfSpeech: item.partOfSpeech || '',
+            translation: item.meaningZh || '',
+          });
+          await this.plugin.archive(payload, '');
+          const archived = await this.plugin.findArchivedWord?.(payload.term);
+          this.plugin.notifyArchiveWithJump(`✓ 今日一词「${payload.term}」已归档到今日笔记`, archived);
+        }),
+        onOpenNoteAuditImport: () => safeUi(() => this.plugin.vocabImporter?.openModal?.('from_notes')),
+      },
       vocabulary: {
         onSpeak: term => safeUi(() => this.plugin.speak(term)),
+        onPlayAudioClip: clip => safeUi(() => this.plugin.cet6Controller?.playAudioSlice?.(clip)),
         onSearchChange: query => { this.vocabularyQuery = query; this.refresh(); },
         onOpenQuickImport: () => safeUi(() => this.plugin.vocabImporter.openModal('paste_list')),
         onAutoFillDraft: async word => {
@@ -2590,6 +2864,7 @@ class StudyView extends ItemView {
         }),
         onDeleteItem: id => safeUi(() => this.plugin.removeCard(id)),
         onOpenSourceNote: openSource,
+      onMarkWordWiseKnown: term => safeUi(() => this.plugin.markWordWiseKnown(term)),
         onStartReview: () => this.show('review'),
         onExportAnki: () => safeUi(async () => new Notice('已导出：' + await this.plugin.exportAnki(), 9000)),
         onChangeTypography: next => safeUi(async () => {
@@ -2640,9 +2915,19 @@ class StudyView extends ItemView {
           if (card?.id !== id || !this.revealed || this.ratingPending) return;
           const wasRelearn = Boolean(this.reviewCardIsRelearn);
           const prevMetrics = cardMemoryMetrics(card, Date.now());
+          const prevCardSnapshot = structuredClone(card);
+          const prevRatings = [...this.ratings];
+          const prevRelearnQueue = structuredClone(this.relearnQueue || []);
+          const prevEffortFeedback = this.effortFeedback || '';
           this.ratingPending = true;
           try {
             const updated = await this.plugin.rateCard(id, card.due, grade, { allowRelearn: wasRelearn });
+            this.lastReviewUndo = {
+              card: prevCardSnapshot,
+              ratings: prevRatings,
+              relearnQueue: prevRelearnQueue,
+              effortFeedback: prevEffortFeedback,
+            };
             this.ratings.push(grade);
             // 连续重学（Successive Relearning）：忘记词排入 3 张之后当轮回炉，直到至少提取成功 1 次
             this.relearnQueue = (this.relearnQueue || []).filter(e => e.id !== id);
@@ -2666,8 +2951,36 @@ class StudyView extends ItemView {
             this.ratingPending = false;
           }
         }),
+        onUndoLastRating: () => safeUi(async () => {
+          const snap = this.lastReviewUndo;
+          if (!snap || this.ratingPending) return;
+          this.ratingPending = true;
+          try {
+            await this.plugin.commit(draft => {
+              const idx = draft.cards.findIndex(c => c.id === snap.card.id);
+              if (idx >= 0) draft.cards[idx] = structuredClone(snap.card);
+              else draft.cards.push(structuredClone(snap.card));
+            });
+            this.ratings = [...snap.ratings];
+            this.relearnQueue = structuredClone(snap.relearnQueue || []);
+            this.effortFeedback = snap.effortFeedback || '';
+            this.reviewCard = this.plugin.cards.find(c => c.id === snap.card.id) || snap.card;
+            this.revealed = true;
+            this.lastReviewUndo = null;
+            this.refresh();
+            new Notice(`已撤销「${snap.card.term}」的上次评分`);
+          } finally {
+            this.ratingPending = false;
+          }
+        }),
+        onEditCard: id => safeUi(() => {
+          const card = this.cardById(id);
+          this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry));
+        }),
         onSpeak: term => safeUi(() => this.plugin.speak(term)),
+        onPlayAudioClip: clip => safeUi(() => this.plugin.cet6Controller?.playAudioSlice?.(clip)),
         onOpenSourceNote: openSource,
+      onMarkWordWiseKnown: term => safeUi(() => this.plugin.markWordWiseKnown(term)),
         onRestartPractice: () => {
           this.ratings = [];
           this.relearnQueue = [];
@@ -2693,6 +3006,25 @@ class StudyView extends ItemView {
             openSource(path);
           }
         },
+        onSpeak: term => safeUi(() => this.plugin.speak(term)),
+        onAddToVocabulary: (item, notePath) => safeUi(async () => {
+          const normTerm = dictionaryKey(item.term || '');
+          if (this.plugin.cards.some(card => dictionaryKey(card.term || '') === normTerm)) {
+            new Notice(`「${item.term}」已在生词本中`);
+            return;
+          }
+          const match = await this.plugin.dictionaries?.findAnyPack(item.term, '');
+          const base = match?.entry || entryFields({
+            term: item.term,
+            translation: item.meaningZh || '',
+            pronunciation: item.phonetic || '',
+            partOfSpeech: item.partOfSpeech || '',
+            roots: item.roots || [],
+            derivatives: item.derivatives || [],
+          });
+          await this.plugin.addCard(base, notePath || '');
+          new Notice(`✓ 已将「${item.term}」加入生词本`);
+        }),
         onJumpToEntryBlock: (item, notePath) => safeUi(() =>
           this.plugin.openArchiveEntry(notePath, item.term, item.blockId, item.line, item.id)
         ),
@@ -2700,7 +3032,9 @@ class StudyView extends ItemView {
         onDeleteEntryBlock: (item, notePath) => safeUi(async () => {
           await this.plugin.removeArchiveWordBlock(notePath, item.term, item.blockId || '');
           await this.loadArchive();
-          new Notice(`已删除「${item.term}」词块并同步更新后续序号。`);
+          new Notice(`已删除「${item.term}」词块并同步更新后续序号`, {
+            action: { label: '撤销', onClick: () => void this.plugin.undoNote().catch(reportError) },
+          });
         }),
         onUpdateEntryMeta: (notePath, term, patch) => safeUi(async () => {
           await this.plugin.updateArchiveWordMeta(notePath, term, patch);

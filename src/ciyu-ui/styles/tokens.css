@@ -61,9 +61,10 @@
   --ciyu-radius-xl: 26px;
   --ciyu-radius-pill: 999px;
 
-  /* ---------- iOS 27 动效时长与官方弹簧曲线（参考 seunghan91/ios27-design-system） ---------- */
-  --ciyu-ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
-  --ciyu-ease-snappy: cubic-bezier(0.34, 1.56, 0.64, 1);
+  /* ---------- Apple HIG 临界阻尼动效曲线（零卡通弹跳） ---------- */
+  --ciyu-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ciyu-ease-snappy: cubic-bezier(0.25, 1, 0.5, 1);
+  --ciyu-ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   --ciyu-ease-standard: cubic-bezier(0.25, 0.46, 0.45, 0.94);
   --ciyu-dur-fast: 160ms;
   --ciyu-dur-base: 260ms;
@@ -178,28 +179,28 @@
   --ciyu-text-secondary: var(--text-muted, #aeaeb2);
   --ciyu-text-tertiary: var(--text-faint, #8e8e93);
 
-  /* Apple Dark Mode 三阶中性灰：#141416 画布 → #1c1c1e 分组卡 → rgba(44,44,46,0.78) 悬浮玻璃 */
-  --ciyu-canvas-bg: var(--background-secondary, #141416);
-  --ciyu-reading-bg: rgba(28, 28, 30, 0.92);
-  --ciyu-reading-bg-solid: var(--background-primary, #1c1c1e);
-  --ciyu-reading-subtle: rgba(255, 255, 255, 0.06);
-  --ciyu-input-bg: rgba(44, 44, 46, 0.62);
+  /* Apple Dark Mode 三阶材质海拔：#111215 画布 → #1a1c20 一级卡片 → #23262c 二级嵌槽 → #2b2f37 悬浮浮层 */
+  --ciyu-canvas-bg: var(--background-secondary, #111215);
+  --ciyu-reading-bg: rgba(26, 28, 32, 0.96);
+  --ciyu-reading-bg-solid: var(--background-primary, #1a1c20);
+  --ciyu-reading-subtle: #23262c;
+  --ciyu-input-bg: #23262c;
 
-  --ciyu-glass-bg: rgba(44, 44, 46, 0.78);
-  --ciyu-glass-bg-elevated: rgba(54, 54, 58, 0.84);
-  --ciyu-glass-bg-popover: rgba(44, 44, 46, 0.84);
-  --ciyu-glass-thumb-bg: rgba(118, 118, 124, 0.44);
-  --ciyu-glass-pill-bg: rgba(255, 255, 255, 0.08);
-  --ciyu-glass-pill-hover: rgba(255, 255, 255, 0.13);
-  --ciyu-glass-saturate: 195%;
-  --ciyu-glass-brightness: 1.06;
+  --ciyu-glass-bg: rgba(34, 37, 43, 0.84);
+  --ciyu-glass-bg-elevated: rgba(43, 47, 55, 0.92);
+  --ciyu-glass-bg-popover: rgba(43, 47, 55, 0.94);
+  --ciyu-glass-thumb-bg: rgba(118, 122, 132, 0.42);
+  --ciyu-glass-pill-bg: rgba(255, 255, 255, 0.065);
+  --ciyu-glass-pill-hover: rgba(255, 255, 255, 0.115);
+  --ciyu-glass-saturate: 185%;
+  --ciyu-glass-brightness: 1.04;
 
-  --ciyu-border-subtle: rgba(255, 255, 255, 0.08);
-  --ciyu-border-glass: rgba(255, 255, 255, 0.1);
-  --ciyu-border-outer: rgba(255, 255, 255, 0.12);
-  --ciyu-specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.12);
-  --ciyu-specular-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.06);
-  --ciyu-specular-bottom: inset 0 -0.5px 0 rgba(0, 0, 0, 0.36);
+  --ciyu-border-subtle: rgba(255, 255, 255, 0.055);
+  --ciyu-border-glass: rgba(255, 255, 255, 0.068);
+  --ciyu-border-outer: rgba(255, 255, 255, 0.088);
+  --ciyu-specular-top: inset 0 0.5px 0 rgba(255, 255, 255, 0.1);
+  --ciyu-specular-rim: inset 0 0 0 0.5px rgba(255, 255, 255, 0.045);
+  --ciyu-specular-bottom: inset 0 -0.5px 0 rgba(0, 0, 0, 0.42);
   --ciyu-glass-sheen: linear-gradient(
     165deg,
     rgba(255, 255, 255, 0.04) 0%,

@@ -196,6 +196,22 @@ const sidebarState: CiyuSidebarProps = {
         { partOfSpeech: 'v.', meaningZh: '经历，体会，感受' },
       ],
       sourceSentence: 'Studying abroad was an unforgettable experience that broadened my horizon.',
+      audioClip: {
+        paperId: '202606-1',
+        paperTitle: '2026 年 6 月六级真题 · 第 1 套',
+        startSec: 12,
+        endSec: 19,
+        sentenceEn: 'Studying abroad was an unforgettable experience that broadened my horizon.',
+      },
+      wordMeta: {
+        collinsStar: 5,
+        examTags: ['牛津3000', '中考', '高考', '四级', '六级'],
+        freqRank: 462,
+      },
+      knownAnchors: [
+        { word: 'sustainable', meaningZh: 'adj. 可持续的', relation: '同源' },
+        { word: 'encounter', meaningZh: 'v. 遭遇，邂逅', relation: '近义' },
+      ],
       nounCountability: {
         badge: 'cn/un',
         pluralForm: 'experiences',
@@ -245,12 +261,41 @@ const sidebarState: CiyuSidebarProps = {
       },
     },
     recentQueries: ['curious', 'sustainable'],
+    wordOfDay: {
+      date: '2026-12-08',
+      term: 'resilience',
+      phonetic: 'rɪˈzɪliəns',
+      partOfSpeech: 'n.',
+      meaningZh: 'n. 韧性；恢复力；适应力',
+      collinsStar: 3,
+      examTags: ['六级', '考研', '雅思'],
+    },
+    noteAudit: {
+      notePath: '阅读笔记/The Economist - Urban Resilience.md',
+      noteTitle: 'The Economist - Urban Resilience',
+      wordCount: 418,
+      uniqueCount: 214,
+      dueVocabCount: 6,
+      advancedNewCount: 14,
+    },
     targetNotePath: workspaceState.activePaper!.notePath!,
     detailsExpanded: true,
     activeModelName: 'qwen2.5:3b',
   },
   vocabulary: {
-    items: INITIAL_PREVIEW_VOCAB.map((v) => ({ ...v })),
+    items: INITIAL_PREVIEW_VOCAB.map((v, idx) => ({
+      ...v,
+      ...(idx === 0
+        ? {
+            audioClip: {
+              paperId: '202606-1',
+              paperTitle: '2026 年 6 月六级真题 · 第 1 套',
+              startSec: 12,
+              endSec: 19,
+            },
+          }
+        : {}),
+    })),
     searchQuery: '',
     dueTodayCount: INITIAL_PREVIEW_VOCAB.length,
   },
@@ -260,13 +305,35 @@ const sidebarState: CiyuSidebarProps = {
     revealed: false,
     currentIndex: 0,
     totalCount: INITIAL_PREVIEW_REVIEW.length,
-    currentCard: { ...INITIAL_PREVIEW_REVIEW[0] },
+    forecast7d: [
+      { date: '2026-12-08', label: '今', count: 12, isToday: true, isPeak: false },
+      { date: '2026-12-09', label: '明', count: 18, isToday: false, isPeak: false },
+      { date: '2026-12-10', label: '周四', count: 34, isToday: false, isPeak: true },
+      { date: '2026-12-11', label: '周五', count: 9, isToday: false, isPeak: false },
+      { date: '2026-12-12', label: '周六', count: 15, isToday: false, isPeak: false },
+      { date: '2026-12-13', label: '周日', count: 6, isToday: false, isPeak: false },
+      { date: '2026-12-14', label: '周一', count: 21, isToday: false, isPeak: false },
+    ],
+    currentCard: {
+      ...INITIAL_PREVIEW_REVIEW[0],
+      audioClip: {
+        paperId: '202606-1',
+        paperTitle: '2026 年 6 月六级真题 · 第 1 套',
+        startSec: 12,
+        endSec: 19,
+      },
+    },
   },
   archive: {
     groups: INITIAL_PREVIEW_ARCHIVE.map((g) => ({ ...g, entries: [...g.entries] })),
   },
   settings: {
     endpoint: 'http://127.0.0.1:11434',
+    archiveFolder: '词屿/每日词汇',
+    wordWiseLevel: 'cet6',
+    wordWiseKnownCount: 3,
+    desktopAltHoverPeek: true,
+    pretestBlurVocabGloss: false,
     connectionStatus: 'connected',
     connectionDetail: '本机 Ollama 运行正常（模拟预览）',
     models: INITIAL_PREVIEW_MODELS.map((m) => ({ ...m })),
@@ -321,9 +388,24 @@ const modalState: ExamModalProps = {
 };
 
 let previewPacks: DictionaryPackItem[] = [
-  { id: 'common', label: '常用英汉词库', count: 27466, sourceLabel: 'ECDICT 离线包', enabled: true, isPrimary: true },
-  { id: 'cet6', label: '大学英语六级 (CET-6)', count: 5406, sourceLabel: 'ECDICT 离线包', enabled: true, isPrimary: false },
-  { id: 'cet4', label: '大学英语四级 (CET-4)', count: 3846, sourceLabel: 'ECDICT 离线包', enabled: false, isPrimary: false },
+  { id: 'common', label: '常用英汉词库', count: 27466, sourceLabel: 'ECDICT 核心 24k · 内置', enabled: true, isPrimary: true },
+  { id: 'oxford3000', label: '牛津 3000 核心词', count: 3461, sourceLabel: 'ECDICT Oxford 3000 · 可下载', enabled: false, isPrimary: false },
+  { id: 'collins', label: '柯林斯星级核心词', count: 13607, sourceLabel: 'ECDICT Collins 1–5★ · 可下载', enabled: false, isPrimary: false },
+  { id: 'extended', label: '外刊原著进阶词库', count: 29497, sourceLabel: 'ECDICT 24k–60k 频段 · 可下载', enabled: false, isPrimary: false },
+  { id: 'zk', label: '中考英语', count: 1601, sourceLabel: 'ECDICT 中考大纲 · 可下载', enabled: false, isPrimary: false },
+  { id: 'gk', label: '高考英语', count: 3674, sourceLabel: 'ECDICT 高考大纲 · 可下载', enabled: false, isPrimary: false },
+  { id: 'cet4', label: '大学英语四级 CET-4', count: 3846, sourceLabel: 'ECDICT 四级核心 · 可下载', enabled: false, isPrimary: false },
+  { id: 'cet6', label: '大学英语六级 CET-6', count: 5406, sourceLabel: 'ECDICT 六级核心 · 内置', enabled: true, isPrimary: false },
+  { id: 'ky', label: '考研英语', count: 4801, sourceLabel: 'ECDICT 考研核心 · 可下载', enabled: false, isPrimary: false },
+  { id: 'sat', label: 'SAT 核心词库', count: 4448, sourceLabel: 'SAT 词表 × ECDICT · 可下载', enabled: false, isPrimary: false },
+  { id: 'ielts', label: '雅思 IELTS', count: 5040, sourceLabel: 'ECDICT 雅思核心 · 可下载', enabled: false, isPrimary: false },
+  { id: 'toefl', label: '托福 TOEFL', count: 6974, sourceLabel: 'ECDICT 托福核心 · 可下载', enabled: false, isPrimary: false },
+  { id: 'gre', label: 'GRE 核心词库', count: 7504, sourceLabel: 'ECDICT GRE 核心 · 可下载', enabled: false, isPrimary: false },
+  { id: 'cs', label: '计算机与编程英语', count: 7000, sourceLabel: 'ECDICT [计] 专业精选 · 可下载', enabled: false, isPrimary: false },
+  { id: 'econ', label: '经济与商务金融', count: 6500, sourceLabel: 'ECDICT [经/商] 专业精选 · 可下载', enabled: false, isPrimary: false },
+  { id: 'law', label: '法律与政经文献', count: 5500, sourceLabel: 'ECDICT [法] 专业精选 · 可下载', enabled: false, isPrimary: false },
+  { id: 'med', label: '医学与生命科学', count: 7500, sourceLabel: 'ECDICT [医/生] 专业精选 · 可下载', enabled: false, isPrimary: false },
+  { id: 'stem', label: '理工与化电工程', count: 7500, sourceLabel: 'ECDICT [化/电/物/数] 精选 · 可下载', enabled: false, isPrimary: false },
 ];
 
 let previewStudyNotes: StudyNoteFileItem[] = [
@@ -835,7 +917,7 @@ const listeningCallbacks = {
     logEvent('listening.onSeek', { timeSec });
     syncAll();
   },
-  onChangeRate(rate: 0.75 | 1 | 1.25 | 1.5) {
+  onChangeRate(rate: ListeningIntensiveProps['playbackRate']) {
     listeningState.playbackRate = rate;
     logEvent('listening.onChangeRate', { rate });
     syncAll();
@@ -1049,6 +1131,61 @@ const workspaceCallbacks = {
     logEvent('examWorkspace.onJumpSection', { section });
     syncAll();
   },
+  onSelectBankedBlank(blankNo: number) {
+    workspaceState.activeBankedNo = blankNo;
+    logEvent('examWorkspace.onSelectBankedBlank', { blankNo });
+    syncAll();
+  },
+  onToggleBankedStudyMode(enabled: boolean) {
+    workspaceState.bankedStudyMode = enabled;
+    logEvent('examWorkspace.onToggleBankedStudyMode', { enabled });
+    syncAll();
+  },
+  onChangeCompanionTab(tab: 'questions' | 'translation') {
+    workspaceState.companionTab = tab;
+    logEvent('examWorkspace.onChangeCompanionTab', { tab });
+    syncAll();
+  },
+  onScrollLeftToParagraph(section: 'banked' | 'matching' | 'careful', anchorKey?: string) {
+    workspaceState.activeSection = section;
+    window.dispatchEvent(new CustomEvent('ciyu:scroll-paper-anchor', { detail: { section, anchorKey } }));
+    logEvent('examWorkspace.onScrollLeftToParagraph', { section, anchorKey });
+    syncAll();
+  },
+  onBatchDownloadReadingTranslations() {
+    workspaceState.readingTransInstalled = true;
+    workspaceState.readingTransInstalledCount = 15;
+    workspaceState.readingTransTotalCount = 15;
+    workspaceState.readingTranslation = {
+      paperId: '202606-1',
+      notePath: '词屿/六级题库/阅读译文/2026 年 6 月六级真题 · 第 1 套 · 阅读译文.md',
+      banked: [
+        '深思熟虑的笔记系统能把被动阅读转化为积极〔26〕探究。当学生将新词汇直接与真实语境句建立联系时，记忆提取就会变得更加可靠〔27〕。',
+      ],
+      matching: [
+        { letter: 'A', zh: '大学档案馆正越来越多地将珍贵手稿数字化，同时保留安静的阅览室以供细致的文本比对。' },
+        { letter: 'B', zh: '当小组成员在起草共同结论前核实一手引文时，学习小组的表现尤为出色。' },
+        { letter: 'C', zh: '间隔重复计划将复习分散到数天乃至数周内，从而有效防止快速遗忘。' },
+      ],
+      careful: [
+        {
+          title: 'Passage One',
+          paragraphs: [
+            '长期研究表明，主动回忆结合间隔复习远比被动重读更有助于长期记忆巩固。',
+          ],
+        },
+      ],
+    };
+    logEvent('examWorkspace.onBatchDownloadReadingTranslations', { count: 15 });
+    syncAll();
+  },
+  onBatchUninstallReadingTranslations() {
+    workspaceState.readingTransInstalled = false;
+    workspaceState.readingTransInstalledCount = 0;
+    workspaceState.readingTranslation = null;
+    logEvent('examWorkspace.onBatchUninstallReadingTranslations');
+    syncAll();
+  },
   onToggleEmbeddedPlay() {
     if (!workspaceState.activePaper) return;
     workspaceState.activePaper.listening.playing =
@@ -1098,6 +1235,31 @@ const workspaceCallbacks = {
   onSubmitGrading() {
     workspaceState.graded = true;
     logEvent('examWorkspace.onSubmitGrading');
+    syncAll();
+  },
+  onCheckReadingSection(section: 'banked' | 'matching' | 'careful') {
+    const cur = new Set(workspaceState.checkedSections ?? []);
+    cur.add(section);
+    workspaceState.checkedSections = [...cur];
+    logEvent('examWorkspace.onCheckReadingSection', { section });
+    syncAll();
+  },
+  onResetReadingSection(section: 'banked' | 'matching' | 'careful') {
+    const cur = new Set(workspaceState.checkedSections ?? []);
+    cur.delete(section);
+    workspaceState.checkedSections = [...cur];
+    workspaceState.graded = false;
+    const p = workspaceState.activePaper;
+    if (p) {
+      if (section === 'banked') p.bankedCloze.questions.forEach((q) => (q.selectedKey = undefined));
+      if (section === 'matching') p.matching.questions.forEach((q) => (q.selectedKey = undefined));
+      if (section === 'careful') p.carefulReading.passages.forEach((ps) => ps.questions.forEach((q) => (q.selectedKey = undefined)));
+    }
+    logEvent('examWorkspace.onResetReadingSection', { section });
+    syncAll();
+  },
+  onAddSectionWrongToMistakes(section: 'banked' | 'matching' | 'careful') {
+    logEvent('examWorkspace.onAddSectionWrongToMistakes', { section });
     syncAll();
   },
   onAddAllWrongToMistakes() {
@@ -1156,6 +1318,35 @@ const workspaceCallbacks = {
     workspaceState.answersExpanded = expanded;
     syncAll();
   },
+  onOpenInWideWorkspace(_paperId: string, section?: ExamWorkspaceProps['activeSection']) {
+    mainStage = 'paper';
+    workspaceState.mode = 'paper';
+    if (section) workspaceState.activeSection = section;
+    showCiyuToast('已在主区宽屏打开原卷（支持左右换边词库）', { tone: 'success' });
+    syncAll();
+  },
+  onToggleBankedSentenceTranslation(_paperId: string, sentenceKey: string, englishSentence: string) {
+    const curMap = { ...(workspaceState.bankedSentenceTranslations || {}) };
+    const existing = curMap[sentenceKey];
+    if (existing?.status === 'ready') {
+      curMap[sentenceKey] = { ...existing, visible: !existing.visible };
+    } else {
+      curMap[sentenceKey] = {
+        status: 'ready',
+        visible: true,
+        zh: `【示例逐句译文】${englishSentence.slice(0, 48)}…（真机将自动调用本地/云端模型翻译并缓存）`,
+      };
+    }
+    workspaceState.bankedSentenceTranslations = curMap;
+    syncAll();
+  },
+  onAddBankedWordsToVocab(_paperId: string, items: Array<{ word: string; sentence?: string }>) {
+    showCiyuToast(`已将 ${items.length} 个选词填空生词收入生词本（带真题原句）`, { tone: 'success' });
+    syncAll();
+  },
+  onSpeakWord(word: string) {
+    showCiyuToast(`朗读：${word}`, { tone: 'info' });
+  },
   onLookupSelection: handleLookupSelection,
 };
 
@@ -1206,6 +1397,13 @@ const mistakeCallbacks = {
   onRemoveMistake(id: string) {
     mistakeState.items = mistakeState.items.filter((m) => m.id !== id);
     syncAll();
+  },
+  onRecordMistakeRetest(id: string, correct: boolean, pickedKey: string) {
+    logEvent('mistakes.onRecordMistakeRetest', { id, correct, pickedKey });
+    syncAll();
+  },
+  onPlayQuestionAudio(item: MistakeEntryItem) {
+    showCiyuToast(`正在原地回放第 ${item.questionNumber} 题听力片段`, { tone: 'info', duration: 2000 });
   },
 };
 
@@ -1263,6 +1461,31 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
             firstEnabled.isPrimary = true;
           }
           sidebarState.dictionaryKey = JSON.stringify(previewPacks);
+          syncAll();
+        },
+        onImportCustomPack(fileName, content) {
+          const lines = content.split(/\r?\n/).filter((l) => l.trim().length > 0);
+          const id = `custom-${Date.now().toString(36)}`;
+          previewPacks = [
+            ...previewPacks,
+            {
+              id,
+              label: fileName.replace(/\.[^.]+$/, ''),
+              count: Math.max(1, lines.length),
+              sourceLabel: '自定义导入 · 本地词典',
+              enabled: true,
+              isPrimary: false,
+              isCustom: true,
+            },
+          ];
+          sidebarState.dictionaryKey = JSON.stringify(previewPacks);
+          showCiyuToast(`已导入自定义词库「${fileName}」`, { tone: 'success' });
+          syncAll();
+        },
+        onDeleteCustomPack(packId) {
+          previewPacks = previewPacks.filter((p) => p.id !== packId);
+          sidebarState.dictionaryKey = JSON.stringify(previewPacks);
+          showCiyuToast('已删除自定义词库', { tone: 'info' });
           syncAll();
         },
       }
@@ -1455,8 +1678,32 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
     },
   },
   lookup: {
+    onQueryChange(q) {
+      sidebarState.lookup = {
+        ...sidebarState.lookup,
+        query: q,
+        status: 'empty',
+        result: null,
+      };
+      syncAll();
+    },
+    onClearQuery() {
+      sidebarState.lookup = {
+        ...sidebarState.lookup,
+        query: '',
+        status: 'empty',
+        result: null,
+      };
+      syncAll();
+    },
     onSearch(q) {
-      sidebarState.lookup.query = q;
+      const hit = SYNTHETIC_WORD_BANK[q.toLowerCase()];
+      sidebarState.lookup = {
+        ...sidebarState.lookup,
+        query: q,
+        status: 'success',
+        result: hit ? { ...hit } : sidebarState.lookup.result ?? { ...SYNTHETIC_WORD_BANK['sustainable'], term: q },
+      };
       syncAll();
     },
     onToggleMindMapNode(_entryId, nodeId) {
@@ -1507,8 +1754,70 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
     },
     onSaveToToday(entry) {
       if (sidebarState.lookup.result && sidebarState.lookup.result.id === entry.id) {
-        sidebarState.lookup.result = { ...sidebarState.lookup.result, savedToday: true };
-        showCiyuToast(`已将「${entry.term}」归档到今日`, { tone: 'success' });
+        const morphIds = (entry.morphemeAssist?.items ?? []).filter((i) => i.selected).map((i) => `m:${i.id}`);
+        const cnIds = (entry.nounCountability?.scenarios ?? []).filter((s) => s.selected).map((s) => `c:${s.id}`);
+        const sig = [...morphIds, ...cnIds].join(',');
+        sidebarState.lookup.result = {
+          ...sidebarState.lookup.result,
+          savedToday: true,
+          savedArchiveSig: sig,
+        };
+        showCiyuToast(`已将「${entry.term}」归档到今日`, {
+          tone: 'success',
+          action: {
+            label: '撤销',
+            onClick: () => {
+              if (sidebarState.lookup.result) {
+                sidebarState.lookup.result = {
+                  ...sidebarState.lookup.result,
+                  savedToday: false,
+                  savedArchiveSig: '',
+                };
+                syncAll();
+              }
+            },
+          },
+        });
+        syncAll();
+      }
+    },
+    onInsertToNote(entry) {
+      showCiyuToast(`已插入「${entry.term}」至当前笔记`, {
+        tone: 'success',
+        action: {
+          label: '撤销',
+          onClick: () => showCiyuToast('已撤销最近一次笔记插入', { tone: 'info' }),
+        },
+      });
+    },
+    onJumpWord(word) {
+      const prev = sidebarState.lookup.result?.term || sidebarState.lookup.query;
+      const hit = SYNTHETIC_WORD_BANK[word.toLowerCase()];
+      if (hit) {
+        sidebarState.lookup = {
+          ...sidebarState.lookup,
+          query: hit.term,
+          status: 'success',
+          result: { ...hit },
+          lookupBackWord: prev || null,
+        };
+        syncAll();
+      } else {
+        showCiyuToast(`预览模式跳转查询：${word}`, { tone: 'info' });
+      }
+    },
+    onReturnToPreviousWord() {
+      const back = sidebarState.lookup.lookupBackWord;
+      if (!back) return;
+      const hit = SYNTHETIC_WORD_BANK[back.toLowerCase()];
+      if (hit) {
+        sidebarState.lookup = {
+          ...sidebarState.lookup,
+          query: hit.term,
+          status: 'success',
+          result: { ...hit },
+          lookupBackWord: null,
+        };
         syncAll();
       }
     },
@@ -1517,8 +1826,47 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
       entryModalState.title = '编辑词条';
       syncAll();
     },
+    onPlayAudioClip(clip) {
+      showCiyuToast(`▶ 正在播放原声例句（${clip.startSec}s–${clip.endSec}s）`, { tone: 'info', duration: 2200 });
+    },
+    onArchiveWordOfDay(item) {
+      showCiyuToast(`✓ 今日一词「${item.term}」已归档到今日笔记`, { tone: 'success' });
+    },
+    onOpenNoteAuditImport() {
+      vocabImportState.open = true;
+      vocabImportState.activeTab = 'from_notes';
+      syncAll();
+    },
   },
   vocabulary: {
+    onSpeak(term) {
+      showCiyuToast(`正在朗读「${term}」`, { tone: 'info', duration: 1800 });
+    },
+    onPlayAudioClip(clip) {
+      showCiyuToast(`▶ 正在回放原声例句（${clip.startSec}s–${clip.endSec}s）`, { tone: 'info', duration: 2200 });
+    },
+    onDeleteItem(id) {
+      const idx = sidebarState.vocabulary.items.findIndex((i) => i.id === id);
+      if (idx < 0) return;
+      const removed = sidebarState.vocabulary.items[idx];
+      sidebarState.vocabulary = {
+        ...sidebarState.vocabulary,
+        items: sidebarState.vocabulary.items.filter((i) => i.id !== id),
+      };
+      showCiyuToast(`已删除生词「${removed.word}」`, {
+        duration: 6000,
+        action: {
+          label: '撤销',
+          onClick: () => {
+            const next = [...sidebarState.vocabulary.items];
+            next.splice(Math.min(idx, next.length), 0, removed);
+            sidebarState.vocabulary = { ...sidebarState.vocabulary, items: next };
+            syncAll();
+          },
+        },
+      });
+      syncAll();
+    },
     onOpenQuickImport() {
       vocabImportState.open = true;
       syncAll();
@@ -1549,15 +1897,127 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
     },
     onRate(_id, rating) {
       logEvent('review.onRate', { rating });
-      sidebarState.review = { ...sidebarState.review, revealed: false };
+      const prevSummary = sidebarState.review.summary ?? {
+        totalReviewed: 0,
+        againCount: 0,
+        hardCount: 0,
+        goodCount: 0,
+        easyCount: 0,
+      };
+      const nextSummary = {
+        totalReviewed: prevSummary.totalReviewed + 1,
+        againCount: prevSummary.againCount + (rating === 'again' ? 1 : 0),
+        hardCount: prevSummary.hardCount + (rating === 'hard' ? 1 : 0),
+        goodCount: prevSummary.goodCount + (rating === 'good' ? 1 : 0),
+        easyCount: prevSummary.easyCount + (rating === 'easy' ? 1 : 0),
+      };
+      sidebarState.review = {
+        ...sidebarState.review,
+        status: 'completed',
+        revealed: false,
+        currentCard: null,
+        summary: nextSummary,
+        sleepConsolidationHint: '今日巩固了 1 个词条，跨夜睡眠巩固后明晨复习效率最高。',
+        canUndoLastRating: true,
+      };
+      syncAll();
+    },
+    onRestartPractice() {
+      sidebarState.review = {
+        ...sidebarState.review,
+        status: 'active',
+        revealed: false,
+        currentIndex: 0,
+        totalCount: INITIAL_PREVIEW_REVIEW.length,
+        currentCard: {
+          ...INITIAL_PREVIEW_REVIEW[0],
+          audioClip: {
+            paperId: '202606-1',
+            paperTitle: '2026 年 6 月六级真题 · 第 1 套',
+            startSec: 12,
+            endSec: 19,
+          },
+        },
+      };
+      syncAll();
+    },
+    onUndoLastRating() {
+      sidebarState.review = {
+        ...sidebarState.review,
+        status: 'active',
+        revealed: true,
+        currentCard: {
+          ...INITIAL_PREVIEW_REVIEW[0],
+          audioClip: {
+            paperId: '202606-1',
+            paperTitle: '2026 年 6 月六级真题 · 第 1 套',
+            startSec: 12,
+            endSec: 19,
+          },
+        },
+        canUndoLastRating: false,
+      };
+      showCiyuToast('已撤销上一张卡片评分', { tone: 'success' });
+      syncAll();
+    },
+    onEditCard() {
+      entryModalState.open = true;
+      entryModalState.title = '原地编辑生词卡';
+      syncAll();
+    },
+    onSpeak(word) {
+      showCiyuToast(`正在朗读「${word}」`, { tone: 'info', duration: 1600 });
+    },
+    onPlayAudioClip(clip) {
+      showCiyuToast(`▶ 正在播放真题原声切片（${clip.startSec}s–${clip.endSec}s）`, { tone: 'info', duration: 2200 });
+    },
+  },
+  archive: {
+    onSpeak(term) {
+      showCiyuToast(`正在朗读「${term}」`, { tone: 'info', duration: 1800 });
+    },
+    onAddToVocabulary(item) {
+      sidebarState.archive = {
+        ...sidebarState.archive,
+        groups: sidebarState.archive.groups.map((g) => ({
+          ...g,
+          entries: g.entries.map((e) => (e.id === item.id ? { ...e, inVocabulary: true } : e)),
+        })),
+      };
+      showCiyuToast(`✓ 已将「${item.term}」加入生词本`, { tone: 'success' });
       syncAll();
     },
   },
-  archive: {},
   settings: {
     onToggleLiquidGlass(enabled) {
       sidebarState.preferences.liquidGlass = enabled;
       sidebarState.preferences.reducedTransparency = !enabled;
+      syncAll();
+    },
+    onWordWiseLevelChange(level) {
+      const labels: Record<string, string> = { off: '已关闭', vocab: '生词', cet6: '六级+', cet4: '四级+' };
+      sidebarState.settings = { ...sidebarState.settings, wordWiseLevel: level };
+      showCiyuToast(`行间伴读已切换：${labels[level] ?? level}`, { tone: 'success' });
+      syncAll();
+    },
+    onToggleDesktopAltHoverPeek(enabled) {
+      sidebarState.settings = { ...sidebarState.settings, desktopAltHoverPeek: enabled };
+      syncAll();
+    },
+    onTogglePretestBlurVocabGloss(enabled) {
+      sidebarState.settings = { ...sidebarState.settings, pretestBlurVocabGloss: enabled };
+      if (sidebarState.lookup.result) {
+        sidebarState.lookup = {
+          ...sidebarState.lookup,
+          result: { ...sidebarState.lookup.result, pretestBlurGloss: enabled },
+        };
+      }
+      showCiyuToast(enabled ? '已开启「遇熟词先盲猜」预测试磨砂条' : '已关闭预测试盲猜磨砂条', { tone: 'success' });
+      syncAll();
+    },
+    onResetWordWiseKnown() {
+      sidebarState.settings = { ...sidebarState.settings, wordWiseKnownCount: 0 };
+      showCiyuToast('已清空伴读忽略词表', { tone: 'success' });
       syncAll();
     },
   },
@@ -1917,15 +2377,33 @@ function syncAll(): void {
   mainMistakesHandle.element.hidden = mainStage !== 'mistakes';
 
   workspaceState.mode = mainStage === 'index' ? 'index' : 'paper';
-  mainWorkspaceHandle.update({ ...workspaceState });
+  const isDualPaperPreview = mainStage === 'paper';
+  if (isDualPaperPreview) {
+    workspaceState.isWideOpen = true;
+    workspaceState.readingTransTotalCount = workspaceState.readingTransTotalCount ?? 15;
+    if (sidebarState.activeTab === 'exams' && sidebarState.examSubView !== 'listening') {
+      sidebarState.examSubView = 'paper';
+    }
+  } else {
+    workspaceState.isWideOpen = false;
+  }
+  mainWorkspaceHandle.update({
+    ...workspaceState,
+    dualPaneRole: isDualPaperPreview ? 'passage' : 'standalone',
+  });
   mainListeningHandle.update({ ...listeningState });
   mainMistakesHandle.update({ ...mistakeState });
 
   sidebarState.examBank = {
     ...sidebarState.examBank!,
+    readingTransInstalledCount: workspaceState.readingTransInstalledCount ?? 0,
+    readingTransTotalCount: workspaceState.readingTransTotalCount ?? 15,
     sessions: sessions.map((s) => ({ ...s, papers: s.papers.map((p) => ({ ...p })) })),
   };
-  sidebarState.examWorkspace = { ...workspaceState };
+  sidebarState.examWorkspace = {
+    ...workspaceState,
+    dualPaneRole: isDualPaperPreview ? 'companion' : 'standalone',
+  };
   sidebarState.listening = { ...listeningState };
   sidebarState.mistakes = { ...mistakeState, items: [...mistakeState.items] };
   sidebarHandle.update({ ...sidebarState });

@@ -174,11 +174,25 @@ export function createMistakeBookView(
     } else if (current.confidenceMismatch === 'low_conf_lucky') {
       meta.appendChild(el('span', 'ciyu-mismatch-pill ciyu-mismatch-pill--lucky', '蒙对预警'));
     }
+    const headTools = el('div', 'ciyu-retest-head-tools');
+    if (current.questionType === 'listening' && callbacks.onPlayQuestionAudio) {
+      const replayBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent');
+      replayBtn.type = 'button';
+      replayBtn.title = '原地重听该题对应的听力片段（快捷键 R）';
+      replayBtn.append(
+        createIcon('volume-2', 'sm'),
+        el('span', undefined, '重听本题'),
+        el('kbd', 'ciyu-kbd', 'R')
+      );
+      replayBtn.addEventListener('click', () => callbacks.onPlayQuestionAudio?.(current));
+      headTools.appendChild(replayBtn);
+    }
     const openOrigBtn = el('button', 'ciyu-apple-text-action');
     openOrigBtn.type = 'button';
     openOrigBtn.append(el('span', undefined, '原题/音频'), createIcon('arrow-up-right', 'sm'));
     openOrigBtn.addEventListener('click', () => callbacks.onJumpToOriginalQuestion?.(current));
-    head.append(meta, openOrigBtn);
+    headTools.appendChild(openOrigBtn);
+    head.append(meta, headTools);
     card.appendChild(head);
 
     card.appendChild(
@@ -717,6 +731,77 @@ export function createMistakeBookView(
     }
   }
 
+  const onRetestKeydown = (e: KeyboardEvent) => {
+    if (!retestActive || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!root.isConnected || root.hidden) return;
+    const rect = root.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
+    if (
+      activeEl &&
+      (activeEl.tagName === 'INPUT' ||
+        activeEl.tagName === 'TEXTAREA' ||
+        activeEl.tagName === 'SELECT' ||
+        activeEl.isContentEditable)
+    ) {
+      return;
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      retestActive = false;
+      retestPickedKey = null;
+      render();
+      return;
+    }
+    const currentId = retestQueueIds[retestIndex];
+    const current = currentId ? props.items.find((m) => m.id === currentId) : undefined;
+    if (!current) return;
+    if ((e.key === 'r' || e.key === 'R') && current.questionType === 'listening' && callbacks.onPlayQuestionAudio) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      callbacks.onPlayQuestionAudio(current);
+      return;
+    }
+    if (retestPickedKey === null) {
+      const keyMap: Record<string, string> = {
+        a: 'A', b: 'B', c: 'C', d: 'D',
+        '1': 'A', '2': 'B', '3': 'C', '4': 'D',
+      };
+      const picked = keyMap[e.key.toLowerCase()];
+      if (picked) {
+        const choices =
+          Array.isArray(current.options) && current.options.length > 0
+            ? current.options
+            : ['A', 'B', 'C', 'D'].map((k) => ({ key: k, text: `选项 ${k}` }));
+        if (choices.some((o) => o.key === picked)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          retestPickedKey = picked;
+          const ok = picked === current.correctAnswer;
+          retestTotalAttempted += 1;
+          if (ok) retestCorrectCount += 1;
+          callbacks.onRecordMistakeRetest?.(current.id, ok, picked);
+          render();
+        }
+      }
+      return;
+    }
+    if (e.key === 'Enter' || e.code === 'Space' || e.key === ' ') {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      retestIndex += 1;
+      retestPickedKey = null;
+      render();
+    }
+  };
+  const retestKeyDoc = root.ownerDocument;
+  retestKeyDoc?.addEventListener('keydown', onRetestKeydown, true);
+
   render();
 
   return {
@@ -726,6 +811,7 @@ export function createMistakeBookView(
       render();
     },
     destroy() {
+      retestKeyDoc?.removeEventListener('keydown', onRetestKeydown, true);
       typeLensHandle?.destroy?.();
       typeLensHandle = null;
       root.remove();

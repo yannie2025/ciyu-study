@@ -39,6 +39,13 @@ export const CIYU_COLOR_THEMES: ReadonlyArray<CiyuColorThemePreset> = [
     uiStyle: 'apple',
   },
   {
+    id: 'obsidian',
+    name: '跟随 Obsidian 主题',
+    tag: '原生融合 · 自动',
+    source: 'Obsidian Vault',
+    uiStyle: 'apple',
+  },
+  {
     id: 'apple-light',
     name: 'Apple 玻璃 · 浅白',
     tag: 'Apple 浅色',
@@ -347,9 +354,45 @@ export function applyColorTheme(
   themeId?: CiyuColorThemeId,
   customColors?: Partial<CiyuCustomThemeColors>
 ): void {
-  const resolved = resolveThemeColors(themeId, customColors);
-  const matchedPreset = CIYU_COLOR_THEMES.find((t) => t.id === (themeId || 'system'));
+  const id = themeId || 'system';
+  const matchedPreset = CIYU_COLOR_THEMES.find((t) => t.id === id);
   root.setAttribute('data-ui-style', matchedPreset?.uiStyle ?? 'apple');
+
+  // 原生融合 Obsidian 主题：自动继承当前库的强调色、文字与画布变量（Minimal / Things / Catppuccin 等零违和）
+  if (id === 'obsidian') {
+    root.setAttribute('data-color-theme', 'obsidian');
+    root.removeAttribute('data-theme');
+    for (const v of MANAGED_CSS_VARS) {
+      root.style.removeProperty(v);
+    }
+    root.style.setProperty('--ciyu-accent', 'var(--interactive-accent, #007aff)');
+    root.style.setProperty('--ciyu-accent-hover', 'var(--interactive-accent-hover, #0066d6)');
+    root.style.setProperty(
+      '--ciyu-accent-active',
+      'color-mix(in srgb, var(--interactive-accent, #007aff) 84%, #000000)'
+    );
+    root.style.setProperty(
+      '--ciyu-accent-soft',
+      'color-mix(in srgb, var(--interactive-accent, #007aff) 12%, transparent)'
+    );
+    root.style.setProperty(
+      '--ciyu-accent-soft-strong',
+      'color-mix(in srgb, var(--interactive-accent, #007aff) 20%, transparent)'
+    );
+    root.style.setProperty(
+      '--ciyu-accent-border',
+      'color-mix(in srgb, var(--interactive-accent, #007aff) 30%, transparent)'
+    );
+    root.style.setProperty('--ciyu-accent-text', 'var(--text-accent, var(--interactive-accent, #0066d6))');
+    root.style.setProperty('--ciyu-on-accent', 'var(--text-on-accent, #ffffff)');
+    root.style.setProperty(
+      '--ciyu-focus-ring',
+      '0 0 0 2px var(--background-primary, #ffffff), 0 0 0 4px color-mix(in srgb, var(--interactive-accent, #007aff) 44%, transparent)'
+    );
+    return;
+  }
+
+  const resolved = resolveThemeColors(id, customColors);
 
   if (!resolved) {
     root.removeAttribute('data-color-theme');
