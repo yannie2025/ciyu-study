@@ -69,16 +69,24 @@ export function createDictionaryPacksView(
     if (pack.downloading) {
       titleLine.appendChild(el('span', 'ciyu-badge ciyu-badge--accent', '下载中…'));
     }
-    text.append(
-      titleLine,
-      el(
-        'span',
-        'ciyu-toggle-desc',
-        pack.downloading
-          ? '正在从镜像高速下载并压缩缓存到本地…'
-          : `${pack.count.toLocaleString('zh-CN')} 词 · ${pack.sourceLabel ?? 'ECDICT 离线包'}`
-      )
-    );
+    const descEl = el('span', 'ciyu-toggle-desc');
+    if (pack.downloading) {
+      descEl.textContent = '正在从镜像高速下载并压缩缓存到本地…';
+    } else {
+      const rawSrc = pack.sourceLabel ?? 'ECDICT 离线包';
+      const sepIdx = rawSrc.lastIndexOf(' · ');
+      if (sepIdx > 0) {
+        const prefix = `${pack.count.toLocaleString('zh-CN')} 词 · ${rawSrc.slice(0, sepIdx)} `;
+        const suffix = rawSrc.slice(sepIdx + 1); // '· 可下载' / '· 内置' / '· 已下载'
+        descEl.append(
+          document.createTextNode(prefix),
+          el('span', 'ciyu-nowrap', suffix)
+        );
+      } else {
+        descEl.textContent = `${pack.count.toLocaleString('zh-CN')} 词 · ${rawSrc}`;
+      }
+    }
+    text.append(titleLine, descEl);
     lead.appendChild(text);
 
     const actions = el('div', 'ciyu-toolbar-actions');

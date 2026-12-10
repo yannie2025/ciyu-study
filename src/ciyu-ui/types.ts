@@ -11,6 +11,89 @@ export type LookupQueryKind = 'word' | 'phrase' | 'sentence';
 export interface WordSense {
   partOfSpeech: string;
   meaningZh: string;
+  /** 结合当前上下文智能命中的本句最贴切义项 */
+  isContextMatch?: boolean;
+  /** 本句义判断依据（如「本句作动词」「搭配 address issue」） */
+  contextReason?: string;
+}
+
+export interface SentenceClauseSegment {
+  role: string;
+  text: string;
+  note: string;
+}
+
+export interface SentenceBreakdownKeyword {
+  word: string;
+  phonetic?: string;
+  meaningZh: string;
+  inVocabulary?: boolean;
+}
+
+export interface SentenceBreakdownState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  source: 'ai' | 'offline';
+  trunkEn?: string;
+  trunkZh?: string;
+  clauses: SentenceClauseSegment[];
+  keyWords: SentenceBreakdownKeyword[];
+  grammarTip?: string;
+  errorMessage?: string;
+}
+
+export interface TodayHubData {
+  /** 今日学习环进度（0-100） */
+  ringPct: number;
+  todayCollectedCount: number;
+  todayReviewedCount: number;
+  dailyGoalWords: number;
+  dueVocabCount: number;
+  dueVocabEtaMin: number;
+  dueMistakeCount: number;
+  streakDays: number;
+  resumeExam?: {
+    paperId: string;
+    paperTitle: string;
+    answeredCount: number;
+    totalCount: number;
+    lastSection?: ExamPaperSectionId;
+  } | null;
+}
+
+export interface ExamWritingGradeResult {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  kind: 'writing' | 'translation';
+  source: 'ai' | 'offline';
+  score?: number;
+  maxScore?: number;
+  bandLabel?: string;
+  summary?: string;
+  issues: Array<{ original: string; fix: string; reason: string }>;
+  upgrades: Array<{ original: string; upgraded: string; note?: string }>;
+  expressions: Array<{ phrase: string; meaningZh: string; inVocabulary?: boolean }>;
+  wordCount?: number;
+  errorMessage?: string;
+}
+
+export interface WeeklyInsightReport {
+  weekRangeLabel: string;
+  newWordsCount: number;
+  reviewedCount: number;
+  masteryRatePct: number;
+  streakDays: number;
+  examAttemptsCount: number;
+  weakestSection?: {
+    label: string;
+    wrongCount: number;
+    tip: string;
+  } | null;
+  stubbornWords: Array<{
+    id: string;
+    word: string;
+    meaningZh: string;
+    lapses: number;
+    lookupCount: number;
+  }>;
 }
 
 export interface WordDerivative {
@@ -209,6 +292,12 @@ export interface WordEntry {
   morphemeAssist?: WordMorphemeAssistState | null;
   wordMindMap?: WordMindMapState | null;
   nounCountability?: NounCountabilityState | null;
+  /** 是否正在流式输出译文（供 ResultCard 局部精准更新文本节点、零整卡闪烁） */
+  isStreaming?: boolean;
+  /** 长难句结构拆解（主干/从句/核心生词） */
+  sentenceBreakdown?: SentenceBreakdownState | null;
+  /** 若来自真题划词，标记精确来源（如「2026-06 六级卷一 · 阅读」） */
+  examSourceLabel?: string;
 }
 
 export interface WordEntryEditPatch {
@@ -242,6 +331,12 @@ export interface ResultCardCallbacks {
   onInsertToNote?: (entry: WordEntry, targetNotePath: string) => void;
   onAddToVocabulary?: (entry: WordEntry) => void;
   onSaveToToday?: (entry: WordEntry) => void;
+  /** 一键收词（同步加入生词本 + 记入今日归档，消除保存路径犹豫） */
+  onQuickCollect?: (entry: WordEntry) => void;
+  /** 拆解长难句（主干 / 从句 / 核心生词） */
+  onAnalyzeSentenceBreakdown?: (entry: WordEntry) => void;
+  /** 将长难句拆解出的核心生词一键收入生词本（绑定当前来源句） */
+  onQuickCollectKeyword?: (word: string, sourceSentence?: string) => void;
   onOpenArchiveMatch?: (match: ArchiveMatchRef) => void;
   onToggleMorphemeModule?: (entryId: string, itemId: string) => void;
   onToggleAllMorphemeModules?: (entryId: string, selected: boolean) => void;
@@ -348,6 +443,8 @@ export interface LookupViewProps {
   ocrResult?: LookupOcrResult | null;
   wordOfDay?: WordOfDayItem | null;
   noteAudit?: NoteAuditSummary | null;
+  /** 今日摘要数据（到期复习 / 上次真题 / 到期错题 / 今日完成度环） */
+  todayHub?: TodayHubData | null;
 }
 
 export interface LookupViewCallbacks extends ResultCardCallbacks {
@@ -373,6 +470,9 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
   onDismissOcrResult?: () => void;
   onArchiveWordOfDay?: (item: WordOfDayItem) => void;
   onOpenNoteAuditImport?: () => void;
+  onHubStartReview?: () => void;
+  onHubResumeExam?: (paperId: string, section?: ExamPaperSectionId) => void;
+  onHubStartDueMistakes?: () => void;
 }
 
 /* ==================== 2. 划词浮窗 ==================== */
@@ -380,12 +480,15 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
 export interface SelectionPopoverProps extends ResultCardProps {
   visible: boolean;
   selectionLabel?: string;
+  /** 是否默认以 2 行极轻随读微浮条展开，不遮挡文章正文 */
+  miniBarMode?: boolean;
 }
 
 export interface SelectionPopoverCallbacks extends ResultCardCallbacks {
   onClose?: () => void;
   onPinToSidebar?: (entry: WordEntry) => void;
   onDragMove?: (position: { x: number; y: number }) => void;
+  onToggleMiniBarMode?: (miniBar: boolean) => void;
 }
 
 /* ==================== 3. 生词本列表 ==================== */
@@ -642,6 +745,8 @@ export interface ArchiveViewProps {
     title: string;
     jumpedEntryId?: string;
   } | null;
+  /** 本周词屿简报（Apple Health 风格周报 + 顽固词一键狙击） */
+  weeklyReport?: WeeklyInsightReport | null;
 }
 
 export interface ArchiveViewCallbacks {
@@ -660,6 +765,7 @@ export interface ArchiveViewCallbacks {
   onChangeTypography?: (next: StudyTypographySettings) => void;
   onExportDocument?: (format: StudyDocFormat) => void | Promise<void>;
   onImportDocument?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
+  onStartStubbornReview?: (cardIds: string[]) => void;
 }
 
 /* ==================== 6. 模型设置 ==================== */
@@ -977,6 +1083,8 @@ export interface ExamBankViewProps {
   /** 批量下载/删除阅读译文库状态 */
   readingTransBatchBusy?: 'downloading' | 'uninstalling' | null;
   readingTransBatchProgressText?: string;
+  /** 进入原卷做题或听力精听时自动在 Obsidian 主阅读区以宽屏打开 */
+  autoWideExam?: boolean;
 }
 
 export interface ExamBankViewCallbacks {
@@ -1021,6 +1129,8 @@ export interface ExamBankViewCallbacks {
   onBatchUninstallReadingTranslations?: (level: ExamLevel) => void;
   /** 在 Obsidian 主阅读区独立宽窗口中打开听力自查或试卷 */
   onOpenInWideWorkspace?: (target: 'listening' | 'paper' | 'index' | 'mistakes', paperId?: string) => void;
+  /** 开关：写题库（进入原卷/精听）时自动切到主阅读区宽屏 */
+  onToggleAutoWideExam?: (enabled: boolean) => void;
 }
 
 /* ---------- 批量删除真题与确定删除选项弹窗 ---------- */
@@ -1257,6 +1367,8 @@ export interface ListeningIntensiveProps {
   paperId: string;
   paperTitle: string;
   isWideOpen?: boolean;
+  /** 进入原卷做题或听力精听时自动在主阅读区以宽屏打开 */
+  autoWideExam?: boolean;
   /** 双屏协作角色：full（默认完整单视图）、questions-only（左侧宽屏专注听音做题）、transcript-only（右侧边栏纯原文与翻译伴读） */
   companionRole?: 'full' | 'questions-only' | 'transcript-only';
   notePath?: string;
@@ -1309,6 +1421,12 @@ export interface ListeningIntensiveProps {
   durationSec: number;
   /** 'group': 仅截取播放当前题组片段（如 Section A 1-4 题）；'full': 播放整套音频 */
   clipMode?: 'group' | 'full';
+  /** 是否处于「完整听一遍（考场模考）」模式（从 00:00 连续播完 25 题，自动遮蔽剧透原文与译文） */
+  fullExamMode?: boolean;
+  /** 完整听一遍模式整轨播放完毕标志（提示交卷判分与三环算分仪） */
+  fullExamFinished?: boolean;
+  /** 完整听一遍模式下当前音频时间实时对应的题组 ID */
+  fullExamActiveGroupId?: string | null;
   playbackRate: ListeningPlaybackRate;
   /** 句级跟读留白倍率（0=关闭，1 / 1.2 / 1.5=播完一句自动暂停等价时长供开口复述） */
   shadowingGapRatio?: ShadowingGapRatio;
@@ -1332,6 +1450,7 @@ export interface ListeningIntensiveCallbacks {
   onSelectPaper?: (paperId: string) => void;
   onRetryLoadPaper?: (paperId: string) => void;
   onOpenInWideWorkspace?: (paperId: string) => void;
+  onToggleAutoWideExam?: (enabled: boolean) => void;
   onOpenReader?: (paperId: string) => void;
   onOpenLocalNote?: (notePath: string) => void;
   onChangeSection?: (section: ListeningSectionId) => void;
@@ -1347,6 +1466,12 @@ export interface ListeningIntensiveCallbacks {
   onSeek?: (timeSec: number) => void;
   onToggleClipMode?: (mode: 'group' | 'full') => void;
   onPlayGroupClip?: (groupId: string) => void;
+  /** 一键开启「完整听一遍」考场模考（00:00 起连续播放整套 25 题、自动盲听并追踪题组） */
+  onStartFullListeningExam?: (options?: { resetAnswers?: boolean }) => void;
+  /** 退出「完整听一遍」模式，恢复逐段精听设置 */
+  onExitFullListeningExam?: () => void;
+  /** 模考判分后一键跳入指定题组的逐段精听复盘 */
+  onReviewGroupFromFullExam?: (groupId: string) => void;
   onChangeRate?: (rate: ListeningPlaybackRate) => void;
   onChangeShadowingGap?: (ratio: ShadowingGapRatio) => void;
   onSkipShadowingPause?: () => void;
@@ -1555,6 +1680,8 @@ export interface ExamWorkspaceProps {
   >;
   /** 是否已在 Obsidian 主阅读区独立宽窗口打开 */
   isWideOpen?: boolean;
+  /** 进入原卷做题或听力精听时自动在主阅读区以宽屏打开 */
+  autoWideExam?: boolean;
   /** 双屏阅读角色：standalone（单栏完整） / passage（左屏原文） / companion（右屏题目与译文对照） */
   dualPaneRole?: ExamPaperDualRole;
   /** 双屏同步：选词填空当前激活空号（26–35） */
@@ -1573,6 +1700,8 @@ export interface ExamWorkspaceProps {
   readingTransBatchProgressText?: string;
   /** 从错题本点击「回到原题」跳回时高亮定位的原题块 ID */
   highlightedQuestionBlockId?: string | null;
+  /** 写作 / 翻译 AI 考官精批状态（key: `${paperId}:writing` | `${paperId}:translation`） */
+  writingGrades?: Record<string, ExamWritingGradeResult>;
 }
 
 export interface ExamWorkspaceCallbacks {
@@ -1586,6 +1715,7 @@ export interface ExamWorkspaceCallbacks {
   onOpenMistakeBook?: () => void;
   onSelectPaper?: (paperId: string) => void;
   onOpenInWideWorkspace?: (paperId: string, section?: ExamPaperSectionId) => void;
+  onToggleAutoWideExam?: (enabled: boolean) => void;
   onOpenPaperListening?: (paperId: string, groupId?: string) => void;
   onOpenLocalNote?: (notePath: string) => void;
   onJumpSection?: (section: ExamPaperSectionId) => void;
@@ -1598,6 +1728,8 @@ export interface ExamWorkspaceCallbacks {
   onEnterDualListening?: () => void;
   onToggleEmbeddedPlay?: () => void;
   onStepEmbeddedAudio?: (deltaSec: number) => void;
+  onSeekEmbeddedAudio?: (timeSec: number) => void;
+  onStartFullListeningExam?: (paperId: string) => void;
   onDownloadTranscriptMarkdown?: (paperId: string) => void;
   onDownloadAudioOffline?: (paperId: string) => void;
   onAnswerObjective?: (questionNumber: number, answerKey: string) => void;
@@ -1637,6 +1769,16 @@ export interface ExamWorkspaceCallbacks {
   onSpeakWord?: (word: string) => void;
   onToggleAnswers?: (expanded: boolean) => void;
   onLookupSelection?: (term: string, contextSentence: string, rect?: DOMRect) => void;
+  /** 写作 / 翻译提交 AI 考官精批 */
+  onGradeExamWriting?: (
+    paperId: string,
+    kind: 'writing' | 'translation',
+    draftText: string,
+    promptText: string,
+    referenceText?: string
+  ) => void;
+  /** 将考官精批中的高分地道短语一键收入生词本 */
+  onQuickCollectExamPhrase?: (phrase: string, meaningZh: string, contextSentence?: string) => void;
 }
 
 /* ---------- 错题本与双向 Obsidian 块跳转 ---------- */

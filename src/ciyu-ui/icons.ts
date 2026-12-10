@@ -48,6 +48,7 @@ export type IconName =
   | 'link'
   | 'list'
   | 'arrow-left'
+  | 'arrow-right'
   | 'shield-alert'
   | 'skip-back'
   | 'skip-forward'
@@ -154,6 +155,8 @@ const ICON_PATHS: Record<IconName, string> = {
     '<line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/>',
   'arrow-left':
     '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+  'arrow-right':
+    '<path d="m12 5 7 7-7 7"/><path d="M5 12h14"/>',
   'shield-alert':
     '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
   'skip-back':

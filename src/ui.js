@@ -5,15 +5,20 @@ function splitBilingual(text) {
 
 function displayWord(entry, id, source, state) {
   const senses = entry.translation.split(/\r?\n/u).filter(Boolean);
+  const kind = isSentenceQuery(entry.term)
+    ? 'sentence' : /\s/u.test(entry.term) ? 'phrase' : 'word';
+  const rawSenses = [...senses, ...(entry.otherMeanings || [])].map((meaningZh, index) => ({
+    meaningZh, partOfSpeech: index === 0 ? entry.partOfSpeech : '',
+  }));
+  const rankedSenses = kind === 'word' && entry.context && typeof rankSensesByContext === 'function'
+    ? rankSensesByContext(entry.term, rawSenses, entry.context)
+    : rawSenses;
   return {
     id, term: entry.term,
-    kind: isSentenceQuery(entry.term)
-      ? 'sentence' : /\s/u.test(entry.term) ? 'phrase' : 'word',
+    kind,
     phonetic: entry.pronunciation,
     partsOfSpeech: entry.partOfSpeech ? [entry.partOfSpeech] : [],
-    senses: [...senses, ...(entry.otherMeanings || [])].map((meaningZh, index) => ({
-      meaningZh, partOfSpeech: index === 0 ? entry.partOfSpeech : '',
-    })),
+    senses: rankedSenses,
     derivatives: (entry.derivatives || []).map(text => {
       const [word, meaningZh] = splitBilingual(text);
       return { word, partOfSpeech: '', meaningZh };
@@ -29,6 +34,7 @@ function displayWord(entry, id, source, state) {
     }),
     forms: entry.forms || [], sourceSentence: entry.context, sourceNotePath: source || undefined, note: entry.note,
     audioClip: entry.audioClip || undefined,
+    examSourceLabel: entry.examSourceLabel || undefined,
     ...state,
   };
 }
@@ -51,6 +57,10 @@ class LookupSession {
     this.source = this.initialTarget?.source || '';
     this.context = clean(options.context, 1200);
     this.audioClip = normalizeAudioClip(options.audioClip);
+    this.examSourceLabel = clean(options.examSourceLabel || '', 80);
+    this.isStreaming = false;
+    this.sentenceBreakdown = null;
+    this.breakdownRequest = null;
     this.status = 'empty';
     this.expanded = true;
     this.runningActions = new Set();
@@ -231,6 +241,7 @@ class LookupSession {
 
   cancel() {
     this.request?.abort();
+    this.breakdownRequest?.abort();
     if (this.status !== 'loading') return;
     if (this.enrichment) {
       const { previous, provider } = this.enrichment;
@@ -262,6 +273,8 @@ class LookupSession {
       this.lookupTrail = [];
     }
     this.request?.abort();
+    this.breakdownRequest?.abort();
+    this.sentenceBreakdown = null;
     const request = new AbortController();
     this.request = request;
     this.query = term;
@@ -376,6 +389,16 @@ class LookupSession {
         const lineCache = this.plugin.sentenceLineCache || (this.plugin.sentenceLineCache = new Map());
         const lineModelScope = `${settings.model || ''}|${settings.cloudApi?.enabled ? settings.cloudApi.model : ''}`;
         let entry = cache?.get(key);
+        if (entry?.translation && typeof sanitizeTranslationOutput === 'function') {
+          const zhToEnCache = typeof isChineseSourceText === 'function' && isChineseSourceText(term);
+          const cleanedCached = sanitizeTranslationOutput(term, entry.translation, zhToEnCache);
+          if (typeof isValidTranslationOutput === 'function' && !isValidTranslationOutput(term, cleanedCached, zhToEnCache)) {
+            cache?.delete(key);
+            entry = null;
+          } else if (cleanedCached !== entry.translation) {
+            entry = { ...entry, translation: cleanedCached };
+          }
+        }
         let usedKeylessFallback = false;
 
         // 按行缓存秒出：多行选项/句子若全部命中历史单行译文，0ms 直接返回
@@ -392,7 +415,8 @@ class LookupSession {
             const onPartial = sentenceOnly
               ? partialZh => {
                 if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
-                this.resultProvider = cloudActive ? '云端整句翻译' : '本地整句翻译 · 生成中…';
+                this.isStreaming = true;
+                this.resultProvider = cloudActive ? '云端流式翻译 · 生成中…' : '本地流式翻译 · 生成中…';
                 this.entry = entryFields({ term, translation: partialZh, context });
                 this.status = 'success';
                 this.update();
@@ -418,9 +442,11 @@ class LookupSession {
             }
           }
         }
+        this.isStreaming = false;
+        this.sentenceBreakdown = null;
         if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
         cache?.set(key, entry);
-        if (cache?.size > 64) cache.delete(cache.keys().next().value);
+        if (cache?.size > 260) cache.delete(cache.keys().next().value);
         if (sentenceOnly && entry?.translation) {
           const srcLines = term.split('\n').map(l => l.trim()).filter(Boolean);
           const zhLines = entry.translation.split('\n').map(l => l.trim()).filter(Boolean);
@@ -429,6 +455,7 @@ class LookupSession {
             while (lineCache.size > 300) lineCache.delete(lineCache.keys().next().value);
           }
         }
+        this.plugin.savePersistentTranslationCacheDebounced?.();
         this.resultProvider = usedKeylessFallback
           ? '免 Key 在线整句翻译'
           : cloudActive
@@ -938,6 +965,8 @@ class LookupSession {
 
     this.clearPendingSuggestions();
     this.request?.abort();
+    this.breakdownRequest?.abort();
+    this.sentenceBreakdown = null;
     const request = new AbortController();
     this.request = request;
     this.checkingDictionary = true;
@@ -1167,9 +1196,77 @@ class LookupSession {
           pretestBlurGloss,
           wordWiseActive,
           isPlayingAudioClip,
+          isStreaming: Boolean(this.isStreaming),
+          sentenceBreakdown: this.sentenceBreakdown || null,
+          examSourceLabel: this.examSourceLabel || this.entry?.examSourceLabel || undefined,
         });
       })(),
+      todayHub: this.status === 'empty' && typeof this.plugin.computeTodayHub === 'function'
+        ? this.plugin.computeTodayHub()
+        : null,
     };
+  }
+
+  /**
+   * 方案 4d：长难句一键拆解（优先云端/本地 AI 精析，未连接模型时无缝 0ms 离线拆解）
+   */
+  async analyzeSentenceBreakdown() {
+    const sentence = clean(this.entry?.term || '', 1200);
+    if (!sentence) return;
+    this.breakdownRequest?.abort();
+    const req = new AbortController();
+    this.breakdownRequest = req;
+    const settings = this.plugin.settings;
+    const hasAi = Boolean(resolveCloudRoute(settings) || settings.inference || settings.model);
+    const vocabSet = new Set(this.plugin.cards.map(c => dictionaryKey(c.term || '')));
+
+    const runOffline = async () => {
+      let dictMap = null;
+      try {
+        const primaryPack = this.plugin.settings.dictionaryPacks?.[0] || 'common';
+        dictMap = await this.plugin.dictionaries?.load?.(primaryPack);
+      } catch {}
+      const syncLookup = word => {
+        const k = dictionaryKey(word);
+        const raw = dictMap instanceof Map ? dictMap.get(k) : dictMap?.[k];
+        if (!raw) return null;
+        const meaningZh = typeof compactDictGloss === 'function'
+          ? compactDictGloss(raw.t || raw.translation || '')
+          : String(raw.t || raw.translation || '').split(/\r?\n/u)[0];
+        if (!meaningZh) return null;
+        return {
+          word: raw.w || word,
+          phonetic: raw.p || raw.phonetic || '',
+          meaningZh,
+          inVocabulary: vocabSet.has(k),
+          examBoost: raw.tag ? 10 : 0,
+        };
+      };
+      return analyzeSentenceBreakdownOffline(sentence, syncLookup);
+    };
+
+    if (!hasAi) {
+      this.sentenceBreakdown = await runOffline();
+      this.update();
+      return;
+    }
+    this.sentenceBreakdown = { status: 'loading', source: 'ai', clauses: [], keyWords: [] };
+    this.update();
+    try {
+      const res = await analyzeSentenceBreakdownWithModel(settings, sentence, req.signal);
+      if (req.signal.aborted || this.plugin.lifecycle.signal.aborted || clean(this.entry?.term || '', 1200) !== sentence) return;
+      res.keyWords = (res.keyWords || []).map(kw => ({
+        ...kw,
+        inVocabulary: vocabSet.has(dictionaryKey(kw.word || '')),
+      }));
+      this.sentenceBreakdown = res;
+      this.update();
+    } catch (err) {
+      if (req.signal.aborted || clean(this.entry?.term || '', 1200) !== sentence) return;
+      // 模型暂不可用时自动降级到 0ms 离线拆解，绝不卡死用户
+      this.sentenceBreakdown = await runOffline();
+      this.update();
+    }
   }
 
   chooseTarget() {
@@ -1602,8 +1699,68 @@ class LookupSession {
           new Notice('已插入 ' + target.file.name, undoAction);
         }
       }),
+      onQuickCollect: displayed => this.runAction('quick_collect', displayed, async (entry, id) => {
+        const date = localDay();
+        const folder = this.plugin.settings.archiveFolder;
+        const payload = this.entryWithSelectedCountability(
+          this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
+        );
+        if (this.examSourceLabel && !payload.examSourceLabel) {
+          payload.examSourceLabel = this.examSourceLabel;
+        }
+        const key = duplicateKey(payload);
+        const alreadyInVocab = this.plugin.cards.some(c => duplicateKey(c) === key);
+        if (!alreadyInVocab) {
+          try { await this.plugin.addCard(payload, this.source); } catch {}
+        }
+        await this.plugin.archive(payload, this.source);
+        const currentHit = await this.plugin.findArchivedWord?.(payload.term);
+        this.saved = { id, date, folder, sig: this.currentArchiveAddonSig() };
+        if (currentHit) {
+          this.archivedMatch = {
+            date: currentHit.date,
+            notePath: currentHit.notePath,
+            term: currentHit.term,
+            blockId: currentHit.blockId,
+            line: currentHit.line,
+            isToday: currentHit.isToday,
+          };
+        }
+        this.update();
+        new Notice(
+          alreadyInVocab
+            ? `已更新「${payload.term}」至今日归档（生词本已有记录）`
+            : `已收词「${payload.term}」（生词本 + 今日归档）`
+        );
+      }),
+      onAnalyzeSentenceBreakdown: () => safeUi(() => this.analyzeSentenceBreakdown()),
+      onQuickCollectKeyword: (word, sourceSentence) => safeUi(async () => {
+        await this.plugin.quickAddSelection({
+          term: word,
+          context: sourceSentence || this.entry?.term || '',
+          view: this.plugin.noteView(),
+        });
+        this.update();
+      }),
+      onHubStartReview: () => safeUi(() => this.plugin.showStudy('review')),
+      onHubResumeExam: (paperId, section) => safeUi(async () => {
+        const ctrl = this.plugin.cet6Controller;
+        if (!ctrl) return;
+        await this.plugin.showStudy('exams');
+        await ctrl.openPaperReader(paperId);
+        if (section) ctrl.setActiveSection?.(section);
+      }),
+      onHubStartDueMistakes: () => safeUi(async () => {
+        const ctrl = this.plugin.cet6Controller;
+        if (!ctrl) return;
+        ctrl.setSubView?.('mistakes');
+        await this.plugin.showStudy('exams');
+      }),
       onAddToVocabulary: displayed => this.runAction('vocabulary', displayed, async entry => {
         const payload = this.entryWithSelectedCountability(this.entryWithSelectedMorphemes(entry));
+        if (this.examSourceLabel && !payload.examSourceLabel) {
+          payload.examSourceLabel = this.examSourceLabel;
+        }
         await this.plugin.addCard(payload, this.source);
         this.update();
         new Notice('已加入生词本。');
@@ -1743,6 +1900,7 @@ class SelectionPopup {
     if (!keepSession) {
       this.session.request?.abort();
       this.session.morphemeRequest?.abort();
+      this.session.breakdownRequest?.abort();
     }
     this.session.onUpdate = null;
     this.handle?.destroy();
@@ -1804,7 +1962,10 @@ class SelectionPopup {
       this.plugin.closeSelection(false);
       return safeUi(() => this.plugin.showStudy('settings'));
     });
-    const cardProps = { ...props, entry: props.result, visible: true };
+    const miniBarActive = this.miniBarMode !== undefined
+      ? this.miniBarMode
+      : Boolean(this.plugin.settings.miniPeekBar);
+    const cardProps = { ...props, entry: props.result, visible: true, miniBarMode: miniBarActive };
     const mount = !this.handle;
     if (mount) {
       this.success = success;
@@ -1814,6 +1975,16 @@ class SelectionPopup {
           onClose: () => this.plugin.closeSelection(),
           onPinToSidebar: () => this.pinToSidebar(),
           onDragMove: pos => { this.draggedPos = pos; },
+          onToggleMiniBarMode: nextMini => {
+            this.miniBarMode = Boolean(nextMini);
+            this.plugin.commitDebounced?.(draft => {
+              draft.settings.miniPeekBar = Boolean(nextMini);
+            }, [], 350);
+            this.place();
+            if (typeof this.window?.requestAnimationFrame === 'function') {
+              this.window.requestAnimationFrame(() => this.place());
+            }
+          },
         });
         this.host = this.handle.element;
       } else {
@@ -2421,6 +2592,7 @@ class StudyView extends ItemView {
 
   async onClose() {
     this.lookupSession.request?.abort();
+    this.lookupSession.breakdownRequest?.abort();
     this.lookupSession.onUpdate = null;
     this.handle?.destroy();
     this.handle = null;
@@ -2447,6 +2619,20 @@ class StudyView extends ItemView {
     this.tab = tab;
     if (tab === 'exams') void this.plugin.cet6Controller?.syncVaultFiles().catch(() => {});
     this.refresh(tab === 'archive' ? ['archive'] : []);
+  }
+
+  /**
+   * 方案 10：将顽固词 Top 5 直接拉入专项狙击复习队列（即使尚未到期也可立刻回炉重测）
+   */
+  startCustomReviewQueue(cards = []) {
+    if (!Array.isArray(cards) || !cards.length) return;
+    this.tab = 'review';
+    this.reviewCard = null;
+    this.revealed = false;
+    this.ratings = [];
+    this.relearnQueue = cards.map(c => ({ id: c.id, afterCount: 0 }));
+    this.effortFeedback = `已开启顽固词专项狙击（共 ${cards.length} 词），逐个攻克！`;
+    this.refresh();
   }
 
   refresh(panels = []) {
@@ -2595,7 +2781,9 @@ class StudyView extends ItemView {
           sourceSentence: this.reviewMode === 'cloze' ? sentence?.sentence || '' : card.context || '',
           maskedSentence: sentence?.masked || '',
           contextStage: sentence?.stage || 'anchor',
-          contextSourceLabel: sentence?.sourceLabel || '',
+          contextSourceLabel: card.examSourceLabel
+            ? `真题原句 · ${card.examSourceLabel}`
+            : (sentence?.sourceLabel || ''),
           sourceNotePath: card.source,
           sourceNoteTitle: card.source?.split('/').pop(),
           audioClip: cardClip || undefined,
@@ -2706,6 +2894,25 @@ class StudyView extends ItemView {
               jumpedEntryId: this.plugin.archiveReturnTarget.jumpedEntryId,
             }
           : null,
+        weeklyReport: (() => {
+          if (typeof computeWeeklyInsightReport !== 'function') return null;
+          if (this.tab !== 'archive' && this._cachedWeeklyReport !== undefined) {
+            return this._cachedWeeklyReport;
+          }
+          const cardsRef = this.plugin.cards;
+          const mistakesRef = this.plugin.data?.mistakes;
+          if (
+            this._cachedWeeklyReport !== undefined &&
+            this._cachedWeeklyCardsRef === cardsRef &&
+            this._cachedWeeklyMistakesRef === mistakesRef
+          ) {
+            return this._cachedWeeklyReport;
+          }
+          this._cachedWeeklyCardsRef = cardsRef;
+          this._cachedWeeklyMistakesRef = mistakesRef;
+          this._cachedWeeklyReport = computeWeeklyInsightReport(this.plugin.data);
+          return this._cachedWeeklyReport;
+        })(),
       },
       dictionaryKey: JSON.stringify([
         this.plugin.settings.dictionaryPacks,
@@ -2746,9 +2953,18 @@ class StudyView extends ItemView {
       this.show('settings');
     };
     const lookup = {};
-    for (const [event, original] of Object.entries(this.lookupSession.callbacks(openModelSettings))) {
+    let cachedSessionRef = null;
+    let cachedSessionCbs = null;
+    const getSessionCbs = () => {
+      if (cachedSessionRef !== this.lookupSession || !cachedSessionCbs) {
+        cachedSessionRef = this.lookupSession;
+        cachedSessionCbs = this.lookupSession.callbacks(openModelSettings);
+      }
+      return cachedSessionCbs;
+    };
+    for (const [event, original] of Object.entries(getSessionCbs())) {
       if (!original) continue;
-      lookup[event] = (...args) => this.lookupSession.callbacks(openModelSettings)[event](...args);
+      lookup[event] = (...args) => getSessionCbs()[event]?.(...args);
     }
     return {
       onTabChange: tab => {
@@ -2769,9 +2985,9 @@ class StudyView extends ItemView {
         if (typeof applySavedRightSidebarWidth === 'function') {
           applySavedRightSidebarWidth(this.app, widthPx);
         }
-        await this.plugin.commit(draft => {
+        this.plugin.commitDebounced?.(draft => {
           draft.settings.sidebarWidthPx = Math.round(widthPx);
-        }, []);
+        }, [], 300);
       }),
       onCollapseSidebar: () => safeUi(() => {
         this.plugin.ipadPencil?.hidePeekCard?.();
@@ -2804,16 +3020,16 @@ class StudyView extends ItemView {
       ...(this.plugin.cet6Controller ? {
         onExamSubViewChange: subView => {
           const ctrl = this.plugin.cet6Controller;
-          ctrl.subView = subView;
-          if (subView === 'index') ctrl.workspaceMode = 'index';
           if (subView === 'paper') {
-            ctrl.workspaceMode = 'paper';
-            void ctrl.ensurePaperLoaded(ctrl.activePaperId);
+            void ctrl.openPaperReader(ctrl.activePaperId);
+            return;
           }
           if (subView === 'listening') {
             void ctrl.openListeningSelfCheck(ctrl.activePaperId);
             return;
           }
+          ctrl.subView = subView;
+          if (subView === 'index') ctrl.workspaceMode = 'index';
           ctrl.notify();
         },
         examBank: this.plugin.cet6Controller.examBankCallbacks(),
@@ -2992,6 +3208,7 @@ class StudyView extends ItemView {
         onGoToVocabulary: () => this.show('vocabulary'),
       },
       archive: {
+        onStartStubbornReview: cardIds => safeUi(() => this.plugin.startStubbornReviewSession(cardIds)),
         onOpenArchiveNote: (_, path) => openSource(path),
         onSelectEntry: (_, path, id) => {
           const item = this.groups.find(group => group.notePath === path)?.entries.find(entry => entry.id === id);

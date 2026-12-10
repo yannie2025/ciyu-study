@@ -148,8 +148,17 @@ export function createCiyuSidebar(
     callbacks.onTabChange?.(lastStudyTab);
   });
 
+  const backFromExamFocusBtn = el('button', 'ciyu-nav-back-btn');
+  backFromExamFocusBtn.type = 'button';
+  backFromExamFocusBtn.setAttribute('aria-label', '退出专注做题，返回题库');
+  backFromExamFocusBtn.append(createIcon('arrow-left', 'sm'), el('span', undefined, '题库'));
+  backFromExamFocusBtn.hidden = true;
+  backFromExamFocusBtn.addEventListener('click', () => {
+    callbacks.onExamSubViewChange?.('bank');
+  });
+
   const navTitleEl = el('h1', 'ciyu-nav-large-title', NAV_TITLES[props.activeTab] ?? '词屿');
-  titleGroup.append(backFromSettingsBtn, navTitleEl);
+  titleGroup.append(backFromSettingsBtn, backFromExamFocusBtn, navTitleEl);
 
   const rightTools = el('div', 'ciyu-brand-tools');
 
@@ -247,12 +256,13 @@ export function createCiyuSidebar(
         ],
       },
       {
-        title: '选词填空心流 & 听力精听',
+        title: '阅读键盘流 & 听力精听',
         rows: [
-          ['A – O', '选词填空直接填入当前空并跳下一空'],
-          ['← / → / Tab', '选词切上一空/下一空 · 精听快退快进 5 秒'],
-          ['Backspace / Enter', '清空当前空 / 填满后直接核对判分'],
-          ['R / L / C / [ ]', '精听重听本组 / 单句循环 / 显隐译文 / 调倍速'],
+          ['A – O / ← →', '选词填空直填自动跳下一空 · 切换空位'],
+          ['A – P / ↑ ↓', '段落匹配直选段落字母 · 上下切题'],
+          ['A – D / 1 – 4 / ↑ ↓', '仔细阅读直选选项 · 上下切题'],
+          ['Backspace / Enter', '清空当前题 · 填满后直接核对判分'],
+          ['Space / ← → / R / L / [ ]', '精听播放暂停 / 快进退 5 秒 / 重听 / 单句循环 / 调倍速'],
           ['右键选项或空格', '考场排除法（划掉干扰项或清空空格）'],
         ],
       },
@@ -1031,6 +1041,27 @@ export function createCiyuSidebar(
   root.append(touchResizer, header, body, bottomDock);
 
   const tabScrollTops: Partial<Record<string, number>> = {};
+  const scrollKeyFor = (p: CiyuSidebarProps): string => {
+    const inSet = p.activeTab === 'settings' || p.activeTab === 'dictionaries';
+    if (inSet) return 'settings';
+    if (p.activeTab !== 'exams') return p.activeTab;
+    const sub = p.examSubView ?? 'bank';
+    const wideDual =
+      Boolean(p.examWorkspace?.isWideOpen || p.listening?.isWideOpen) &&
+      sub === 'paper' &&
+      Boolean(p.examWorkspace?.activePaper);
+    return wideDual ? `exams:companion:${p.examWorkspace?.activePaper?.paperId ?? ''}` : `exams:${sub}`;
+  };
+  let activeScrollKey = scrollKeyFor(props);
+  let restoringScrollUntil = 0;
+  body.addEventListener(
+    'scroll',
+    () => {
+      if (Date.now() < restoringScrollUntil) return;
+      tabScrollTops[activeScrollKey] = body.scrollTop;
+    },
+    { passive: true }
+  );
 
   const STUDY_TAB_ORDER: ReadonlyArray<CiyuSidebarProps['activeTab']> = [
     'lookup',
@@ -1129,8 +1160,34 @@ export function createCiyuSidebar(
 
     const inSettings = props.activeTab === 'settings' || props.activeTab === 'dictionaries';
     if (!inSettings) lastStudyTab = props.activeTab;
+    const examSubViewNow: ExamSubViewId = props.examSubView ?? 'bank';
+    const hasRichExamsNow = Boolean(
+      props.examBank || props.examWorkspace || props.listening || props.mistakes
+    );
+    const wideOpenDualPaperNow =
+      props.activeTab === 'exams' &&
+      hasRichExamsNow &&
+      Boolean(props.examWorkspace?.isWideOpen || props.listening?.isWideOpen) &&
+      examSubViewNow === 'paper' &&
+      Boolean(props.examWorkspace?.activePaper);
+    const wideOpenNonListeningNow =
+      props.activeTab === 'exams' &&
+      hasRichExamsNow &&
+      Boolean(props.listening?.isWideOpen) &&
+      examSubViewNow !== 'listening' &&
+      !wideOpenDualPaperNow;
+    // 单栏沉浸做题 / 精听专注模式：收起冗余的底部 5 格 Dock 与二级分段栏，释放正文阅读视野
+    const examFocusMode =
+      props.activeTab === 'exams' &&
+      hasRichExamsNow &&
+      !wideOpenDualPaperNow &&
+      !wideOpenNonListeningNow &&
+      ((examSubViewNow === 'paper' && Boolean(props.examWorkspace?.activePaper)) ||
+        (examSubViewNow === 'listening' && Boolean(props.listening?.paperId)));
+
     backFromSettingsBtn.hidden = !inSettings;
-    header.dataset.pushed = String(inSettings);
+    backFromExamFocusBtn.hidden = !examFocusMode;
+    header.dataset.pushed = String(inSettings || examFocusMode);
     // 桌面端默认把「精读锁」收进 ••• 菜单减轻顶栏噪声；移动端/iPadOS 或已开启精读锁时顶栏直显
     readingLockBtn.hidden = inSettings || (!props.settings.isMobile && !lockOn);
     shortcutQuickBtn.hidden = inSettings || Boolean(props.settings.isMobile);
@@ -1138,36 +1195,30 @@ export function createCiyuSidebar(
       props.activeTab === 'review' &&
       props.review.status === 'active' &&
       Boolean(props.review.revealed);
-    // 二级页面（设置）及复习揭晓评分区由下方操作条优雅接管，彻底消除双底栏重叠与死区
-    bottomDock.hidden = inSettings || reviewTakeover;
-    root.classList.toggle('ciyu-dock-hidden', inSettings || reviewTakeover);
-    navTitleEl.textContent = NAV_TITLES[props.activeTab] ?? '词屿';
+    // 二级页面（设置）、复习揭晓评分区及单栏专注做题/精听模式由正文接管底部，彻底消除多层横条堆叠
+    const hideDock = inSettings || reviewTakeover || examFocusMode;
+    bottomDock.hidden = hideDock;
+    root.classList.toggle('ciyu-dock-hidden', hideDock);
+    navTitleEl.textContent = examFocusMode
+      ? examSubViewNow === 'listening'
+        ? '精听'
+        : '做题'
+      : (NAV_TITLES[props.activeTab] ?? '词屿');
+
+    const nextScrollKey = scrollKeyFor(props);
+    const scrollContextChanged = Boolean(previous && nextScrollKey !== activeScrollKey);
+    if (scrollContextChanged) {
+      tabScrollTops[activeScrollKey] = body.scrollTop;
+      activeScrollKey = nextScrollKey;
+    }
 
     if (!previous || previous.activeTab !== props.activeTab || previous.dueTodayCount !== props.dueTodayCount) {
-      if (previous && previous.activeTab !== props.activeTab) {
-        const prevPanelId =
-          previous.activeTab === 'settings' || previous.activeTab === 'dictionaries'
-            ? 'settings'
-            : previous.activeTab;
-        tabScrollTops[prevPanelId] = body.scrollTop;
-      }
       const navFocused = navHandle.element.contains(root.ownerDocument.activeElement);
       navHandle.update({ activeTab: props.activeTab, dueTodayCount: props.dueTodayCount });
       if (navFocused) navHandle.element.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       const visiblePanelId = inSettings ? 'settings' : props.activeTab;
       for (const tabId of Object.keys(panelMap) as Array<keyof typeof panelMap>) {
         panelMap[tabId].hidden = tabId !== visiblePanelId;
-      }
-      if (previous && previous.activeTab !== props.activeTab) {
-        // 进入设置页或复习页始终置顶；其余学习页按 Tab 独立恢复原滚动位
-        const savedScroll =
-          visiblePanelId === 'settings' || visiblePanelId === 'review'
-            ? 0
-            : (tabScrollTops[visiblePanelId] ?? 0);
-        body.scrollTop = savedScroll;
-        window.requestAnimationFrame(() => {
-          body.scrollTop = savedScroll;
-        });
       }
     }
 
@@ -1198,7 +1249,7 @@ export function createCiyuSidebar(
       openExams.hidden = !examsAvailable;
       openLastExam.hidden = !props.lastExamAvailable;
       localIndex.hidden = !props.cet6IndexAvailable;
-      examsDescription.textContent = '下载四级（18 套）与六级（15 套）历年真题，并在目标文件夹生成索引。';
+      examsDescription.textContent = '下载四级（21 套）与六级（21 套）历年真题，并在目标文件夹生成索引。';
 
       const subView: ExamSubViewId = props.examSubView ?? 'bank';
       const hasRichExams = Boolean(
@@ -1216,7 +1267,7 @@ export function createCiyuSidebar(
         !wideOpenDualPaper;
       legacyExamsCard.hidden = hasRichExams;
       wideCompanionCard.hidden = !wideOpenNonListening;
-      examSubNav.hidden = !hasRichExams || wideOpenNonListening || wideOpenDualPaper;
+      examSubNav.hidden = !hasRichExams || wideOpenNonListening || wideOpenDualPaper || examFocusMode;
 
       if (wideOpenDualPaper && props.examWorkspace) {
         if (examBankHandle) examBankHandle.element.hidden = true;
@@ -1425,6 +1476,22 @@ export function createCiyuSidebar(
       }
     } else if (previous.settings !== props.settings) {
       dirtyPanels.add('settings');
+    }
+
+    // 切页签或切题库子视图后，在全部子面板（含查词/生词/归档/题库）完成 DOM 更新后再精准恢复滚动位置
+    if (scrollContextChanged) {
+      const savedScroll =
+        visiblePanelId === 'settings' || visiblePanelId === 'review'
+          ? 0
+          : (tabScrollTops[activeScrollKey] ?? 0);
+      restoringScrollUntil = Date.now() + 180;
+      body.scrollTop = savedScroll;
+      window.requestAnimationFrame(() => {
+        body.scrollTop = savedScroll;
+        window.requestAnimationFrame(() => {
+          body.scrollTop = savedScroll;
+        });
+      });
     }
   }
 

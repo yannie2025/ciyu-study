@@ -76,6 +76,7 @@ const DEFAULT_SETTINGS = {
   wordWiseKnownWords: [],
   desktopAltHoverPeek: true,
   pretestBlurVocabGloss: false,
+  autoWideExam: false,
   colorTheme: 'system',
   customTheme: { accent: '#007aff', canvasBg: '#f2f2f7', surfaceBg: '#ffffff', textPrimary: '#1c1c1e' },
   studyTypography: { preset: 'memory-editorial', termSize: 16, bodySize: 14, lineHeight: 1.65 },
@@ -164,6 +165,9 @@ function entryFields(raw = {}) {
   }
   const audioClip = normalizeAudioClip(raw.audioClip);
   if (audioClip) result.audioClip = audioClip;
+  if (typeof raw.examSourceLabel === 'string' && raw.examSourceLabel.trim()) {
+    result.examSourceLabel = clean(raw.examSourceLabel, 80);
+  }
   return result;
 }
 
@@ -196,6 +200,8 @@ function initialData(raw) {
   if (!Array.isArray(settings.wordWiseKnownWords)) settings.wordWiseKnownWords = [];
   if (typeof settings.desktopAltHoverPeek !== 'boolean') settings.desktopAltHoverPeek = true;
   if (typeof settings.pretestBlurVocabGloss !== 'boolean') settings.pretestBlurVocabGloss = false;
+  if (typeof settings.autoWideExam !== 'boolean') settings.autoWideExam = false;
+  if (typeof settings.miniPeekBar !== 'boolean') settings.miniPeekBar = true;
   return {
     version: 1,
     settings,
@@ -1767,4 +1773,473 @@ function extractMarkdownVocabEntries(content, filePath = '') {
       term: item.term,
       translation: item.meaningZh,
     }));
+}
+
+/**
+ * 方案 4c：语境智能标亮「本句义」（0ms 纯离线语法帧 + 高频四六级多义搭配推断）
+ * 传入单词、释义数组（{ partOfSpeech, meaningZh }[]）与来源句，自动将最贴合本句语境的义项置顶并标亮。
+ */
+const CONTEXT_COLLOCATION_RULES = [
+  { word: 'address', pattern: /\b(issue|problem|concern|challenge|crisis|need|gap|shortage|inequality|matter|question|threat|risk)s?\b/iu, zhRe: /处理|解决|应对|着手/u, reason: '搭配宾语：处理/解决' },
+  { word: 'address', pattern: /\b(audience|crowd|meeting|conference|public|nation|parliament|gathering|class)\b/iu, zhRe: /演讲|致辞|讲话|向.+发表/u, reason: '搭配听众：发表演说' },
+  { word: 'run', pattern: /\b(company|business|shop|store|school|program|campaign|system|factory|restaurant|hotel|service)s?\b/iu, zhRe: /经营|管理|运行|开办/u, reason: '搭配机构/系统：经营/运行' },
+  { word: 'charge', pattern: /\b(fee|price|money|dollar|yuan|extra|rent|rate|cost|interest)s?\b/iu, zhRe: /收费|要价|索价/u, reason: '搭配费用：收费/要价' },
+  { word: 'charge', pattern: /\b(battery|phone|device|car|vehicle|laptop)s?\b/iu, zhRe: /充电/u, reason: '搭配设备：充电' },
+  { word: 'charge', pattern: /\b(with|crime|murder|fraud|theft|offense|court|police|suspect)\b/iu, zhRe: /指控|控告|起诉/u, reason: '搭配法律语境：指控' },
+  { word: 'bank', pattern: /\b(river|stream|lake|canal|water|muddy|steep|opposite)\b/iu, zhRe: /岸|河岸|堤/u, reason: '搭配水域：河岸/堤岸' },
+  { word: 'subject', pattern: /\bto\b/iu, zhRe: /易受|受制|服从|使遭受|取决于/u, reason: '固定搭配 subject to' },
+  { word: 'present', pattern: /\b(evidence|data|report|idea|challenge|problem|opportunity|view|argument|case|findings)\b/iu, zhRe: /呈现|提出|展现|带来/u, reason: '搭配抽象宾语：呈现/提出' },
+  { word: 'conduct', pattern: /\b(research|survey|study|experiment|interview|investigation|test|analysis|business)e?s?\b/iu, zhRe: /进行|实施|开展/u, reason: '搭配研究/调查：进行/实施' },
+  { word: 'account', pattern: /\bfor\b/iu, zhRe: /占|解释|说明|导致/u, reason: '固定搭配 account for' },
+  { word: 'observe', pattern: /\b(rule|law|tradition|custom|holiday|festival|regulation|silence)s?\b/iu, zhRe: /遵守|奉行|庆祝/u, reason: '搭配规则/传统：遵守' },
+  { word: 'maintain', pattern: /\bthat\b/iu, zhRe: /主张|坚持认为|声称/u, reason: '后接 that 从句：主张/坚持认为' },
+  { word: 'appreciate', pattern: /\b(value|importance|significance|complexity|that|how|what)\b/iu, zhRe: /理解|意识到|体会|领会/u, reason: '搭配认知语境：意识到/理解' },
+  { word: 'compromise', pattern: /\b(safety|quality|health|security|integrity|privacy|standard)s?\b/iu, zhRe: /损害|危及|降低/u, reason: '搭配安全/质量：危及/损害' },
+  { word: 'discipline', pattern: /\b(academic|scientific|field|branch|subject|cross|inter|various|different)\b/iu, zhRe: /学科|科目/u, reason: '学术语境：学科' },
+  { word: 'consume', pattern: /\b(energy|time|resource|power|fuel|electricity|water)s?\b/iu, zhRe: /消耗|耗费/u, reason: '搭配资源/能源：消耗' },
+  { word: 'project', pattern: /\b(growth|increase|decline|rise|fall|rate|figure|sales|future|by \d{4})\b/iu, zhRe: /预测|预计|规划/u, reason: '数据趋势语境：预测/预计' },
+  { word: 'yield', pattern: /\b(result|profit|crop|data|benefit|return|insight|outcome|fruit)s?\b/iu, zhRe: /产生|带来|出产/u, reason: '搭配结果/收益：产生/带来' },
+  { word: 'harbor', pattern: /\b(doubt|hope|fear|resentment|suspicion|grudge|ambition|feeling)s?\b/iu, zhRe: /怀有|心怀|抱有/u, reason: '搭配情绪：怀有/抱有' },
+  { word: 'arrest', pattern: /\b(growth|spread|development|decline|process|disease)\b/iu, zhRe: /阻止|抑制|延缓/u, reason: '搭配进程/扩散：阻止/抑制' },
+  { word: 'digest', pattern: /\b(information|news|fact|idea|report|knowledge|data|concept)s?\b/iu, zhRe: /理解|消化|领会/u, reason: '搭配信息：理解/消化' },
+  { word: 'champion', pattern: /\b(cause|right|reform|policy|idea|equality|freedom|movement)s?\b/iu, zhRe: /拥护|倡导|捍卫|支持/u, reason: '搭配事业/权利：倡导/捍卫' },
+  { word: 'coin', pattern: /\b(term|phrase|word|expression|slogan|name)s?\b/iu, zhRe: /创造|杜撰|铸造/u, reason: '搭配词语：创造(新词)' },
+];
+
+function inferContextPosForWord(term, context) {
+  const cleanTerm = String(term || '').trim().toLowerCase();
+  const ctx = String(context || '').trim();
+  if (!cleanTerm || !ctx || /\s/u.test(cleanTerm) || cleanTerm.length < 2) return null;
+  const escaped = cleanTerm.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
+  const wordRe = new RegExp(`\\b(${escaped}(?:s|es|ed|d|ing|er|est|ly)?)\\b`, 'iu');
+  const m = wordRe.exec(ctx);
+  if (!m) return null;
+  const matchedForm = m[1].toLowerCase();
+  const before = ctx.slice(Math.max(0, m.index - 42), m.index).trim();
+  const after = ctx.slice(m.index + matchedForm.length, Math.min(ctx.length, m.index + matchedForm.length + 42)).trim();
+  const prevWord = (before.match(/([A-Za-z']+)$/u)?.[1] || '').toLowerCase();
+  const nextWord = (after.match(/^([A-Za-z']+)/u)?.[1] || '').toLowerCase();
+
+  // 显式动词不定式 / 情态动词 / 助动词前导
+  if (['to', 'will', 'would', 'can', 'could', 'shall', 'should', 'may', 'might', 'must', 'do', 'does', 'did', "don't", "doesn't", "didn't", "won't", "can't"].includes(prevWord)) {
+    if (prevWord !== 'to' || !/^(?:the|a|an|this|that|my|your|his|her|its|our|their)$/u.test(nextWord) || nextWord) {
+      return { pos: 'v', reason: `本句作动词（${prevWord} ${matchedForm}）` };
+    }
+  }
+  // 动词过去分词 / 进行时 / 后面紧跟限定词宾语
+  if (['has', 'have', 'had'].includes(prevWord) && /(?:ed|en)$/u.test(matchedForm)) {
+    return { pos: 'v', reason: `本句作动词（${prevWord} ${matchedForm}）` };
+  }
+  if (/^(?:the|a|an|this|that|these|those|my|your|his|her|its|our|their|some|any|such)$/u.test(nextWord) &&
+      !['a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'of', 'in', 'on', 'at', 'with', 'for', 'by', 'from'].includes(prevWord)) {
+    return { pos: 'v', reason: `本句作及物动词（${matchedForm} ${nextWord}…）` };
+  }
+  // 副词前导 + 形容词
+  if (['very', 'quite', 'rather', 'extremely', 'highly', 'more', 'most', 'so', 'too', 'remarkably', 'particularly', 'especially', 'relatively'].includes(prevWord)) {
+    return { pos: 'adj', reason: `本句作形容词（${prevWord} ${matchedForm}）` };
+  }
+  // 冠词 / 介词 / 数量词前导 -> 名词（除非后面紧跟名词作定语形容词）
+  if (['a', 'an', 'the', 'this', 'that', 'these', 'those', 'my', 'your', 'his', 'her', 'its', 'our', 'their', 'every', 'each', 'many', 'several', 'few', 'various'].includes(prevWord)) {
+    if (/^(?:of|in|on|at|to|for|with|from|by|is|are|was|were|has|have|had|that|which|who|and|or|,|\.|$)/iu.test(after.replace(/^\s+/u, ''))) {
+      return { pos: 'n', reason: `本句作名词（${prevWord} ${matchedForm}）` };
+    }
+  }
+  return null;
+}
+
+function normalizePosBucketShort(rawPos) {
+  const p = String(rawPos || '').trim().toLowerCase().replace(/\.$/u, '');
+  if (!p) return '';
+  if (p === 'n' || p === 'noun' || p.startsWith('n/')) return 'n';
+  if (p === 'v' || p === 'vt' || p === 'vi' || p === 'verb' || p.startsWith('v/')) return 'v';
+  if (p === 'adj' || p === 'a' || p === 'adjective') return 'adj';
+  if (p === 'adv' || p === 'adverb') return 'adv';
+  return p;
+}
+
+function rankSensesByContext(term, senses, context) {
+  if (!Array.isArray(senses) || senses.length < 2) return senses || [];
+  const cleanTerm = String(term || '').trim().toLowerCase();
+  const ctx = String(context || '').trim();
+  if (!cleanTerm || !ctx || ctx.length < 10) return senses;
+
+  // 1. 优先检查高频真题多义搭配规则
+  let matchIdx = -1;
+  let matchReason = '';
+  for (const rule of CONTEXT_COLLOCATION_RULES) {
+    if (rule.word !== cleanTerm) continue;
+    if (!rule.pattern.test(ctx)) continue;
+    const foundIdx = senses.findIndex(s => rule.zhRe.test(String(s.meaningZh || '')));
+    if (foundIdx >= 0) {
+      matchIdx = foundIdx;
+      matchReason = rule.reason;
+      break;
+    }
+  }
+
+  // 2. 退回语法帧词性推断（v. / n. / adj.）
+  if (matchIdx < 0) {
+    const inferred = inferContextPosForWord(cleanTerm, ctx);
+    if (inferred) {
+      const targetPos = inferred.pos;
+      const foundIdx = senses.findIndex(s => {
+        const explicitPos = normalizePosBucketShort(s.partOfSpeech);
+        if (explicitPos === targetPos) return true;
+        const prefixMatch = String(s.meaningZh || '').match(/^\s*([a-z]{1,4})\.\s*/iu);
+        if (prefixMatch && normalizePosBucketShort(prefixMatch[1]) === targetPos) return true;
+        return false;
+      });
+      if (foundIdx >= 0) {
+        matchIdx = foundIdx;
+        matchReason = inferred.reason;
+      }
+    }
+  }
+
+  if (matchIdx < 0) return senses;
+  const best = {
+    ...senses[matchIdx],
+    isContextMatch: true,
+    contextReason: matchReason || '本句语境义',
+  };
+  return [
+    best,
+    ...senses.filter((_, i) => i !== matchIdx),
+  ];
+}
+
+/**
+ * 方案 4d：0ms 离线长难句结构拆解（无 AI 模型时也可即时标出从句结构与核心考纲词）
+ */
+const CLAUSE_MARKER_DEFS = [
+  { re: /\b(although|though|even though|whereas|while)\b/iu, role: '让步 / 对比状语从句', note: '引导转折或对比关系，先读主句核心结论' },
+  { re: /\b(because|since|as long as|given that|now that)\b/iu, role: '原因 / 条件状语从句', note: '说明主句发生的原因或前提条件' },
+  { re: /\b(unless|if|provided that|in case)\b/iu, role: '条件状语从句', note: '限定主句成立的前提条件' },
+  { re: /\b(when|whenever|before|after|until|once)\b/iu, role: '时间状语从句', note: '交代动作发生的时间背景' },
+  { re: /\b(which|who|whom|whose|where)\b/iu, role: '定语从句（修饰先行词）', note: '补充说明前面名词的特征，阅读时可先跳过找主句谓语' },
+  { re: /\b(that)\b/iu, role: '宾语 / 定语 / 同位语从句', note: '紧跟动词多为宾语从句，紧跟名词多为修饰或解释内容' },
+];
+
+const BREAKDOWN_STOPWORDS = new Set([
+  'the','and','that','this','with','from','have','were','been','will','would','could','should','about','there','their','which','while','where','when','what','they','them','these','those','into','over','after','before','under','between','through','during','without','within','against','because','although','though','since','until','unless','however','therefore','moreover','furthermore','people','other','more','most','some','many','much','very','also','just','only','even','still','than','then','such','both','each','every','does','doing','done','make','made','take','took','give','gave','find','found','come','came','know','knew','think','thought','become','became','being','having','using','often','always','never','sometimes','around','about','above','below','across','along','among','around','behind','beside','beyond','toward','towards','whether','rather','quite','really','actually','simply','already','almost','enough','either','neither','whose','whom','itself','himself','herself','themselves','ourselves','yourself',
+]);
+
+function analyzeSentenceBreakdownOffline(sentence, lookupWordSyncFn = null) {
+  const text = clean(sentence, 1200);
+  if (!text) {
+    return { status: 'error', source: 'offline', clauses: [], keyWords: [], errorMessage: '暂无可拆解的英文句子。' };
+  }
+  // 按逗号/分号/从句引导词切分可读意群
+  const rawChunks = text
+    .split(/(?=[,;:])|\s+(?=(?:although|though|even though|whereas|while|because|since|unless|which|who|whom|whose|where|when|however|therefore)\b)/iu)
+    .map(c => c.replace(/^[,;:]\s*/u, '').trim())
+    .filter(c => c.length >= 4);
+
+  const clauses = [];
+  let trunkEn = '';
+  for (const chunk of rawChunks) {
+    let matchedDef = null;
+    for (const def of CLAUSE_MARKER_DEFS) {
+      if (new RegExp(`^${def.re.source}`, 'iu').test(chunk)) {
+        matchedDef = def;
+        break;
+      }
+    }
+    if (!matchedDef && !trunkEn && chunk.split(/\s+/u).length >= 3) {
+      trunkEn = chunk;
+      clauses.push({ role: '句子主干', text: chunk, note: '承载核心主谓宾信息，优先抓住这里' });
+    } else if (matchedDef) {
+      clauses.push({ role: matchedDef.role, text: chunk, note: matchedDef.note });
+    } else {
+      clauses.push({ role: '补充意群 / 修饰成分', text: chunk, note: '补充细节、状语或并列延续内容' });
+    }
+  }
+  if (!trunkEn && rawChunks.length > 0) {
+    trunkEn = rawChunks[0];
+  }
+
+  // 提取核心生词（去停用词，按词长与词典命中优先）
+  const tokens = Array.from(new Set(
+    (text.match(/[A-Za-z][A-Za-z'-]{4,}/gu) || [])
+      .map(w => w.replace(/^'+|'+$/gu, ''))
+      .filter(w => w.length >= 5 && !BREAKDOWN_STOPWORDS.has(w.toLowerCase()))
+  ));
+  const keyWords = [];
+  if (typeof lookupWordSyncFn === 'function') {
+    const scored = [];
+    for (const w of tokens) {
+      const info = lookupWordSyncFn(w);
+      if (info && info.meaningZh) {
+        scored.push({
+          word: info.word || w,
+          phonetic: info.phonetic || undefined,
+          meaningZh: info.meaningZh,
+          inVocabulary: Boolean(info.inVocabulary),
+          score: (info.examBoost || 0) + Math.min(w.length, 14),
+        });
+      }
+    }
+    scored.sort((a, b) => b.score - a.score);
+    for (const item of scored.slice(0, 5)) {
+      keyWords.push({
+        word: item.word,
+        phonetic: item.phonetic,
+        meaningZh: item.meaningZh,
+        inVocabulary: item.inVocabulary,
+      });
+    }
+  }
+
+  const subCount = clauses.filter(c => c.role.includes('从句')).length;
+  const grammarTip = subCount > 0
+    ? `本句包含 ${subCount} 处从句/修饰结构：阅读时先抓「句子主干」，再把从句当作修饰块顺译。配置云端或本地 AI 模型后可获得更精准的逐词主谓宾精解。`
+    : '本句以并列/意群推进为主，按意群顺序直译即可。配置 AI 模型后可进一步精析语法细节。';
+
+  return {
+    status: 'ready',
+    source: 'offline',
+    trunkEn: trunkEn || text,
+    trunkZh: '',
+    clauses: clauses.slice(0, 6),
+    keyWords,
+    grammarTip,
+  };
+}
+
+/**
+ * 方案 8：0ms 离线写作/翻译自检诊断（无 AI 模型时也可即时给出字数、句式、连接词、基础语法建议）
+ */
+function gradeExamWritingOffline({ kind = 'writing', draftText = '', referenceText = '' } = {}) {
+  const text = String(draftText || '').trim();
+  const words = text.match(/[A-Za-z0-9'-]+/gu) || [];
+  const wordCount = words.length;
+  const sentences = text.split(/[.!?]+/u).map(s => s.trim()).filter(Boolean);
+  const avgLen = sentences.length ? Math.round(wordCount / sentences.length) : 0;
+
+  if (wordCount < 5) {
+    return {
+      status: 'error',
+      kind,
+      source: 'offline',
+      issues: [],
+      upgrades: [],
+      expressions: [],
+      wordCount,
+      errorMessage: '请先输入至少 1 句英文作答再启动批改。',
+    };
+  }
+
+  const issues = [];
+  const upgrades = [];
+  const connectors = ['however', 'moreover', 'furthermore', 'therefore', 'consequently', 'nevertheless', 'meanwhile', 'although', 'whereas', 'not only', 'in addition', 'as a result', 'on the other hand', 'in conclusion', 'ultimately'];
+  const lower = text.toLowerCase();
+  const usedConnectors = connectors.filter(c => lower.includes(c));
+
+  if (kind === 'writing' && wordCount < 120) {
+    issues.push({
+      original: `当前字数 ${wordCount} 词`,
+      fix: '建议扩充至 150–200 词（六级要求至少 150 词 / 四级 120 词）',
+      reason: '字数不足会触发阅卷档位扣分',
+    });
+  }
+  if (/\bi\s+/u.test(text)) {
+    issues.push({ original: '小写孤立 i', fix: '改为大写 I', reason: '第一人称主格代词必须大写' });
+  }
+  if (/\b(very good|very bad|very important|a lot of|more and more)\b/iu.test(text)) {
+    const m = text.match(/\b(very good|very bad|very important|a lot of|more and more)\b/iu);
+    const map = {
+      'very good': 'remarkable / beneficial / compelling',
+      'very bad': 'detrimental / adverse / counterproductive',
+      'very important': 'crucial / indispensable / paramount',
+      'a lot of': 'a host of / a multitude of / abundant',
+      'more and more': 'an increasing number of / increasingly',
+    };
+    const key = m[1].toLowerCase();
+    upgrades.push({
+      original: m[1],
+      upgraded: map[key] || '更正式的学术表达',
+      note: '替换口语化高频词，立刻提升词汇档位',
+    });
+  }
+  if (usedConnectors.length < 2 && kind === 'writing') {
+    issues.push({
+      original: `仅检测到 ${usedConnectors.length} 个逻辑连接词`,
+      fix: '适当加入 However / Furthermore / Consequently / In contrast 等衔接词',
+      reason: '段落逻辑衔接清晰度是 11 分与 14 分的核心分水岭',
+    });
+  }
+  if (avgLen > 0 && avgLen < 11 && sentences.length >= 3) {
+    issues.push({
+      original: `平均句长 ${avgLen} 词（偏短碎）`,
+      fix: '尝试把相邻两句短句合并为 which / although /分词作状语 复合句',
+      reason: '长短句交替能显著提升句式丰富度',
+    });
+  }
+
+  let score = kind === 'writing' ? 9.5 : 9.5;
+  if (kind === 'writing') {
+    if (wordCount >= 150) score += 1.5;
+    else if (wordCount < 100) score -= 2.5;
+  } else {
+    if (wordCount >= 45) score += 1.0;
+  }
+  score += Math.min(1.5, usedConnectors.length * 0.5);
+  if (avgLen >= 13 && avgLen <= 26) score += 1.0;
+  score -= Math.min(2.5, issues.length * 0.6);
+  score = Math.max(4, Math.min(14, Math.round(score * 2) / 2));
+
+  const bandLabel = score >= 12 ? '高分档（12–15 分）' : score >= 9 ? '稳过档（9–11 分）' : '待强化档（6–8 分）';
+  const refPhrases = [];
+  if (referenceText) {
+    const candPhrases = referenceText.match(/\b(?:play a [a-z]+ role|contribute to|in terms of|with the rapid development of|be committed to|pave the way for|striking a balance|take [a-z]+ into account|it is widely acknowledged that)\b/giu) || [];
+    for (const p of Array.from(new Set(candPhrases)).slice(0, 4)) {
+      refPhrases.push({ phrase: p, meaningZh: '参考范文高分表达' });
+    }
+  }
+  if (refPhrases.length === 0) {
+    refPhrases.push(
+      { phrase: 'be indispensable to', meaningZh: '对…不可或缺' },
+      { phrase: 'exert a profound impact on', meaningZh: '对…产生深远影响' },
+      { phrase: 'strike a balance between', meaningZh: '在…之间取得平衡' }
+    );
+  }
+
+  return {
+    status: 'ready',
+    kind,
+    source: 'offline',
+    score,
+    maxScore: 15,
+    bandLabel,
+    summary: `离线快速诊断：共 ${wordCount} 词、${sentences.length} 句（均句长 ${avgLen} 词），检测到 ${usedConnectors.length} 处逻辑衔接词。配置 AI 模型后可获得逐句语法纠错与 14 分级重写示范。`,
+    issues,
+    upgrades,
+    expressions: refPhrases,
+    wordCount,
+  };
+}
+
+/**
+ * 方案 10：计算「本周词屿简报」+ 顽固词 Top 5 + 最薄弱真题题型诊断
+ */
+function computeWeeklyInsightReport(data) {
+  const now = Date.now();
+  const weekMs = 7 * 86_400_000;
+  const weekAgo = now - weekMs;
+  const cards = Array.isArray(data?.cards) ? data.cards : [];
+  const mistakes = Array.isArray(data?.mistakes)
+    ? data.mistakes
+    : Array.isArray(data?.cet6Mistakes)
+      ? data.cet6Mistakes
+      : [];
+  const examStates = data?.cet6State?.papers || {};
+
+  const startDate = new Date(weekAgo);
+  const endDate = new Date(now);
+  const fmtMd = d => `${d.getMonth() + 1}/${d.getDate()}`;
+  const weekRangeLabel = `${fmtMd(startDate)} – ${fmtMd(endDate)}`;
+
+  let newWordsCount = 0;
+  let reviewedCount = 0;
+  let goodOrEasyCount = 0;
+  const activeDays = new Set();
+
+  for (const card of cards) {
+    const createdTs = Number(card.created || card.createdAt || 0);
+    if (createdTs && createdTs >= weekAgo) {
+      newWordsCount++;
+      activeDays.add(localDay(new Date(createdTs)));
+    }
+    for (const r of (card.reviews || [])) {
+      const at = Number(r?.at || 0);
+      if (at >= weekAgo) {
+        reviewedCount++;
+        if (r.grade === 'good' || r.grade === 'easy') goodOrEasyCount++;
+        activeDays.add(localDay(new Date(at)));
+      }
+    }
+  }
+
+  // 计算连续学习天数（卡片创建/复习）
+  const allDays = new Set();
+  for (const card of cards) {
+    const createdTs = Number(card.created || card.createdAt || 0);
+    if (createdTs) allDays.add(localDay(new Date(createdTs)));
+    for (const r of (card.reviews || [])) {
+      if (r?.at) allDays.add(localDay(new Date(r.at)));
+    }
+  }
+  let streakDays = 0;
+  const baseDay = new Date();
+  baseDay.setHours(12, 0, 0, 0);
+  for (let offset = 0; offset < 365; offset++) {
+    const iso = localDay(new Date(baseDay.getTime() - offset * 86_400_000));
+    if (allDays.has(iso)) streakDays++;
+    else if (offset === 0) continue;
+    else break;
+  }
+
+  const masteryRatePct = reviewedCount > 0 ? Math.round((goodOrEasyCount / reviewedCount) * 100) : 0;
+
+  // 统计真题练习套数与最薄弱题型
+  let examAttemptsCount = 0;
+  for (const st of Object.values(examStates)) {
+    const answered = Object.keys(st?.answers || {}).length;
+    if (answered >= 5) examAttemptsCount++;
+  }
+
+  const typeCounts = new Map();
+  const typeMeta = {
+    listening: { label: '听力理解', tip: '建议打开精听盲听模式，针对错题所在 Section 做单句跟读复盘。' },
+    banked_cloze: { label: '选词填空', tip: '做题前先开启「词性提示」，按空格词性把 15 词分成名/动/形/副 4 桶。' },
+    matching: { label: '段落信息匹配', tip: '优先抓题干里的专有名词、数字与同义改写，用键盘 A–P 提速。' },
+    careful_reading: { label: '仔细阅读', tip: '警惕“过度推断”和“偷换范围”干扰项，先回定位句核对主干。' },
+    writing_translation: { label: '写作与翻译', tip: '提交后使用「AI 考官精批」把常见中式表达替换成地道高分句型。' },
+  };
+  for (const m of mistakes) {
+    if (m.status === 'mastered') continue;
+    const t = m.questionType || 'listening';
+    typeCounts.set(t, (typeCounts.get(t) || 0) + 1);
+  }
+  let weakestSection = null;
+  let maxWrong = 0;
+  for (const [t, count] of typeCounts.entries()) {
+    if (count > maxWrong) {
+      maxWrong = count;
+      const meta = typeMeta[t] || { label: t, tip: '建议进入错题本优先清掉该模块到期错题。' };
+      weakestSection = { label: meta.label, wrongCount: count, tip: meta.tip };
+    }
+  }
+
+  // 顽固词 Top 5（遗忘次数最多 / hard+again 最多 / 查过多次）
+  const stubbornCandidates = cards
+    .map(c => {
+      const lapses = Number(c.lapses || 0);
+      const hardCount = (c.reviews || []).filter(r => r.grade === 'again' || r.grade === 'hard').length;
+      const lookupCount = Number(c.lookupCount || 1) + (Array.isArray(c.encounters) ? c.encounters.length : 0);
+      const score = lapses * 4 + hardCount * 2 + (lookupCount >= 3 ? lookupCount : 0);
+      return {
+        id: c.id,
+        word: c.term,
+        meaningZh: clean(String(c.translation || '').split(/\r?\n/u)[0] || '', 48),
+        lapses: lapses || hardCount,
+        lookupCount,
+        score,
+      };
+    })
+    .filter(x => x.score >= 2)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 5)
+    .map(({ score: _s, ...rest }) => rest);
+
+  return {
+    weekRangeLabel,
+    newWordsCount,
+    reviewedCount,
+    masteryRatePct,
+    streakDays,
+    examAttemptsCount,
+    weakestSection,
+    stubbornWords: stubbornCandidates,
+  };
 }

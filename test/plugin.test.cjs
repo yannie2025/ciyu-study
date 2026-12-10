@@ -37,6 +37,7 @@ function loadPlugin(nativeOpen, platform = process.platform, options = {}) {
   const module = { exports: {} };
   return new Function('require', 'module', 'process', source + `
     return { Plugin: module.exports, CiyuUI, entryFields, localDay, scheduleReview, clozeSentence, cardMemoryMetrics, resolveExamMaxIntervalDays, fsrsForgettingCurve, isSentenceQuery, isChineseLookupQuery, segmentPinyinSyllables, formatPinyinDisplay,
+      rankSensesByContext, analyzeSentenceBreakdownOffline, gradeExamWritingOffline, computeWeeklyInsightReport, sanitizeTranslationOutput, isValidTranslationOutput,
       markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments, normalizeStudyTypography, buildStudyDocx, extractTextFromDocxBytes, extractTextFromDocxBytesAsync, buildPptxFromSlidePngs, extractFromPptxBytes, extractFromPptxBytesAsync, buildPdfFromJpegPages, parseImportedStudyLines, exportStudyDocument, importStudyDocument };
   `)(requireMock, module, { platform });
 }
@@ -325,7 +326,10 @@ test('Ollama protocol handles model list, streamed pull, valid/malformed JSON an
   const statuses = [];
   await runtime.pullModel(settings, update => statuses.push(update.status));
   assert.deepEqual(statuses, ['pulling', 'verifying', 'success']);
-  assert.deepEqual(await runtime.translateWithModel(settings, word.term, word.context, undefined, true), word);
+  assert.deepEqual(
+    await runtime.translateWithModel(settings, word.term, word.context, undefined, true),
+    { ...word, partOfSpeech: 'n.' }
+  );
   malformed = true;
   await assert.rejects(runtime.translateWithModel(settings, word.term, word.context, undefined, true), /未返回可读取/);
   delayReply = true;
@@ -2304,4 +2308,144 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+test('Plans 1–10 engines: context sense ranking, offline sentence breakdown, examiner grading, weekly insight report, and debounced commit', async () => {
+  // 1. Plan 4c: Context-aware sense ranking ("本句义")
+  const senses = [
+    { partOfSpeech: 'n.', meaningZh: '地址；住址' },
+    { partOfSpeech: 'v.', meaningZh: '处理，解决；应对' },
+    { partOfSpeech: 'v.', meaningZh: '向…发表演说' },
+  ];
+  const ranked1 = runtime.rankSensesByContext('address', senses, 'Governments must address the climate crisis urgently.');
+  assert.equal(ranked1[0].isContextMatch, true);
+  assert.match(ranked1[0].meaningZh, /处理|解决/);
+
+  const ranked2 = runtime.rankSensesByContext('address', senses, 'The president will address the audience tonight.');
+  assert.equal(ranked2[0].isContextMatch, true);
+  assert.match(ranked2[0].meaningZh, /演说/);
+
+  // 2. Plan 4d: 0ms offline long-sentence breakdown
+  const bd = runtime.analyzeSentenceBreakdownOffline(
+    'Although the economic transition posed substantial challenges, policymakers which embraced renewable innovation ultimately achieved remarkable resilience.',
+    w => ({ word: w, meaningZh: `释义:${w}`, examBoost: 5 })
+  );
+  assert.equal(bd.status, 'ready');
+  assert.equal(bd.source, 'offline');
+  assert.ok(bd.clauses.length >= 2, 'should split into multiple readable clauses');
+  assert.ok(bd.clauses.some(c => c.role.includes('从句')), 'should identify subordinate clause');
+  assert.ok(bd.keyWords.length >= 2, 'should surface key exam words');
+
+  // 3. Plan 8: 0ms offline writing/translation examiner diagnostics
+  const grade = runtime.gradeExamWritingOffline({
+    kind: 'writing',
+    draftText: 'More and more people think technology is very important. However, i believe we must strike a balance.',
+  });
+  assert.equal(grade.status, 'ready');
+  assert.ok(grade.score >= 4 && grade.score <= 15);
+  assert.ok(grade.issues.length >= 1, 'should catch lowercase i / low word count');
+  assert.ok(grade.upgrades.length >= 1, 'should suggest upgrading very important / more and more');
+  assert.ok(grade.expressions.length >= 1, 'should offer high-score phrases');
+
+  // 4. Plan 6 + 10: examSourceLabel preservation & weekly insight report
+  const examEntry = runtime.entryFields({
+    term: 'resilience',
+    translation: '韧性；恢复力',
+    context: 'Community resilience proved decisive.',
+    examSourceLabel: '2026 年 6 月六级真题 · 第 1 套 · 阅读',
+  });
+  assert.equal(examEntry.examSourceLabel, '2026 年 6 月六级真题 · 第 1 套 · 阅读');
+
+  const now = Date.now();
+  const report = runtime.computeWeeklyInsightReport({
+    cards: [
+      { id: 'c1', term: 'ubiquitous', translation: '无处不在的', created: now - 3600_000, lapses: 3, reviews: [{ at: now - 1000, grade: 'again' }] },
+      { id: 'c2', term: 'mitigate', translation: '缓解', created: now - 7200_000, lapses: 0, reviews: [{ at: now - 2000, grade: 'good' }] },
+    ],
+    mistakes: [
+      { id: 'm1', questionType: 'matching', status: 'reviewing' },
+      { id: 'm2', questionType: 'matching', status: 'reviewing' },
+      { id: 'm3', questionType: 'listening', status: 'mastered' },
+    ],
+  });
+  assert.equal(report.newWordsCount, 2);
+  assert.equal(report.reviewedCount, 2);
+  assert.equal(report.masteryRatePct, 50);
+  assert.equal(report.weakestSection.label, '段落信息匹配');
+  assert.equal(report.stubbornWords[0].word, 'ubiquitous');
+
+  // 5. Plan 3: commitDebounced coalesces writes & flushPendingSave commits cleanly
+  const store = await memoryVault();
+  const plugin = store.instance();
+  plugin.commitDebounced(d => { d.settings.miniPeekBar = false; }, [], 500);
+  plugin.commitDebounced(d => { d.settings.autoWideExam = true; }, [], 500);
+  assert.equal(plugin.settings.miniPeekBar, false);
+  assert.equal(plugin.settings.autoWideExam, true);
+  await plugin.flushPendingSave();
+  const reloaded = store.instance();
+  assert.equal(reloaded.settings.miniPeekBar, false);
+  assert.equal(reloaded.settings.autoWideExam, true);
+
+  // 6. Short Chinese phrase translation guard (e.g. "高端制造" encyclopedia bloat + loop)
+  const bloated = "The term 'high-end manufacturing' refers to the production of goods that are of high quality. It is often associated with electronics. The term 'high-end manufacturing' refers to the production of goods that are of high quality.";
+  assert.equal(runtime.sanitizeTranslationOutput('高端制造', bloated, true), 'high-end manufacturing');
+  assert.equal(runtime.isValidTranslationOutput('高端制造', 'high-end manufacturing', true), true);
+  assert.equal(runtime.isValidTranslationOutput('高端制造', bloated, true), false);
+});
+
+test('P0/P1 audit regressions: commit/commitDebounced concurrency, TodayHub ctrl methods, exam-progress persistence, and empty-archive weekly report', async () => {
+  // 1. Bug 2: commitDebounced arriving while commit() is awaiting saveData must NOT be overwritten
+  const store = await memoryVault();
+  const plugin = store.instance();
+  let releaseSave;
+  const origSave = plugin.saveData.bind(plugin);
+  let blockFirst = true;
+  plugin.saveData = async payload => {
+    if (blockFirst) {
+      blockFirst = false;
+      await new Promise(resolve => { releaseSave = resolve; });
+    }
+    return origSave(payload);
+  };
+  const commitPromise = plugin.commit(d => { d.settings.autoWideExam = true; }, []);
+  // Wait a microtask so commit() enters saveData
+  await new Promise(r => setTimeout(r, 5));
+  plugin.commitDebounced(d => { d.settings.miniPeekBar = false; }, [], 200);
+  releaseSave();
+  await commitPromise;
+  assert.equal(plugin.settings.autoWideExam, true, 'commit change must persist');
+  assert.equal(plugin.settings.miniPeekBar, false, 'in-flight commit must NOT wipe concurrent commitDebounced mutation');
+  await plugin.flushPendingSave();
+  assert.equal(store.instance().settings.miniPeekBar, false, 'flushed disk state must preserve debounced mutation');
+
+  // 2. Bug 1 + Opt 1: Cet6StudyController setSubView / setActiveSection + exam-progress round-trip
+  const memFiles = new Map();
+  plugin.manifest = { id: 'ciyu-study', dir: '.obsidian/plugins/ciyu-study' };
+  plugin.app.vault.adapter = {
+    exists: async p => memFiles.has(p),
+    read: async p => memFiles.get(p),
+    write: async (p, content) => { memFiles.set(p, content); },
+  };
+  const ctrl = new runtime.Cet6StudyController(plugin);
+  plugin.cet6Controller = ctrl;
+  ctrl.activePaperId = '202606-1';
+  ctrl.setActiveSection('careful_reading');
+  ctrl.setSubView('mistakes');
+  assert.equal(ctrl.activePaperSection, 'careful_reading');
+  assert.equal(ctrl.subView, 'mistakes');
+  ctrl.userAnswers('202606-1').set(46, 'A');
+  ctrl.userAnswers('202606-1').set(47, 'B');
+  const hub = plugin.computeTodayHub();
+  assert.equal(hub.resumeExam?.paperId, '202606-1');
+  assert.equal(hub.resumeExam?.lastSection, 'careful_reading');
+  assert.equal(hub.resumeExam?.answeredCount, 2);
+  await ctrl.flushExamProgress();
+  // Reload into a fresh controller instance
+  const ctrl2 = new runtime.Cet6StudyController(plugin);
+  await ctrl2.loadExamProgress();
+  assert.equal(ctrl2.activePaperSection, 'careful_reading');
+  assert.equal(ctrl2.userAnswers('202606-1').get(46), 'A');
+  assert.equal(ctrl2.userAnswers('202606-1').get(47), 'B');
+  ctrl.destroy();
+  ctrl2.destroy();
 });

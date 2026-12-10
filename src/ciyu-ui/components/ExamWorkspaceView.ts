@@ -1,6 +1,7 @@
 import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
+import { buildExamWritingGraderCard } from './ExamWritingGrader';
 import { attachLiquidLens } from './LiquidSegmented';
 import { openListeningRingsModal } from './ListeningRingsModal';
 import type {
@@ -238,18 +239,125 @@ export function createExamWorkspaceView(
   let bankedMistakesExpanded: boolean | null = null;
   let lastActivePaperId: string | null = initialProps.activePaper?.paperId ?? null;
 
-  function scrollToPaperSection(sectionId: ExamPaperSectionId): void {
-    const target = host.querySelector<HTMLElement>(`[data-paper-section="${sectionId}"]`);
-    if (!target) return;
-    // 定位真实可滚动的外层容器（宽屏主阅读区、右侧栏或预览主容器），避开吸顶目录栏遮挡标题
-    let scroller: HTMLElement | null = target.closest<HTMLElement>(
+  // 防误清空（二次轻触确认）& 漏题判分确认条 & 匹配/仔细阅读单栏键盘流状态
+  let armedResetKey: string | null = null;
+  let armedResetTimer: number | null = null;
+  let pendingGradeConfirm: { scope: 'all' | 'banked' | 'matching' | 'careful'; missingCount: number; firstMissingNo: number | null } | null = null;
+  let focusedStandaloneQNo: number | null = null;
+
+  function armResetConfirm(key: string): void {
+    if (armedResetTimer !== null) window.clearTimeout(armedResetTimer);
+    armedResetKey = key;
+    armedResetTimer = window.setTimeout(() => {
+      armedResetTimer = null;
+      if (armedResetKey === key) {
+        armedResetKey = null;
+        render();
+      }
+    }, 3500);
+    render();
+  }
+
+  function clearArmedReset(): void {
+    if (armedResetTimer !== null) {
+      window.clearTimeout(armedResetTimer);
+      armedResetTimer = null;
+    }
+    armedResetKey = null;
+  }
+
+  function scrollToQuestionNumber(qNo: number): void {
+    if (!props.activePaper) return;
+    const blockId = `cet6-${props.activePaper.paperId}-q${qNo}`;
+    let target = host.querySelector<HTMLElement>(`[data-block-id="${blockId}"]`);
+    if (!target) {
+      target = host.querySelector<HTMLElement>(`[data-blank-no="${qNo}"]`);
+    }
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('ciyu-block-highlight');
+      scheduleTimer(() => target?.classList.remove('ciyu-block-highlight'), 1600);
+    }
+  }
+
+  // 原卷内嵌听力播放器实时 DOM 引用（支持可拖动进度条 + 0.05ms 原地刷新，杜绝每秒重建整卷 DOM）
+  let embedScrubActive = false;
+  let embedScrubCleanup: (() => void) | null = null;
+  let embedAudioBarEl: HTMLElement | null = null;
+  let embedPlayBtnEl: HTMLButtonElement | null = null;
+  let embedBarEl: HTMLElement | null = null;
+  let embedFillEl: HTMLElement | null = null;
+  let embedThumbEl: HTMLElement | null = null;
+  let embedCurTimeEl: HTMLElement | null = null;
+  let embedDurTimeEl: HTMLElement | null = null;
+  let embedDurationSec = 1500;
+
+  function cancelEmbedScrub(): void {
+    embedScrubActive = false;
+    embedScrubCleanup?.();
+    embedScrubCleanup = null;
+  }
+
+  function applyEmbedScrubVisual(curSec: number, totSec: number): void {
+    const safeDur = Math.max(1, totSec || 1);
+    const clamped = Math.max(0, Math.min(safeDur, curSec || 0));
+    const pct = `${((clamped / safeDur) * 100).toFixed(2)}%`;
+    if (embedFillEl) embedFillEl.style.width = pct;
+    if (embedThumbEl) embedThumbEl.style.left = pct;
+    if (embedBarEl) {
+      embedBarEl.setAttribute('aria-valuemax', String(Math.round(safeDur)));
+      embedBarEl.setAttribute('aria-valuenow', String(Math.round(clamped)));
+    }
+    if (embedCurTimeEl) embedCurTimeEl.textContent = formatClock(clamped);
+    if (embedDurTimeEl) embedDurTimeEl.textContent = totSec > 0 ? formatClock(totSec) : '--:--';
+  }
+
+  function patchEmbeddedAudioInPlace(): void {
+    const listening = props.activePaper?.listening;
+    if (!listening) return;
+    const playing = Boolean(listening.playing);
+    const curSec = listening.currentTimeSec ?? 0;
+    const totSec = listening.durationSec ?? 0;
+    embedDurationSec = totSec > 0 ? totSec : 1500;
+    if (embedAudioBarEl) embedAudioBarEl.dataset.playing = String(playing);
+    if (embedPlayBtnEl) {
+      embedPlayBtnEl.title = playing ? '暂停听力' : '播放听力';
+      embedPlayBtnEl.setAttribute('aria-pressed', String(playing));
+      embedPlayBtnEl.replaceChildren(createIcon(playing ? 'pause-solid' : 'play-solid', 'md'));
+    }
+    if (embedBarEl && !embedScrubActive) {
+      applyEmbedScrubVisual(curSec, totSec);
+    }
+  }
+
+  const disposableTimers = new Set<number>();
+  let scrollSpyCleanup: (() => void) | null = null;
+  let tocLensCleanup: (() => void) | null = null;
+  let scrollSpyPausedUntil = 0;
+
+  function scheduleTimer(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      disposableTimers.delete(id);
+      fn();
+    }, ms);
+    disposableTimers.add(id);
+    return id;
+  }
+
+  function clearAllTimers(): void {
+    for (const id of disposableTimers) window.clearTimeout(id);
+    disposableTimers.clear();
+  }
+
+  function findPaperScroller(elRef: HTMLElement): HTMLElement | null {
+    let scroller: HTMLElement | null = elRef.closest<HTMLElement>(
       '.ciyu-wide-study-body, .ciyu-sidebar-body'
     );
     if (scroller && scroller.scrollHeight <= scroller.clientHeight + 4) {
       scroller = null;
     }
     if (!scroller) {
-      let cur = target.parentElement;
+      let cur = elRef.parentElement;
       while (cur) {
         const oy = typeof getComputedStyle === 'function' ? getComputedStyle(cur).overflowY : '';
         if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 4) {
@@ -259,6 +367,15 @@ export function createExamWorkspaceView(
         cur = cur.parentElement;
       }
     }
+    return scroller;
+  }
+
+  function scrollToPaperSection(sectionId: ExamPaperSectionId): void {
+    const target = host.querySelector<HTMLElement>(`[data-paper-section="${sectionId}"]`);
+    if (!target) return;
+    scrollSpyPausedUntil = Date.now() + 520;
+    // 定位真实可滚动的外层容器（宽屏主阅读区、右侧栏或预览主容器），避开吸顶目录栏遮挡标题
+    const scroller = findPaperScroller(target);
     const tocEl =
       host.querySelector<HTMLElement>('.ciyu-paper-jumper-wrap') ??
       host.querySelector<HTMLElement>('.ciyu-paper-jumper');
@@ -277,7 +394,7 @@ export function createExamWorkspaceView(
         behavior: distance > 1200 ? 'auto' : 'smooth',
       });
       // 滚停后二次校准，保证标题紧贴吸顶目录正下方
-      window.setTimeout(() => {
+      scheduleTimer(() => {
         if (!target.isConnected || !scroller?.isConnected) return;
         const sRect = scroller.getBoundingClientRect();
         const tRect = target.getBoundingClientRect();
@@ -294,7 +411,27 @@ export function createExamWorkspaceView(
     }
   }
 
-  function scrollToAnchorElement(section: string, anchorKey?: string): void {
+  function emitPaperFocusSync(
+    section: ExamPaperSectionId,
+    extra?: { carefulPassageIdx?: number; matchLetter?: string; blankNo?: number }
+  ): void {
+    if (props.dualPaneRole !== 'passage' || !props.activePaper) return;
+    if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof CustomEvent !== 'function') {
+      return;
+    }
+    window.dispatchEvent(
+      new CustomEvent('ciyu:paper-focus-sync', {
+        detail: {
+          paperId: props.activePaper.paperId,
+          section,
+          ...extra,
+        },
+      })
+    );
+  }
+
+  function scrollToAnchorElement(section: string, anchorKey?: string, onlyIfOutOfView = false): void {
+    scrollSpyPausedUntil = Date.now() + 650;
     let target: HTMLElement | null = null;
     if (section === 'matching' && anchorKey) {
       target = host.querySelector<HTMLElement>(`[data-match-letter="${anchorKey}"]`);
@@ -302,21 +439,37 @@ export function createExamWorkspaceView(
       target = host.querySelector<HTMLElement>(`[data-careful-passage="${anchorKey}"]`);
     } else if (section === 'banked' && anchorKey) {
       target = host.querySelector<HTMLElement>(`[data-blank-no="${anchorKey}"]`);
+    } else if (section === 'listening' && anchorKey && props.activePaper) {
+      target = host.querySelector<HTMLElement>(
+        `[data-block-id="cet6-${props.activePaper.paperId}-q${anchorKey}"]`
+      );
     }
     if (!target) {
-      scrollToPaperSection(section as ExamPaperSectionId);
+      if (!onlyIfOutOfView) {
+        scrollToPaperSection(section as ExamPaperSectionId);
+      }
       return;
+    }
+    if (onlyIfOutOfView) {
+      const scroller = findPaperScroller(target);
+      const sRect = scroller ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
+      const tRect = target.getBoundingClientRect();
+      if (tRect.top >= sRect.top + 56 && tRect.bottom <= sRect.bottom - 24) {
+        return;
+      }
     }
     target.scrollIntoView({ behavior: 'smooth', block: 'center' });
     target.classList.add('ciyu-block-highlight');
-    window.setTimeout(() => target?.classList.remove('ciyu-block-highlight'), 1400);
+    scheduleTimer(() => target?.classList.remove('ciyu-block-highlight'), 1400);
   }
 
   const onAnchorEvent = (ev: Event) => {
     if (props.dualPaneRole !== 'passage' || props.mode !== 'paper') return;
-    const detail = (ev as CustomEvent<{ section?: string; anchorKey?: string }>).detail;
+    const detail = (
+      ev as CustomEvent<{ section?: string; anchorKey?: string; onlyIfOutOfView?: boolean }>
+    ).detail;
     if (!detail?.section) return;
-    scrollToAnchorElement(detail.section, detail.anchorKey);
+    scrollToAnchorElement(detail.section, detail.anchorKey, Boolean(detail.onlyIfOutOfView));
   };
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('ciyu:scroll-paper-anchor', onAnchorEvent);
@@ -691,8 +844,19 @@ export function createExamWorkspaceView(
     });
 
     for (const paper of filtered) {
-      const row = el('li', 'ciyu-apple-paper-row');
+      const canOpenRow = paper.status === 'downloaded';
+      const row = el(
+        'li',
+        canOpenRow ? 'ciyu-apple-paper-row ciyu-apple-paper-row--clickable' : 'ciyu-apple-paper-row'
+      );
       row.setAttribute('role', 'listitem');
+      if (canOpenRow) {
+        row.title = `点击打开「${paper.title}」`;
+        row.addEventListener('click', (ev) => {
+          if ((ev.target as HTMLElement | null)?.closest('button, input, label')) return;
+          callbacks.onSelectPaper?.(paper.id);
+        });
+      }
 
       const main = el('div', 'ciyu-apple-paper-row-text');
       main.appendChild(
@@ -708,13 +872,19 @@ export function createExamWorkspaceView(
       if (paper.status === 'downloaded') {
         const readBtn = el('button', 'ciyu-apple-row-pill', '原卷');
         readBtn.type = 'button';
-        readBtn.addEventListener('click', () => callbacks.onSelectPaper?.(paper.id));
+        readBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onSelectPaper?.(paper.id);
+        });
 
         const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
         listenBtn.type = 'button';
         listenBtn.title = '逐段精听与原文对照';
         listenBtn.appendChild(createIcon('headphones', 'sm'));
-        listenBtn.addEventListener('click', () => callbacks.onOpenPaperListening?.(paper.id));
+        listenBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onOpenPaperListening?.(paper.id);
+        });
 
         actions.append(readBtn, listenBtn);
 
@@ -723,15 +893,20 @@ export function createExamWorkspaceView(
           noteBtn.type = 'button';
           noteBtn.title = '打开 Markdown 笔记';
           noteBtn.appendChild(createIcon('file-text', 'sm'));
-          noteBtn.addEventListener('click', () => callbacks.onOpenLocalNote?.(paper.notePath!));
+          noteBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onOpenLocalNote?.(paper.notePath!);
+          });
           actions.appendChild(noteBtn);
         }
       } else {
         const dlBtn = el('button', 'ciyu-apple-row-pill', '去导入');
         dlBtn.type = 'button';
-        dlBtn.addEventListener('click', () =>
-          callbacks.onBackToBank ? callbacks.onBackToBank() : callbacks.onOpenBatchDownloadModal?.()
-        );
+        dlBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (callbacks.onBackToBank) callbacks.onBackToBank();
+          else callbacks.onOpenBatchDownloadModal?.();
+        });
         actions.appendChild(dlBtn);
       }
 
@@ -832,7 +1007,20 @@ export function createExamWorkspaceView(
       props.graded ? '重判' : '交卷判分'
     );
     submitBtn.type = 'button';
-    submitBtn.addEventListener('click', () => callbacks.onSubmitGrading?.());
+    submitBtn.addEventListener('click', () => {
+      const missingQs = allObjQuestions.filter((q) => !q.selectedKey);
+      if (!props.graded && missingQs.length > 0) {
+        pendingGradeConfirm = {
+          scope: 'all',
+          missingCount: missingQs.length,
+          firstMissingNo: missingQs[0]?.number ?? null,
+        };
+        render();
+        return;
+      }
+      pendingGradeConfirm = null;
+      callbacks.onSubmitGrading?.();
+    });
     right.appendChild(submitBtn);
 
     const paperMoreBtn = el('button', 'ciyu-apple-circle-btn');
@@ -872,6 +1060,21 @@ export function createExamWorkspaceView(
           onSelect: () => callbacks.onOpenMistakeBook?.(),
         });
       }
+      if (callbacks.onToggleAutoWideExam) {
+        const autoWideOn = Boolean(props.autoWideExam);
+        menuItems.push(
+          { type: 'separator' },
+          {
+            label: '写题库时自动宽屏',
+            subtitle: autoWideOn
+              ? '已开启 · 进入原卷或听力精听自动主区双栏展开'
+              : '开启后点开真题将自动在主阅读区双栏打开',
+            icon: 'arrow-up-right',
+            checked: autoWideOn,
+            onSelect: () => callbacks.onToggleAutoWideExam?.(!autoWideOn),
+          }
+        );
+      }
       if (paper.notePath) {
         menuItems.push(
           { type: 'separator' },
@@ -890,6 +1093,44 @@ export function createExamWorkspaceView(
     header.append(left, right);
     host.appendChild(header);
 
+    // 漏题交卷防误触内联确认条（零弹窗打断，支持一键定位首个漏题或仍然判分）
+    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'all' && !props.graded) {
+      const confirmBar = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
+      confirmBar.setAttribute('role', 'alert');
+      const cMain = el('div', 'ciyu-banner-main');
+      cMain.append(
+        createIcon('alert-circle', 'sm'),
+        el('span', undefined, `还有 ${pendingGradeConfirm.missingCount} 道客观题未作答，确定现在交卷判分吗？`)
+      );
+      const cActs = el('div', 'ciyu-paper-actions');
+      if (pendingGradeConfirm.firstMissingNo !== null) {
+        const targetNo = pendingGradeConfirm.firstMissingNo;
+        const locBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${targetNo} 题`);
+        locBtn.type = 'button';
+        locBtn.addEventListener('click', () => {
+          pendingGradeConfirm = null;
+          render();
+          window.requestAnimationFrame(() => scrollToQuestionNumber(targetNo));
+        });
+        cActs.appendChild(locBtn);
+      }
+      const forceBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然判分');
+      forceBtn.type = 'button';
+      forceBtn.addEventListener('click', () => {
+        pendingGradeConfirm = null;
+        callbacks.onSubmitGrading?.();
+      });
+      const cancelBtn = el('button', 'ciyu-mini-btn', '取消');
+      cancelBtn.type = 'button';
+      cancelBtn.addEventListener('click', () => {
+        pendingGradeConfirm = null;
+        render();
+      });
+      cActs.append(forceBtn, cancelBtn);
+      confirmBar.append(cMain, cActs);
+      host.appendChild(confirmBar);
+    }
+
     // 2. 卷首可跳转目录（Sticky Wrapper 吸顶防透字鬼影，正常流绝不遮挡上方「交卷判分」按钮）
     const tocWrap = el('div', 'ciyu-paper-jumper-wrap');
     const toc = el('nav', 'ciyu-paper-jumper');
@@ -904,7 +1145,7 @@ export function createExamWorkspaceView(
       tocBtns.push(btn);
       toc.appendChild(btn);
     });
-    attachLiquidLens({
+    const tocLens = attachLiquidLens({
       container: toc,
       buttons: tocBtns,
       activeIndex: activeTocIdx,
@@ -914,6 +1155,9 @@ export function createExamWorkspaceView(
         const picked = TOC_ITEMS[idx];
         if (!picked) return;
         pendingJumpSection = picked.id;
+        scrollSpyPausedUntil = Date.now() + 650;
+        tocBtns.forEach((b, i) => b.setAttribute('aria-current', String(i === idx)));
+        emitPaperFocusSync(picked.id);
         callbacks.onJumpSection?.(picked.id);
         // 若回调未触发重绘（例如重复点击当前分节），立即消费并滚动
         if (pendingJumpSection === picked.id) {
@@ -924,8 +1168,87 @@ export function createExamWorkspaceView(
         }
       },
     });
+    tocLensCleanup = () => tocLens.destroy?.();
     tocWrap.appendChild(toc);
     host.appendChild(tocWrap);
+
+    // 滚动联动（Scroll-Spy）：捕获任意可滚动祖先容器的滚动事件，平滑滑移吸顶目录透镜并实时同步右侧伴侣栏到当前正在做的题型与子段落
+    const bindScrollSpy = () => {
+      const doc = root.ownerDocument;
+      if (!doc) return;
+      let spyIdx = activeTocIdx;
+      let spyCarefulIdx = -1;
+      let spyRaf = 0;
+      let lastScroller: HTMLElement | null = null;
+      const syncSpy = () => {
+        spyRaf = 0;
+        if (!toc.isConnected || Date.now() < scrollSpyPausedUntil) return;
+        const scroller = lastScroller && lastScroller.isConnected ? lastScroller : findPaperScroller(tocWrap);
+        if (!scroller) return;
+        const sRect = scroller.getBoundingClientRect();
+        const tocH = Math.ceil(tocWrap.getBoundingClientRect().height || 48);
+        const probeY = sRect.top + tocH + 44;
+        let matchedIdx = 0;
+        for (let i = 0; i < TOC_ITEMS.length; i++) {
+          const secEl = host.querySelector<HTMLElement>(`[data-paper-section="${TOC_ITEMS[i].id}"]`);
+          if (!secEl) continue;
+          const r = secEl.getBoundingClientRect();
+          if (r.top <= probeY) matchedIdx = i;
+        }
+        // 滚动到最底部时自动激活末项（参考答案）
+        if (scroller.scrollTop > 20 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 24) {
+          matchedIdx = TOC_ITEMS.length - 1;
+        }
+        const matchedSection = TOC_ITEMS[matchedIdx]?.id ?? 'writing';
+        let nextCarefulIdx = -1;
+        if (matchedSection === 'careful') {
+          const psgNodes = host.querySelectorAll<HTMLElement>('[data-careful-passage]');
+          psgNodes.forEach((node) => {
+            const pIdx = Number(node.dataset.carefulPassage);
+            if (Number.isFinite(pIdx) && node.getBoundingClientRect().top <= probeY + 28) {
+              nextCarefulIdx = pIdx;
+            }
+          });
+          if (nextCarefulIdx < 0) nextCarefulIdx = 0;
+        }
+        const sectionChanged = matchedIdx !== spyIdx;
+        const carefulChanged = matchedSection === 'careful' && nextCarefulIdx !== spyCarefulIdx;
+        if (sectionChanged) {
+          spyIdx = matchedIdx;
+          tocBtns.forEach((b, i) => b.setAttribute('aria-current', String(i === matchedIdx)));
+          tocLens.setActive(matchedIdx, false);
+          const activeBtn = tocBtns[matchedIdx];
+          if (activeBtn && toc.scrollWidth > toc.clientWidth + 4) {
+            const targetScroll = Math.max(
+              0,
+              activeBtn.offsetLeft - (toc.clientWidth - activeBtn.offsetWidth) / 2
+            );
+            toc.scrollTo?.({ left: targetScroll, behavior: 'smooth' });
+          }
+        }
+        if (sectionChanged || carefulChanged) {
+          spyCarefulIdx = nextCarefulIdx;
+          emitPaperFocusSync(
+            matchedSection,
+            matchedSection === 'careful' && nextCarefulIdx >= 0
+              ? { carefulPassageIdx: nextCarefulIdx }
+              : undefined
+          );
+        }
+      };
+      const onCaptureScroll = (ev: Event) => {
+        const t = ev.target;
+        if (!(t instanceof HTMLElement) || !tocWrap.isConnected || !t.contains(tocWrap)) return;
+        lastScroller = t;
+        if (!spyRaf) spyRaf = window.requestAnimationFrame(syncSpy);
+      };
+      doc.addEventListener('scroll', onCaptureScroll, { passive: true, capture: true });
+      scrollSpyCleanup = () => {
+        doc.removeEventListener('scroll', onCaptureScroll, true);
+        if (spyRaf) cancelAnimationFrame(spyRaf);
+      };
+    };
+    bindScrollSpy();
 
     // 仅在交卷判分后呈现简洁成绩单与元认知校准（超矫正高信心误判 + 低信心蒙对预警）
     if (props.graded) {
@@ -972,6 +1295,18 @@ export function createExamWorkspaceView(
       el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.writing.directions),
       el('p', 'ciyu-paper-prose ciyu-selectable-prose', paper.writing.prompt)
     );
+    if (props.dualPaneRole !== 'passage') {
+      writingSec.appendChild(
+        buildExamWritingGraderCard({
+          paperId: paper.paperId,
+          kind: 'writing',
+          promptText: `${paper.writing.directions}\n${paper.writing.prompt}`,
+          referenceText: paper.writing.sampleEssay,
+          grade: props.writingGrades?.[`${paper.paperId}:writing`] ?? null,
+          callbacks,
+        })
+      );
+    }
 
     // 4. Part II · 听力理解（内置在线播放器 + 下载全文 + 下载音频 + 逐段精听入口）
     const listeningSec = el('section', 'ciyu-surface ciyu-paper-section');
@@ -1072,8 +1407,10 @@ export function createExamWorkspaceView(
     lHead.appendChild(lActions);
     listeningSec.appendChild(lHead);
 
-    // 内嵌苹果轻量化双排播放栏（严格自适应分屏窄宽，零文字遮挡、零卡片套娃）
+    // 内嵌苹果轻量化双排播放栏（可拖动进度条 + 原地 0.05ms 更新 + 一键完整听一遍）
     const embedPlayer = el('div', 'ciyu-paper-audio-bar');
+    embedPlayer.dataset.playing = String(Boolean(paper.listening.playing));
+    embedAudioBarEl = embedPlayer;
     const pTop = el('div', 'ciyu-paper-audio-top');
 
     const transport = el('div', 'ciyu-paper-audio-controls');
@@ -1086,8 +1423,10 @@ export function createExamWorkspaceView(
     const playBtn = el('button', 'ciyu-paper-audio-play');
     playBtn.type = 'button';
     playBtn.title = paper.listening.playing ? '暂停听力' : '播放听力';
+    playBtn.setAttribute('aria-pressed', String(Boolean(paper.listening.playing)));
     playBtn.appendChild(createIcon(paper.listening.playing ? 'pause-solid' : 'play-solid', 'md'));
     playBtn.addEventListener('click', () => callbacks.onToggleEmbeddedPlay?.());
+    embedPlayBtnEl = playBtn;
 
     const fwdStepBtn = el('button', 'ciyu-paper-audio-step');
     fwdStepBtn.type = 'button';
@@ -1098,17 +1437,112 @@ export function createExamWorkspaceView(
 
     const curSec = paper.listening.currentTimeSec ?? 0;
     const totSec = paper.listening.durationSec ?? 0;
+    embedDurationSec = totSec > 0 ? totSec : 1500;
     const scrub = el('div', 'ciyu-paper-audio-scrub');
-    const track = el('div', 'ciyu-progress-track');
-    const fill = el('div', 'ciyu-progress-fill');
-    fill.style.width = `${totSec > 0 ? Math.min(100, (curSec / totSec) * 100) : 0}%`;
+    const bar = el('div', 'ciyu-scrubber-bar ciyu-paper-scrubber-bar');
+    bar.setAttribute('role', 'slider');
+    bar.setAttribute('aria-label', '听力音频进度条');
+    bar.tabIndex = 0;
+    bar.setAttribute('aria-valuemin', '0');
+    const track = el('div', 'ciyu-scrubber-track');
+    const fill = el('div', 'ciyu-scrubber-fill');
+    const thumb = el('div', 'ciyu-scrubber-thumb');
     track.appendChild(fill);
-    const timeRow = el('div', 'ciyu-paper-audio-times');
-    timeRow.append(
-      el('span', undefined, formatClock(curSec)),
-      el('span', undefined, totSec > 0 ? formatClock(totSec) : '--:--')
+    bar.append(track, thumb);
+
+    const curTimeSpan = el('span', undefined, formatClock(curSec));
+    const durTimeSpan = el('span', undefined, totSec > 0 ? formatClock(totSec) : '--:--');
+    embedBarEl = bar;
+    embedFillEl = fill;
+    embedThumbEl = thumb;
+    embedCurTimeEl = curTimeSpan;
+    embedDurTimeEl = durTimeSpan;
+    applyEmbedScrubVisual(curSec, totSec);
+
+    const secFromClientX = (clientX: number): number => {
+      const rect = bar.getBoundingClientRect();
+      if (rect.width <= 0) return 0;
+      const ratio = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+      return ratio * embedDurationSec;
+    };
+
+    bar.addEventListener('touchstart', (e: TouchEvent) => e.stopPropagation(), { passive: true });
+    bar.addEventListener(
+      'touchmove',
+      (e: TouchEvent) => {
+        e.stopPropagation();
+        e.preventDefault();
+      },
+      { passive: false }
     );
-    scrub.append(track, timeRow);
+    bar.addEventListener('touchend', (e: TouchEvent) => e.stopPropagation(), { passive: true });
+    bar.addEventListener('pointerdown', (e: PointerEvent) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelEmbedScrub();
+      embedScrubActive = true;
+      bar.dataset.dragging = 'true';
+      const pointerId = e.pointerId;
+      try {
+        bar.setPointerCapture?.(pointerId);
+      } catch {
+        // 忽略个别容器不支持 pointer capture 的情况
+      }
+      let latestSec = secFromClientX(e.clientX);
+      applyEmbedScrubVisual(latestSec, embedDurationSec);
+
+      const onMove = (mv: PointerEvent) => {
+        if (!embedScrubActive || mv.pointerId !== pointerId) return;
+        mv.stopPropagation();
+        latestSec = secFromClientX(mv.clientX);
+        applyEmbedScrubVisual(latestSec, embedDurationSec);
+      };
+      const finish = (ev: PointerEvent, commit: boolean) => {
+        if (!embedScrubActive || ev.pointerId !== pointerId) return;
+        cancelEmbedScrub();
+        delete bar.dataset.dragging;
+        try {
+          if (bar.hasPointerCapture?.(pointerId)) bar.releasePointerCapture(pointerId);
+        } catch {
+          // 忽略释放异常
+        }
+        if (commit) {
+          latestSec = secFromClientX(ev.clientX);
+          applyEmbedScrubVisual(latestSec, embedDurationSec);
+          if (callbacks.onSeekEmbeddedAudio) {
+            callbacks.onSeekEmbeddedAudio(latestSec);
+          } else {
+            callbacks.onStepEmbeddedAudio?.(latestSec - (props.activePaper?.listening.currentTimeSec ?? 0));
+          }
+        }
+      };
+      const onUp = (ev: PointerEvent) => finish(ev, true);
+      const onCancel = (ev: PointerEvent) => finish(ev, false);
+      const win = bar.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      win?.addEventListener('pointermove', onMove, true);
+      win?.addEventListener('pointerup', onUp, true);
+      win?.addEventListener('pointercancel', onCancel, true);
+      embedScrubCleanup = () => {
+        delete bar.dataset.dragging;
+        win?.removeEventListener('pointermove', onMove, true);
+        win?.removeEventListener('pointerup', onUp, true);
+        win?.removeEventListener('pointercancel', onCancel, true);
+      };
+    });
+    bar.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        callbacks.onStepEmbeddedAudio?.(-5);
+      } else if (e.key === 'ArrowRight' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        callbacks.onStepEmbeddedAudio?.(5);
+      }
+    });
+
+    const timeRow = el('div', 'ciyu-paper-audio-times');
+    timeRow.append(curTimeSpan, durTimeSpan);
+    scrub.append(bar, timeRow);
 
     pTop.append(transport, scrub);
 
@@ -1116,8 +1550,23 @@ export function createExamWorkspaceView(
     const rateVal = paper.listening.playbackRate ?? 1;
     const sourceLabel = paper.listening.audioSaved ? '离线音频' : '在线播放';
     pFoot.appendChild(
-      el('span', 'ciyu-paper-audio-meta', `${rateVal}× 倍速 · ${sourceLabel}`)
+      el('span', 'ciyu-paper-audio-meta', `${rateVal}× 倍速 · ${sourceLabel} · 整轨可拖进度条`)
     );
+
+    const footActions = el('div', 'ciyu-paper-actions');
+    if (callbacks.onStartFullListeningExam) {
+      const fullExamBtn = el('button', 'ciyu-paper-audio-jump ciyu-paper-audio-jump--exam');
+      fullExamBtn.type = 'button';
+      fullExamBtn.title = '从 00:00 完整盲听一遍全部 25 题，播完一键交卷算分';
+      fullExamBtn.append(
+        createIcon('play-solid', 'sm'),
+        el('span', undefined, '完整听一遍')
+      );
+      fullExamBtn.addEventListener('click', () =>
+        callbacks.onStartFullListeningExam?.(paper.paperId)
+      );
+      footActions.appendChild(fullExamBtn);
+    }
 
     const intensiveJumpBtn = el('button', 'ciyu-paper-audio-jump');
     intensiveJumpBtn.type = 'button';
@@ -1129,7 +1578,8 @@ export function createExamWorkspaceView(
     intensiveJumpBtn.addEventListener('click', () =>
       callbacks.onOpenPaperListening?.(paper.paperId)
     );
-    pFoot.appendChild(intensiveJumpBtn);
+    footActions.appendChild(intensiveJumpBtn);
+    pFoot.appendChild(footActions);
 
     embedPlayer.append(pTop, pFoot);
     listeningSec.appendChild(embedPlayer);
@@ -1285,21 +1735,38 @@ export function createExamWorkspaceView(
       bcHeaderTools.appendChild(swapSideBtn);
       bcHeaderTools.appendChild(bcModeGroup);
       if (callbacks.onResetReadingSection && (filledBankedCount > 0 || bankedGraded)) {
+        const isArmed = armedResetKey === 'banked-head';
         const clearBcBtn = el(
           'button',
-          'ciyu-mini-btn',
-          bankedGraded ? '清空重做' : '清空答案'
+          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
+          isArmed ? '再点确认清空' : bankedGraded ? '清空重做' : '清空答案'
         );
         clearBcBtn.type = 'button';
-        clearBcBtn.title = '一键清空选词填空（26–35）的全部作答';
-        clearBcBtn.addEventListener('click', () => callbacks.onResetReadingSection?.('banked'));
+        clearBcBtn.title = isArmed ? '3.5 秒内再次点击以清空选词填空作答' : '一键清空选词填空（26–35）的全部作答';
+        clearBcBtn.addEventListener('click', () => {
+          if (isArmed) {
+            clearArmedReset();
+            callbacks.onResetReadingSection?.('banked');
+          } else {
+            armResetConfirm('banked-head');
+          }
+        });
         bcHeaderTools.appendChild(clearBcBtn);
       }
       if (callbacks.onCheckReadingSection && !bankedGraded) {
         const checkBcBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '核对答案');
         checkBcBtn.type = 'button';
         checkBcBtn.title = '立即核对选词填空（26–35）正误并显示折合分与正确选项';
-        checkBcBtn.addEventListener('click', () => callbacks.onCheckReadingSection?.('banked'));
+        checkBcBtn.addEventListener('click', () => {
+          const missing = bankedQs.filter((q) => !q.selectedKey);
+          if (missing.length > 0) {
+            pendingGradeConfirm = { scope: 'banked', missingCount: missing.length, firstMissingNo: missing[0]?.number ?? null };
+            render();
+            return;
+          }
+          pendingGradeConfirm = null;
+          callbacks.onCheckReadingSection?.('banked');
+        });
         bcHeaderTools.appendChild(checkBcBtn);
       }
     }
@@ -1309,6 +1776,38 @@ export function createExamWorkspaceView(
       bcTop,
       el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.bankedCloze.directions)
     );
+
+    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'banked' && !bankedGraded && !isPassageOnlyDual) {
+      const cb = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
+      const cm = el('div', 'ciyu-banner-main');
+      cm.append(createIcon('alert-circle', 'sm'), el('span', undefined, `选词填空还有 ${pendingGradeConfirm.missingCount} 空未填，确定现在核对吗？`));
+      const ca = el('div', 'ciyu-paper-actions');
+      if (pendingGradeConfirm.firstMissingNo !== null) {
+        const no = pendingGradeConfirm.firstMissingNo;
+        const lb = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位空 ${no}`);
+        lb.type = 'button';
+        lb.addEventListener('click', () => {
+          pendingGradeConfirm = null;
+          activeBankedNo = no;
+          callbacks.onSelectBankedBlank?.(no);
+          render();
+          window.requestAnimationFrame(() => scrollToQuestionNumber(no));
+        });
+        ca.appendChild(lb);
+      }
+      const fb = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然核对');
+      fb.type = 'button';
+      fb.addEventListener('click', () => {
+        pendingGradeConfirm = null;
+        callbacks.onCheckReadingSection?.('banked');
+      });
+      const xb = el('button', 'ciyu-mini-btn', '取消');
+      xb.type = 'button';
+      xb.addEventListener('click', () => { pendingGradeConfirm = null; render(); });
+      ca.append(fb, xb);
+      cb.append(cm, ca);
+      bankedSec.appendChild(cb);
+    }
 
     if (bankedGraded && !isPassageOnlyDual) {
       const wrongBcCount = bankedQs.length - correctBankedCount;
@@ -1331,9 +1830,21 @@ export function createExamWorkspaceView(
         scoreActs.appendChild(addWrongBtn);
       }
       if (callbacks.onResetReadingSection) {
-        const redoBtn = el('button', 'ciyu-mini-btn', '清空重做');
+        const isArmed = armedResetKey === 'banked-strip';
+        const redoBtn = el(
+          'button',
+          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
+          isArmed ? '再点确认清空' : '清空重做'
+        );
         redoBtn.type = 'button';
-        redoBtn.addEventListener('click', () => callbacks.onResetReadingSection?.('banked'));
+        redoBtn.addEventListener('click', () => {
+          if (isArmed) {
+            clearArmedReset();
+            callbacks.onResetReadingSection?.('banked');
+          } else {
+            armResetConfirm('banked-strip');
+          }
+        });
         scoreActs.appendChild(redoBtn);
       }
       scoreStrip.appendChild(scoreActs);
@@ -1442,6 +1953,7 @@ export function createExamWorkspaceView(
           slotBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             activeBankedNo = qNo;
+            emitPaperFocusSync('banked', { blankNo: qNo });
             callbacks.onSelectBankedBlank?.(qNo);
             render();
           });
@@ -1945,17 +2457,38 @@ export function createExamWorkspaceView(
     if (!isPassageOnlyDual) {
       const matchTools = el('div', 'ciyu-bc-header-tools');
       if (callbacks.onResetReadingSection && (mFilledCount > 0 || matchingGraded)) {
-        const clearMBtn = el('button', 'ciyu-mini-btn', matchingGraded ? '清空重做' : '清空答案');
+        const isArmed = armedResetKey === 'matching-head';
+        const clearMBtn = el(
+          'button',
+          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
+          isArmed ? '再点确认清空' : matchingGraded ? '清空重做' : '清空答案'
+        );
         clearMBtn.type = 'button';
-        clearMBtn.title = '一键清空段落匹配的全部作答';
-        clearMBtn.addEventListener('click', () => callbacks.onResetReadingSection?.('matching'));
+        clearMBtn.title = isArmed ? '3.5 秒内再次点击以清空段落匹配作答' : '一键清空段落匹配的全部作答';
+        clearMBtn.addEventListener('click', () => {
+          if (isArmed) {
+            clearArmedReset();
+            callbacks.onResetReadingSection?.('matching');
+          } else {
+            armResetConfirm('matching-head');
+          }
+        });
         matchTools.appendChild(clearMBtn);
       }
       if (callbacks.onCheckReadingSection && !matchingGraded) {
         const btn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '核对答案');
         btn.type = 'button';
         btn.title = '单独判分段落匹配';
-        btn.addEventListener('click', () => callbacks.onCheckReadingSection?.('matching'));
+        btn.addEventListener('click', () => {
+          const missing = paper.matching.questions.filter((q) => !q.selectedKey);
+          if (missing.length > 0) {
+            pendingGradeConfirm = { scope: 'matching', missingCount: missing.length, firstMissingNo: missing[0]?.number ?? null };
+            render();
+            return;
+          }
+          pendingGradeConfirm = null;
+          callbacks.onCheckReadingSection?.('matching');
+        });
         matchTools.appendChild(btn);
       }
       if (matchTools.childElementCount > 0) matchHead.appendChild(matchTools);
@@ -1964,6 +2497,36 @@ export function createExamWorkspaceView(
       matchHead,
       el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.matching.directions)
     );
+    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'matching' && !matchingGraded && !isPassageOnlyDual) {
+      const cb = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
+      const cm = el('div', 'ciyu-banner-main');
+      cm.append(createIcon('alert-circle', 'sm'), el('span', undefined, `段落匹配还有 ${pendingGradeConfirm.missingCount} 题未答，确定现在核对吗？`));
+      const ca = el('div', 'ciyu-paper-actions');
+      if (pendingGradeConfirm.firstMissingNo !== null) {
+        const no = pendingGradeConfirm.firstMissingNo;
+        const lb = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${no} 题`);
+        lb.type = 'button';
+        lb.addEventListener('click', () => {
+          pendingGradeConfirm = null;
+          focusedStandaloneQNo = no;
+          render();
+          window.requestAnimationFrame(() => scrollToQuestionNumber(no));
+        });
+        ca.appendChild(lb);
+      }
+      const fb = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然核对');
+      fb.type = 'button';
+      fb.addEventListener('click', () => {
+        pendingGradeConfirm = null;
+        callbacks.onCheckReadingSection?.('matching');
+      });
+      const xb = el('button', 'ciyu-mini-btn', '取消');
+      xb.type = 'button';
+      xb.addEventListener('click', () => { pendingGradeConfirm = null; render(); });
+      ca.append(fb, xb);
+      cb.append(cm, ca);
+      matchingSec.appendChild(cb);
+    }
     if (matchingGraded && !isPassageOnlyDual) {
       const mTotal = paper.matching.questions.length;
       const mCorrect = paper.matching.questions.filter((q) => q.selectedKey === q.answerKey).length;
@@ -1985,9 +2548,21 @@ export function createExamWorkspaceView(
         mActs.appendChild(wBtn);
       }
       if (callbacks.onResetReadingSection) {
-        const rBtn = el('button', 'ciyu-mini-btn', '清空重做');
+        const isArmed = armedResetKey === 'matching-strip';
+        const rBtn = el(
+          'button',
+          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
+          isArmed ? '再点确认清空' : '清空重做'
+        );
         rBtn.type = 'button';
-        rBtn.addEventListener('click', () => callbacks.onResetReadingSection?.('matching'));
+        rBtn.addEventListener('click', () => {
+          if (isArmed) {
+            clearArmedReset();
+            callbacks.onResetReadingSection?.('matching');
+          } else {
+            armResetConfirm('matching-strip');
+          }
+        });
         mActs.appendChild(rBtn);
       }
       mStrip.appendChild(mActs);
@@ -2000,18 +2575,43 @@ export function createExamWorkspaceView(
         el('strong', 'ciyu-option-key', `${p.letter}) `),
         document.createTextNode(p.text)
       );
+      if (isPassageOnlyDual) {
+        pEl.addEventListener('click', () => {
+          const sel = root.ownerDocument?.getSelection?.();
+          if (sel && !sel.isCollapsed) return;
+          emitPaperFocusSync('matching', { matchLetter: p.letter });
+        });
+      }
       matchingSec.appendChild(pEl);
     }
     if (!isPassageOnlyDual) {
       const matchList = el('div', 'ciyu-question-list');
       for (const mq of paper.matching.questions) {
         const isTarget = props.highlightedQuestionBlockId === mq.blockId;
+        const isFocused = focusedStandaloneQNo === mq.number;
         const row = el(
           'div',
-          isTarget ? 'ciyu-question-item ciyu-block-highlight' : 'ciyu-question-item'
+          [
+            'ciyu-question-item',
+            isTarget ? 'ciyu-block-highlight' : '',
+            isFocused ? 'ciyu-question-item--focused' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
         );
         row.dataset.blockId = mq.blockId;
+        row.dataset.qNo = String(mq.number);
         row.id = mq.blockId;
+        row.tabIndex = 0;
+        row.addEventListener('click', () => {
+          if (focusedStandaloneQNo !== mq.number) {
+            focusedStandaloneQNo = mq.number;
+            host.querySelectorAll('.ciyu-question-item--focused').forEach((n) =>
+              n.classList.remove('ciyu-question-item--focused')
+            );
+            row.classList.add('ciyu-question-item--focused');
+          }
+        });
         const head = el('div', 'ciyu-question-head-row');
         head.appendChild(
           el('p', 'ciyu-question-stem ciyu-selectable-prose', `${mq.number}. ${mq.statement}`)
@@ -2104,17 +2704,38 @@ export function createExamWorkspaceView(
     if (!isPassageOnlyDual) {
       const carefulTools = el('div', 'ciyu-bc-header-tools');
       if (callbacks.onResetReadingSection && (cFilledCount > 0 || carefulGraded)) {
-        const clearCBtn = el('button', 'ciyu-mini-btn', carefulGraded ? '清空重做' : '清空答案');
+        const isArmed = armedResetKey === 'careful-head';
+        const clearCBtn = el(
+          'button',
+          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
+          isArmed ? '再点确认清空' : carefulGraded ? '清空重做' : '清空答案'
+        );
         clearCBtn.type = 'button';
-        clearCBtn.title = '一键清空仔细阅读的全部作答';
-        clearCBtn.addEventListener('click', () => callbacks.onResetReadingSection?.('careful'));
+        clearCBtn.title = isArmed ? '3.5 秒内再次点击以清空仔细阅读作答' : '一键清空仔细阅读的全部作答';
+        clearCBtn.addEventListener('click', () => {
+          if (isArmed) {
+            clearArmedReset();
+            callbacks.onResetReadingSection?.('careful');
+          } else {
+            armResetConfirm('careful-head');
+          }
+        });
         carefulTools.appendChild(clearCBtn);
       }
       if (callbacks.onCheckReadingSection && !carefulGraded) {
         const btn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '核对答案');
         btn.type = 'button';
         btn.title = '单独判分仔细阅读';
-        btn.addEventListener('click', () => callbacks.onCheckReadingSection?.('careful'));
+        btn.addEventListener('click', () => {
+          const missing = carefulAllQs.filter((q) => !q.selectedKey);
+          if (missing.length > 0) {
+            pendingGradeConfirm = { scope: 'careful', missingCount: missing.length, firstMissingNo: missing[0]?.number ?? null };
+            render();
+            return;
+          }
+          pendingGradeConfirm = null;
+          callbacks.onCheckReadingSection?.('careful');
+        });
         carefulTools.appendChild(btn);
       }
       if (carefulTools.childElementCount > 0) carefulHead.appendChild(carefulTools);
@@ -2127,6 +2748,36 @@ export function createExamWorkspaceView(
         paper.carefulReading.directions
       )
     );
+    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'careful' && !carefulGraded && !isPassageOnlyDual) {
+      const cb = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
+      const cm = el('div', 'ciyu-banner-main');
+      cm.append(createIcon('alert-circle', 'sm'), el('span', undefined, `仔细阅读还有 ${pendingGradeConfirm.missingCount} 题未答，确定现在核对吗？`));
+      const ca = el('div', 'ciyu-paper-actions');
+      if (pendingGradeConfirm.firstMissingNo !== null) {
+        const no = pendingGradeConfirm.firstMissingNo;
+        const lb = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${no} 题`);
+        lb.type = 'button';
+        lb.addEventListener('click', () => {
+          pendingGradeConfirm = null;
+          focusedStandaloneQNo = no;
+          render();
+          window.requestAnimationFrame(() => scrollToQuestionNumber(no));
+        });
+        ca.appendChild(lb);
+      }
+      const fb = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然核对');
+      fb.type = 'button';
+      fb.addEventListener('click', () => {
+        pendingGradeConfirm = null;
+        callbacks.onCheckReadingSection?.('careful');
+      });
+      const xb = el('button', 'ciyu-mini-btn', '取消');
+      xb.type = 'button';
+      xb.addEventListener('click', () => { pendingGradeConfirm = null; render(); });
+      ca.append(fb, xb);
+      cb.append(cm, ca);
+      carefulSec.appendChild(cb);
+    }
     if (carefulGraded && !isPassageOnlyDual) {
       const cQs = paper.carefulReading.passages.flatMap((p) => p.questions);
       const cCorrect = cQs.filter((q) => q.selectedKey === q.answerKey).length;
@@ -2148,9 +2799,21 @@ export function createExamWorkspaceView(
         cActs.appendChild(wBtn);
       }
       if (callbacks.onResetReadingSection) {
-        const rBtn = el('button', 'ciyu-mini-btn', '清空重做');
+        const isArmed = armedResetKey === 'careful-strip';
+        const rBtn = el(
+          'button',
+          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
+          isArmed ? '再点确认清空' : '清空重做'
+        );
         rBtn.type = 'button';
-        rBtn.addEventListener('click', () => callbacks.onResetReadingSection?.('careful'));
+        rBtn.addEventListener('click', () => {
+          if (isArmed) {
+            clearArmedReset();
+            callbacks.onResetReadingSection?.('careful');
+          } else {
+            armResetConfirm('careful-strip');
+          }
+        });
         cActs.appendChild(rBtn);
       }
       cStrip.appendChild(cActs);
@@ -2160,6 +2823,13 @@ export function createExamWorkspaceView(
     paper.carefulReading.passages.forEach((passage, pIdx) => {
       const pWrap = el('div', 'ciyu-detail-block');
       pWrap.dataset.carefulPassage = String(pIdx);
+      if (isPassageOnlyDual) {
+        pWrap.addEventListener('click', () => {
+          const sel = root.ownerDocument?.getSelection?.();
+          if (sel && !sel.isCollapsed) return;
+          emitPaperFocusSync('careful', { carefulPassageIdx: pIdx });
+        });
+      }
       pWrap.appendChild(el('strong', 'ciyu-settings-title', passage.title));
       for (const para of passage.paragraphs) {
         pWrap.appendChild(el('p', 'ciyu-paper-prose ciyu-selectable-prose', para));
@@ -2167,9 +2837,20 @@ export function createExamWorkspaceView(
       if (!isPassageOnlyDual) {
         const qList = el('ol', 'ciyu-question-list');
         for (const q of passage.questions) {
-          qList.appendChild(
-            renderChoiceQuestion(paper.paperId, q, 'careful_reading', true)
-          );
+          const itemEl = renderChoiceQuestion(paper.paperId, q, 'careful_reading', true);
+          itemEl.dataset.qNo = String(q.number);
+          itemEl.tabIndex = 0;
+          if (focusedStandaloneQNo === q.number) itemEl.classList.add('ciyu-question-item--focused');
+          itemEl.addEventListener('click', () => {
+            if (focusedStandaloneQNo !== q.number) {
+              focusedStandaloneQNo = q.number;
+              host.querySelectorAll('.ciyu-question-item--focused').forEach((n) =>
+                n.classList.remove('ciyu-question-item--focused')
+              );
+              itemEl.classList.add('ciyu-question-item--focused');
+            }
+          });
+          qList.appendChild(itemEl);
         }
         pWrap.appendChild(qList);
       }
@@ -2185,6 +2866,18 @@ export function createExamWorkspaceView(
       el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.translation.directions),
       el('p', 'ciyu-paper-prose', paper.translation.sourceZh)
     );
+    if (props.dualPaneRole !== 'passage') {
+      transSec.appendChild(
+        buildExamWritingGraderCard({
+          paperId: paper.paperId,
+          kind: 'translation',
+          promptText: `${paper.translation.directions}\n${paper.translation.sourceZh}`,
+          referenceText: paper.translation.referenceEn,
+          grade: props.writingGrades?.[`${paper.paperId}:translation`] ?? null,
+          callbacks,
+        })
+      );
+    }
 
     // 9. 参考答案、解析与参考译文（默认折叠）
     const ansSec = el('section', 'ciyu-surface ciyu-paper-section');
@@ -2315,13 +3008,13 @@ export function createExamWorkspaceView(
       p.bankedStudyMode ? 1 : 0,
       p.answersExpanded ? 1 : 0,
       p.isWideOpen ? 1 : 0,
+      p.autoWideExam ? 1 : 0,
       p.highlightedQuestionBlockId || '',
       (p.uncertainQuestions ?? []).join(','),
       Object.keys(p.mistakeByQuestion ?? {}).join(','),
-      doc.listening.playing ? 1 : 0,
-      Math.floor(doc.listening.currentTimeSec ?? 0),
       doc.listening.audioSaved ? 1 : 0,
       doc.listening.transcriptSaved ? 1 : 0,
+      doc.listening.playbackRate ?? 1,
       ansSig,
       transSig,
       qTransSig,
@@ -2331,6 +3024,18 @@ export function createExamWorkspaceView(
   let lastPaperSig = '';
 
   function render(): void {
+    cancelEmbedScrub();
+    scrollSpyCleanup?.();
+    scrollSpyCleanup = null;
+    tocLensCleanup?.();
+    tocLensCleanup = null;
+    embedAudioBarEl = null;
+    embedPlayBtnEl = null;
+    embedBarEl = null;
+    embedFillEl = null;
+    embedThumbEl = null;
+    embedCurTimeEl = null;
+    embedDurTimeEl = null;
     lastPaperSig = paperContentSig(props);
     host.replaceChildren();
     if (props.mode === 'paper' && props.activePaper) {
@@ -2339,6 +3044,87 @@ export function createExamWorkspaceView(
       renderIndex();
     }
   }
+
+  // 单栏模式（非 passage-only）下：焦点位于做题区时支持段落匹配 A–P 与仔细阅读 A–D/1–4 键盘流（绝不劫持外部窗格输入）
+  const onStandalonePaperKeydown = (e: KeyboardEvent) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (props.mode !== 'paper' || props.dualPaneRole === 'passage' || !props.activePaper) return;
+    if (!root.isConnected || root.hidden) return;
+    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
+    if (
+      !activeEl ||
+      !root.contains(activeEl) ||
+      activeEl.tagName === 'INPUT' ||
+      activeEl.tagName === 'TEXTAREA' ||
+      activeEl.tagName === 'SELECT' ||
+      activeEl.isContentEditable
+    ) {
+      return;
+    }
+    const qHost = activeEl.closest<HTMLElement>('[data-q-no]');
+    const curNo = qHost ? Number(qHost.dataset.qNo) : focusedStandaloneQNo;
+    if (!curNo || !Number.isFinite(curNo)) return;
+
+    const paper = props.activePaper;
+    const matchQs = paper.matching.questions;
+    const carefulQs = paper.carefulReading.passages.flatMap((p) => p.questions);
+    const inMatch = matchQs.some((q) => q.number === curNo);
+    const inCareful = !inMatch && carefulQs.some((q) => q.number === curNo);
+    if (!inMatch && !inCareful) return;
+
+    const list = inMatch ? matchQs : carefulQs;
+    const idx = list.findIndex((q) => q.number === curNo);
+
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      const nextIdx = e.key === 'ArrowUp' ? idx - 1 : idx + 1;
+      if (nextIdx >= 0 && nextIdx < list.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        focusedStandaloneQNo = list[nextIdx].number;
+        const target = host.querySelector<HTMLElement>(`[data-q-no="${focusedStandaloneQNo}"]`);
+        host.querySelectorAll('.ciyu-question-item--focused').forEach((n) =>
+          n.classList.remove('ciyu-question-item--focused')
+        );
+        target?.classList.add('ciyu-question-item--focused');
+        target?.focus?.();
+        target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      return;
+    }
+    if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault();
+      e.stopPropagation();
+      callbacks.onAnswerObjective?.(curNo, '');
+      return;
+    }
+    if (inMatch && /^[a-zA-Z]$/u.test(e.key)) {
+      const letter = e.key.toUpperCase();
+      if (paper.matching.paragraphs.some((p) => p.letter === letter)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const nextEmpty =
+          matchQs.find((q) => q.number > curNo && !q.selectedKey) ??
+          (idx + 1 < matchQs.length ? matchQs[idx + 1] : null);
+        if (nextEmpty) focusedStandaloneQNo = nextEmpty.number;
+        callbacks.onAnswerObjective?.(curNo, letter);
+      }
+      return;
+    }
+    if (inCareful) {
+      const kMap: Record<string, string> = { a: 'A', b: 'B', c: 'C', d: 'D', '1': 'A', '2': 'B', '3': 'C', '4': 'D' };
+      const picked = kMap[e.key.toLowerCase()];
+      if (picked) {
+        e.preventDefault();
+        e.stopPropagation();
+        const nextEmpty =
+          carefulQs.find((q) => q.number > curNo && !q.selectedKey) ??
+          (idx + 1 < carefulQs.length ? carefulQs[idx + 1] : null);
+        if (nextEmpty) focusedStandaloneQNo = nextEmpty.number;
+        callbacks.onAnswerObjective?.(curNo, picked);
+      }
+    }
+  };
+  root.addEventListener('keydown', onStandalonePaperKeydown);
 
   render();
 
@@ -2356,29 +3142,31 @@ export function createExamWorkspaceView(
         bankedCollectOpen = false;
         bankedCollectSelected.clear();
         bankedMistakesExpanded = null;
+        clearArmedReset();
+        pendingGradeConfirm = null;
+        focusedStandaloneQNo = null;
       }
       const prevSection = props.activeSection;
       const prevBankedNo = activeBankedNo;
       const nextSig = paperContentSig(nextProps);
       props = nextProps;
 
-      // 120Hz 快速路径：仅切换选词填空焦点空位（或右屏切译文 tab）时，跳过 900 节点整卷重建，仅 0.05ms 原地切高亮！
-      if (
-        props.mode === 'paper' &&
-        props.activePaper &&
-        nextSig === lastPaperSig &&
-        props.dualPaneRole === 'passage'
-      ) {
-        const nextBankedNo = props.activeBankedNo ?? prevBankedNo;
-        if (nextBankedNo !== prevBankedNo) {
-          activeBankedNo = nextBankedNo ?? null;
-          host.querySelectorAll<HTMLElement>('.ciyu-bc-slot--active').forEach((n) =>
-            n.classList.remove('ciyu-bc-slot--active')
-          );
-          if (activeBankedNo !== null) {
-            host
-              .querySelector<HTMLElement>(`.ciyu-bc-slot[data-blank-no="${activeBankedNo}"]`)
-              ?.classList.add('ciyu-bc-slot--active');
+      // 120Hz 快速路径：音频播放进度更新、切换选词填空焦点空位或右屏切译文 tab 时，
+      // 跳过 900 节点整卷重建，仅 0.05ms 原地同步播放器与高亮！
+      if (props.mode === 'paper' && props.activePaper && nextSig === lastPaperSig) {
+        patchEmbeddedAudioInPlace();
+        if (props.dualPaneRole === 'passage') {
+          const nextBankedNo = props.activeBankedNo ?? prevBankedNo;
+          if (nextBankedNo !== prevBankedNo) {
+            activeBankedNo = nextBankedNo ?? null;
+            host.querySelectorAll<HTMLElement>('.ciyu-bc-slot--active').forEach((n) =>
+              n.classList.remove('ciyu-bc-slot--active')
+            );
+            if (activeBankedNo !== null) {
+              host
+                .querySelector<HTMLElement>(`.ciyu-bc-slot[data-blank-no="${activeBankedNo}"]`)
+                ?.classList.add('ciyu-bc-slot--active');
+            }
           }
         }
         return;
@@ -2399,6 +3187,14 @@ export function createExamWorkspaceView(
       render();
     },
     destroy() {
+      cancelEmbedScrub();
+      clearArmedReset();
+      clearAllTimers();
+      root.removeEventListener('keydown', onStandalonePaperKeydown);
+      scrollSpyCleanup?.();
+      scrollSpyCleanup = null;
+      tocLensCleanup?.();
+      tocLensCleanup = null;
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('ciyu:scroll-paper-anchor', onAnchorEvent);
       }

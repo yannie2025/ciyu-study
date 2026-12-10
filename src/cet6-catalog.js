@@ -1,12 +1,15 @@
 const CET6_ORIGIN = 'https://eol.nju.edu.cn/cet6/';
 const CET4_ORIGIN = 'https://eol.nju.edu.cn/cet4/';
+const CET6_2023_ORIGIN = 'https://catteacher0515.github.io/cet6-download/';
+const CET4_2023_ORIGIN = 'https://catteacher0515.github.io/cet4-download/';
 const CET6_WIDE_VIEW = 'ciyu-cet6-workspace';
-const CET6_CATALOG = ['202606', '202512', '202506', '202412', '202406'].flatMap(date =>
+const CET6_CATALOG = ['202606', '202512', '202506', '202412', '202406', '202312', '202306'].flatMap(date =>
   [1, 2, 3].map(set => {
     const id = date + '-' + set;
     const year = date.slice(0, 4);
     const monthNum = Number(date.slice(4));
     const session = year + ' 年 ' + monthNum + ' 月';
+    const isBundledOnly = year === '2023';
     return {
       id,
       examLevel: 'cet6',
@@ -15,17 +18,21 @@ const CET6_CATALOG = ['202606', '202512', '202506', '202412', '202406'].flatMap(
       month: monthNum + ' 月',
       session,
       set,
+      bundled: isBundledOnly,
       title: session + '六级真题 · 第 ' + set + ' 套',
-      url: new URL('papers/' + id + '.html', CET6_ORIGIN).href,
+      url: isBundledOnly
+        ? `${CET6_2023_ORIGIN}papers/${year}/${monthNum}/${set}/`
+        : new URL('papers/' + id + '.html', CET6_ORIGIN).href,
     };
   }));
-const CET4_CATALOG = ['202606', '202512', '202506', '202412', '202406', '202312'].flatMap(date =>
+const CET4_CATALOG = ['202606', '202512', '202506', '202412', '202406', '202312', '202306'].flatMap(date =>
   [1, 2, 3].map(set => {
     const slug = date + '-' + set;
     const id = 'cet4-' + slug;
     const year = date.slice(0, 4);
     const monthNum = Number(date.slice(4));
     const session = year + ' 年 ' + monthNum + ' 月';
+    const isBundledOnly = date === '202306';
     return {
       id,
       examLevel: 'cet4',
@@ -34,11 +41,45 @@ const CET4_CATALOG = ['202606', '202512', '202506', '202412', '202406', '202312'
       month: monthNum + ' 月',
       session,
       set,
+      bundled: isBundledOnly,
       title: session + '四级真题 · 第 ' + set + ' 套',
-      url: new URL('papers/' + slug + '.html', CET4_ORIGIN).href,
+      url: isBundledOnly
+        ? `${CET4_2023_ORIGIN}papers/${year}/${monthNum}/${set}/`
+        : new URL('papers/' + slug + '.html', CET4_ORIGIN).href,
     };
   }));
 const ALL_EXAM_CATALOG = [...CET6_CATALOG, ...CET4_CATALOG];
+
+// 权威第 3 套共享听力映射表（唯一真相源：消除硬编码 -1 / -2 导致的音题错位）
+// 四级 2024-12 卷三、2025-12 卷三共享第 2 套听力；其余卷三均共享同考次第 1 套听力
+const EXAM_SHARED_LISTENING_SOURCE = {
+  '202606-3': '202606-1',
+  '202512-3': '202512-1',
+  '202506-3': '202506-1',
+  '202412-3': '202412-1',
+  '202406-3': '202406-1',
+  '202312-3': '202312-1',
+  '202306-3': '202306-1',
+  'cet4-202606-3': 'cet4-202606-1',
+  'cet4-202512-3': 'cet4-202512-2',
+  'cet4-202506-3': 'cet4-202506-1',
+  'cet4-202412-3': 'cet4-202412-2',
+  'cet4-202406-3': 'cet4-202406-1',
+  'cet4-202312-3': 'cet4-202312-1',
+  'cet4-202306-3': 'cet4-202306-1',
+};
+
+function sharedListeningSourceId(paperOrId) {
+  const id = typeof paperOrId === 'string' ? paperOrId : paperOrId?.id;
+  if (!id) return '';
+  if (EXAM_SHARED_LISTENING_SOURCE[id]) return EXAM_SHARED_LISTENING_SOURCE[id];
+  const paper = typeof paperOrId === 'object' ? paperOrId : findExamPaper(id);
+  if (paper?.set === 3) {
+    const level = examLevelOf(paper);
+    return level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
+  }
+  return '';
+}
 function examCatalogFor(level = 'cet6') {
   return level === 'cet4' ? CET4_CATALOG : CET6_CATALOG;
 }
@@ -88,6 +129,15 @@ const CET6_GROUP_CLIP_OVERRIDES = {
     [1076.7, 1322.1, 1079.5, 1259.5],
     [1322.1, 1568.8, 1324.3, 1479.0],
   ],
+  '202306-1': [[0, 233.3, 33, 154.6], [233.3, 445.5, 235.3, 367.3], [445.5, 652.7, 447.5, 592.2], [652.7, 884.7, 654.7, 801.3], [884.7, 1148.5, 886.7, 1089.1], [1148.5, 1392.1, 1150.5, 1331], [1392.1, 1652.7, 1394.1, 1566.2]],
+  '202306-2': [[0, 231.1, 33, 151.3], [231.1, 427.5, 233.1, 352.3], [427.5, 631.9, 429.5, 570.2], [631.9, 845.3, 633.9, 763.1], [845.3, 1137, 847.3, 1076.2], [1137, 1383.6, 1139, 1322.2], [1383.6, 1652.8, 1385.6, 1569]],
+  '202306-3': [[0, 233.3, 33, 154.6], [233.3, 445.5, 235.3, 367.3], [445.5, 652.7, 447.5, 592.2], [652.7, 884.7, 654.7, 801.3], [884.7, 1148.5, 886.7, 1089.1], [1148.5, 1392.1, 1150.5, 1331], [1392.1, 1652.7, 1394.1, 1566.2]],
+  '202312-1': [[0, 226, 33, 148.5], [226, 425.9, 228, 348.2], [425.9, 630.2, 427.9, 571.5], [630.2, 826, 632.2, 745.1], [826, 1091, 828, 1033], [1091, 1314, 1093, 1253.9], [1314, 1593.5, 1316, 1482.5]],
+  '202312-2': [[0, 229.9, 33, 153.9], [229.9, 411.4, 231.9, 335], [411.4, 618.5, 413.4, 559.7], [618.5, 812.5, 620.5, 730], [812.5, 1067, 814.5, 1003], [1067, 1297.7, 1069, 1237.4], [1297.7, 1574.8, 1299.7, 1481]],
+  '202312-3': [[0, 226, 33, 148.5], [226, 425.9, 228, 348.2], [425.9, 630.2, 427.9, 571.5], [630.2, 826, 632.2, 745.1], [826, 1091, 828, 1033], [1091, 1314, 1093, 1253.9], [1314, 1593.5, 1316, 1482.5]],
+  'cet4-202306-1': [[0, 142.6, 33, 98.1], [142.6, 284.7, 144.6, 241.9], [284.7, 434.4, 286.7, 371.5], [434.4, 647, 436.4, 565.6], [647, 841.1, 649, 755.8], [841.1, 1057.6, 843.1, 992.2], [1057.6, 1244.6, 1059.6, 1180.6], [1244.6, 1432.1, 1246.6, 1343.4]],
+  'cet4-202306-2': [[0, 131.2, 33, 88.2], [131.2, 250.7, 133.2, 206.8], [250.7, 395.9, 252.7, 328.6], [395.9, 632.8, 397.9, 545.1], [632.8, 829.7, 634.8, 740.9], [829.7, 1036.9, 831.7, 969.2], [1036.9, 1214.2, 1038.9, 1148.8], [1214.2, 1426.6, 1216.2, 1332.1]],
+  'cet4-202306-3': [[0, 142.6, 33, 98.1], [142.6, 284.7, 144.6, 241.9], [284.7, 434.4, 286.7, 371.5], [434.4, 647, 436.4, 565.6], [647, 841.1, 649, 755.8], [841.1, 1057.6, 843.1, 992.2], [1057.6, 1244.6, 1059.6, 1180.6], [1244.6, 1432.1, 1246.6, 1343.4]],
 };
 
 function cet6VaultPaths(rootFolder = '词屿', examLevel = 'cet6') {
@@ -124,13 +174,19 @@ function cet6IndexBody(plugin, files, examLevel = 'cet6') {
 }
 
 async function downloadCet6Paper(plugin, folder, paper) {
+  const bundledDoc = await plugin.cet6Controller?.getBundledOfficialPaperDoc?.(paper);
+  if (bundledDoc) {
+    plugin.cet6Controller?.cacheDocument(paper.id, bundledDoc);
+    const markdown = formatCet6PaperFromDoc(paper, bundledDoc);
+    return writeExamNote(plugin, folder, paper.title, markdown);
+  }
   const response = await requestUrl({ url: paper.url, throw: false });
   if (response.status !== 200 || !response.text || response.text.length > 2_000_000) {
     throw new Error(`来源暂不可读（HTTP ${response.status}）。`);
   }
   const doc = parseCet6PaperStructured(paper, response.text);
   plugin.cet6Controller?.cacheDocument(paper.id, doc);
-  const markdown = formatCet6Paper(paper, response.text);
+  const markdown = formatCet6PaperFromDoc(paper, doc);
   return writeExamNote(plugin, folder, paper.title, markdown);
 }
 
@@ -217,6 +273,7 @@ class Cet6StudyController {
     this.savedFiles = new Map();
     this.failedByPaper = new Map();
     this.docCache = new Map();
+    this.bundledOfficialPapersCache = new Map();
     this.bundledTranscriptsCache = new Map();
     this.bundledQTransCache = new Map();
     this.userAnswersByPaper = new Map();
@@ -252,6 +309,11 @@ class Cet6StudyController {
     this.audioStalled = false;
     this._audioStallTimer = null;
     this.clipMode = 'group';
+    this.fullListeningExamMode = false;
+    this.fullListeningExamFinished = false;
+    this.fullListeningActiveGroupId = null;
+    this._preFullExamSnapshot = null;
+    this._pendingSeekTarget = null;
     this.shadowingGapRatio = 0;
     this.shadowingPauseUntil = 0;
     this._shadowingTimer = null;
@@ -396,7 +458,104 @@ class Cet6StudyController {
     }
   }
 
+  setSubView(subView) {
+    if (!subView) return;
+    this.subView = subView;
+    if (subView === 'index') this.workspaceMode = 'index';
+    if (subView === 'paper') this.workspaceMode = 'paper';
+    this.notify();
+  }
+
+  setActiveSection(section) {
+    if (!section) return;
+    this.activePaperSection = section;
+    this.saveExamProgressDebounced();
+    this.notify();
+  }
+
+  examProgressFilePath() {
+    const dir = this.plugin?.manifest?.dir || `.obsidian/plugins/${this.plugin?.manifest?.id || 'ciyu-study'}`;
+    return `${dir.replace(/\/+$/u, '')}/exam-progress.json`;
+  }
+
+  async loadExamProgress() {
+    const adapter = this.plugin?.app?.vault?.adapter;
+    if (!adapter?.exists || !adapter?.read) return;
+    const p = this.examProgressFilePath();
+    if (!(await adapter.exists(p))) return;
+    const raw = await adapter.read(p);
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    if (typeof parsed.activePaperId === 'string' && parsed.activePaperId) {
+      this.activePaperId = parsed.activePaperId;
+    }
+    if (typeof parsed.activePaperSection === 'string' && parsed.activePaperSection) {
+      this.activePaperSection = parsed.activePaperSection;
+    }
+    if (parsed.answers && typeof parsed.answers === 'object') {
+      for (const [pid, obj] of Object.entries(parsed.answers)) {
+        if (!obj || typeof obj !== 'object') continue;
+        const map = this.userAnswers(pid);
+        for (const [qStr, ansKey] of Object.entries(obj)) {
+          const qNo = Number(qStr);
+          if (Number.isInteger(qNo) && qNo > 0 && typeof ansKey === 'string' && ansKey) {
+            map.set(qNo, ansKey);
+          }
+        }
+      }
+    }
+    if (Array.isArray(parsed.gradedPapers)) {
+      for (const pid of parsed.gradedPapers) {
+        if (typeof pid === 'string' && pid) this.gradedPapers.add(pid);
+      }
+    }
+    this.plugin.refresh?.(['lookup', 'exams']);
+  }
+
+  saveExamProgressDebounced() {
+    if (this._examProgressSaveTimer) globalThis.clearTimeout(this._examProgressSaveTimer);
+    this._examProgressSaveTimer = globalThis.setTimeout(() => {
+      this._examProgressSaveTimer = null;
+      void this.flushExamProgress().catch(() => {});
+    }, 500);
+  }
+
+  async flushExamProgress() {
+    if (this._examProgressSaveTimer) {
+      globalThis.clearTimeout(this._examProgressSaveTimer);
+      this._examProgressSaveTimer = null;
+    }
+    const adapter = this.plugin?.app?.vault?.adapter;
+    if (!adapter?.write) return;
+    const answers = {};
+    let hasAny = false;
+    for (const [pid, map] of this.userAnswersByPaper.entries()) {
+      if (!(map instanceof Map) || map.size === 0) continue;
+      const obj = {};
+      for (const [qNo, k] of map.entries()) {
+        if (k) obj[String(qNo)] = k;
+      }
+      if (Object.keys(obj).length > 0) {
+        answers[pid] = obj;
+        hasAny = true;
+      }
+    }
+    const gradedPapers = [...this.gradedPapers];
+    if (!hasAny && gradedPapers.length === 0) return;
+    await adapter.write(
+      this.examProgressFilePath(),
+      JSON.stringify({
+        v: 1,
+        activePaperId: this.activePaperId,
+        activePaperSection: this.activePaperSection,
+        answers,
+        gradedPapers,
+      })
+    );
+  }
+
   destroy() {
+    void this.flushExamProgress().catch(() => {});
     this.stopAudio();
     this.stopAudioSlice();
     for (const url of this.audioBlobUrls.values()) {
@@ -454,11 +613,11 @@ class Cet6StudyController {
     if (!paper) return null;
     const { vault } = this.plugin.app;
     const level = examLevelOf(paper);
-    const catalog = examCatalogFor(level);
     const candidates = [paper];
-    if (allowSibling && paper.set === 3) {
-      const set1 = catalog.find(item => item.sessionId === paper.sessionId && item.set === 1);
-      if (set1) candidates.push(set1);
+    if (allowSibling) {
+      const srcId = sharedListeningSourceId(paper);
+      const sibling = srcId ? findExamPaper(srcId) : null;
+      if (sibling && sibling.id !== paper.id) candidates.push(sibling);
     }
     for (const target of candidates) {
       const filename = `${target.title} · 听力原文.md`;
@@ -483,11 +642,8 @@ class Cet6StudyController {
 
   audioCanonicalId(paper) {
     if (!paper) return '';
-    if (paper.set === 3) {
-      const level = examLevelOf(paper);
-      return level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
-    }
-    return paper.id;
+    const shared = sharedListeningSourceId(paper);
+    return shared || paper.id;
   }
 
   audioPathFor(paper) {
@@ -556,16 +712,57 @@ class Cet6StudyController {
     return loading;
   }
 
+  async loadBundledOfficialPapers(level = 'cet6') {
+    const key = level === 'cet4' ? 'cet4' : 'cet6';
+    if (this.bundledOfficialPapersCache.has(key)) return this.bundledOfficialPapersCache.get(key);
+    const loading = (async () => {
+      try {
+        const root = pluginDirectory(this.plugin);
+        const adapter = this.plugin.app?.vault?.adapter;
+        if (!adapter) return {};
+        const gzPath = `${root}/transcripts/${key}-official-papers.json.gz`;
+        const jsonPath = `${root}/transcripts/${key}-official-papers.json`;
+        if (typeof adapter.readBinary === 'function') {
+          try {
+            const bin = await adapter.readBinary(gzPath);
+            if (bin && bin.byteLength > 0) {
+              const text = await gunzipBytesToUtf8(bin);
+              const parsed = JSON.parse(text);
+              if (parsed && typeof parsed === 'object') return parsed.papers || parsed;
+            }
+          } catch {}
+        }
+        if (typeof adapter.read === 'function') {
+          try {
+            const text = await adapter.read(jsonPath);
+            const parsed = JSON.parse(text);
+            if (parsed && typeof parsed === 'object') return parsed.papers || parsed;
+          } catch {}
+        }
+      } catch {}
+      return {};
+    })();
+    this.bundledOfficialPapersCache.set(key, loading);
+    return loading;
+  }
+
+  async getBundledOfficialPaperDoc(paper) {
+    if (!paper) return null;
+    const level = examLevelOf(paper);
+    const map = await this.loadBundledOfficialPapers(level);
+    const raw = map?.[paper.id];
+    if (!raw || typeof raw !== 'object') return null;
+    return hydrateBundledOfficialDoc(paper, raw);
+  }
+
   async getBundledTranscriptMarkdown(paper) {
     if (!paper) return '';
     const level = examLevelOf(paper);
     const map = await this.loadBundledTranscripts(level);
     if (!map || typeof map !== 'object') return '';
     if (typeof map[paper.id] === 'string' && map[paper.id].trim()) return map[paper.id];
-    if (paper.set === 3) {
-      const siblingId = level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
-      if (typeof map[siblingId] === 'string' && map[siblingId].trim()) return map[siblingId];
-    }
+    const siblingId = sharedListeningSourceId(paper);
+    if (siblingId && typeof map[siblingId] === 'string' && map[siblingId].trim()) return map[siblingId];
     return '';
   }
 
@@ -908,11 +1105,8 @@ class Cet6StudyController {
     let canonId = aliases[paperId] || paperId;
     let paperMap = papers[canonId];
     if (!paperMap) {
-      const paper = findExamPaper(paperId);
-      if (paper?.set === 3) {
-        const fallbackId = level === 'cet4' ? `cet4-${paper.sessionId}-1` : `${paper.sessionId}-1`;
-        paperMap = papers[fallbackId];
-      }
+      const fallbackId = sharedListeningSourceId(paperId);
+      if (fallbackId) paperMap = papers[fallbackId];
     }
     const raw = paperMap?.[String(num)];
     if (!raw || typeof raw !== 'object') return null;
@@ -985,7 +1179,7 @@ class Cet6StudyController {
         notePath: savedFile?.path,
         transcriptNotePath: savedTranscript ? this.transcriptPathFor(paper) : undefined,
         audioFilePath: offlineAudio ? this.audioPathFor(paper) : undefined,
-        sharedListeningWithId: paper.set === 3 ? `${paper.sessionId}-2` : undefined,
+        sharedListeningWithId: sharedListeningSourceId(paper) || undefined,
         sourceUrl: paper.url,
         errorMessage: err,
       });
@@ -1040,27 +1234,33 @@ class Cet6StudyController {
         this.listeningLoadError = '';
         try {
           this.notify();
-          let timeoutId = null;
-          const timeoutPromise = new Promise((_, reject) => {
-            timeoutId = setTimeout(
-              () => reject(new Error('连接在线题源超时（12 秒），请检查网络或点击重试。')),
-              12000
-            );
-          });
-          let response;
-          try {
-            response = await Promise.race([
-              requestUrl({ url: paper.url, throw: false }),
-              timeoutPromise,
-            ]);
-          } finally {
-            if (timeoutId) clearTimeout(timeoutId);
+          const bundledDoc = await this.getBundledOfficialPaperDoc(paper);
+          if (bundledDoc) {
+            doc = bundledDoc;
+            this.cacheDocument(paper.id, doc);
+          } else {
+            let timeoutId = null;
+            const timeoutPromise = new Promise((_, reject) => {
+              timeoutId = setTimeout(
+                () => reject(new Error('连接在线题源超时（12 秒），请检查网络或点击重试。')),
+                12000
+              );
+            });
+            let response;
+            try {
+              response = await Promise.race([
+                requestUrl({ url: paper.url, throw: false }),
+                timeoutPromise,
+              ]);
+            } finally {
+              if (timeoutId) clearTimeout(timeoutId);
+            }
+            if (!response || response.status !== 200 || !response.text) {
+              throw new Error(`无法连接在线题源（HTTP ${response?.status || '网络未就绪'}），请检查网络连接后重试。`);
+            }
+            doc = parseCet6PaperStructured(paper, response.text);
+            this.cacheDocument(paper.id, doc);
           }
-          if (!response || response.status !== 200 || !response.text) {
-            throw new Error(`无法连接在线题源（HTTP ${response?.status || '网络未就绪'}），请检查网络连接后重试。`);
-          }
-          doc = parseCet6PaperStructured(paper, response.text);
-          this.cacheDocument(paper.id, doc);
         } catch (err) {
           this.listeningLoadError = err?.message || '加载听力题组失败。';
           return null;
@@ -1173,6 +1373,7 @@ class Cet6StudyController {
   }
 
   activeClipRange(paperId = this.activePaperId) {
+    if (this.fullListeningExamMode || this.subView === 'paper') return null;
     if (this.clipMode !== 'group') return null;
     const grp = this.activeListeningGroup(paperId);
     if (grp && typeof grp.startSec === 'number' && typeof grp.endSec === 'number' && grp.endSec > grp.startSec) {
@@ -1327,11 +1528,22 @@ class Cet6StudyController {
       if (Number.isFinite(audio.duration) && audio.duration > 0) {
         this.audioDuration = audio.duration;
       }
-      const clip = this.activeClipRange(paper.id);
-      if (clip && (audio.currentTime < clip.startSec - 0.5 || audio.currentTime >= clip.endSec)) {
-        this._seekGraceUntil = Date.now() + 1000;
-        try { audio.currentTime = clip.startSec; } catch {}
-        this.audioCurrentTime = clip.startSec;
+      if (typeof this._pendingSeekTarget === 'number') {
+        const target = Math.max(0, Math.min(this.audioDuration || 1800, this._pendingSeekTarget));
+        this._pendingSeekTarget = null;
+        this._seekGraceUntil = Date.now() + 900;
+        try { audio.currentTime = target; } catch {}
+        this.audioCurrentTime = target;
+      } else {
+        const clip = this.activeClipRange(paper.id);
+        if (clip && (audio.currentTime < clip.startSec - 0.5 || audio.currentTime >= clip.endSec)) {
+          this._seekGraceUntil = Date.now() + 1000;
+          try { audio.currentTime = clip.startSec; } catch {}
+          this.audioCurrentTime = clip.startSec;
+        }
+      }
+      if (this.fullListeningExamMode) {
+        this.syncFullExamGroupToTime(this.audioCurrentTime);
       }
       this.notify();
     });
@@ -1424,7 +1636,9 @@ class Cet6StudyController {
         }
       }
       this.audioCurrentTime = audio.currentTime;
-      if (this.followHighlight) {
+      if (this.fullListeningExamMode) {
+        this.syncFullExamGroupToTime(audio.currentTime);
+      } else if (this.followHighlight) {
         this.syncActiveSegmentToTime(audio.currentTime);
       }
       if (Math.abs(audio.currentTime - this._lastTimeNotify) >= 0.25) {
@@ -1441,7 +1655,10 @@ class Cet6StudyController {
       this.audioError = '';
       this.audioStalled = false;
       this.audioPlaying = true;
-      if (this.followHighlight) {
+      if (this.fullListeningExamMode) {
+        this.fullListeningExamFinished = false;
+        this.syncFullExamGroupToTime(audio.currentTime);
+      } else if (this.followHighlight) {
         this.syncActiveSegmentToTime(audio.currentTime);
         this.startHighlightRaf();
       }
@@ -1457,6 +1674,9 @@ class Cet6StudyController {
       if (this.audio !== audio) return;
       this.audioPlaying = false;
       this.stopHighlightRaf();
+      if (this.fullListeningExamMode) {
+        this.fullListeningExamFinished = true;
+      }
       this.notify();
     });
     audio.addEventListener('error', () => {
@@ -1824,26 +2044,147 @@ class Cet6StudyController {
     this.clearShadowingPause(true);
     const paper = findExamPaper(this.activePaperId);
     const doc = this.docCache.get(this.activePaperId);
-    if (!this.audio && paper && doc) this.prepareAudioForPaper(paper, doc);
+    if ((!this.audio || this.audio.error || this.audio.networkState === 3 || this.audioPaperId !== paper?.id) && paper && doc) {
+      this.prepareAudioForPaper(paper, doc);
+    }
     const clip = this.activeClipRange();
     const minSec = clip ? clip.startSec : 0;
     const maxSec = clip ? clip.endSec : (this.audioDuration || 1800);
-    const clamped = Math.max(minSec, Math.min(maxSec, sec));
+    const clamped = Math.max(minSec, Math.min(maxSec, Number(sec) || 0));
     this._seekGraceUntil = Date.now() + 900;
     this.audioCurrentTime = clamped;
     this._lastTimeNotify = clamped;
-    if (this.followHighlight) {
+    if (this.fullListeningExamMode) {
+      if (clamped < maxSec - 1) this.fullListeningExamFinished = false;
+      this.syncFullExamGroupToTime(clamped);
+    } else if (this.followHighlight) {
       this.syncActiveSegmentToTime(clamped);
     }
     if (this.audio) {
       const audio = this.audio;
       if (audio.readyState >= 1) {
-        try { audio.currentTime = clamped; } catch {}
+        this._pendingSeekTarget = null;
+        const canSeekNow = !audio.seekable || audio.seekable.length > 0;
+        if (!canSeekNow && doc?.audioUrl && paper && !this.audioBlobUrls.has(paper.id) && typeof requestUrl === 'function') {
+          void this.fallbackAudioToBlob(paper, doc, !audio.paused);
+        } else {
+          try { audio.currentTime = clamped; } catch {}
+        }
       } else {
-        audio.addEventListener('loadedmetadata', () => {
-          if (this.audio !== audio) return;
-          try { audio.currentTime = this.audioCurrentTime; } catch {}
-        }, { once: true });
+        this._pendingSeekTarget = clamped;
+        try { if (audio.networkState === 0) audio.load(); } catch {}
+      }
+    }
+    this.notify();
+  }
+
+  syncFullExamGroupToTime(timeSec) {
+    const doc = this.docCache.get(this.activePaperId);
+    const groups = doc?.listening?.groups || [];
+    if (!groups.length || !Number.isFinite(timeSec)) return false;
+    let matchedId = null;
+    for (const grp of groups) {
+      if (typeof grp.startSec === 'number' && typeof grp.endSec === 'number' && grp.endSec > grp.startSec) {
+        if (timeSec >= grp.startSec - 1.5 && timeSec <= grp.endSec) {
+          matchedId = grp.id;
+          break;
+        }
+      }
+    }
+    if (!matchedId) {
+      let lastStarted = null;
+      for (const grp of groups) {
+        if (typeof grp.startSec === 'number' && timeSec >= grp.startSec - 1.5) {
+          lastStarted = grp;
+        }
+      }
+      if (lastStarted) matchedId = lastStarted.id;
+    }
+    if (this.fullListeningActiveGroupId === matchedId) return false;
+    this.fullListeningActiveGroupId = matchedId;
+    return true;
+  }
+
+  async startFullListeningExam(paperId = this.activePaperId, options = {}) {
+    const targetId = paperId || this.activePaperId || '202606-1';
+    const resetAnswers = Boolean(options?.resetAnswers);
+    this.activePaperId = targetId;
+    this.subView = 'listening';
+    const doc = await this.ensurePaperLoaded(targetId);
+    if (!this.fullListeningExamMode) {
+      this._preFullExamSnapshot = {
+        clipMode: this.clipMode,
+        transcriptMode: this.transcriptMode,
+        audioRate: this.audioRate,
+        shadowingGapRatio: this.shadowingGapRatio,
+      };
+    }
+    this.clearShadowingPause(true);
+    this.fullListeningExamMode = true;
+    this.fullListeningExamFinished = false;
+    this.fullListeningActiveGroupId = null;
+    this.clipMode = 'full';
+    this.transcriptMode = 'blind';
+    this.loopSegmentId = null;
+    this.loopSentence = null;
+    this.shadowingGapRatio = 0;
+    this.audioRate = 1;
+    this.narrowPane = 'questions';
+
+    const sc = this.selfCheckState(targetId);
+    if (resetAnswers || sc.fullSubmitted) {
+      this.selfCheckByPaper.set(targetId, { checkedGroupIds: [], fullSubmitted: false });
+      const ans = this.userAnswers(targetId);
+      for (let n = 1; n <= 25; n++) ans.delete(n);
+    }
+
+    const paper = findExamPaper(targetId);
+    if (paper && doc) {
+      this.prepareAudioForPaper(paper, doc);
+    }
+    if (this.audio) {
+      try { this.audio.playbackRate = 1; } catch {}
+    }
+    this.audioCurrentTime = 0;
+    this._lastTimeNotify = 0;
+    this.syncFullExamGroupToTime(0);
+    this.safePlayAudio(0);
+    this.notify();
+  }
+
+  exitFullListeningExam(options = {}) {
+    const reviewGroupId = options?.reviewGroupId || null;
+    const snap = this._preFullExamSnapshot;
+    this.fullListeningExamMode = false;
+    this.fullListeningExamFinished = false;
+    this.fullListeningActiveGroupId = null;
+    this._preFullExamSnapshot = null;
+    this._audioPlaySeq++;
+    try { this.audio?.pause(); } catch {}
+    this.audioPlaying = false;
+
+    if (reviewGroupId) {
+      const doc = this.docCache.get(this.activePaperId);
+      const grp = doc?.listening?.groups?.find(g => g.id === reviewGroupId);
+      if (grp) {
+        this.listeningSection = grp.section;
+        this.listeningGroupId = grp.id;
+      }
+      this.clipMode = 'group';
+      this.transcriptMode = 'bilingual';
+      this.audioRate = snap?.audioRate ?? 1;
+      this.shadowingGapRatio = snap?.shadowingGapRatio ?? 0;
+      if (this.audio) {
+        try { this.audio.playbackRate = this.audioRate; } catch {}
+      }
+      this.syncAudioToActiveGroup(false);
+    } else if (snap) {
+      this.clipMode = snap.clipMode || 'group';
+      this.transcriptMode = snap.transcriptMode || 'blind';
+      this.audioRate = snap.audioRate || 1;
+      this.shadowingGapRatio = snap.shadowingGapRatio || 0;
+      if (this.audio) {
+        try { this.audio.playbackRate = this.audioRate; } catch {}
       }
     }
     this.notify();
@@ -2746,18 +3087,80 @@ class Cet6StudyController {
     }
   }
 
-  async openPaperReader(paperId) {
-    this.activePaperId = paperId;
+  isAutoWideExamEnabled() {
+    return Boolean(this.plugin?.settings?.autoWideExam);
+  }
+
+  hasWideLeafOpen() {
+    return Boolean(this.plugin?.app?.workspace?.getLeavesOfType?.(CET6_WIDE_VIEW)?.length);
+  }
+
+  async setAutoWideExam(enabled) {
+    const next = Boolean(enabled);
+    if (typeof this.plugin?.commit === 'function') {
+      await this.plugin.commit(draft => {
+        if (!draft.settings) draft.settings = {};
+        draft.settings.autoWideExam = next;
+      }, ['exams']);
+    } else if (this.plugin?.settings) {
+      this.plugin.settings.autoWideExam = next;
+    }
+    this.notify();
+    if (next && !this.hasWideLeafOpen() && typeof this.plugin?.openWideCet6Workspace === 'function') {
+      if (this.subView === 'paper' || this.subView === 'listening') {
+        await this.plugin.openWideCet6Workspace(this.subView, this.activePaperId);
+      }
+    }
+    if (typeof Notice === 'function') {
+      new Notice(next ? '已开启「做题自动宽屏」：进入原卷或精听将自动在主区双栏展开' : '已关闭「做题自动宽屏」');
+    }
+  }
+
+  async openPaperReader(paperId, options = {}) {
+    const targetId = paperId || this.activePaperId || '202606-1';
+    this.activePaperId = targetId;
     this.subView = 'paper';
     this.workspaceMode = 'paper';
-    await this.ensurePaperLoaded(paperId);
+    if (
+      !options?.skipAutoWide &&
+      this.isAutoWideExamEnabled() &&
+      !this.hasWideLeafOpen() &&
+      typeof this.plugin?.openWideCet6Workspace === 'function'
+    ) {
+      await this.plugin.openWideCet6Workspace('paper', targetId);
+      return;
+    }
+    await this.ensurePaperLoaded(targetId);
     this.notify();
   }
 
-  async openListeningSelfCheck(paperId, focusQuestionNo) {
+  async openListeningSelfCheck(paperId, focusQuestionNo, options = {}) {
     const targetId = paperId || this.activePaperId || '202606-1';
+    if (this.fullListeningExamMode) {
+      this.fullListeningExamMode = false;
+      this.fullListeningExamFinished = false;
+      this.fullListeningActiveGroupId = null;
+      this._preFullExamSnapshot = null;
+    }
     this.activePaperId = targetId;
     this.subView = 'listening';
+    if (
+      !options?.skipAutoWide &&
+      this.isAutoWideExamEnabled() &&
+      !this.hasWideLeafOpen() &&
+      typeof this.plugin?.openWideCet6Workspace === 'function'
+    ) {
+      if (focusQuestionNo) {
+        const docPre = await this.ensurePaperLoaded(targetId);
+        const grpPre = docPre?.listening?.groups?.find(g => g.questions.some(q => q.number === focusQuestionNo));
+        if (grpPre) {
+          this.listeningSection = grpPre.section;
+          this.listeningGroupId = grpPre.id;
+        }
+      }
+      await this.plugin.openWideCet6Workspace('listening', targetId);
+      return;
+    }
     const doc = await this.ensurePaperLoaded(targetId);
     if (doc && focusQuestionNo) {
       const grp = doc.listening.groups.find(g => g.questions.some(q => q.number === focusQuestionNo));
@@ -3039,12 +3442,14 @@ class Cet6StudyController {
       readingTransTotalCount: readingTransStats.totalCount,
       readingTransBatchBusy: this.readingTransBatchBusy,
       readingTransBatchProgressText: this.readingTransBatchProgressText,
+      autoWideExam: this.isAutoWideExamEnabled(),
     };
   }
 
   examBankCallbacks() {
     return {
       onSwitchExamLevel: level => void this.switchExamLevel(level),
+      onToggleAutoWideExam: enabled => void this.setAutoWideExam(enabled),
       onTogglePaperSelect: (paperId, selected) => {
         const set = new Set(this.selectedPaperIds);
         if (selected) set.add(paperId);
@@ -3212,6 +3617,7 @@ class Cet6StudyController {
       mode: this.workspaceMode,
       examLevel: level,
       isWideOpen,
+      autoWideExam: this.isAutoWideExamEnabled(),
       dualPaneRole,
       activeBankedNo: this.activeBankedNo,
       bankedStudyMode: this.bankedStudyMode,
@@ -3238,7 +3644,98 @@ class Cet6StudyController {
       questionTranslations: this.questionTranslationMap(),
       bankedSentenceTranslations: this.bankedSentenceTranslationMap(),
       highlightedQuestionBlockId: this.highlightedQuestionBlockId,
+      writingGrades: this.writingGradeMap(),
     };
+  }
+
+  activeExamContextLabel() {
+    const paper = findExamPaper(this.activePaperId);
+    if (!paper) return '';
+    const secMap = {
+      writing: '写作',
+      listening: '听力',
+      banked_cloze: '选词填空',
+      matching: '段落匹配',
+      careful_reading: '仔细阅读',
+      translation: '翻译',
+      answers: '参考答案',
+    };
+    const secLabel = this.subView === 'listening'
+      ? '精听'
+      : (secMap[this.activePaperSection] || '阅读');
+    return `${paper.title} · ${secLabel}`;
+  }
+
+  writingGradeMap() {
+    this.writingGrades ??= new Map();
+    const out = {};
+    for (const [k, v] of this.writingGrades.entries()) out[k] = v;
+    return out;
+  }
+
+  async gradeExamWriting(paperId, kind, draftText, promptText, referenceText) {
+    const key = `${paperId}:${kind}`;
+    this.writingGrades ??= new Map();
+    const cleanDraft = String(draftText || '').trim();
+    if (!cleanDraft) {
+      this.writingGrades.set(key, {
+        status: 'error',
+        kind,
+        source: 'offline',
+        issues: [],
+        upgrades: [],
+        expressions: [],
+        errorMessage: '请先写下至少 1 句英文作答再点击批改。',
+      });
+      this.notify();
+      return;
+    }
+    const settings = this.plugin.settings;
+    const hasAi = Boolean(resolveCloudRoute(settings) || settings.inference || settings.model);
+    const vocabSet = new Set(this.plugin.cards.map(c => dictionaryKey(c.term || '')));
+    const markVocab = res => {
+      if (Array.isArray(res?.expressions)) {
+        res.expressions = res.expressions.map(e => ({
+          ...e,
+          inVocabulary: vocabSet.has(dictionaryKey(e.phrase || '')),
+        }));
+      }
+      return res;
+    };
+
+    if (!hasAi) {
+      this.writingGrades.set(
+        key,
+        markVocab(gradeExamWritingOffline({ kind, draftText: cleanDraft, promptText, referenceText }))
+      );
+      this.notify();
+      return;
+    }
+
+    this.writingGrades.set(key, {
+      status: 'loading',
+      kind,
+      source: 'ai',
+      issues: [],
+      upgrades: [],
+      expressions: [],
+    });
+    this.notify();
+    try {
+      const graded = await gradeExamWritingWithModel(
+        settings,
+        { kind, draftText: cleanDraft, promptText, referenceText },
+        this.plugin.lifecycle?.signal
+      );
+      this.writingGrades.set(key, markVocab(graded));
+    } catch {
+      // 模型未启动或异常时自动降级到 0ms 离线诊断，保证随时可用
+      this.writingGrades.set(
+        key,
+        markVocab(gradeExamWritingOffline({ kind, draftText: cleanDraft, promptText, referenceText }))
+      );
+    }
+    this.notify();
   }
 
   bankedSentenceTranslationMap() {
@@ -3486,6 +3983,7 @@ class Cet6StudyController {
         if (section) this.activePaperSection = section;
         return this.plugin.openWideCet6Workspace('paper', paperId || this.activePaperId);
       }),
+      onToggleAutoWideExam: enabled => void this.setAutoWideExam(enabled),
       onChangeMode: mode => {
         this.workspaceMode = mode;
         this.subView = mode === 'paper' ? 'paper' : 'index';
@@ -3549,6 +4047,8 @@ class Cet6StudyController {
       },
       onToggleEmbeddedPlay: () => this.toggleAudioPlay(),
       onStepEmbeddedAudio: delta => this.seekAudio(this.audioCurrentTime + delta),
+      onSeekEmbeddedAudio: sec => this.seekAudio(sec),
+      onStartFullListeningExam: id => void this.startFullListeningExam(id || this.activePaperId),
       onDownloadTranscriptMarkdown: id => void this.downloadTranscriptMarkdown(id),
       onDownloadAudioOffline: id => void this.downloadAudioOffline(id),
       onRemoveAudioOffline: id => void this.removeAudioOffline(id),
@@ -3556,6 +4056,7 @@ class Cet6StudyController {
         const ans = this.userAnswers(this.activePaperId);
         if (key) ans.set(qNo, key);
         else ans.delete(qNo);
+        this.saveExamProgressDebounced();
         this.notify();
       },
       onToggleUncertainQuestion: qNo => {
@@ -3563,6 +4064,7 @@ class Cet6StudyController {
       },
       onSubmitGrading: () => {
         this.gradedPapers.add(this.activePaperId);
+        this.saveExamProgressDebounced();
         this.notify();
       },
       onCheckReadingSection: section => {
@@ -3605,6 +4107,7 @@ class Cet6StudyController {
           }
           for (let n = 46; n <= 55; n++) ans.delete(n);
         }
+        this.saveExamProgressDebounced();
         this.notify();
       },
       onAddSectionWrongToMistakes: section => safeUi(async () => {
@@ -3724,8 +4227,24 @@ class Cet6StudyController {
         this.notify();
       },
       onLookupSelection: (term, contextSentence, rect, audioClip) => {
-        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect, audioClip);
+        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect, audioClip, this.activeExamContextLabel());
       },
+      onGradeExamWriting: (paperId, kind, draftText, promptText, referenceText) =>
+        void this.gradeExamWriting(paperId, kind, draftText, promptText, referenceText),
+      onQuickCollectExamPhrase: (phrase, meaningZh, contextSentence) => safeUi(async () => {
+        const entry = entryFields({
+          term: phrase,
+          translation: meaningZh || '四六级高分表达',
+          context: contextSentence || '',
+          examSourceLabel: this.activeExamContextLabel(),
+        });
+        try {
+          await this.plugin.addCard(entry, '');
+          new Notice(`已将高分短语「${phrase}」加入生词本`);
+        } catch {
+          new Notice(`「${phrase}」已在生词本中`);
+        }
+      }),
     };
   }
 
@@ -3770,6 +4289,7 @@ class Cet6StudyController {
       paperId: paper.id,
       paperTitle: paper.title,
       isWideOpen,
+      autoWideExam: this.isAutoWideExamEnabled(),
       companionRole,
       notePath: this.savedFiles.get(paper.id)?.path,
       availablePapers: levelCatalog.map(item => ({
@@ -3834,6 +4354,9 @@ class Cet6StudyController {
         .filter(w => /^[a-z][a-z'-]{2,}$/u.test(w))
         .slice(0, 600),
       clipMode: this.clipMode,
+      fullExamMode: this.fullListeningExamMode,
+      fullExamFinished: this.fullListeningExamFinished,
+      fullExamActiveGroupId: this.fullListeningActiveGroupId,
       loopSegmentId: this.loopSegmentId,
       activeSegmentId: this.activeSegmentId,
       activeSentenceId: this.activeSentenceId,
@@ -3867,6 +4390,7 @@ class Cet6StudyController {
         }
         return this.plugin.openWideCet6Workspace('listening', paperId);
       }),
+      onToggleAutoWideExam: enabled => void this.setAutoWideExam(enabled),
       onOpenReader: paperId => void this.openPaperReader(paperId),
       onOpenLocalNote: path => safeUi(() => this.plugin.openSource(path)),
       onChangeSection: sec => {
@@ -3914,6 +4438,9 @@ class Cet6StudyController {
         this.syncAudioToActiveGroup(true);
         this.notify();
       },
+      onStartFullListeningExam: options => void this.startFullListeningExam(this.activePaperId, options),
+      onExitFullListeningExam: () => this.exitFullListeningExam(),
+      onReviewGroupFromFullExam: groupId => this.exitFullListeningExam({ reviewGroupId: groupId }),
       onChangeTranscriptMode: mode => {
         this.transcriptMode = mode;
         this.notify();
@@ -4101,8 +4628,24 @@ class Cet6StudyController {
         this.notify();
       },
       onLookupSelection: (term, contextSentence, rect, audioClip) => {
-        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect, audioClip);
+        this.plugin.showSelectionPillForProse?.(term, contextSentence, rect, audioClip, this.activeExamContextLabel());
       },
+      onGradeExamWriting: (paperId, kind, draftText, promptText, referenceText) =>
+        void this.gradeExamWriting(paperId, kind, draftText, promptText, referenceText),
+      onQuickCollectExamPhrase: (phrase, meaningZh, contextSentence) => safeUi(async () => {
+        const entry = entryFields({
+          term: phrase,
+          translation: meaningZh || '四六级高分表达',
+          context: contextSentence || '',
+          examSourceLabel: this.activeExamContextLabel(),
+        });
+        try {
+          await this.plugin.addCard(entry, '');
+          new Notice(`已将高分短语「${phrase}」加入生词本`);
+        } catch {
+          new Notice(`「${phrase}」已在生词本中`);
+        }
+      }),
     };
   }
 

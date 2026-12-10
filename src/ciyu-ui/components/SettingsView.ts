@@ -134,6 +134,27 @@ export function createSettingsView(
   let recordingCommandId: string | null = null;
   let hotkeyCaptureCleanup: (() => void) | null = null;
   let settingsSearchQuery = '';
+  const disposableTimers = new Set<number>();
+
+  function scheduleTimer(fn: () => void, ms: number): number {
+    const id = window.setTimeout(() => {
+      disposableTimers.delete(id);
+      fn();
+    }, ms);
+    disposableTimers.add(id);
+    return id;
+  }
+
+  function clearTrackedTimer(id: number | null): void {
+    if (id === null) return;
+    window.clearTimeout(id);
+    disposableTimers.delete(id);
+  }
+
+  function clearAllTimers(): void {
+    for (const id of disposableTimers) window.clearTimeout(id);
+    disposableTimers.clear();
+  }
 
   function stopHotkeyRecording(): void {
     recordingCommandId = null;
@@ -412,18 +433,21 @@ export function createSettingsView(
       '全部'
     );
     allPill.type = 'button';
+    allPill.setAttribute('aria-pressed', String(narrowFilter === 'all'));
     allPill.addEventListener('click', () => {
       narrowFilter = 'all';
       render();
     });
     narrowBar.appendChild(allPill);
     for (const cat of categories) {
+      const isNarrowActive = narrowFilter === cat.id;
       const pBtn = el(
         'button',
-        narrowFilter === cat.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        isNarrowActive ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
         cat.shortLabel
       );
       pBtn.type = 'button';
+      pBtn.setAttribute('aria-pressed', String(isNarrowActive));
       pBtn.addEventListener('click', () => {
         narrowFilter = cat.id;
         activeCategory = cat.id;
@@ -471,7 +495,9 @@ export function createSettingsView(
       const nextIdx = categories.findIndex((c) => c.id === catId);
       if (nextIdx < 0) return;
       activeCategory = catId;
+      narrowFilter = catId;
       detail.dataset.activeCat = catId;
+      detail.dataset.narrowFilter = catId;
       navButtons.forEach((btn, i) => {
         const isCurrent = i === nextIdx;
         btn.classList.toggle('ciyu-apple-nav-item--active', isCurrent);
@@ -480,8 +506,9 @@ export function createSettingsView(
       });
       if (animate && prevIdx !== nextIdx) {
         sideNav.dataset.gliding = 'true';
-        if (navGlideTimer) window.clearTimeout(navGlideTimer);
-        navGlideTimer = window.setTimeout(() => {
+        clearTrackedTimer(navGlideTimer);
+        navGlideTimer = scheduleTimer(() => {
+          navGlideTimer = null;
           delete sideNav.dataset.gliding;
         }, 380);
       }
@@ -657,7 +684,7 @@ export function createSettingsView(
 
       if (wasDragging) {
         suppressNextClick = true;
-        window.setTimeout(() => {
+        scheduleTimer(() => {
           suppressNextClick = false;
         }, 120);
         const finalIdx = dragHoverIdx >= 0
@@ -697,7 +724,8 @@ export function createSettingsView(
         : (dragSlots[curIdx]?.height || 38) * 0.5;
 
       // 长按 110ms 即可起拖，或纵向移动超过 5px 立即起拖
-      dragHoldTimer = window.setTimeout(() => {
+      clearTrackedTimer(dragHoldTimer);
+      dragHoldTimer = scheduleTimer(() => {
         dragHoldTimer = null;
         if (dragActive && !dragStarted) {
           enterDragMode();
@@ -1623,7 +1651,9 @@ export function createSettingsView(
           const clip = (await navigator.clipboard.readText()).trim();
           if (!clip || clip.length < 10 || /\s/.test(clip)) {
             pasteKeyBtn.textContent = '剪贴板无有效 Key';
-            window.setTimeout(() => { pasteKeyBtn.textContent = '剪贴板一键填入并启用'; }, 2000);
+            scheduleTimer(() => {
+              if (pasteKeyBtn.isConnected) pasteKeyBtn.textContent = '剪贴板一键填入并启用';
+            }, 2000);
             return;
           }
           keyInput.value = clip;
@@ -1633,10 +1663,12 @@ export function createSettingsView(
             model: modelInput.value.trim() || activePreset.model,
             baseUrl: urlInput.value.trim() || activePreset.baseUrl,
           });
-          window.setTimeout(() => callbacks.onTestCloudApi?.(), 150);
+          scheduleTimer(() => callbacks.onTestCloudApi?.(), 150);
         } catch {
           pasteKeyBtn.textContent = '请手动粘贴到上方输入框';
-          window.setTimeout(() => { pasteKeyBtn.textContent = '剪贴板一键填入并启用'; }, 2200);
+          scheduleTimer(() => {
+            if (pasteKeyBtn.isConnected) pasteKeyBtn.textContent = '剪贴板一键填入并启用';
+          }, 2200);
         }
       }));
 
@@ -1659,7 +1691,7 @@ export function createSettingsView(
           model: modelInput.value.trim(),
           baseUrl: urlInput.value.trim(),
         });
-        window.setTimeout(() => callbacks.onTestCloudApi?.(), 120);
+        scheduleTimer(() => callbacks.onTestCloudApi?.(), 120);
       }));
       cloudBtnRow.append(pasteKeyBtn, saveCloudBtn, testCloudBtn);
       cloudFormRow.append(keyInput, modelInput, urlInput, cloudBtnRow);
@@ -2603,6 +2635,7 @@ export function createSettingsView(
       }
     },
     destroy() {
+      clearAllTimers();
       stopHotkeyRecording();
       unsubProMotion();
       root.remove();

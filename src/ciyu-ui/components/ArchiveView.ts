@@ -13,6 +13,34 @@ import type {
   UIComponentHandle,
 } from '../types';
 
+const ARCHIVE_POS_MAP: Record<string, string> = {
+  名词: 'n.',
+  可数名词: 'n.',
+  不可数名词: 'n.',
+  动词: 'v.',
+  及物动词: 'vt.',
+  不及物动词: 'vi.',
+  形容词: 'adj.',
+  副词: 'adv.',
+  介词: 'prep.',
+  连词: 'conj.',
+  代词: 'pron.',
+  短语: 'phr.',
+  词组: 'phr.',
+  noun: 'n.',
+  verb: 'v.',
+  adjective: 'adj.',
+  adverb: 'adv.',
+  phrase: 'phr.',
+};
+
+function formatArchivePos(rawPos: string | undefined, isMultiWordPhrase: boolean): string {
+  if (isMultiWordPhrase) return 'phr.';
+  const s = (rawPos ?? '').trim();
+  if (!s) return '';
+  return ARCHIVE_POS_MAP[s] ?? ARCHIVE_POS_MAP[s.toLowerCase()] ?? s;
+}
+
 function splitMetaInput(raw: string): string[] {
   return raw
     .split(/[；;\n\r]+/u)
@@ -215,8 +243,105 @@ export function createArchiveView(
     renderContent();
   }
 
+  function renderWeeklyReportCard(): void {
+    const report = props.weeklyReport;
+    if (
+      !report ||
+      !(
+        report.newWordsCount > 0 ||
+        report.reviewedCount > 0 ||
+        report.stubbornWords.length > 0 ||
+        Boolean(report.weakestSection)
+      )
+    ) {
+      return;
+    }
+    const repCard = el('section', 'ciyu-surface ciyu-weekly-report-card');
+    const repHead = el('div', 'ciyu-weekly-report-head');
+    const repTitleWrap = el('div', 'ciyu-weekly-report-title-wrap');
+    repTitleWrap.append(
+      createIcon('activity-rings', 'sm'),
+      el('strong', 'ciyu-weekly-report-title', '本周词屿简报')
+    );
+    repHead.append(
+      repTitleWrap,
+      el('span', 'ciyu-weekly-report-range', report.weekRangeLabel)
+    );
+    repCard.appendChild(repHead);
+
+    const metricsRow = el('div', 'ciyu-weekly-metrics-grid');
+    const addMetric = (val: string, label: string) => {
+      const cell = el('div', 'ciyu-weekly-metric-cell');
+      cell.append(
+        el('strong', 'ciyu-weekly-metric-val', val),
+        el('span', 'ciyu-weekly-metric-label', label)
+      );
+      metricsRow.appendChild(cell);
+    };
+    addMetric(`+${report.newWordsCount}`, '本周新词');
+    addMetric(String(report.reviewedCount), '本周复习');
+    addMetric(report.reviewedCount > 0 ? `${report.masteryRatePct}%` : '—', '掌握率');
+    addMetric(`${report.streakDays} 天`, '连续打卡');
+    repCard.appendChild(metricsRow);
+
+    if (report.weakestSection) {
+      const weakBox = el('div', 'ciyu-weekly-weak-box');
+      weakBox.append(
+        el(
+          'div',
+          'ciyu-weekly-weak-title',
+          `薄弱题型定位 · ${report.weakestSection.label}（待攻克 ${report.weakestSection.wrongCount} 题）`
+        ),
+        el('p', 'ciyu-weekly-weak-tip', report.weakestSection.tip)
+      );
+      repCard.appendChild(weakBox);
+    }
+
+    if (report.stubbornWords.length > 0) {
+      const stubWrap = el('div', 'ciyu-weekly-stubborn-wrap');
+      const stubHead = el('div', 'ciyu-weekly-stubborn-head');
+      stubHead.appendChild(
+        el('span', 'ciyu-section-label', `顽固词 Top ${report.stubbornWords.length}（高频遗忘 / 反复查词）`)
+      );
+      if (callbacks.onStartStubbornReview) {
+        const sniperBtn = el(
+          'button',
+          'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+          `一键狙击 ${report.stubbornWords.length} 词`
+        );
+        sniperBtn.type = 'button';
+        sniperBtn.addEventListener('click', () =>
+          callbacks.onStartStubbornReview?.(report.stubbornWords.map((w) => w.id))
+        );
+        stubHead.appendChild(sniperBtn);
+      }
+      stubWrap.appendChild(stubHead);
+
+      const stubList = el('div', 'ciyu-weekly-stubborn-list');
+      for (const sw of report.stubbornWords) {
+        const chip = el('span', 'ciyu-weekly-stubborn-chip');
+        chip.title = `${sw.word}：${sw.meaningZh}（遗忘 ${sw.lapses} 次）`;
+        chip.append(
+          el('strong', undefined, sw.word),
+          el('span', 'ciyu-weekly-stubborn-zh', sw.meaningZh)
+        );
+        stubList.appendChild(chip);
+      }
+      stubWrap.appendChild(stubList);
+      repCard.appendChild(stubWrap);
+    }
+
+    contentHost.appendChild(repCard);
+  }
+
   function renderContent(): void {
     contentHost.replaceChildren();
+
+    const q = archiveSearchQuery.trim().toLowerCase();
+    if (!q) {
+      // Bug 6 修复：即使尚未创建每日归档笔记，只要有复习/生词/错题记录也立刻呈现本周词屿简报
+      renderWeeklyReportCard();
+    }
 
     if (props.groups.length === 0) {
       const empty = el('div', 'ciyu-surface ciyu-state-card');
@@ -228,7 +353,7 @@ export function createArchiveView(
         el(
           'p',
           'ciyu-state-desc',
-          '在查词或划词结果卡中点击「归档今日」，每个单词会自动按独立词块归档到每日笔记，并支持补充词根词缀与派生词。'
+          '在查词或划词结果卡中点击「收词」，每个单词会自动按独立词块归档到每日笔记，并支持补充词根词缀与派生词。'
         )
       );
       contentHost.appendChild(empty);
@@ -250,8 +375,8 @@ export function createArchiveView(
       contentHost.appendChild(retBar);
     }
 
-    const q = archiveSearchQuery.trim().toLowerCase();
     if (!q) {
+
       const { days, streak, total28 } = buildHeatmapDays(props.groups);
       const heatCard = el('div', 'ciyu-surface ciyu-heatmap-card');
       const heatHead = el('div', 'ciyu-heatmap-head');
@@ -405,17 +530,19 @@ export function createArchiveView(
 
           const termBtn = el('button', 'ciyu-archive-word', entry.term);
           termBtn.type = 'button';
-          termBtn.title = `在查词栏打开「${entry.term}」详情`;
+          termBtn.title = '在查词栏打开详情';
           termBtn.addEventListener('click', () =>
             callbacks.onSelectEntry?.(entry.term, group.notePath, entry.id)
           );
           titleWrap.appendChild(termBtn);
 
-          if (entry.phonetic) {
+          const isMultiWordPhrase = /\s/u.test(entry.term.trim()) && /[A-Za-z]/u.test(entry.term);
+          if (entry.phonetic && !isMultiWordPhrase) {
             titleWrap.appendChild(el('span', 'ciyu-archive-phonetic', entry.phonetic));
           }
-          if (entry.partOfSpeech) {
-            titleWrap.appendChild(el('span', 'ciyu-sense-pos', entry.partOfSpeech));
+          const cleanPos = formatArchivePos(entry.partOfSpeech, isMultiWordPhrase);
+          if (cleanPos) {
+            titleWrap.appendChild(el('span', 'ciyu-sense-pos', cleanPos));
           }
 
           const actions = el('div', 'ciyu-archive-block-actions');
@@ -423,7 +550,7 @@ export function createArchiveView(
           if (callbacks.onSpeak) {
             const speakBtn = el('button', 'ciyu-icon-btn');
             speakBtn.type = 'button';
-            speakBtn.title = `朗读 ${entry.term}`;
+            speakBtn.title = '朗读';
             speakBtn.setAttribute('aria-label', `朗读 ${entry.term}`);
             speakBtn.appendChild(createIcon('volume-2', 'sm'));
             speakBtn.addEventListener('click', (e) => {
@@ -441,7 +568,7 @@ export function createArchiveView(
             );
             vocabBtn.type = 'button';
             vocabBtn.disabled = inVocab;
-            vocabBtn.title = inVocab ? `「${entry.term}」已在生词本` : `将「${entry.term}」加入生词本`;
+            vocabBtn.title = inVocab ? '已在生词本' : '加入生词本';
             vocabBtn.setAttribute('aria-label', inVocab ? `${entry.term} 已在生词本` : `加入生词本 ${entry.term}`);
             vocabBtn.appendChild(createIcon(inVocab ? 'bookmark-check' : 'bookmark', 'sm'));
             vocabBtn.addEventListener('click', (e) => {
@@ -701,15 +828,41 @@ export function createArchiveView(
     contentHost.appendChild(list);
   }
 
+  const archivePropsSig = (p: ArchiveViewProps): string => {
+    const groupsSig = p.groups
+      .map(
+        (g) =>
+          `${g.date}:${g.entries.length}:${g.entries
+            .map(
+              (e) =>
+                `${e.id}|${e.term}|${e.phonetic ?? ''}|${e.partOfSpeech ?? ''}|${e.inVocabulary ? 1 : 0}|${(e.roots?.length ?? 0)}|${(e.derivatives?.length ?? 0)}|${e.meaningZh ?? ''}`
+            )
+            .join(',')}`
+      )
+      .join(';');
+    const rep = p.weeklyReport;
+    const repSig = rep
+      ? `${rep.newWordsCount}|${rep.reviewedCount}|${rep.masteryRatePct}|${rep.streakDays}|${rep.weakestSection?.wrongCount ?? 0}|${rep.stubbornWords.map((s) => s.id).join(',')}`
+      : '';
+    const retSig = p.returnTarget ? `${p.returnTarget.path}|${p.returnTarget.jumpedEntryId ?? ''}` : '';
+    const typoSig = p.typography
+      ? `${p.typography.preset}|${p.typography.termSize}|${p.typography.bodySize}|${p.typography.lineHeight}`
+      : '';
+    return `${groupsSig}#${repSig}#${retSig}#${typoSig}`;
+  };
+  let lastPropsSig = archivePropsSig(props);
+
   render();
 
   return {
     element: root,
     update(nextProps) {
-      const same = JSON.stringify(props) === JSON.stringify(nextProps);
+      const nextSig = archivePropsSig(nextProps);
+      const same = nextSig === lastPropsSig;
       props = nextProps;
       if (editingEntryId && !savingEntryId && same) return;
       if (!editingEntryId || !same) {
+        lastPropsSig = nextSig;
         if (editingEntryId && !nextProps.groups.some((g) => g.entries.some((e) => e.id === editingEntryId))) {
           editingEntryId = null;
         }

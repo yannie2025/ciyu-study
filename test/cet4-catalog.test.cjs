@@ -11,7 +11,7 @@ function loadCetContext() {
   const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js'];
   const combined = srcFiles
     .map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8'))
-    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
+    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, EXAM_SHARED_LISTENING_SOURCE, sharedListeningSourceId, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, formatCet6PaperFromDoc, hydrateBundledOfficialDoc, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, EXAM_VERIFIED_READING_ANSWERS, verifiedReadingAnswerFor, EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, EXAM_VERIFIED_MATCHING_OVERRIDES, EXAM_VERIFIED_CAREFUL_OVERRIDES, EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, stripBankedDirectionsLeak, replaceBankedBlanksMonotonic, repairMatchingSection, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
   const mod = { exports: {} };
   const ctx = vm.createContext({
     module: mod,
@@ -45,11 +45,11 @@ function loadCetContext() {
   return mod.exports;
 }
 
-test('CET-4 catalog provides 18 papers (2023-12 to 2026-06) with isolated vault paths and IDs', () => {
+test('CET-4 & CET-6 catalogs provide 42 papers (2023-06 to 2026-06) with isolated vault paths and IDs', () => {
   const api = loadCetContext();
-  assert.equal(api.CET4_CATALOG.length, 18);
-  assert.equal(api.CET6_CATALOG.length, 15);
-  assert.equal(api.ALL_EXAM_CATALOG.length, 33);
+  assert.equal(api.CET4_CATALOG.length, 21);
+  assert.equal(api.CET6_CATALOG.length, 21);
+  assert.equal(api.ALL_EXAM_CATALOG.length, 42);
 
   const first4 = api.CET4_CATALOG[0];
   assert.equal(first4.id, 'cet4-202606-1');
@@ -57,7 +57,10 @@ test('CET-4 catalog provides 18 papers (2023-12 to 2026-06) with isolated vault 
   assert.equal(first4.url, 'https://eol.nju.edu.cn/cet4/papers/202606-1.html');
   assert.ok(first4.title.includes('四级真题'));
 
+  assert.equal(api.findExamPaper('cet4-202306-3')?.examLevel, 'cet4');
   assert.equal(api.findExamPaper('cet4-202312-3')?.examLevel, 'cet4');
+  assert.equal(api.findExamPaper('202306-1')?.examLevel, 'cet6');
+  assert.equal(api.findExamPaper('202312-3')?.examLevel, 'cet6');
   assert.equal(api.findExamPaper('202606-1')?.examLevel, 'cet6');
   assert.equal(api.examLevelOf('cet4-202512-2'), 'cet4');
   assert.equal(api.examLevelOf('202512-2'), 'cet6');
@@ -70,7 +73,7 @@ test('CET-4 catalog provides 18 papers (2023-12 to 2026-06) with isolated vault 
   assert.equal(p6.papersFolder, '词屿/六级题库/历年真题');
 });
 
-test('Bundled gzipped CET-6 transcripts decompress cleanly via Web Streams and cover all 15 papers', async () => {
+test('Bundled gzipped CET-6 transcripts decompress cleanly via Web Streams and cover all 21 papers', async () => {
   const gzPath = path.join(distDir, 'transcripts', 'cet6.json.gz');
   assert.ok(fs.existsSync(gzPath), 'dist/ciyu-study/transcripts/cet6.json.gz should exist');
   const gz = fs.readFileSync(gzPath);
@@ -78,12 +81,13 @@ test('Bundled gzipped CET-6 transcripts decompress cleanly via Web Streams and c
     new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
   ).text();
   const map = JSON.parse(text);
-  assert.equal(Object.keys(map).length, 10, '10 unique CET-6 listening sets cover all 15 papers (Set 3 shares Set 1)');
+  assert.equal(Object.keys(map).length, 14, '14 unique CET-6 listening sets cover all 21 papers (Set 3 shares Set 1)');
   assert.ok(map['202606-1'].includes('Section A'), '202606-1 bundled transcript should contain Section A');
-  assert.ok(map['202606-1'].includes('译文：'), 'Bundled transcript should include bilingual Chinese translations');
+  assert.ok(map['202306-1'].includes('Section A'), '202306-1 bundled transcript should contain Section A');
+  assert.ok(map['202312-2'].includes('译文：'), '202312-2 bundled transcript should include bilingual Chinese translations');
 });
 
-test('Bundled gzipped CET-4 transcripts cover all 11 unique sets with 8 bilingual groups and exact millisecond timings', async () => {
+test('Bundled gzipped CET-4 transcripts cover all 13 unique sets with 8 bilingual groups and exact millisecond timings', async () => {
   const api = loadCetContext();
   const gzPath = path.join(distDir, 'transcripts', 'cet4.json.gz');
   assert.ok(fs.existsSync(gzPath), 'dist/ciyu-study/transcripts/cet4.json.gz should exist');
@@ -93,7 +97,7 @@ test('Bundled gzipped CET-4 transcripts cover all 11 unique sets with 8 bilingua
   ).text();
   const map = JSON.parse(text);
   const ids = Object.keys(map).sort();
-  assert.equal(ids.length, 11, '11 unique CET-4 listening sets cover all 17 audio-backed papers');
+  assert.equal(ids.length, 13, '13 unique CET-4 listening sets cover all 20 audio-backed papers');
 
   for (const id of ids) {
     const parsed = api.parseTranscriptMarkdownIntoSegments(map[id], id);
@@ -114,8 +118,11 @@ test('Bundled gzipped CET-4 transcripts cover all 11 unique sets with 8 bilingua
     }
     if (id.endsWith('-1')) {
       const set3Id = id.replace(/-1$/, '-3');
-      const grp = { segments: parsed.groupedSegments.get(0).map(s => ({ ...s })) };
-      assert.equal(api.applyExactSentenceTimingsForGroup(set3Id, grp, 0), true, `${set3Id} should share Set 1 exact timings`);
+      const expectedSrc = api.sharedListeningSourceId(set3Id);
+      if (expectedSrc === id) {
+        const grp = { segments: parsed.groupedSegments.get(0).map(s => ({ ...s })) };
+        assert.equal(api.applyExactSentenceTimingsForGroup(set3Id, grp, 0), true, `${set3Id} should share ${id} exact timings`);
+      }
     }
   }
 });
@@ -169,9 +176,11 @@ test('One-click CET-4 / CET-6 listening download & uninstall isolates levels and
   const cet4P3 = api.findExamPaper('cet4-202606-3');
 
   assert.equal(ctrl.audioPathFor(cet6P3), ctrl.audioPathFor(cet6P1), 'CET-6 Set 3 shares Set 1 audio file');
-  assert.equal(ctrl.audioPathFor(cet4P3), ctrl.audioPathFor(cet4P1), 'CET-4 Set 3 shares Set 1 audio file');
-  assert.equal(ctrl.uniqueAudioPapers('cet4').length, 11, 'CET-4 has 11 unique official audio files');
-  assert.equal(ctrl.uniqueAudioPapers('cet6').length, 10, 'CET-6 has 10 unique official audio files');
+  assert.equal(ctrl.audioPathFor(cet4P3), ctrl.audioPathFor(cet4P1), 'CET-4 2026-06 Set 3 shares Set 1 audio file');
+  assert.equal(ctrl.audioPathFor(api.findExamPaper('cet4-202412-3')), ctrl.audioPathFor(api.findExamPaper('cet4-202412-2')), 'CET-4 2024-12 Set 3 shares Set 2 audio file');
+  assert.equal(ctrl.audioPathFor(api.findExamPaper('cet4-202512-3')), ctrl.audioPathFor(api.findExamPaper('cet4-202512-2')), 'CET-4 2025-12 Set 3 shares Set 2 audio file');
+  assert.equal(ctrl.uniqueAudioPapers('cet4').length, 13, 'CET-4 has 13 unique official audio files');
+  assert.equal(ctrl.uniqueAudioPapers('cet6').length, 14, 'CET-6 has 14 unique official audio files');
 
   await mockVault.createBinary(ctrl.audioPathFor(cet6P1), new Uint8Array([1, 2, 3]).buffer);
   await mockVault.createBinary(ctrl.audioPathFor(cet4P1), new Uint8Array([4, 5, 6]).buffer);
@@ -194,13 +203,13 @@ test('One-click CET-4 / CET-6 listening download & uninstall isolates levels and
   assert.equal(ctrl.offlineAudioStats('cet6').uniqueFiles, 0);
 });
 
-test('All 21 bundled CET-6 & CET-4 transcripts include 25 bilingual spokenQuestions each (525 total) with millisecond timings', async () => {
+test('All 27 bundled CET-6 & CET-4 transcripts include 25 bilingual spokenQuestions each (675 total) with millisecond timings', async () => {
   const api = loadCetContext();
   let totalQuestions = 0;
 
   for (const [level, expectedPapers, expectedGroups] of [
-    ['cet6', 10, 7],
-    ['cet4', 11, 8],
+    ['cet6', 14, 7],
+    ['cet4', 13, 8],
   ]) {
     const gzPath = path.join(distDir, 'transcripts', `${level}.json.gz`);
     assert.ok(fs.existsSync(gzPath), `dist/ciyu-study/transcripts/${level}.json.gz should exist`);
@@ -286,7 +295,7 @@ test('All 21 bundled CET-6 & CET-4 transcripts include 25 bilingual spokenQuesti
     }
   }
 
-  assert.equal(totalQuestions, 525, 'All 21 unique papers × 25 questions = 525 bilingual spoken questions');
+  assert.equal(totalQuestions, 675, 'All 27 unique papers × 25 questions = 675 bilingual spoken questions');
 
   // Guard test: even if HTML source supplies a stale startSec overlapping previous group's last question, alignment clamps it cleanly
   const tr6 = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet6.json'), 'utf8'));
@@ -311,7 +320,7 @@ test('All 21 bundled CET-6 & CET-4 transcripts include 25 bilingual spokenQuesti
   }
 });
 
-test('Bundled gzipped CET-6 & CET-4 listening question translations cover all 33 papers offline with hideable 0ms toggle', async () => {
+test('Bundled gzipped CET-6 & CET-4 listening question translations cover all 42 papers offline with hideable 0ms toggle', async () => {
   const api = loadCetContext();
   const cjkRe = /[\u4e00-\u9fff]/;
 
@@ -330,8 +339,8 @@ test('Bundled gzipped CET-6 & CET-4 listening question translations cover all 33
     bundles[level] = parsed;
   }
 
-  assert.equal(Object.keys(bundles.cet6.papers).length, 10, '10 unique CET-6 listening question sets');
-  assert.equal(Object.keys(bundles.cet4.papers).length, 12, '12 unique CET-4 listening question sets');
+  assert.equal(Object.keys(bundles.cet6.papers).length, 14, '14 unique CET-6 listening question sets');
+  assert.equal(Object.keys(bundles.cet4.papers).length, 14, '14 unique CET-4 listening question sets');
 
   // 2. Wire Cet6StudyController with dist/ciyu-study adapter (zero AI/network) and verify all 33 papers
   const plugin = {
@@ -564,21 +573,29 @@ test('Listening shadowing gap, vocab highlight words, and authentic CET exam sen
   ctrl.destroy();
 });
 
-test('Verified listening answer overrides fix all 18 affected CET-4/CET-6 papers and patch local Markdown notes idempotently', () => {
+test('Verified listening answer overrides cover all 42 CET-4/CET-6 papers and patch local Markdown notes idempotently', () => {
   const api = loadCetContext();
   const overrides = api.EXAM_VERIFIED_LISTENING_ANSWERS;
-  assert.equal(Object.keys(overrides).length, 18);
+  assert.equal(Object.keys(overrides).length, 42);
   for (const [paperId, seq] of Object.entries(overrides)) {
     assert.match(seq, /^[ABCD]{25}$/, `${paperId} verified listening answers must be 25 valid letters`);
   }
 
   // Verify Set 3 papers share the exact listening key of their corresponding Set 1 / Set 2 source
-  assert.equal(overrides['202412-3'], overrides['202412-1']);
+  assert.equal(overrides['202306-3'], overrides['202306-1']);
+  assert.equal(overrides['202312-3'], overrides['202312-1']);
   assert.equal(overrides['202406-3'], overrides['202406-1']);
+  assert.equal(overrides['202412-3'], overrides['202412-1']);
+  assert.equal(overrides['202506-3'], overrides['202506-1']);
   assert.equal(overrides['202512-3'], overrides['202512-1']);
+  assert.equal(overrides['202606-3'], overrides['202606-1']);
+  assert.equal(overrides['cet4-202306-3'], overrides['cet4-202306-1']);
   assert.equal(overrides['cet4-202312-3'], overrides['cet4-202312-1']);
-  assert.equal(overrides['cet4-202406-3'], overrides['cet4-202406-2']);
+  assert.equal(overrides['cet4-202406-3'], overrides['cet4-202406-1']);
   assert.equal(overrides['cet4-202412-3'], overrides['cet4-202412-2']);
+  assert.equal(overrides['cet4-202506-3'], overrides['cet4-202506-1']);
+  assert.equal(overrides['cet4-202512-3'], overrides['cet4-202512-2']);
+  assert.equal(overrides['cet4-202606-3'], overrides['cet4-202606-1']);
 
   // Spot-check 2024-12 CET-6 Set 1 (upstream guessed 15/25 wrong due to missing audio)
   assert.equal(api.verifiedListeningAnswerFor('202412-1', 1), 'D');
@@ -629,4 +646,347 @@ test('Verified listening answer overrides fix all 18 affected CET-4/CET-6 papers
   const secondPass = api.patchVerifiedListeningAnswersInMarkdown(firstPass.content, '202412-1');
   assert.equal(secondPass.changed, false);
   assert.equal(secondPass.content, firstPass.content);
+
+  // Verify 2025-06 CET-6 Set 2 official full Part III restoration (Banked Cloze, Matching, Careful Reading) and idempotent Markdown patching
+  const banked2506 = Array.from({ length: 10 }, (_, i) => api.verifiedReadingAnswerFor('202506-2', 26 + i)).join('');
+  const match2506 = Array.from({ length: 10 }, (_, i) => api.verifiedReadingAnswerFor('202506-2', 36 + i)).join('');
+  const careful2506 = Array.from({ length: 10 }, (_, i) => api.verifiedReadingAnswerFor('202506-2', 46 + i)).join('');
+  assert.equal(banked2506, 'BEFAIDCGLN');
+  assert.equal(match2506, 'CHBIMEOLGN');
+  assert.equal(careful2506, 'CAADBACBDB');
+
+  const broken2506Md = [
+    '# 2025 年 6 月六级真题 · 第 2 套',
+    '',
+    '### Section A · 选词填空（26–35）',
+    '',
+    'No beast on Earth is tougher than the tiny tardigrade.',
+    '',
+    '#### 备选词',
+    '',
+    '| A–E | F–J | K–O |',
+    '| --- | --- | --- |',
+    '| **A)** adaptations | **F)** interior | **K)** survive |',
+    '',
+    '### Section B · 段落匹配（36–45）',
+    '',
+    '**A)** Meat and climate change placeholder.',
+    '',
+    '### Section C · 仔细阅读（46–55）',
+    '',
+    '#### Passage One',
+    '',
+    'Career anxiety placeholder.',
+    '',
+    '## Part IV · 翻译',
+    '',
+    '### 选词填空答案（26–35）',
+    '',
+    '> [!check]- 展开选词填空答案',
+    '> | 题号 | 答案 |',
+    '> | --- | --- |',
+    '> | 26–30 | 26. K · 27. B · 28. I · 29. A · 30. J |',
+    '> | 31–35 | 31. C · 32. D · 33. F · 34. O · 35. E |',
+    '',
+    '### 段落匹配答案（36–45）',
+    '',
+    '> [!check]- 展开段落匹配答案',
+    '> | 题号 | 答案 |',
+    '> | --- | --- |',
+    '> | 36–40 | 36. E · 37. K · 38. H · 39. A · 40. I |',
+    '> | 41–45 | 41. M · 42. D · 43. L · 44. C · 45. J |',
+    '',
+    '### 仔细阅读答案（46–55）',
+    '',
+    '> [!check]- 展开仔细阅读答案',
+    '> | 题号 | 答案 |',
+    '> | --- | --- |',
+    '> | 46–50 | 46. A · 47. C · 48. D · 49. A · 50. B |',
+    '> | 51–55 | 51. B · 52. B · 53. C · 54. D · 55. B |',
+    '',
+  ].join('\n');
+  const p1 = api.patchVerifiedListeningAnswersInMarkdown(broken2506Md, '202506-2');
+  assert.equal(p1.changed, true);
+  assert.ok(p1.content.includes('The slow progress of women in elective office'));
+  assert.ok(p1.content.includes('**A)** bolsters'));
+  assert.ok(p1.content.includes('I can be a reluctant socializer.'));
+  assert.ok(p1.content.includes('Simulators are most often utilized'));
+  assert.ok(p1.content.includes('GDP growth is not a good indicator'));
+  assert.ok(p1.content.includes('| 26–30 | 26. B · 27. E · 28. F · 29. A · 30. I |'));
+  assert.ok(p1.content.includes('| 36–40 | 36. C · 37. H · 38. B · 39. I · 40. M |'));
+  assert.ok(p1.content.includes('| 46–50 | 46. C · 47. A · 48. A · 49. D · 50. B |'));
+  assert.ok(p1.content.includes('| 51–55 | 51. A · 52. C · 53. B · 54. D · 55. B |'));
+  assert.equal(api.patchVerifiedListeningAnswersInMarkdown(p1.content, '202506-2').changed, false);
+});
+
+test('Parser guards fix Banked Cloze Directions leaks, fake percentage/underline blanks, Matching truncation, and Careful passage overrides across all 33 papers', () => {
+  const api = loadCetContext();
+
+  // 1. Directions leak stripper
+  const leaked = 'select one word for each blank from a list of choices given in a word bank following the passage. You may not use any of the words in the bank more than once. Real opening sentence.';
+  assert.equal(api.stripBankedDirectionsLeak(leaked), 'Real opening sentence.');
+
+  // 2. Monotonic blank matcher: ignores 32%..35% percentages and handles ___26___ underscores
+  const pctBlocks = [
+    'Text 26 and 27 then a 28 of 32% to 35% plus 29 and 30.',
+    'Next 31 and 32 and 33 and 34 and 35.',
+  ];
+  const pctOut = api.replaceBankedBlanksMonotonic(pctBlocks).join(' ');
+  assert.ok(pctOut.includes('of 32% to 35%'), 'Percentage numbers 32% and 35% must not become blanks');
+  assert.deepEqual(
+    [...pctOut.matchAll(/〔(\d+)〕/g)].map(m => Number(m[1])),
+    [26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
+  );
+
+  const underBlocks = ['___26___ ___27___ ___28___ ___29___ ___30___ ___31___ ___32___ ___33___ ___34___ ___35___'];
+  const underOut = api.replaceBankedBlanksMonotonic(underBlocks).join(' ');
+  assert.deepEqual(
+    [...underOut.matchAll(/〔(\d+)〕/g)].map(m => Number(m[1])),
+    [26, 27, 28, 29, 30, 31, 32, 33, 34, 35]
+  );
+
+  // 3. Matching repair: splits swallowed P) paragraph, strips stray Chinese, reassembles chopped statements
+  const paras = [
+    { letter: 'N', text: 'Normal paragraph N.' },
+    { letter: 'O', text: 'Paragraph O ends properly. P) Swallowed paragraph P ends cleanly. tail one. tail two. 如下。' },
+  ];
+  const qs = [
+    { number: 36, statement: 'Truncated statement needing' },
+    { number: 37, statement: 'Complete statement already.' },
+    { number: 38, statement: 'Another truncated statement needing' },
+    { number: 45, statement: 'Last statement with stray Chinese. 如下。' },
+  ];
+  api.repairMatchingSection(paras, qs);
+  assert.equal(paras.length, 3);
+  assert.equal(paras[1].letter, 'O');
+  assert.equal(paras[1].text, 'Paragraph O ends properly.');
+  assert.equal(paras[2].letter, 'P');
+  assert.equal(paras[2].text, 'Swallowed paragraph P ends cleanly.');
+  assert.equal(qs[0].statement, 'Truncated statement needing tail one.');
+  assert.equal(qs[1].statement, 'Complete statement already.');
+  assert.equal(qs[2].statement, 'Another truncated statement needing tail two.');
+  assert.equal(qs[3].statement, 'Last statement with stray Chinese.');
+
+  // 4. Careful Reading passage overrides cover cet4-202512-1 & cet4-202512-2 with non-empty passages
+  for (const id of ['cet4-202512-1', 'cet4-202512-2']) {
+    const ov = api.EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES[id];
+    assert.ok(Array.isArray(ov) && ov.length === 2, `${id} should define 2 Careful Reading passages`);
+    assert.ok(ov[0].paragraphs.length >= 5 && ov[1].paragraphs.length >= 5, `${id} passages must be non-empty`);
+  }
+
+  // 5. Legacy Markdown patching heals fake %, DirLeak, and truncated Section B idempotently
+  const legacyBroken = [
+    '# 2026 年 6 月六级真题 · 第 1 套',
+    '',
+    '### Section A · 选词填空（26–35）',
+    '',
+    'select one word for each blank from a list of choices more than once. Real text with **〔28〕** of **〔32〕**% to **〔35〕**%.',
+    '',
+    '### Section B · 段落匹配（36–45）',
+    '',
+    '**A)** Para A.',
+    '',
+    '**B)** Para B.',
+    '',
+    '**C)** Para C.',
+    '',
+    '**D)** Para D.',
+    '',
+    '**E)** Para E ends cleanly. alpha tail. beta tail.',
+    '',
+    '**36.** First truncated ^cet6-202606-1-q36',
+    '',
+    '**37.** Complete sentence. ^cet6-202606-1-q37',
+    '',
+    '**38.** Complete sentence. ^cet6-202606-1-q38',
+    '',
+    '**39.** Complete sentence. ^cet6-202606-1-q39',
+    '',
+    '**40.** Complete sentence. ^cet6-202606-1-q40',
+    '',
+    '**41.** Complete sentence. ^cet6-202606-1-q41',
+    '',
+    '**42.** Complete sentence. ^cet6-202606-1-q42',
+    '',
+    '**43.** Complete sentence. ^cet6-202606-1-q43',
+    '',
+    '**44.** Complete sentence. ^cet6-202606-1-q44',
+    '',
+    '**45.** Second truncated ^cet6-202606-1-q45',
+    '',
+    '### Section C · 仔细阅读（46–55）',
+  ].join('\n');
+  const healed = api.patchVerifiedListeningAnswersInMarkdown(legacyBroken, '202606-1');
+  assert.equal(healed.changed, true);
+  assert.ok(healed.content.includes('Real text with **〔28〕** of 32% to 35%.'));
+  assert.ok(!healed.content.includes('more than once.'));
+  assert.ok(healed.content.includes('**E)** Para E ends cleanly.\n'));
+  assert.ok(healed.content.includes('**36.** First truncated alpha tail. ^cet6-202606-1-q36'));
+  assert.ok(healed.content.includes('**45.** Second truncated beta tail. ^cet6-202606-1-q45'));
+  assert.equal(api.patchVerifiedListeningAnswersInMarkdown(healed.content, '202606-1').changed, false);
+
+  // 6. Bundled reading translation JSONs cover all 33 papers cleanly with 10 distinct blanks 26..35 and zero DirLeak/garbage tails
+  const rt6 = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet6-reading-trans.json'), 'utf8')).papers;
+  const rt4 = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet4-reading-trans.json'), 'utf8')).papers;
+  for (const paper of api.ALL_EXAM_CATALOG) {
+    const rt = paper.examLevel === 'cet4' ? rt4[paper.id] : rt6[paper.id];
+    assert.ok(rt, `${paper.id} must have reading translation entry`);
+    const bTxt = (rt.banked || []).join('\n');
+    const bSet = new Set([...bTxt.matchAll(/〔(\d+)〕/g)].map(m => Number(m[1])));
+    assert.equal(bSet.size, 10, `${paper.id} banked ZH must contain all 10 blanks 26..35`);
+    assert.ok(!/从短文后所给词库|词库中的每个词只能|答题卡2/.test(bTxt), `${paper.id} banked ZH must not leak Directions`);
+    assert.ok((rt.matching || []).length >= 10, `${paper.id} matching ZH must have >= 10 paragraphs`);
+    for (const m of rt.matching) {
+      assert.ok(m.zh && !/(?:如下|点及论据|整涵盖论点与案例)[。.]?$/.test(m.zh.trim()), `${paper.id} matching [${m.letter}] ZH must be clean`);
+    }
+    assert.equal((rt.careful || []).length, 2, `${paper.id} careful ZH must have 2 passages`);
+    assert.ok(
+      rt.careful[0].paragraphs.length >= 1 &&
+      rt.careful[1].paragraphs.length >= 1 &&
+      rt.careful[0].paragraphs.every(s => String(s).trim().length > 15) &&
+      rt.careful[1].paragraphs.every(s => String(s).trim().length > 15),
+      `${paper.id} careful ZH passages must be non-empty`
+    );
+  }
+});
+
+test('Auto-wide exam toggle persists setting and automatically opens wide workspace when entering paper or listening without recursion', async () => {
+  const api = loadCetContext();
+  const wideCalls = [];
+  let wideOpen = false;
+  const settings = { cet6CatalogFolder: '词屿/六级题库/文字版/历年真题', autoWideExam: false };
+  const mockPlugin = {
+    settings,
+    data: { settings, mistakes: [] },
+    manifest: { id: 'ciyu-study', dir: distDir },
+    async commit(mutator) { mutator({ settings }); },
+    refresh() {},
+    async openWideCet6Workspace(subView, paperId) {
+      wideCalls.push({ subView, paperId });
+      wideOpen = true;
+      // Simulate src/main.js calling back with skipAutoWide: true
+      if (subView === 'paper') await ctrl.openPaperReader(paperId, { skipAutoWide: true });
+      if (subView === 'listening') await ctrl.openListeningSelfCheck(paperId, undefined, { skipAutoWide: true });
+    },
+    app: {
+      workspace: {
+        getLeavesOfType: () => (wideOpen ? [{ id: 'wide-leaf' }] : []),
+      },
+      vault: {
+        configDir: '.obsidian',
+        getName: () => 'TestVault',
+        getAbstractFileByPath: () => null,
+        adapter: {
+          readBinary: async p => fs.readFileSync(p),
+          read: async p => fs.readFileSync(p, 'utf8'),
+        },
+      },
+    },
+  };
+  const ctrl = new api.Cet6StudyController(mockPlugin);
+  ctrl.ensurePaperLoaded = async () => null;
+  ctrl.syncAudioToActiveGroup = () => {};
+
+  // 1. Default OFF: entering paper/listening stays in sidebar
+  assert.equal(ctrl.examBankProps().autoWideExam, false);
+  await ctrl.openPaperReader('202606-1');
+  assert.equal(wideCalls.length, 0);
+
+  // 2. Enabling autoWideExam while already in 'paper' immediately expands wide workspace
+  await ctrl.setAutoWideExam(true);
+  assert.equal(settings.autoWideExam, true);
+  assert.equal(ctrl.examBankProps().autoWideExam, true);
+  assert.equal(wideCalls.length, 1);
+  assert.deepEqual(wideCalls[0], { subView: 'paper', paperId: '202606-1' });
+
+  // 3. Closing wide workspace, then opening listening auto-opens wide workspace once (no recursion)
+  wideOpen = false;
+  await ctrl.openListeningSelfCheck('202506-2');
+  assert.equal(wideCalls.length, 2);
+  assert.deepEqual(wideCalls[1], { subView: 'listening', paperId: '202506-2' });
+
+  // 4. Turning OFF persists false and stops auto-opening
+  wideOpen = false;
+  await ctrl.setAutoWideExam(false);
+  assert.equal(settings.autoWideExam, false);
+  await ctrl.openPaperReader('202506-2');
+  assert.equal(wideCalls.length, 2);
+});
+
+test('All 29 bundled official papers (14 CET-6 + 15 CET-4) pass full structural, answer, option, and Markdown integrity checks', async () => {
+  const api = loadCetContext();
+  let totalBundled = 0;
+
+  for (const [level, expectedCount, expectedGroups] of [
+    ['cet6', 14, 7],
+    ['cet4', 15, 8],
+  ]) {
+    const gzPath = path.join(distDir, 'transcripts', `${level}-official-papers.json.gz`);
+    assert.ok(fs.existsSync(gzPath), `dist/ciyu-study/transcripts/${level}-official-papers.json.gz should exist`);
+    const gz = fs.readFileSync(gzPath);
+    const text = await new Response(
+      new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
+    ).text();
+    const bundle = JSON.parse(text);
+    const entries = Object.entries(bundle.papers || {});
+    assert.equal(entries.length, expectedCount, `${level} should bundle ${expectedCount} official papers`);
+
+    for (const [pid, rawDoc] of entries) {
+      const paper = api.findExamPaper(pid);
+      assert.ok(paper, `Bundled paper ${pid} must exist in ALL_EXAM_CATALOG`);
+      const doc = api.hydrateBundledOfficialDoc(paper, rawDoc);
+
+      // 1. Listening groups, 25 questions, A-D sorted distinct options, verified answer keys
+      assert.equal(doc.listening.groups.length, expectedGroups, `${pid} should have ${expectedGroups} listening groups`);
+      const lqs = doc.listening.groups.flatMap(g => g.questions);
+      assert.equal(lqs.length, 25, `${pid} must have 25 listening questions`);
+      for (const q of lqs) {
+        assert.equal(q.options.map(o => o.key).join(''), 'ABCD', `${pid} Q${q.number} options must be A-D sorted`);
+        assert.equal(new Set(q.options.map(o => o.text.trim())).size, 4, `${pid} Q${q.number} must have 4 distinct options`);
+        assert.equal(q.answerKey, api.verifiedListeningAnswerFor(pid, q.number), `${pid} Q${q.number} answer must match verified table`);
+      }
+
+      // 2. Banked Cloze: 10 distinct blanks 26..35, 15 wordBank entries, 10 distinct A-O answers
+      const bTxt = doc.bankedCloze.paragraphsWithBlanks.join('\n');
+      const bNums = [...bTxt.matchAll(/〔(\d+)〕/g)].map(m => Number(m[1]));
+      assert.deepEqual(bNums, [26, 27, 28, 29, 30, 31, 32, 33, 34, 35], `${pid} banked cloze must have exact blanks 26..35`);
+      assert.equal(doc.bankedCloze.wordBank.length, 15, `${pid} wordBank must have 15 words`);
+      const bAns = doc.bankedCloze.questions.map(q => q.answerKey);
+      assert.equal(new Set(bAns).size, 10, `${pid} banked cloze must have 10 distinct answers`);
+      assert.ok(bAns.every(k => /^[A-O]$/.test(k)), `${pid} banked cloze answers must be A-O`);
+
+      // 3. Matching: contiguous A..N paragraphs, 10 valid Q36..45 answers
+      const letters = doc.matching.paragraphs.map(p => p.letter).join('');
+      assert.equal(letters, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.slice(0, letters.length), `${pid} matching letters must be contiguous`);
+      assert.equal(doc.matching.questions.length, 10, `${pid} matching must have 10 statements`);
+      for (const q of doc.matching.questions) {
+        assert.ok(letters.includes(q.answerKey), `${pid} Q${q.number} answer ${q.answerKey} must be in ${letters}`);
+      }
+
+      // 4. Careful Reading: 2 passages × 5 questions, A-D sorted distinct options, valid answers
+      assert.equal(doc.carefulReading.passages.length, 2, `${pid} carefulReading must have 2 passages`);
+      for (const p of doc.carefulReading.passages) {
+        assert.ok(p.paragraphs.length >= 1 && p.paragraphs.join('').length > 1000, `${pid} ${p.title} must have substantial passage text`);
+        assert.equal(p.questions.length, 5, `${pid} ${p.title} must have 5 questions`);
+        for (const q of p.questions) {
+          assert.equal(q.options.map(o => o.key).join(''), 'ABCD', `${pid} Q${q.number} options must be A-D sorted`);
+          assert.equal(new Set(q.options.map(o => o.text.trim())).size, 4, `${pid} Q${q.number} must have 4 distinct options`);
+          assert.match(q.answerKey, /^[ABCD]$/, `${pid} Q${q.number} must have valid A-D answer`);
+        }
+      }
+
+      // 5. Writing & Translation: non-empty, zero leaked site footers
+      assert.ok(doc.writing.prompt.length > 40, `${pid} writing prompt must be non-empty`);
+      assert.ok(doc.writing.sampleEssay.length > 150, `${pid} writing sampleEssay must be non-empty`);
+      assert.ok(doc.translation.sourceZh.length > 40, `${pid} translation sourceZh must be non-empty`);
+      assert.ok(doc.translation.referenceEn.length > 120, `${pid} translation referenceEn must be non-empty`);
+      assert.ok(!/本资源根据|无商业用途/.test(doc.translation.sourceZh), `${pid} translation must not leak site footer`);
+
+      // 6. Markdown serialization produces clean output
+      const md = api.formatCet6PaperFromDoc(paper, doc);
+      assert.ok(md.includes('## Part I · 写作') && md.includes('## Part IV · 翻译') && md.includes('## 参考答案'), `${pid} Markdown must have all sections`);
+      totalBundled++;
+    }
+  }
+  assert.equal(totalBundled, 29);
 });

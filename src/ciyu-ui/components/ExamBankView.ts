@@ -63,7 +63,7 @@ export function createExamBankView(
 
     const audioBusy = props.audioBatchBusy ?? null;
     const audioUniqueCount = props.offlineAudioUniqueCount ?? 0;
-    const audioUniqueTotal = props.offlineAudioUniqueTotal ?? (isCet4 ? 11 : 10);
+    const audioUniqueTotal = props.offlineAudioUniqueTotal ?? (isCet4 ? 13 : 14);
     const allAudioOffline = audioUniqueTotal > 0 && audioUniqueCount >= audioUniqueTotal;
 
     // 1. 苹果原生无框副顶栏：左「六级/四级」液态玻璃胶囊 + 统计，右「听力自查」+「•••」UIMenu
@@ -117,6 +117,29 @@ export function createExamBankView(
     );
 
     const rightGroup = el('div', 'ciyu-apple-subbar-right');
+    const autoWideOn = Boolean(props.autoWideExam);
+    let autoWideBtn: HTMLButtonElement | null = null;
+    if (callbacks.onToggleAutoWideExam) {
+      autoWideBtn = el(
+        'button',
+        autoWideOn
+          ? 'ciyu-apple-autowide-pill ciyu-apple-autowide-pill--active'
+          : 'ciyu-apple-autowide-pill'
+      );
+      autoWideBtn.type = 'button';
+      autoWideBtn.setAttribute('aria-pressed', String(autoWideOn));
+      autoWideBtn.title = autoWideOn
+        ? '已开启做题自动宽屏：打开真题或精听时自动在主阅读区双栏展开（点击关闭）'
+        : '开启后，点开任意真题或听力精听将自动在 Obsidian 主阅读区以双栏宽屏打开';
+      autoWideBtn.append(
+        createIcon(autoWideOn ? 'check' : 'arrow-up-right', 'sm'),
+        el('span', undefined, '自动宽屏')
+      );
+      autoWideBtn.addEventListener('click', () =>
+        callbacks.onToggleAutoWideExam?.(!autoWideOn)
+      );
+    }
+
     const listenQuickBtn = el('button', 'ciyu-apple-bank-cta');
     listenQuickBtn.type = 'button';
     listenQuickBtn.title = `直接进入${levelLabel}听力自查与双语原文对照`;
@@ -141,6 +164,20 @@ export function createExamBankView(
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       const items: AppleMenuItem[] = [
+        ...(callbacks.onToggleAutoWideExam
+          ? [
+              {
+                label: '写题库时自动宽屏',
+                subtitle: autoWideOn
+                  ? '已开启 · 打开原卷或听力精听自动进入主区双栏'
+                  : '关闭中 · 开启后点开真题直接以宽屏双栏展开',
+                icon: 'arrow-up-right' as const,
+                checked: autoWideOn,
+                onSelect: () => callbacks.onToggleAutoWideExam?.(!autoWideOn),
+              },
+              { type: 'separator' as const },
+            ]
+          : []),
         {
           label: selectionMode ? '退出批量选择' : '选择套卷（批量操作）',
           subtitle: selectionMode ? '返回纯净浏览模式' : '勾选多套真题批量下载或删除',
@@ -276,6 +313,7 @@ export function createExamBankView(
       toggleAppleMenu(moreBtn, items, { align: 'right', minWidth: 256 });
     });
 
+    if (autoWideBtn) rightGroup.appendChild(autoWideBtn);
     rightGroup.append(listenQuickBtn, moreBtn);
     topBar.append(leftGroup, rightGroup);
     root.appendChild(topBar);
@@ -603,7 +641,28 @@ export function createExamBankView(
 
       const card = el('ul', 'ciyu-surface ciyu-apple-inset-list');
       for (const paper of session.papers) {
-        const row = el('li', 'ciyu-apple-paper-row');
+        const rowClickable = selectionMode || paper.status === 'downloaded' || (!isDownloading && (paper.status === 'not_downloaded' || paper.status === 'error'));
+        const row = el(
+          'li',
+          rowClickable ? 'ciyu-apple-paper-row ciyu-apple-paper-row--clickable' : 'ciyu-apple-paper-row'
+        );
+        if (rowClickable) {
+          row.title = selectionMode
+            ? `点击勾选或取消「${paper.title}」`
+            : paper.status === 'downloaded'
+            ? `点击打开「${paper.title}」`
+            : `点击导入「${paper.title}」`;
+          row.addEventListener('click', (ev) => {
+            if ((ev.target as HTMLElement | null)?.closest('button, input, label')) return;
+            if (selectionMode) {
+              if (!isDownloading) callbacks.onTogglePaperSelect?.(paper.id, !selectedSet.has(paper.id));
+            } else if (paper.status === 'downloaded') {
+              callbacks.onOpenPaperReader?.(paper.id);
+            } else if (!isDownloading && (paper.status === 'not_downloaded' || paper.status === 'error')) {
+              callbacks.onDownloadSinglePaper?.(paper.id);
+            }
+          });
+        }
         const left = el('div', 'ciyu-apple-paper-row-main');
 
         if (selectionMode) {
@@ -633,13 +692,19 @@ export function createExamBankView(
         if (paper.status === 'downloaded') {
           const openBtn = el('button', 'ciyu-apple-row-pill', '原卷');
           openBtn.type = 'button';
-          openBtn.addEventListener('click', () => callbacks.onOpenPaperReader?.(paper.id));
+          openBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onOpenPaperReader?.(paper.id);
+          });
 
           const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
           listenBtn.type = 'button';
           listenBtn.title = '听力自查与双语原文';
           listenBtn.appendChild(createIcon('headphones', 'sm'));
-          listenBtn.addEventListener('click', () => callbacks.onOpenPaperListening?.(paper.id));
+          listenBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onOpenPaperListening?.(paper.id);
+          });
 
           const rowMoreBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
           rowMoreBtn.type = 'button';
@@ -691,20 +756,29 @@ export function createExamBankView(
         } else if (paper.status === 'error') {
           const retryOne = el('button', 'ciyu-apple-row-pill', '重试');
           retryOne.type = 'button';
-          retryOne.addEventListener('click', () => callbacks.onDownloadSinglePaper?.(paper.id));
+          retryOne.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onDownloadSinglePaper?.(paper.id);
+          });
           actions.appendChild(retryOne);
         } else {
           const dlOne = el('button', 'ciyu-apple-row-pill', '下载');
           dlOne.type = 'button';
           dlOne.disabled = isDownloading;
-          dlOne.addEventListener('click', () => callbacks.onDownloadSinglePaper?.(paper.id));
+          dlOne.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onDownloadSinglePaper?.(paper.id);
+          });
 
           const listenQuick = el('button', 'ciyu-apple-row-icon-btn');
           listenQuick.type = 'button';
           listenQuick.disabled = isDownloading;
           listenQuick.title = '直接在线启动本套听力自查';
           listenQuick.appendChild(createIcon('headphones', 'sm'));
-          listenQuick.addEventListener('click', () => callbacks.onOpenPaperListening?.(paper.id));
+          listenQuick.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onOpenPaperListening?.(paper.id);
+          });
 
           actions.append(dlOne, listenQuick);
         }

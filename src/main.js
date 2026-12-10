@@ -172,7 +172,15 @@ module.exports = class CiyuPlugin extends Plugin {
     });
     this.noteUndo = [];
     this.modelCache = new Map();
+    this.sentenceLineCache = new Map();
+    this._debouncedSaveTimer = null;
+    this._debouncedSaveDirty = false;
+    this._pendingDebouncedChanges = [];
+    this._transCacheSaveTimer = null;
+    this._stubbornReviewIds = null;
     this.recentQueries = [];
+    void this.loadPersistentTranslationCache().catch(() => {});
+    void this.cet6Controller?.loadExamProgress?.().catch(() => {});
     this.speechAudioCache = new Map();
     this.speechSeq = 0;
     this.speechAudio = null;
@@ -425,6 +433,17 @@ module.exports = class CiyuPlugin extends Plugin {
       window.clearTimeout(this.suggestWarmTimer);
       this.suggestWarmTimer = null;
     }
+    if (this._debouncedSaveTimer) {
+      globalThis.clearTimeout(this._debouncedSaveTimer);
+      this._debouncedSaveTimer = null;
+    }
+    if (this._transCacheSaveTimer) {
+      globalThis.clearTimeout(this._transCacheSaveTimer);
+      this._transCacheSaveTimer = null;
+    }
+    void this.flushPendingSave().catch(() => {});
+    void this.flushTranslationCache().catch(() => {});
+    void this.cet6Controller?.flushExamProgress?.().catch(() => {});
     this.lifecycle?.abort();
     this.removeReadingButton();
     this.hideDesktopAltHoverPeek();
@@ -453,15 +472,225 @@ module.exports = class CiyuPlugin extends Plugin {
 
   commit(change, panels = ['vocabulary', 'review', 'lookup']) {
     const operation = this.pending.then(async () => {
+      if (this._debouncedSaveTimer) {
+        globalThis.clearTimeout(this._debouncedSaveTimer);
+        this._debouncedSaveTimer = null;
+      }
+      const queuedCount = this._pendingDebouncedChanges?.length || 0;
       const draft = structuredClone(this.data);
       const result = change(draft);
       await this.saveData(draft);
+      // 并发保护：若写盘期间又有新 commitDebounced 到达，保留并重放到最新 draft，绝不冲掉新修改
+      const arrivedWhileSaving = (this._pendingDebouncedChanges || []).slice(queuedCount);
+      for (const fn of arrivedWhileSaving) {
+        try { fn(draft); } catch {}
+      }
+      this._pendingDebouncedChanges = arrivedWhileSaving;
+      this._debouncedSaveDirty = arrivedWhileSaving.length > 0;
       this.data = draft;
       this.refresh(panels);
       return result;
     });
     this.pending = operation.catch(() => {});
     return operation;
+  }
+
+  /**
+   * 方案 3（已修复并发竞态）：防抖合并存盘
+   * 内存状态与 UI 0ms 即时刷新，450ms 内多次操作合并为 1 次磁盘写入，且与 commit() 共享变更队列不丢写。
+   */
+  commitDebounced(change, panels = ['exams'], delayMs = 450) {
+    const result = change(this.data);
+    this._pendingDebouncedChanges ??= [];
+    this._pendingDebouncedChanges.push(change);
+    this._debouncedSaveDirty = true;
+    this.refresh(panels);
+    if (this._debouncedSaveTimer) {
+      globalThis.clearTimeout(this._debouncedSaveTimer);
+    }
+    this._debouncedSaveTimer = globalThis.setTimeout(() => {
+      this._debouncedSaveTimer = null;
+      void this.flushPendingSave().catch(err => console.error('[ciyu-study] debounced save failed:', err));
+    }, Math.max(80, delayMs));
+    return result;
+  }
+
+  flushPendingSave() {
+    if (!this._debouncedSaveDirty) return this.pending;
+    this._debouncedSaveDirty = false;
+    if (this._debouncedSaveTimer) {
+      globalThis.clearTimeout(this._debouncedSaveTimer);
+      this._debouncedSaveTimer = null;
+    }
+    const operation = this.pending.then(async () => {
+      const batch = (this._pendingDebouncedChanges || []).splice(0);
+      const snapshot = structuredClone(this.data);
+      try {
+        await this.saveData(snapshot);
+      } catch (err) {
+        this._pendingDebouncedChanges = [...batch, ...(this._pendingDebouncedChanges || [])];
+        this._debouncedSaveDirty = this._pendingDebouncedChanges.length > 0;
+        throw err;
+      }
+    });
+    this.pending = operation.catch(() => {});
+    return operation;
+  }
+
+  /**
+   * 方案 4a：离线持久化翻译缓存（独立轻量 JSON 文件，不膨胀 data.json，重启 Obsidian 仍 0ms 秒出）
+   */
+  translationCacheFilePath() {
+    const dir = this.manifest?.dir || `.obsidian/plugins/${this.manifest?.id || 'ciyu-study'}`;
+    return `${dir.replace(/\/+$/u, '')}/translation-cache.json`;
+  }
+
+  async loadPersistentTranslationCache() {
+    const adapter = this.app?.vault?.adapter;
+    if (!adapter?.read || !adapter?.exists) return;
+    const p = this.translationCacheFilePath();
+    if (!(await adapter.exists(p))) return;
+    const raw = await adapter.read(p);
+    const parsed = JSON.parse(raw);
+    if (parsed && Array.isArray(parsed.entries)) {
+      for (const item of parsed.entries.slice(-300)) {
+        if (item?.k && item?.v) {
+          this.modelCache.set(item.k, item.v);
+        }
+      }
+    }
+    if (parsed && Array.isArray(parsed.lines)) {
+      this.sentenceLineCache ??= new Map();
+      for (const item of parsed.lines.slice(-300)) {
+        if (item?.k && typeof item?.v === 'string') {
+          this.sentenceLineCache.set(item.k, item.v);
+        }
+      }
+    }
+  }
+
+  savePersistentTranslationCacheDebounced() {
+    if (this._transCacheSaveTimer) globalThis.clearTimeout(this._transCacheSaveTimer);
+    this._transCacheSaveTimer = globalThis.setTimeout(() => {
+      this._transCacheSaveTimer = null;
+      void this.flushTranslationCache().catch(() => {});
+    }, 900);
+  }
+
+  async flushTranslationCache() {
+    const adapter = this.app?.vault?.adapter;
+    if (!adapter?.write) return;
+    const entries = Array.from(this.modelCache.entries())
+      .slice(-260)
+      .map(([k, v]) => ({ k, v }));
+    const lines = Array.from((this.sentenceLineCache || new Map()).entries())
+      .slice(-260)
+      .map(([k, v]) => ({ k, v }));
+    if (!entries.length && !lines.length) return;
+    await adapter.write(
+      this.translationCacheFilePath(),
+      JSON.stringify({ v: 1, entries, lines })
+    );
+  }
+
+  /**
+   * 方案 5：构建「今日摘要」轻数据，驱动首页 3 秒一键开练
+   */
+  computeTodayHub() {
+    const now = Date.now();
+    const todayStr = localDay();
+    const cards = Array.isArray(this.cards) ? this.cards : [];
+    const dueVocabCount = this.dueCards().length;
+    const dueVocabEtaMin = dueVocabCount > 0 ? Math.max(1, Math.ceil(dueVocabCount * 0.2)) : 0;
+
+    let todayCollectedCount = 0;
+    let todayReviewedCount = 0;
+    const activeDaySet = new Set();
+    for (const c of cards) {
+      const createdTs = Number(c.created || c.createdAt || 0);
+      if (createdTs) {
+        const d = localDay(new Date(createdTs));
+        activeDaySet.add(d);
+        if (d === todayStr) todayCollectedCount++;
+      }
+      for (const r of (c.reviews || [])) {
+        if (r?.at) {
+          const d = localDay(new Date(r.at));
+          activeDaySet.add(d);
+          if (d === todayStr) todayReviewedCount++;
+        }
+      }
+    }
+    let streakDays = 0;
+    const base = new Date();
+    base.setHours(12, 0, 0, 0);
+    for (let offset = 0; offset < 365; offset++) {
+      const iso = localDay(new Date(base.getTime() - offset * 86_400_000));
+      if (activeDaySet.has(iso)) streakDays++;
+      else if (offset === 0) continue;
+      else break;
+    }
+
+    const mistakes = Array.isArray(this.data?.mistakes) ? this.data.mistakes : [];
+    const dueMistakeCount = mistakes.filter(
+      m => m.status !== 'mastered' && (typeof m.retestDue !== 'number' || m.retestDue <= now)
+    ).length;
+
+    // 找出最近做到一半（未交卷且有作答记录）的真题，支持一键原地接着做
+    let resumeExam = null;
+    const ctrl = this.cet6Controller;
+    const ansByPaper = ctrl?.userAnswersByPaper;
+    const gradedSet = ctrl?.gradedPapers;
+    if (ansByPaper instanceof Map && ansByPaper.size > 0) {
+      const activePid = ctrl?.activePaperId;
+      const candidateIds = activePid && ansByPaper.has(activePid)
+        ? [activePid, ...Array.from(ansByPaper.keys()).filter(id => id !== activePid)]
+        : Array.from(ansByPaper.keys());
+      for (const pid of candidateIds) {
+        const ansMap = ansByPaper.get(pid);
+        const ansCount = ansMap instanceof Map ? ansMap.size : 0;
+        if (ansCount > 0 && ansCount < 55 && !gradedSet?.has(pid)) {
+          const paperMeta = typeof findExamPaper === 'function' ? findExamPaper(pid) : null;
+          resumeExam = {
+            paperId: pid,
+            paperTitle: paperMeta?.title || pid,
+            answeredCount: ansCount,
+            totalCount: 55,
+            lastSection: ctrl?.activePaperSection || undefined,
+          };
+          break;
+        }
+      }
+    }
+
+    const dailyGoalWords = 10;
+    const vocabProgress = Math.min(1, (todayCollectedCount + todayReviewedCount) / dailyGoalWords);
+    const ringPct = Math.round(vocabProgress * 100);
+
+    return {
+      ringPct,
+      todayCollectedCount,
+      todayReviewedCount,
+      dailyGoalWords,
+      dueVocabCount,
+      dueVocabEtaMin,
+      dueMistakeCount,
+      streakDays,
+      resumeExam,
+    };
+  }
+
+  /**
+   * 方案 10：一键拉起顽固词专项狙击复习会话
+   */
+  async startStubbornReviewSession(cardIds = []) {
+    const idSet = new Set(Array.isArray(cardIds) ? cardIds : []);
+    if (!idSet.size) return;
+    const picked = this.cards.filter(c => idSet.has(c.id));
+    if (!picked.length) return;
+    this._stubbornReviewIds = picked.map(c => c.id);
+    const view = await this.showStudy('review');
+    view?.startCustomReviewQueue?.(picked);
   }
 
   refresh(panels) {
@@ -498,9 +727,9 @@ module.exports = class CiyuPlugin extends Plugin {
     await this.app.workspace.revealLeaf(leaf);
     if (subView === 'listening') {
       if (ctrl.transcriptMode === 'blind') ctrl.transcriptMode = 'bilingual';
-      await ctrl.openListeningSelfCheck(ctrl.activePaperId);
+      await ctrl.openListeningSelfCheck(ctrl.activePaperId, undefined, { skipAutoWide: true });
     } else if (subView === 'paper') {
-      await ctrl.openPaperReader(ctrl.activePaperId);
+      await ctrl.openPaperReader(ctrl.activePaperId, { skipAutoWide: true });
     } else {
       ctrl.notify();
     }
@@ -532,7 +761,7 @@ module.exports = class CiyuPlugin extends Plugin {
     return leaf.view;
   }
 
-  async lookupFromSelection(term, sentence = '') {
+  async lookupFromSelection(term, sentence = '', extra = null) {
     const cleanTerm = normalizeStructuredSelection(term, MAX_SELECTION);
     if (!cleanTerm) return;
     this.ipadPencil?.clearOverlaysOnLookup?.();
@@ -540,6 +769,8 @@ module.exports = class CiyuPlugin extends Plugin {
       term: cleanTerm,
       context: clean(sentence, 420),
       view: this.noteView(),
+      audioClip: extra?.audioClip || null,
+      examSourceLabel: extra?.examSourceLabel || '',
     });
     await this.showStudy('lookup', session);
     await session.search(cleanTerm, false, false, isSentenceQuery(cleanTerm));
@@ -679,7 +910,7 @@ module.exports = class CiyuPlugin extends Plugin {
     this.selectionView = view;
   }
 
-  showSelectionPillForProse(term, context, rect, audioClip = null) {
+  showSelectionPillForProse(term, context, rect, audioClip = null, examSourceLabel = '') {
     if (this.selectionPopup) {
       this.removeReadingButton();
       return;
@@ -695,6 +926,7 @@ module.exports = class CiyuPlugin extends Plugin {
       context: context || cleaned,
       view: null,
       audioClip: normalizeAudioClip(audioClip),
+      examSourceLabel: examSourceLabel || this.cet6Controller?.activeExamContextLabel?.() || '',
     }, point, null);
   }
 
@@ -734,6 +966,7 @@ module.exports = class CiyuPlugin extends Plugin {
         context: proseHost.textContent?.trim() || term,
         view: null,
         audioClip,
+        examSourceLabel: this.cet6Controller?.activeExamContextLabel?.() || '',
       };
       if (event.altKey) {
         this.lookup({ ...selectedPayload, point: { x: point.x, y: point.y } });

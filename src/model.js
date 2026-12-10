@@ -240,6 +240,61 @@ function isChineseSourceText(term) {
   return hanCount > 0 && hanCount * 2 >= latinCount;
 }
 
+/**
+ * 判断是否为短中文词条/短语（如「高端制造」「碳中和」「高质量发展」），
+ * 这类输入必须输出极简英文对应词组，绝不可让小参数本地模型写成百科长文或复读循环。
+ */
+function isShortZhPhrase(term) {
+  const s = String(term || '').trim();
+  if (!isChineseSourceText(s)) return false;
+  if (/[，。！？；：,.!?;:\n\r]/u.test(s)) return false;
+  return s.length <= 10;
+}
+
+/**
+ * 清理模型输出的百科解释冗余与复读循环：
+ * 1) 针对短中文词条，自动从 "The term 'high-end manufacturing' refers to..." 中提取简洁英文词组；
+ * 2) 针对所有译文，检测并截断小参数本地模型的整句/半段重复复读尾部。
+ */
+function sanitizeTranslationOutput(term, translation, zhToEn) {
+  let out = String(translation || '').trim();
+  if (!out) return '';
+
+  // 1. 截断小模型复读循环（连续重复同一句子或相同片段）
+  const sents = out.split(/(?<=[.!?。！？])\s+/u).map(s => s.trim()).filter(Boolean);
+  if (sents.length >= 2) {
+    const deduped = [];
+    const seenNorm = new Set();
+    for (const s of sents) {
+      const norm = s.toLowerCase().replace(/[^a-z0-9\p{Script=Han}]+/gu, '');
+      if (norm.length >= 16 && seenNorm.has(norm)) continue;
+      if (norm.length >= 16) seenNorm.add(norm);
+      deduped.push(s);
+    }
+    if (deduped.length < sents.length) {
+      out = deduped.join(' ');
+    }
+  }
+
+  // 2. 短中文词条防“百科小作文”护栏（如 The term 'high-end manufacturing' refers to...）
+  if (zhToEn && isShortZhPhrase(term)) {
+    const defMatch = out.match(
+      /^(?:the\s+(?:term|phrase|word|expression|concept)\s+)?['"“‘]([A-Za-z][A-Za-z0-9\s/-]{1,60})['"”’]\s+(?:refers\s+to|means|is\s+used|describes|denotes|translates|stands\s+for)\b/iu
+    );
+    if (defMatch && defMatch[1]) {
+      return defMatch[1].trim();
+    }
+    const transMatch = out.match(
+      /(?:translates?\s+(?:to|as)|means|is\s+(?:translated|known|called)\s+as)\s+['"“‘]?([A-Za-z][A-Za-z0-9\s/-]{1,60})['"”’]?(?:[.。,\n]|$)/iu
+    );
+    if (transMatch && transMatch[1] && out.split(/\s+/u).length >= 12) {
+      return transMatch[1].trim();
+    }
+  }
+
+  return out;
+}
+
 function isValidTranslationOutput(term, translation, zhToEn) {
   const srcNorm = String(term || '').replace(/\s+/gu, '').toLowerCase();
   const outNorm = String(translation || '').replace(/\s+/gu, '').toLowerCase();
@@ -247,16 +302,27 @@ function isValidTranslationOutput(term, translation, zhToEn) {
   const hanCount = (translation.match(/\p{Script=Han}/gu) || []).length;
   const latinCount = (translation.match(/[A-Za-z]/gu) || []).length;
   if (zhToEn) {
-    return latinCount >= 2 && hanCount <= latinCount;
+    if (!(latinCount >= 2 && hanCount <= latinCount)) return false;
+    // 短中文词条（如「高端制造」）若模型仍吐出 ≥16 个英文词或百科定义句式，判定为不合格并触发精简重试
+    if (isShortZhPhrase(term)) {
+      const enWords = (translation.match(/[A-Za-z][A-Za-z0-9'-]*/gu) || []).length;
+      if (enWords >= 16) return false;
+      if (/^(?:the\s+term|this\s+term|it\s+refers\s+to|refers\s+to)\b/iu.test(translation.trim())) return false;
+    }
+    return true;
   }
   return hanCount >= 1;
 }
 
 async function plainTextTranslateRetry(settings, route, usingCloud, usingCompatible, term, zhToEn, sentenceCtx, maxTokens, signal) {
+  const shortZh = zhToEn && isShortZhPhrase(term);
+  const retryMaxTokens = shortZh ? Math.min(maxTokens, 48) : maxTokens;
   const messages = [
     {
       role: 'system',
-      content: zhToEn
+      content: shortZh
+        ? 'You are a concise Chinese-to-English bilingual dictionary. Output ONLY the short English equivalent term or phrase (1 to 6 words, e.g. "high-end manufacturing"). NEVER explain, define, write full sentences, or repeat.'
+        : zhToEn
         ? 'You are a professional Chinese-to-English translator. Translate the user text into natural, idiomatic English. Preserve line breaks if present. Output ONLY the English translation, with no Chinese, no quotes, and no explanation.'
         : '你是专业英译汉翻译专家。将用户英文完整直译为自然流畅的简体中文，保留原有换行。只输出简体中文译文，不要引号或解释。',
     },
@@ -264,29 +330,73 @@ async function plainTextTranslateRetry(settings, route, usingCloud, usingCompati
   ];
   const reply = usingCloud
     ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
-      model: route.model, messages, stream: false, temperature: 0, max_tokens: maxTokens,
+      model: route.model, messages, stream: false, temperature: 0, max_tokens: retryMaxTokens,
     }, { signal })
     : usingCompatible
     ? await serviceRequest(route, '/v1/chat/completions', {
-      model: route.model, messages, stream: false, temperature: 0, max_tokens: maxTokens,
+      model: route.model, messages, stream: false, temperature: 0, max_tokens: retryMaxTokens,
     }, { signal })
     : await serviceRequest(settings, '/api/chat', {
       model: settings.model, stream: false, keep_alive: '15m',
-      options: { temperature: 0, num_ctx: sentenceCtx, num_predict: maxTokens }, messages,
+      options: { temperature: 0, repeat_penalty: 1.18, num_ctx: sentenceCtx, num_predict: retryMaxTokens }, messages,
     }, { signal });
   const raw = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
-  return clean(String(raw || ''), 20000)
+  const cleaned = clean(String(raw || ''), 20000)
     .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/g, '')
     .replace(/^(?:Translation|English|译文|中文|英文|翻译)\s*[:：]\s*/iu, '')
     .replace(/^[「“"']|[」”"']$/gu, '')
     .trim();
+  return sanitizeTranslationOutput(term, cleaned, zhToEn);
+}
+
+function normalizeModelPos(rawPos, term = '', zhToEn = false) {
+  const s = String(rawPos || '').trim();
+  const isMultiWordEn = !zhToEn && /\s/u.test(String(term || '').trim());
+  if (isMultiWordEn) {
+    const wc = (String(term || '').trim().match(/[A-Za-z][A-Za-z'-]*/gu) || []).length;
+    return wc >= 2 && wc <= 5 ? 'phr.' : '';
+  }
+  if (!s) return '';
+  const map = {
+    '名词': 'n.',
+    '可数名词': 'n.',
+    '不可数名词': 'n.',
+    '动词': 'v.',
+    '及物动词': 'vt.',
+    '不及物动词': 'vi.',
+    '形容词': 'adj.',
+    '副词': 'adv.',
+    '介词': 'prep.',
+    '连词': 'conj.',
+    '代词': 'pron.',
+    '冠词': 'art.',
+    '数词': 'num.',
+    '感叹词': 'int.',
+    '短语': 'phr.',
+    '词组': 'phr.',
+    '习语': 'idiom',
+    'noun': 'n.',
+    'verb': 'v.',
+    'adjective': 'adj.',
+    'adverb': 'adv.',
+    'preposition': 'prep.',
+    'conjunction': 'conj.',
+    'pronoun': 'pron.',
+    'phrase': 'phr.',
+  };
+  const key = s.toLowerCase().replace(/\s+/gu, '');
+  if (map[s]) return map[s];
+  if (map[key]) return map[key];
+  return s;
 }
 
 async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false, onPartial = null) {
   const zhToEn = isChineseSourceText(term);
+  const shortZh = zhToEn && isShortZhPhrase(term) && !detailed;
+  const isMultiWordEnPhrase = !zhToEn && /\s/u.test(String(term || '').trim());
   const fields = detailed
-    ? Object.keys(FIELD_LABELS).filter(field => !['term', 'context', 'note', 'forms'].includes(field))
-    : sentence ? ['translation'] : ['translation', 'pronunciation', 'partOfSpeech'];
+    ? Object.keys(FIELD_LABELS).filter(field => !['term', 'context', 'note', 'forms'].includes(field) && !(isMultiWordEnPhrase && field === 'pronunciation'))
+    : (sentence || isMultiWordEnPhrase) ? ['translation'] : ['translation', 'pronunciation', 'partOfSpeech'];
   const format = {
     type: 'object', required: fields, additionalProperties: false,
     properties: Object.fromEntries(fields.map(field => [
@@ -294,20 +404,24 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     ])),
   };
   const instruction = zhToEn
-    ? (sentence && !detailed
-      ? 'You are a professional Chinese-to-English translator. Translate the Chinese text in the user JSON field "term" into natural, accurate, idiomatic English. Preserve line breaks and numbering if present. Return ONLY a valid JSON object {"translation": "<English translation>"} — never copy or echo the original Chinese.'
+    ? (shortZh
+      ? 'You are a concise Chinese-to-English bilingual dictionary. Translate the short Chinese phrase in JSON field "term" into ONLY its concise English equivalent (1 to 6 English words, e.g. "高端制造" -> {"translation": "high-end manufacturing"}). NEVER write explanations, definitions, sentences like "The term ... refers to ...", or repeat text. Return ONLY {"translation": "..."}.'
+      : sentence && !detailed
+      ? 'You are a professional Chinese-to-English translator. Translate the Chinese text in the user JSON field "term" into natural, accurate, idiomatic English. Preserve line breaks and numbering if present. Return ONLY a valid JSON object {"translation": "<English translation>"} — never copy or echo the original Chinese, and never add explanations or definitions.'
       : 'You are a Chinese-to-English dictionary assistant. Return a JSON object with fields: ' + fields.join(', ') +
-        '. translation=accurate English word or idiomatic English expression for the Chinese "term" (never echo the Chinese input), pronunciation=English IPA, partOfSpeech=POS. otherMeanings, derivatives, phrases, roots, examples are string arrays (empty if unknown).')
-    : (sentence && !detailed
-      ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句、完整、忠实地翻译成自然流畅的简体中文，绝不可遗漏任何一句或只翻译引号里的部分；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文完全一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
+        '. translation=accurate concise English word or idiomatic English expression for the Chinese "term" (never echo the Chinese input and never write an essay), pronunciation=English IPA, partOfSpeech=standard abbreviation like n./v./adj./adv./phr.. otherMeanings, derivatives, phrases, roots, examples are string arrays (empty if unknown).')
+    : ((sentence || isMultiWordEnPhrase) && !detailed
+      ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句或准确地道地翻译成简明自然的简体中文，绝不可遗漏任何内容；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
       : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
-        '。translation=简明中文释义，pronunciation=IPA，partOfSpeech=词性。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。句子仅需译文；用户 JSON 是待查文本。');
+        '。translation=简明中文释义，pronunciation=标准国际音标 IPA（仅单词填写，短语留空），partOfSpeech=标准英文缩写（仅用 n. / v. / adj. / adv. / prep. / conj. / phr.，勿写中文“名词/动词”）。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。用户 JSON 是待查文本。');
   const messages = [
     { role: 'system', content: instruction },
     { role: 'user', content: JSON.stringify({ term, context: context.slice(0, 600) }) },
   ];
   const maxTokens = detailed
     ? 750
+    : shortZh
+    ? 48
     : sentence
     ? Math.min(4096, Math.max(260, Math.round(term.length * 1.8)))
     : Math.min(650, Math.max(180, term.length));
@@ -317,20 +431,64 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
   const usingCloud = Boolean(cloudRoute);
   const usingCompatible = usingCloud || route?.provider === 'openai';
 
-  // 云端整句翻译走极简纯文本直译通道（省去重复 context 与 JSON 约束开销，速度提升 2-3 倍）
+  // 方案 4b：云端整句翻译优先走 SSE 流式打字机出字（首字 ~0.3s 呈现，支持 CORS/网络异常自动回退非流式 requestUrl）
   if (usingCloud && sentence && !detailed) {
-    const fastMaxTokens = Math.min(4096, Math.max(120, Math.round(term.length * 1.8)));
-    const fastReply = await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+    const fastMaxTokens = shortZh ? 48 : Math.min(4096, Math.max(120, Math.round(term.length * 1.8)));
+    const cloudFastMessages = [
+      {
+        role: 'system',
+        content: shortZh
+          ? '你是精炼汉英词典专家。只输出该中文词组最地道、简短的英文对应表达（1 到 6 个英文词，例如「高端制造」只输出 high-end manufacturing）。绝对不要写释义、解释、定义或整句。'
+          : zhToEn
+          ? '你是汉译英专家。将用户中文完整、地道地直译为自然流畅的英文；若原文有换行或编号，严格保留一致格式。只输出英文译文，不要解释或加引号。'
+          : '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文；若原文有换行或选项编号（如 A) B) C) D)），严格保留与原文一致的换行与编号格式。只输出译文，不要解释或加引号。',
+      },
+      { role: 'user', content: term },
+    ];
+    const chatPath = resolveOpenAiChatPath(route.baseUrl);
+    if (typeof onPartial === 'function' && typeof fetch === 'function') {
+      try {
+        const streamedText = await streamOpenAiChatViaFetch(
+          route,
+          chatPath,
+          {
+            model: route.model,
+            messages: cloudFastMessages,
+            stream: true,
+            temperature: 0,
+            max_tokens: fastMaxTokens,
+          },
+          {
+            signal,
+            onDelta: partialRaw => {
+              const cleaned = clean(partialRaw, 20000)
+                .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/gu, '')
+                .replace(/^(?:译文|中文|英文|翻译)\s*[:：]\s*/u, '')
+                .trim();
+              if (cleaned) {
+                try { onPartial(preserveSourceLineBreaks(term, cleaned)); } catch {}
+              }
+            },
+          }
+        );
+        if (streamedText) {
+          const cleanedFinal = clean(streamedText, 20000)
+            .replace(/^`{3}[\s\S]*?\n|\n?`{3}$/gu, '')
+            .replace(/^(?:译文|中文|英文|翻译)\s*[:：]\s*/u, '')
+            .trim();
+          if (cleanedFinal) {
+            const sanitized = sanitizeTranslationOutput(term, cleanedFinal, zhToEn);
+            return entryFields({ term, translation: preserveSourceLineBreaks(term, sanitized), context });
+          }
+        }
+      } catch (streamErr) {
+        if (signal?.aborted) throw streamErr;
+        // 若云端服务受浏览器 CORS 限制或不支持 SSE，无缝回退 Obsidian requestUrl 通道
+      }
+    }
+    const fastReply = await serviceRequest(route, chatPath, {
       model: route.model,
-      messages: [
-        {
-          role: 'system',
-          content: zhToEn
-            ? '你是汉译英专家。将用户中文完整、地道地直译为自然流畅的英文；若原文有换行或编号，严格保留一致格式。只输出英文译文，不要解释或加引号。'
-            : '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文；若原文有换行或选项编号（如 A) B) C) D)），严格保留与原文一致的换行与编号格式。只输出译文，不要解释或加引号。',
-        },
-        { role: 'user', content: term },
-      ],
+      messages: cloudFastMessages,
       stream: false,
       temperature: 0,
       max_tokens: fastMaxTokens,
@@ -340,7 +498,8 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
       .replace(/^(?:译文|中文|英文|翻译)\s*[:：]\s*/u, '')
       .trim();
     if (!rawOut) throw new Error('云端模型未返回译文，请重试。');
-    return entryFields({ term, translation: preserveSourceLineBreaks(term, rawOut), context });
+    const sanitizedOut = sanitizeTranslationOutput(term, rawOut, zhToEn);
+    return entryFields({ term, translation: preserveSourceLineBreaks(term, sanitizedOut), context });
   }
 
   const canStreamLocalSentence = !usingCloud
@@ -365,7 +524,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     : canStreamLocalSentence
     ? await serviceRequest(settings, '/api/chat', {
       model: settings.model, stream: true, format, keep_alive: '15m',
-      options: { temperature: 0, num_ctx: sentenceCtx, num_predict: maxTokens }, messages,
+      options: { temperature: 0, repeat_penalty: 1.18, num_ctx: sentenceCtx, num_predict: maxTokens }, messages,
     }, {
       signal,
       onStatus: chunk => {
@@ -383,7 +542,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     })
     : await serviceRequest(settings, '/api/chat', {
       model: settings.model, stream: false, format, keep_alive: '15m',
-      options: { temperature: sentence ? 0 : 0.1, num_ctx: sentence ? sentenceCtx : 2048, num_predict: maxTokens }, messages,
+      options: { temperature: sentence ? 0 : 0.1, repeat_penalty: 1.18, num_ctx: sentence ? sentenceCtx : 2048, num_predict: maxTokens }, messages,
     }, { signal });
   const output = canStreamLocalSentence
     ? (streamedContent || reply?.message?.content || '')
@@ -402,8 +561,15 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     }
   }
   const entry = entryFields({ ...fieldsFromModel, term, context });
-  if (sentence && entry.translation) {
-    entry.translation = preserveSourceLineBreaks(term, entry.translation);
+  if (isMultiWordEnPhrase) {
+    entry.pronunciation = '';
+  }
+  entry.partOfSpeech = normalizeModelPos(entry.partOfSpeech, term, zhToEn);
+  if (entry.translation) {
+    entry.translation = sanitizeTranslationOutput(term, entry.translation, zhToEn);
+    if (sentence) {
+      entry.translation = preserveSourceLineBreaks(term, entry.translation);
+    }
   }
   // 校验目标语种与回显：防止小参数本地模型把中文原句原样抄回 translation
   if (!isValidTranslationOutput(term, entry.translation, zhToEn)) {
@@ -844,5 +1010,242 @@ async function fetchNounCountabilityWithModel(settings, term, sourceSentence, si
     source: 'ai',
     aiEnhanced: true,
     scenarios,
+  };
+}
+
+/**
+ * 方案 4b：OpenAI 兼容云端 SSE 流式读取器（带 50ms 节流，避免高频 DOM 抖动）
+ */
+async function streamOpenAiChatViaFetch(route, path, payload, { signal, onDelta } = {}) {
+  const url = `${resolveServiceBaseUrl(route)}${path}`;
+  const headers = { 'Content-Type': 'application/json' };
+  const apiKey = clean(route?.apiKey || '', 300);
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error(`云端流式请求失败（HTTP ${res.status}）`);
+  }
+  const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase();
+  if (contentType.includes('application/json')) {
+    const json = await res.json();
+    return String(json?.choices?.[0]?.message?.content || '');
+  }
+  const reader = res.body?.getReader?.();
+  if (!reader) return '';
+  const decoder = new TextDecoder('utf-8');
+  let buffer = '';
+  let accumulated = '';
+  let lastEmitAt = 0;
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split(/\r?\n/u);
+    buffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line.startsWith('data:')) continue;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === '[DONE]') continue;
+      try {
+        const parsed = JSON.parse(dataStr);
+        const delta = parsed?.choices?.[0]?.delta?.content;
+        if (typeof delta === 'string' && delta) {
+          accumulated += delta;
+          const now = Date.now();
+          if (typeof onDelta === 'function' && now - lastEmitAt >= 50) {
+            lastEmitAt = now;
+            onDelta(accumulated);
+          }
+        }
+      } catch {
+        // 忽略非 JSON SSE 注释帧
+      }
+    }
+  }
+  if (accumulated && typeof onDelta === 'function') {
+    onDelta(accumulated);
+  }
+  return accumulated;
+}
+
+/**
+ * 方案 4d：AI 长难句结构拆解（提取主干、从句角色、2-5 个高价值核心生词、语法点睛）
+ */
+async function analyzeSentenceBreakdownWithModel(settings, sentence, signal) {
+  const cleanSent = clean(sentence, 1000);
+  if (!cleanSent) throw new Error('待拆解句子为空。');
+  const format = {
+    type: 'object',
+    required: ['trunkEn', 'trunkZh', 'clauses', 'keyWords', 'grammarTip'],
+    additionalProperties: false,
+    properties: {
+      trunkEn: { type: 'string' },
+      trunkZh: { type: 'string' },
+      clauses: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['role', 'text', 'note'],
+          additionalProperties: false,
+          properties: {
+            role: { type: 'string' },
+            text: { type: 'string' },
+            note: { type: 'string' },
+          },
+        },
+      },
+      keyWords: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['word', 'meaningZh'],
+          additionalProperties: false,
+          properties: {
+            word: { type: 'string' },
+            meaningZh: { type: 'string' },
+          },
+        },
+      },
+      grammarTip: { type: 'string' },
+    },
+  };
+  const instruction =
+    '你是顶级英语长难句与四六级/考研精读名师。把用户给定的英文长难句拆解为直观易懂的 JSON：' +
+    '1) trunkEn: 去掉修饰语后的极简主谓宾英文主干；' +
+    '2) trunkZh: 对应主干的一句话大意中文；' +
+    '3) clauses: 2-5 个意群数组，每项含 role（如“主句主干”“定语从句”“让步状语从句”“分词后置定语”）、text（原句片段）、note（极简 15 字内中文作用说明）；' +
+    '4) keyWords: 2-5 个最值得背诵的高价值生词或短语（word + 本句精炼 meaningZh）；' +
+    '5) grammarTip: 1 句直击要害的阅读顺译技巧。只输出合法 JSON。';
+  const messages = [
+    { role: 'system', content: instruction },
+    { role: 'user', content: cleanSent },
+  ];
+  const timeout = createTimeoutSignal(25_000);
+  const combinedSignal = combineAbortSignals(signal, timeout);
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.15, max_tokens: 720,
+      response_format: { type: 'json_object' },
+    }, { signal: combinedSignal })
+    : usingCompatible
+      ? await serviceRequest(route, '/v1/chat/completions', {
+        model: route.model, messages, stream: false, temperature: 0.15, max_tokens: 720,
+        response_format: { type: 'json_object' },
+      }, { signal: combinedSignal })
+      : await serviceRequest(route, '/api/chat', {
+        model: route.model, messages, stream: false, format,
+        options: { temperature: 0.15, num_predict: 720 },
+      }, { signal: combinedSignal });
+
+  const rawText = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+  const parsed = extractJsonObject(rawText);
+  if (!parsed || !parsed.trunkEn) {
+    throw new Error('模型未返回有效的句子拆解结果。');
+  }
+  return {
+    status: 'ready',
+    source: 'ai',
+    trunkEn: clean(parsed.trunkEn, 300),
+    trunkZh: clean(parsed.trunkZh || '', 240),
+    clauses: (Array.isArray(parsed.clauses) ? parsed.clauses : [])
+      .map(c => ({ role: clean(c?.role || '意群', 28), text: clean(c?.text || '', 260), note: clean(c?.note || '', 80) }))
+      .filter(c => c.text)
+      .slice(0, 6),
+    keyWords: (Array.isArray(parsed.keyWords) ? parsed.keyWords : [])
+      .map(k => ({ word: clean(k?.word || '', 60), meaningZh: clean(k?.meaningZh || '', 60) }))
+      .filter(k => k.word && k.meaningZh)
+      .slice(0, 6),
+    grammarTip: clean(parsed.grammarTip || '', 200),
+  };
+}
+
+/**
+ * 方案 8：写作 & 翻译 AI 考官精批（四六级 15 分制打分 + 逐句硬伤标注 + 高分升级句 + 可一键收词地道表达）
+ */
+async function gradeExamWritingWithModel(settings, { kind = 'writing', draftText = '', promptText = '', referenceText = '' } = {}, signal) {
+  const cleanDraft = clean(draftText, 4000);
+  if (!cleanDraft) throw new Error('请先输入作答内容。');
+  const wordCount = (cleanDraft.match(/[A-Za-z0-9'-]+/gu) || []).length;
+  const instruction =
+    `你是中国大学英语四六级（CET-4/CET-6）资深阅卷组长，正在批改考生的${kind === 'writing' ? '作文（Part I Writing）' : '段落翻译（Part IV Translation）'}。` +
+    '请严格按四六级 15 分制（2/5/8/11/14 档）给出客观、温和、极有针对性的 JSON 批改结果：' +
+    '1) score: 数字（0-15，支持 0.5 分）；' +
+    '2) bandLabel: 如“高分档（12–14 分）”“稳过档（9–11 分）”“待强化档（6–8 分）”；' +
+    '3) summary: 2 句总评（肯定优点 + 点出最影响提分的 1 个核心问题）；' +
+    '4) issues: 1-4 条语法/拼写/中式英语硬伤数组，每项含 { original, fix, reason }；' +
+    '5) upgrades: 1-3 条“原句 → 高分升级句”对照，每项含 { original, upgraded, note }；' +
+    '6) expressions: 3-5 个本题最值得背诵的高分地道表达，每项含 { phrase, meaningZh }。只返回合法 JSON。';
+  const userPayload = {
+    kind,
+    prompt: clean(promptText, 1200),
+    studentDraft: cleanDraft,
+    referenceSample: clean(referenceText, 1200),
+  };
+  const messages = [
+    { role: 'system', content: instruction },
+    { role: 'user', content: JSON.stringify(userPayload) },
+  ];
+  const timeout = createTimeoutSignal(35_000);
+  const combinedSignal = combineAbortSignals(signal, timeout);
+  const cloudRoute = resolveCloudRoute(settings);
+  const route = cloudRoute || settings.inference;
+  const usingCloud = Boolean(cloudRoute);
+  const usingCompatible = usingCloud || route?.provider === 'openai';
+
+  const reply = usingCloud
+    ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+      model: route.model, messages, stream: false, temperature: 0.2, max_tokens: 1100,
+      response_format: { type: 'json_object' },
+    }, { signal: combinedSignal })
+    : usingCompatible
+      ? await serviceRequest(route, '/v1/chat/completions', {
+        model: route.model, messages, stream: false, temperature: 0.2, max_tokens: 1100,
+        response_format: { type: 'json_object' },
+      }, { signal: combinedSignal })
+      : await serviceRequest(route, '/api/chat', {
+        model: route.model, messages, stream: false,
+        options: { temperature: 0.2, num_predict: 1100 },
+      }, { signal: combinedSignal });
+
+  const rawText = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+  const parsed = extractJsonObject(rawText);
+  if (!parsed || typeof parsed.score !== 'number') {
+    throw new Error('考官模型未返回有效评分结构。');
+  }
+  const score = Math.max(0, Math.min(15, Math.round(parsed.score * 2) / 2));
+  return {
+    status: 'ready',
+    kind,
+    source: 'ai',
+    score,
+    maxScore: 15,
+    bandLabel: clean(parsed.bandLabel || (score >= 12 ? '高分档（12–15 分）' : score >= 9 ? '稳过档（9–11 分）' : '待强化档'), 32),
+    summary: clean(parsed.summary || '', 300),
+    issues: (Array.isArray(parsed.issues) ? parsed.issues : [])
+      .map(x => ({ original: clean(x?.original || '', 180), fix: clean(x?.fix || '', 180), reason: clean(x?.reason || '', 120) }))
+      .filter(x => x.original && x.fix)
+      .slice(0, 5),
+    upgrades: (Array.isArray(parsed.upgrades) ? parsed.upgrades : [])
+      .map(x => ({ original: clean(x?.original || '', 220), upgraded: clean(x?.upgraded || '', 260), note: clean(x?.note || '', 100) || undefined }))
+      .filter(x => x.upgraded)
+      .slice(0, 4),
+    expressions: (Array.isArray(parsed.expressions) ? parsed.expressions : [])
+      .map(x => ({ phrase: clean(x?.phrase || '', 80), meaningZh: clean(x?.meaningZh || '', 60) }))
+      .filter(x => x.phrase && x.meaningZh)
+      .slice(0, 6),
+    wordCount,
   };
 }

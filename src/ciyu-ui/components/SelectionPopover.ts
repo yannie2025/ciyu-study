@@ -18,6 +18,8 @@ export function createSelectionPopover(
 ): UIComponentHandle<SelectionPopoverProps> {
   let props = initialProps;
   let cardHandle: ReturnType<typeof createResultCard> | null = null;
+  let expandedOverride = false;
+  let miniCollectedId: string | null = null;
 
   const shell = el('div', 'ciyu-ui ciyu-reduced-transparency ciyu-popover-shell');
   shell.dataset.reducedTransparency = 'true';
@@ -37,6 +39,18 @@ export function createSelectionPopover(
 
   const controls = el('div', 'ciyu-card-tools');
 
+  const compactToggleBtn = el('button', 'ciyu-icon-btn');
+  compactToggleBtn.type = 'button';
+  compactToggleBtn.title = '切换为 2 行随读微浮条（不遮正文）';
+  compactToggleBtn.setAttribute('aria-label', '切换为随读微浮条');
+  compactToggleBtn.appendChild(createIcon('chevron-down', 'sm'));
+  compactToggleBtn.addEventListener('click', () => {
+    expandedOverride = false;
+    props = { ...props, miniBarMode: true };
+    render();
+    callbacks.onToggleMiniBarMode?.(true);
+  });
+
   const pinBtn = el('button', 'ciyu-icon-btn');
   pinBtn.type = 'button';
   pinBtn.title = '固定到右侧查词栏';
@@ -51,11 +65,15 @@ export function createSelectionPopover(
   closeBtn.appendChild(createIcon('x', 'sm'));
   closeBtn.addEventListener('click', () => callbacks.onClose?.());
 
-  controls.append(pinBtn, closeBtn);
+  controls.append(compactToggleBtn, pinBtn, closeBtn);
   header.append(pill, grip, controls);
 
+  const miniBarHost = el('div', 'ciyu-mini-peek-bar');
+  miniBarHost.title = '按住空白处可拖动浮条位置';
+  miniBarHost.hidden = true;
+
   const body = el('div', 'ciyu-popover-body');
-  shell.append(header, body);
+  shell.append(header, miniBarHost, body);
 
   // 鼠标按住顶栏自由拖动（缓存初始尺寸 + rAF 合帧 GPU translate3d，120Hz 零同步回流）
   let dragState: {
@@ -79,6 +97,8 @@ export function createSelectionPopover(
     shell.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
   };
 
+  let dragHandleEl: HTMLElement | null = null;
+
   const onPointerDown = (e: PointerEvent) => {
     if (e.button !== 0) return;
     const target = e.target as HTMLElement | null;
@@ -89,6 +109,7 @@ export function createSelectionPopover(
     const height = rect.height || 240;
     const baseLeft = Math.max(8, Math.min(rect.left, win.innerWidth - width - 8));
     const baseTop = Math.max(8, Math.min(rect.top, win.innerHeight - height - 8));
+    dragHandleEl = (e.currentTarget as HTMLElement | null) ?? header;
     dragState = {
       pointerId: e.pointerId,
       startClientX: e.clientX,
@@ -102,7 +123,7 @@ export function createSelectionPopover(
       rafId: null,
     };
     shell.dataset.dragging = 'true';
-    header.setPointerCapture?.(e.pointerId);
+    dragHandleEl.setPointerCapture?.(e.pointerId);
     shell.style.left = `${baseLeft}px`;
     shell.style.top = `${baseTop}px`;
     shell.style.transform = 'translate3d(0, 0, 0)';
@@ -128,9 +149,10 @@ export function createSelectionPopover(
       win.cancelAnimationFrame(dragState.rafId);
       dragState.rafId = null;
     }
-    if (header.hasPointerCapture?.(e.pointerId)) {
-      header.releasePointerCapture(e.pointerId);
+    if (dragHandleEl?.hasPointerCapture?.(e.pointerId)) {
+      dragHandleEl.releasePointerCapture(e.pointerId);
     }
+    dragHandleEl = null;
     const finalX = Math.round(dragState.lastX);
     const finalY = Math.round(dragState.lastY);
     shell.style.transform = '';
@@ -141,10 +163,12 @@ export function createSelectionPopover(
     delete shell.dataset.dragging;
   };
 
-  header.addEventListener('pointerdown', onPointerDown);
-  header.addEventListener('pointermove', onPointerMove);
-  header.addEventListener('pointerup', endDrag);
-  header.addEventListener('pointercancel', endDrag);
+  for (const dragEl of [header, miniBarHost]) {
+    dragEl.addEventListener('pointerdown', onPointerDown);
+    dragEl.addEventListener('pointermove', onPointerMove);
+    dragEl.addEventListener('pointerup', endDrag);
+    dragEl.addEventListener('pointercancel', endDrag);
+  }
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && props.visible) {
@@ -153,11 +177,110 @@ export function createSelectionPopover(
   };
   shell.addEventListener('keydown', onKeyDown);
 
+  function renderMiniBar(): void {
+    miniBarHost.replaceChildren();
+    const entry = props.entry;
+    const topSense = entry.senses[0];
+
+    const topRow = el('div', 'ciyu-mini-peek-top');
+    const titleCluster = el('div', 'ciyu-mini-peek-word-wrap');
+    titleCluster.appendChild(el('strong', 'ciyu-mini-peek-word', entry.term));
+    if (entry.phonetic || entry.phoneticUs) {
+      titleCluster.appendChild(
+        el('span', 'ciyu-mini-peek-phonetic', entry.phonetic || entry.phoneticUs || '')
+      );
+    }
+    if (topSense?.isContextMatch) {
+      titleCluster.appendChild(el('span', 'ciyu-context-sense-badge', '本句义'));
+    }
+
+    const actions = el('div', 'ciyu-mini-peek-actions');
+    const speakBtn = el('button', 'ciyu-icon-btn');
+    speakBtn.type = 'button';
+    speakBtn.title = '朗读 (R)';
+    speakBtn.setAttribute('aria-label', '朗读');
+    speakBtn.appendChild(createIcon('volume-2', 'sm'));
+    speakBtn.addEventListener('click', () => callbacks.onSpeak?.(entry));
+
+    const isSaved = Boolean(entry.inVocabulary || miniCollectedId === entry.id);
+    const collectBtn = el(
+      'button',
+      isSaved ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
+    );
+    collectBtn.type = 'button';
+    collectBtn.title = isSaved ? '已收词（生词本 + 今日归档）' : '一键收词（生词本 + 今日归档）';
+    collectBtn.setAttribute('aria-label', isSaved ? '已收词' : '一键收词');
+    collectBtn.appendChild(createIcon(isSaved ? 'bookmark-check' : 'bookmark', 'sm'));
+    collectBtn.addEventListener('click', () => {
+      miniCollectedId = entry.id;
+      collectBtn.classList.add('ciyu-icon-btn--active');
+      collectBtn.replaceChildren(createIcon('bookmark-check', 'sm'));
+      if (callbacks.onQuickCollect) {
+        callbacks.onQuickCollect(entry);
+      } else {
+        if (!entry.inVocabulary) callbacks.onAddToVocabulary?.(entry);
+        callbacks.onSaveToToday?.(entry);
+      }
+    });
+
+    const expandBtn = el('button', 'ciyu-mini-peek-expand-btn', '展开');
+    expandBtn.type = 'button';
+    expandBtn.title = '展开完整释义、搭配与词根词网';
+    expandBtn.addEventListener('click', () => {
+      expandedOverride = true;
+      render();
+      callbacks.onToggleMiniBarMode?.(false);
+    });
+
+    const miniPinBtn = el('button', 'ciyu-icon-btn');
+    miniPinBtn.type = 'button';
+    miniPinBtn.title = '固定到右侧查词栏 (P)';
+    miniPinBtn.appendChild(createIcon('pin', 'sm'));
+    miniPinBtn.addEventListener('click', () => callbacks.onPinToSidebar?.(entry));
+
+    const miniCloseBtn = el('button', 'ciyu-icon-btn');
+    miniCloseBtn.type = 'button';
+    miniCloseBtn.title = '关闭 (Esc)';
+    miniCloseBtn.setAttribute('aria-label', '关闭划词浮窗');
+    miniCloseBtn.appendChild(createIcon('x', 'sm'));
+    miniCloseBtn.addEventListener('click', () => callbacks.onClose?.());
+
+    actions.append(speakBtn, collectBtn, expandBtn, miniPinBtn, miniCloseBtn);
+    topRow.append(titleCluster, actions);
+
+    const glossRow = el('div', 'ciyu-mini-peek-gloss');
+    if (topSense?.partOfSpeech) {
+      glossRow.appendChild(el('span', 'ciyu-mini-peek-pos', topSense.partOfSpeech));
+    }
+    const briefMeaning =
+      entry.senses
+        .slice(0, 2)
+        .map((s) => s.meaningZh)
+        .filter(Boolean)
+        .join('；') || '暂无释义';
+    glossRow.appendChild(el('span', 'ciyu-mini-peek-text', briefMeaning));
+
+    miniBarHost.append(topRow, glossRow);
+  }
+
   function render(): void {
     shell.hidden = !props.visible;
     pillLabel.textContent = props.selectionLabel ?? '划词翻译';
 
     if (!props.visible) return;
+
+    const showMiniBar =
+      Boolean(props.miniBarMode) && !expandedOverride && props.entry.kind !== 'sentence';
+    shell.classList.toggle('ciyu-popover-shell--minibar', showMiniBar);
+    header.hidden = showMiniBar;
+    miniBarHost.hidden = !showMiniBar;
+    body.hidden = showMiniBar;
+    compactToggleBtn.hidden = props.entry.kind === 'sentence';
+
+    if (showMiniBar) {
+      renderMiniBar();
+      return;
+    }
 
     if (!cardHandle) {
       cardHandle = createResultCard(
@@ -187,14 +310,19 @@ export function createSelectionPopover(
   return {
     element: shell,
     update(nextProps) {
+      if (nextProps.entry.id !== props.entry.id) {
+        expandedOverride = false;
+      }
       props = nextProps;
       render();
     },
     destroy() {
-      header.removeEventListener('pointerdown', onPointerDown);
-      header.removeEventListener('pointermove', onPointerMove);
-      header.removeEventListener('pointerup', endDrag);
-      header.removeEventListener('pointercancel', endDrag);
+      for (const dragEl of [header, miniBarHost]) {
+        dragEl.removeEventListener('pointerdown', onPointerDown);
+        dragEl.removeEventListener('pointermove', onPointerMove);
+        dragEl.removeEventListener('pointerup', endDrag);
+        dragEl.removeEventListener('pointercancel', endDrag);
+      }
       shell.removeEventListener('keydown', onKeyDown);
       cardHandle?.destroy();
       shell.remove();

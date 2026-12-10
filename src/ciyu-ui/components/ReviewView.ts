@@ -124,6 +124,7 @@ export function createReviewView(
   let spellMistakes = 0;
   let spellPeeks = 0;
   let spellShakeTimer: number | null = null;
+  let copiedSummaryTimer: number | null = null;
   // 隐形提取耗时元记忆校准（Benjamin, Bjork & Schwartz 1998）
   let latencyCardId: string | null = null;
   let cardShownAt = 0;
@@ -311,7 +312,9 @@ export function createReviewView(
           // 忽略剪贴板受限
         }
         copySummaryBtn.textContent = '已复制 Markdown 摘要 ✓';
-        window.setTimeout(() => {
+        if (copiedSummaryTimer !== null) window.clearTimeout(copiedSummaryTimer);
+        copiedSummaryTimer = window.setTimeout(() => {
+          copiedSummaryTimer = null;
           copySummaryBtn.replaceChildren(createIcon('copy', 'sm'), el('span', undefined, '复制今日复盘'));
         }, 1800);
       });
@@ -1044,6 +1047,10 @@ export function createReviewView(
       if (spellShakeTimer !== null) {
         window.clearTimeout(spellShakeTimer);
         spellShakeTimer = null;
+      }
+      if (copiedSummaryTimer !== null) {
+        window.clearTimeout(copiedSummaryTimer);
+        copiedSummaryTimer = null;
       }
       modeLensHandle?.destroy?.();
       modeLensHandle = null;

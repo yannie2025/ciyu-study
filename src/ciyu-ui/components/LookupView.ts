@@ -890,6 +890,104 @@ export function createLookupView(
 
       const hasTypedQuery = Boolean((props.query || input.value).trim());
 
+      // 0. 方案 5：「今日摘要」—— 3 秒扫完今日到期复习、未完成真题、到期错题与轻完成度环
+      if (!hasTypedQuery && props.todayHub) {
+        const hub = props.todayHub;
+        const hasHubAction =
+          hub.dueVocabCount > 0 ||
+          Boolean(hub.resumeExam) ||
+          hub.dueMistakeCount > 0 ||
+          hub.todayCollectedCount > 0 ||
+          hub.todayReviewedCount > 0;
+        if (hasHubAction) {
+          const hubCard = el('section', 'ciyu-surface ciyu-today-hub');
+          const hubHead = el('div', 'ciyu-today-hub-head');
+
+          // 迷你 Apple 健身环
+          const ringWrap = el('div', 'ciyu-hub-ring-wrap');
+          const r = 14;
+          const circ = 2 * Math.PI * r;
+          const pct = Math.max(0, Math.min(100, hub.ringPct));
+          const dashOffset = circ * (1 - pct / 100);
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          svg.setAttribute('viewBox', '0 0 36 36');
+          svg.setAttribute('class', 'ciyu-hub-ring-svg');
+          svg.setAttribute('aria-hidden', 'true');
+          const track = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          track.setAttribute('class', 'ciyu-hub-ring-track');
+          track.setAttribute('cx', '18');
+          track.setAttribute('cy', '18');
+          track.setAttribute('r', String(r));
+          const arc = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+          arc.setAttribute('class', 'ciyu-hub-ring-arc');
+          arc.setAttribute('cx', '18');
+          arc.setAttribute('cy', '18');
+          arc.setAttribute('r', String(r));
+          arc.setAttribute('stroke-dasharray', circ.toFixed(2));
+          arc.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
+          svg.append(track, arc);
+          ringWrap.append(svg, el('span', 'ciyu-hub-ring-pct', `${pct}%`));
+
+          const headText = el('div', 'ciyu-hub-head-text');
+          headText.append(
+            el('div', 'ciyu-hub-title', '今日摘要'),
+            el(
+              'div',
+              'ciyu-hub-sub',
+              `今日收词 ${hub.todayCollectedCount} · 复习 ${hub.todayReviewedCount}${hub.streakDays > 0 ? ` · 连续 ${hub.streakDays} 天` : ''}`
+            )
+          );
+          hubHead.append(ringWrap, headText);
+          hubCard.appendChild(hubHead);
+
+          const rows = el('div', 'ciyu-today-hub-rows');
+          if (hub.dueVocabCount > 0 && callbacks.onHubStartReview) {
+            const row = el('button', 'ciyu-hub-row ciyu-hub-row--review');
+            row.type = 'button';
+            row.append(
+              el('span', 'ciyu-hub-dot ciyu-hub-dot--orange'),
+              el('span', 'ciyu-hub-row-label', `今日到期复习 · ${hub.dueVocabCount} 词`),
+              el('span', 'ciyu-hub-row-meta', `约 ${hub.dueVocabEtaMin} 分钟`),
+              el('span', 'ciyu-apple-chevron', '›')
+            );
+            row.addEventListener('click', () => callbacks.onHubStartReview?.());
+            rows.appendChild(row);
+          }
+
+          if (hub.resumeExam && callbacks.onHubResumeExam) {
+            const ex = hub.resumeExam;
+            const row = el('button', 'ciyu-hub-row ciyu-hub-row--exam');
+            row.type = 'button';
+            row.append(
+              el('span', 'ciyu-hub-dot ciyu-hub-dot--blue'),
+              el('span', 'ciyu-hub-row-label', `继续真题 · ${ex.paperTitle}`),
+              el('span', 'ciyu-hub-row-meta', `已做 ${ex.answeredCount}/${ex.totalCount}`),
+              el('span', 'ciyu-apple-chevron', '›')
+            );
+            row.addEventListener('click', () =>
+              callbacks.onHubResumeExam?.(ex.paperId, ex.lastSection)
+            );
+            rows.appendChild(row);
+          }
+
+          if (hub.dueMistakeCount > 0 && callbacks.onHubStartDueMistakes) {
+            const row = el('button', 'ciyu-hub-row ciyu-hub-row--mistake');
+            row.type = 'button';
+            row.append(
+              el('span', 'ciyu-hub-dot ciyu-hub-dot--purple'),
+              el('span', 'ciyu-hub-row-label', `到期错题重测 · ${hub.dueMistakeCount} 题`),
+              el('span', 'ciyu-hub-row-meta', '优先清错'),
+              el('span', 'ciyu-apple-chevron', '›')
+            );
+            row.addEventListener('click', () => callbacks.onHubStartDueMistakes?.());
+            rows.appendChild(row);
+          }
+
+          if (rows.children.length > 0) hubCard.appendChild(rows);
+          stage.appendChild(hubCard);
+        }
+      }
+
       // 1. 当前笔记生词体检条（Comprehensible Input HUD：仅完全未输入且英文笔记 >= 40 词时出现）
       if (!hasTypedQuery && props.noteAudit && props.noteAudit.wordCount >= 40) {
         const audit = props.noteAudit;

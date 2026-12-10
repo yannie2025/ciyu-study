@@ -69,6 +69,7 @@ export function createMistakeBookView(
   let editingNoteId: string | null = null;
   let openCausePickerId: string | null = null;
   let activeCauseFilter: string | null = null;
+  let onlyDueFilter = false;
   let lastScrolledMistakeBlock: string | null = null;
   let typeLensHandle: LiquidLensHandle | null = null;
 
@@ -417,6 +418,37 @@ export function createMistakeBookView(
     topBar.append(leftMeta, rightMeta);
     root.appendChild(topBar);
 
+    // 1.5 今日到期错题一键重测直达横幅（避免在混合列表里大海捞针）
+    if (dueRetestCount > 0 && callbacks.onRecordMistakeRetest) {
+      const dueHero = el('div', 'ciyu-surface ciyu-retest-due-hero');
+      const heroInfo = el('div', 'ciyu-retest-due-hero-info');
+      heroInfo.append(
+        el('strong', 'ciyu-retest-due-hero-title', `今日到期重测 · ${dueRetestCount} 题待攻克`),
+        el('span', 'ciyu-retest-due-hero-sub', '优先排布高信心误判与蒙对预警，遮蔽原答案重做，连对 2 次自动掌握')
+      );
+      const heroActs = el('div', 'ciyu-retest-due-hero-actions');
+      const dueOnlyBtn = el(
+        'button',
+        onlyDueFilter ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        onlyDueFilter ? '查看全部' : `只看今日 (${dueRetestCount})`
+      );
+      dueOnlyBtn.type = 'button';
+      dueOnlyBtn.addEventListener('click', () => {
+        onlyDueFilter = !onlyDueFilter;
+        render();
+      });
+      const goRetestBtn = el(
+        'button',
+        'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+        `开始今日到期重测 (${dueRetestCount})`
+      );
+      goRetestBtn.type = 'button';
+      goRetestBtn.addEventListener('click', () => startRetestSession());
+      heroActs.append(dueOnlyBtn, goRetestBtn);
+      dueHero.append(heroInfo, heroActs);
+      root.appendChild(dueHero);
+    }
+
     // 2. 题型液态玻璃拖拽分段胶囊（iOS 26 真光学水滴）
     const typeNav = el('div', 'ciyu-apple-segmented ciyu-apple-year-seg');
     typeNav.setAttribute('role', 'tablist');
@@ -482,6 +514,7 @@ export function createMistakeBookView(
       if (props.typeFilter !== 'all' && item.questionType !== props.typeFilter) return false;
       if (props.statusFilter !== 'all' && item.status !== props.statusFilter) return false;
       if (activeCauseFilter && !(item.causeTags ?? []).includes(activeCauseFilter)) return false;
+      if (onlyDueFilter && (item.status !== 'reviewing' || (item.retestDue && item.retestDue > now))) return false;
       return true;
     });
 

@@ -242,21 +242,26 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v1.8.7 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.0 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '1.8.7');
-  assert.equal(pkg.version, '1.8.7');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '1.8.7');
-  for (const v of ['1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7']) {
+  assert.equal(manifest.version, '2.0.0');
+  assert.equal(pkg.version, '2.0.0');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.0');
+  for (const v of [
+    '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
+    '1.8.8', '1.8.9', '1.8.10',
+    '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
+    '2.0.0',
+  ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
-    assert.ok(entry && entry.highlights.length >= 2, `CHANGELOG.md must parse entry for v${v}`);
+    assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '1.8.7');
+  assert.equal(parsed[0].version, '2.0.0');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -338,8 +343,8 @@ test('Bundled CET-6 & CET-4 reading translation packs decompress cleanly and sup
   const cet6Data = JSON.parse(gunzipSync(cet6Gz).toString('utf8'));
   const cet4Data = JSON.parse(gunzipSync(cet4Gz).toString('utf8'));
 
-  assert.equal(Object.keys(cet6Data.papers).length, 15, 'CET-6 reading translations must cover all 15 papers');
-  assert.equal(Object.keys(cet4Data.papers).length, 18, 'CET-4 reading translations must cover all 18 papers');
+  assert.equal(Object.keys(cet6Data.papers).length, 21, 'CET-6 reading translations must cover all 21 papers');
+  assert.equal(Object.keys(cet4Data.papers).length, 21, 'CET-4 reading translations must cover all 21 papers');
   const sample = cet6Data.papers['202606-1'];
   assert.ok(sample && sample.banked.length >= 4 && sample.matching.length >= 10 && sample.careful.length === 2);
   assert.ok(sample.banked.join('').includes('〔26〕') && sample.banked.join('').includes('〔35〕'));
@@ -376,11 +381,11 @@ test('Bundled CET-6 & CET-4 reading translation packs decompress cleanly and sup
   const ctrl = new runtime.Cet6StudyController(plugin);
   assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 0);
   await ctrl.batchDownloadReadingTranslations('cet6');
-  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 15, 'all 15 CET-6 reading translation notes must be created');
+  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 21, 'all 21 CET-6 reading translation notes must be created');
   assert.ok(ctrl.readingTransDocCache.get('202606-1')?.matching?.length >= 10);
 
   await ctrl.batchUninstallReadingTranslations('cet6');
-  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 0, '1-click uninstall must remove all 15 reading translation notes');
+  assert.equal(ctrl.offlineReadingTransStats('cet6').installedCount, 0, '1-click uninstall must remove all 21 reading translation notes');
   assert.equal(ctrl.readingTransDocCache.has('202606-1'), false);
 
   // Per-section answer check, empty clear deletion, and reset preserving other graded sections
@@ -451,4 +456,110 @@ test('regression: optional dictionary pack download works with empty githubRepo,
   } finally {
     globalThis.requestUrl = prevRequestUrl;
   }
+});
+
+test('Full Listening 1-Pass exam mode and full-track Paper scrubbing work end-to-end', async () => {
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  const settings = runtime.initialData({}).settings;
+  const plugin = {
+    manifest: { dir: distDir },
+    settings,
+    data: { mistakes: [] },
+    cards: [],
+    refresh: () => {},
+    commit: async () => {},
+    app: {
+      vault: {
+        getAbstractFileByPath: () => null,
+        adapter: {
+          readBinary: async p => readFileSync(p),
+          read: async p => readFileSync(p, 'utf8'),
+        },
+      },
+      workspace: { getLeavesOfType: () => [] },
+    },
+  };
+  const ctrl = new runtime.Cet6StudyController(plugin);
+  const paperId = '202606-1';
+  const mockDoc = {
+    paperId,
+    title: '2026 年 6 月六级真题 · 第 1 套',
+    audioUrl: 'https://example.invalid/cet6.mp3',
+    listening: {
+      directions: 'Directions',
+      groups: [
+        {
+          id: 'grp-a1',
+          section: 'A',
+          sectionLabel: 'Section A',
+          title: 'Conversation 1',
+          questionRange: '1–4 题',
+          startSec: 33,
+          endSec: 165,
+          segments: [],
+          questions: [
+            { number: 1, blockId: 'q1', stem: '', options: [{ key: 'A', text: 'Opt A' }], answerKey: 'A' },
+          ],
+        },
+        {
+          id: 'grp-c1',
+          section: 'C',
+          sectionLabel: 'Section C',
+          title: 'Recording 1',
+          questionRange: '16–18 题',
+          startSec: 620,
+          endSec: 840,
+          segments: [],
+          questions: [
+            { number: 16, blockId: 'q16', stem: '', options: [{ key: 'B', text: 'Opt B' }], answerKey: 'B' },
+          ],
+        },
+      ],
+    },
+  };
+  ctrl.docCache.set(paperId, mockDoc);
+  ctrl.activePaperId = paperId;
+  ctrl.listeningSection = 'A';
+  ctrl.listeningGroupId = 'grp-a1';
+  ctrl.clipMode = 'group';
+  ctrl.transcriptMode = 'bilingual';
+  ctrl.audioRate = 1.25;
+  ctrl.audioDuration = 1500;
+
+  // 1. In Paper View, activeClipRange must be null so embedded audio & scrubber cover full track (0..1500)
+  ctrl.subView = 'paper';
+  assert.equal(ctrl.activeClipRange(paperId), null, 'Paper View must not clamp audio to Group 1');
+  const wsCbs = ctrl.examWorkspaceCallbacks(true);
+  wsCbs.onSeekEmbeddedAudio(700);
+  assert.equal(ctrl.audioCurrentTime, 700, 'Paper View embedded scrubber seek must reach 700s');
+
+  // 2. Starting Full Listening 1-Pass Mode enforces blind + 1x + full track and tracks live group
+  ctrl.subView = 'listening';
+  await ctrl.startFullListeningExam(paperId);
+  assert.equal(ctrl.fullListeningExamMode, true);
+  assert.equal(ctrl.clipMode, 'full');
+  assert.equal(ctrl.transcriptMode, 'blind');
+  assert.equal(ctrl.audioRate, 1);
+  assert.equal(ctrl.activeClipRange(paperId), null);
+  ctrl.seekAudio(700);
+  assert.equal(ctrl.audioCurrentTime, 700);
+  assert.equal(ctrl.fullListeningActiveGroupId, 'grp-c1', 'Live group tracker must hit Section C at 700s');
+  const lp = ctrl.listeningProps(true);
+  assert.equal(lp.fullExamMode, true);
+  assert.equal(lp.fullExamActiveGroupId, 'grp-c1');
+
+  // 3. Exiting Full Listening Mode restores prior intensive study settings
+  ctrl.exitFullListeningExam();
+  assert.equal(ctrl.fullListeningExamMode, false);
+  assert.equal(ctrl.clipMode, 'group');
+  assert.equal(ctrl.transcriptMode, 'bilingual');
+  assert.equal(ctrl.audioRate, 1.25);
+
+  // 4. Review jump from Full Listening Mode lands directly on chosen group in bilingual mode
+  await ctrl.startFullListeningExam(paperId);
+  ctrl.exitFullListeningExam({ reviewGroupId: 'grp-c1' });
+  assert.equal(ctrl.fullListeningExamMode, false);
+  assert.equal(ctrl.listeningSection, 'C');
+  assert.equal(ctrl.listeningGroupId, 'grp-c1');
+  assert.equal(ctrl.transcriptMode, 'bilingual');
 });

@@ -50,6 +50,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow: hidden;
   font-family: var(--font-interface);
   background: var(--pv-chrome);
   color: var(--text-normal);
@@ -104,6 +105,15 @@ body {
   color: var(--text-normal);
 }
 
+.pv-btn:focus:not(:focus-visible) {
+  outline: none;
+}
+
+.pv-btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2.5px rgba(10, 132, 255, 0.48);
+}
+
 .pv-btn[data-active="true"] {
   background: #007aff;
   border-color: #007aff;
@@ -145,6 +155,10 @@ body.theme-dark .pv-btn[data-active="true"] {
 
 .pv-main-slot > .ciyu-ui {
   flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .pv-sidebar-slot {

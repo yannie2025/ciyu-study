@@ -52,7 +52,7 @@ for (const extra of ['pinyin-map', 'wordnet-core', 'word-meta']) {
 const transcriptSrcDir = join(project, 'transcripts');
 const transcriptOutDir = join(output, 'transcripts');
 rmSync(transcriptOutDir, { recursive: true, force: true });
-for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans']) {
+for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans', 'cet6-official-papers', 'cet4-official-papers']) {
   const srcPath = join(transcriptSrcDir, `${name}.json`);
   try {
     const raw = readFileSync(srcPath);

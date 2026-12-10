@@ -914,7 +914,60 @@ const listeningCallbacks = {
   },
   onSeek(timeSec: number) {
     listeningState.currentTimeSec = timeSec;
+    if (listeningState.fullExamMode) {
+      const hit = listeningState.groups.find(
+        (g) =>
+          typeof g.startSec === 'number' &&
+          typeof g.endSec === 'number' &&
+          timeSec >= g.startSec - 1.5 &&
+          timeSec <= g.endSec
+      );
+      listeningState.fullExamActiveGroupId = hit?.id ?? null;
+      if (timeSec < listeningState.durationSec - 1) {
+        listeningState.fullExamFinished = false;
+      }
+    }
     logEvent('listening.onSeek', { timeSec });
+    syncAll();
+  },
+  onStartFullListeningExam(options?: { resetAnswers?: boolean }) {
+    listeningState.fullExamMode = true;
+    listeningState.fullExamFinished = false;
+    listeningState.clipMode = 'full';
+    listeningState.transcriptMode = 'blind';
+    listeningState.playbackRate = 1;
+    listeningState.currentTimeSec = 0;
+    listeningState.fullExamActiveGroupId = listeningState.groups[0]?.id ?? null;
+    if (options?.resetAnswers || listeningState.selfCheck?.fullSubmitted) {
+      listeningState.selfCheck = { checkedGroupIds: [], fullSubmitted: false };
+      for (const g of listeningState.groups) {
+        for (const q of g.questions) q.selectedKey = undefined;
+      }
+    }
+    logEvent('listening.onStartFullListeningExam', { resetAnswers: Boolean(options?.resetAnswers) });
+    syncAll();
+  },
+  onExitFullListeningExam() {
+    listeningState.fullExamMode = false;
+    listeningState.fullExamFinished = false;
+    listeningState.fullExamActiveGroupId = null;
+    listeningState.clipMode = 'group';
+    listeningState.transcriptMode = 'bilingual';
+    logEvent('listening.onExitFullListeningExam');
+    syncAll();
+  },
+  onReviewGroupFromFullExam(groupId: string) {
+    listeningState.fullExamMode = false;
+    listeningState.fullExamFinished = false;
+    listeningState.fullExamActiveGroupId = null;
+    listeningState.clipMode = 'group';
+    listeningState.transcriptMode = 'bilingual';
+    const grp = listeningState.groups.find((g) => g.id === groupId);
+    if (grp) {
+      listeningState.activeSection = grp.section;
+      listeningState.activeGroupId = grp.id;
+    }
+    logEvent('listening.onReviewGroupFromFullExam', { groupId });
     syncAll();
   },
   onChangeRate(rate: ListeningIntensiveProps['playbackRate']) {
@@ -1203,6 +1256,20 @@ const workspaceCallbacks = {
       0,
       Math.min(tot, cur + delta)
     );
+    syncAll();
+  },
+  onSeekEmbeddedAudio(timeSec: number) {
+    if (!workspaceState.activePaper) return;
+    const tot = workspaceState.activePaper.listening.durationSec ?? 1500;
+    workspaceState.activePaper.listening.currentTimeSec = Math.max(0, Math.min(tot, timeSec));
+    logEvent('examWorkspace.onSeekEmbeddedAudio', { timeSec: Math.round(timeSec) });
+    syncAll();
+  },
+  onStartFullListeningExam(paperId: string) {
+    mainStage = 'listening';
+    sidebarState.examSubView = 'listening';
+    listeningCallbacks.onStartFullListeningExam();
+    logEvent('examWorkspace.onStartFullListeningExam', { paperId });
     syncAll();
   },
   onDownloadTranscriptMarkdown: (paperId: string) =>
