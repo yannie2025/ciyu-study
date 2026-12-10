@@ -908,7 +908,7 @@
 }
 
 .ciyu-ui .ciyu-section-tab small {
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 
@@ -1270,8 +1270,6 @@
   flex-direction: column;
   gap: 8px;
   background-color: var(--ciyu-reading-bg-solid, #ffffff);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border-bottom: 1px solid var(--ciyu-border-subtle);
   box-shadow: 0 6px 14px rgba(0, 0, 0, 0.045);
 }
@@ -1279,8 +1277,6 @@
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-transcript-sticky-head,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-theme="dark"] .ciyu-transcript-sticky-head {
   background-color: #1a1c20;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border-bottom-color: rgba(255, 255, 255, 0.07);
   box-shadow: 0 8px 18px rgba(0, 0, 0, 0.34);
 }
@@ -1655,8 +1651,6 @@
   background-color: var(--ciyu-reading-bg-solid, #ffffff);
   background-image: none;
   border: 1px solid var(--ciyu-border-outer);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.055);
   overflow-x: auto;
   scrollbar-width: none;
@@ -2179,7 +2173,7 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--ciyu-accent) 12%, transparent);
   color: var(--ciyu-accent-text, var(--ciyu-accent));
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -2330,7 +2324,7 @@
   .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-offset-btn,
   .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-offset-val {
     padding: 0 4px;
-    font-size: 10.5px;
+    font-size: var(--ciyu-fs-caption, 11px);
   }
 }
 
@@ -2365,8 +2359,6 @@
 /* 非悬浮内联分段槽关闭 backdrop-filter，减少首屏 GPU 离屏合成层数量（模式切换胶囊保留完整 Liquid Glass 磨砂） */
 .ciyu-ui .ciyu-glass.ciyu-section-tabs,
 .ciyu-ui .ciyu-glass.ciyu-narrow-pane-switch {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .ciyu-ui .ciyu-narrow-pane-switch {
@@ -3148,8 +3140,6 @@
   padding: 10px 20px;
   gap: 12px;
   background: color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 84%, transparent);
-  backdrop-filter: blur(24px) saturate(195%);
-  -webkit-backdrop-filter: blur(24px) saturate(195%);
   border-bottom: 0.5px solid var(--ciyu-border-subtle);
 }
 
@@ -3196,8 +3186,6 @@
     rgba(242, 246, 252, 0.24) 100%
   );
   /* 已位于模糊顶栏内部，关闭嵌套 backdrop-filter 避免双层离屏合成掉帧 */
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border: 0.5px solid rgba(15, 23, 42, 0.085);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
@@ -3355,8 +3343,6 @@
   padding: 13px 16px 11px;
   border: 0.5px solid rgba(15, 23, 42, 0.07);
   background: rgba(255, 255, 255, 0.84);
-  backdrop-filter: blur(24px) saturate(200%) brightness(1.03);
-  -webkit-backdrop-filter: blur(24px) saturate(200%) brightness(1.03);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
     inset 1px 0.75px 0 rgba(96, 205, 255, 0.24),
@@ -4875,7 +4861,7 @@
 }
 
 .ciyu-ui .ciyu-rm-dot.is-green {
-  background: #30d158;
+  background: var(--ciyu-ok, #30d158);
   box-shadow: 0 0 10px rgba(48, 209, 88, 0.68);
 }
 
@@ -4970,7 +4956,7 @@
 .ciyu-ui .ciyu-rm-wbar-num {
   display: block;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 500;
   line-height: 1;
   letter-spacing: -0.015em;
@@ -5134,7 +5120,7 @@
   }
 
   .ciyu-ui .ciyu-rm-wbar-num {
-    font-size: 8.5px;
+    font-size: var(--ciyu-fs-caption, 11px);
     letter-spacing: -0.03em;
   }
 }
@@ -5457,7 +5443,7 @@
 }
 
 .ciyu-ui .ciyu-bc-slot-num {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
 }
@@ -5489,7 +5475,7 @@
   border: 0.5px solid var(--ciyu-border-subtle);
   background: transparent;
   color: var(--ciyu-text-tertiary);
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 560;
   vertical-align: middle;
   cursor: pointer;
@@ -5569,7 +5555,7 @@
 }
 
 .ciyu-ui .ciyu-bc-cue-badge {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 650;
   padding: 1px 6px;
   border-radius: 999px;
@@ -5681,14 +5667,14 @@
 .ciyu-ui .ciyu-bc-word-pos {
   margin-left: auto;
   flex-shrink: 0;
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
   font-weight: 500;
 }
 
 .ciyu-ui .ciyu-bc-word-used-tag {
   flex-shrink: 0;
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 650;
   padding: 0 4px;
   border-radius: 999px;
@@ -5704,7 +5690,7 @@
   border-left: 0.5px solid var(--ciyu-border-subtle);
   background: transparent;
   color: var(--ciyu-text-tertiary);
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 560;
   cursor: pointer;
 }
@@ -5807,7 +5793,7 @@
 }
 
 .ciyu-ui .ciyu-bc-collect-saved-tag {
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-success);
 }
 
@@ -6115,7 +6101,7 @@
 
 .ciyu-ui .ciyu-pc-trans-tag {
   align-self: flex-start;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 620;
   padding: 1px 6px;
   border-radius: 999px;
@@ -6251,7 +6237,7 @@
   padding: 1px 5px;
   border-radius: 999px;
   font-family: var(--ciyu-font-mono);
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 680;
   white-space: nowrap;
   flex-shrink: 0;

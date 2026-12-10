@@ -4,12 +4,25 @@
    ========================================================================== */
 
 .ciyu-ui {
+  /* Apple Dynamic Type 6-step scale (min 11px) */
+  --ciyu-fs-caption: 11px;
+  --ciyu-fs-footnote: 12px;
+  --ciyu-fs-subhead: 13px;
+  --ciyu-fs-body: 14.5px;
+  --ciyu-fs-title: 18px;
+  --ciyu-fs-headword: 26px;
+  /* Apple 3-beat physical motion rhythm */
+  --ciyu-motion-fast: 120ms;
+  --ciyu-motion-base: 180ms;
+  --ciyu-motion-sheet: 260ms;
+  /* 5-layer semantic z-index scale */
   --ciyu-z-base: 1;
-  --ciyu-z-sticky: 20;
+  --ciyu-z-sticky: 12;
+  --ciyu-z-dock: 32;
   --ciyu-z-header: 40;
-  --ciyu-z-popover: 1000;
-  --ciyu-z-modal: 2000;
-  --ciyu-z-toast: 3000;
+  --ciyu-z-popover: 60;
+  --ciyu-z-modal: 10040;
+  --ciyu-z-toast: 10080;
   box-sizing: border-box;
   font-family: var(--ciyu-font-sans);
   font-size: var(--ciyu-text-base);
@@ -71,8 +84,9 @@
   outline: none;
 }
 
-.ciyu-ui :is(button, [role="button"], [role="tab"], [role="slider"], a, input, select, textarea):focus-visible {
-  outline: none;
+.ciyu-ui :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="slider"], a, input, select, textarea):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ciyu-accent, #007aff) 55%, transparent);
+  outline-offset: 2px;
   box-shadow: var(--ciyu-focus-ring);
 }
 
@@ -137,8 +151,6 @@
     var(--ciyu-specular-bottom),
     var(--ciyu-shadow-sm);
   /* Apple HIG 玻璃克制原则：内联胶囊/按钮/输入框采用高通透哑光表面，仅真正悬浮在正文之上的导航与浮层启用 backdrop-filter */
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   transition:
     background var(--ciyu-dur-fast) var(--ciyu-ease-standard),
     border-color var(--ciyu-dur-fast) var(--ciyu-ease-standard),
@@ -200,8 +212,6 @@
   .ciyu-ui .ciyu-search-capsule,
   .ciyu-ui .ciyu-segmented {
     background: var(--ciyu-reading-bg-solid);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
 }
 
@@ -234,8 +244,6 @@
 @media (prefers-reduced-transparency: reduce) {
   .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-glass,
   .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-glass-refract {
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
   }
   .ciyu-ui .ciyu-glass-refract::before {
     display: none;
@@ -687,7 +695,7 @@
   border-radius: var(--ciyu-radius-pill);
   background: var(--ciyu-accent);
   color: var(--ciyu-on-accent);
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   line-height: 15px;
   text-align: center;
@@ -1013,22 +1021,35 @@
   font-style: italic;
 }
 
+/* Apple 词典级音标排版：去胶囊化、纯等宽次级灰字，点击即朗读 */
 .ciyu-ui .ciyu-phonetic-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
-  margin-top: 5px;
+  gap: 8px;
+  margin-top: 2px;
 }
 
 .ciyu-ui .ciyu-phonetic {
+  display: inline-flex;
+  align-items: center;
   font-family: var(--ciyu-font-mono);
-  font-size: 11.5px;
+  font-size: 12.5px;
+  line-height: 1.35;
   color: var(--ciyu-text-secondary);
-  background: var(--ciyu-reading-subtle);
-  padding: 2px 7px;
-  border-radius: var(--ciyu-radius-pill);
-  border: 1px solid var(--ciyu-border-subtle);
+  background: transparent;
+  padding: 1px 2px;
+  border-radius: 5px;
+  border: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: color var(--ciyu-motion-fast, 120ms) ease, background-color var(--ciyu-motion-fast, 120ms) ease;
+}
+
+.ciyu-ui .ciyu-phonetic:hover {
+  color: var(--ciyu-accent);
+  background: color-mix(in srgb, var(--ciyu-accent) 8%, transparent);
 }
 
 .ciyu-ui .ciyu-pos-tag {
@@ -1050,7 +1071,67 @@
   flex-shrink: 0;
 }
 
-/* 单词右侧快捷「归档今日」胶囊按钮（零滚动一键归档，保持 Apple 淡色克制质感） */
+/* 单词最右侧快捷「归档今日」Apple 胶囊按钮（查完即归档，零滚动） */
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-head-archive-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  height: 28px;
+  min-height: 28px;
+  margin-left: 4px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ciyu-accent, #007aff);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 122, 255, 0.24);
+  transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, opacity 140ms ease;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-head-archive-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ciyu-accent, #007aff) 88%, #000);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-head-archive-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-head-archive-btn .ciyu-icon {
+  width: 13px;
+  height: 13px;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-head-archive-btn.ciyu-head-archive-btn--saved {
+  background: color-mix(in srgb, var(--ciyu-ok, #34c759) 14%, transparent);
+  color: var(--ciyu-ok, #248a3d);
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-ok, #34c759) 30%, transparent);
+  box-shadow: none;
+  cursor: default;
+}
+
+.theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-head-archive-btn.ciyu-head-archive-btn--saved,
+.ciyu-ui.ciyu-ui.ciyu-ui[data-theme="dark"] .ciyu-head-archive-btn.ciyu-head-archive-btn--saved {
+  background: rgba(48, 209, 88, 0.16);
+  color: var(--ciyu-ok, #30d158);
+  border-color: rgba(48, 209, 88, 0.32);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-apple-action-row .ciyu-action-btn--secondary-flex {
+  flex: 1 1 auto;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 560;
+  white-space: nowrap;
+}
 
 @container ciyu-root (max-width: 340px) {
   .ciyu-ui .ciyu-headword {
@@ -1063,7 +1144,7 @@
   }
 
   .ciyu-ui .ciyu-pos-tag {
-    font-size: 10.5px;
+    font-size: var(--ciyu-fs-caption, 11px);
     padding: 1px 5px;
   }
 
@@ -1080,12 +1161,7 @@
 
 .theme-dark .ciyu-ui .ciyu-phonetic,
 .ciyu-ui[data-theme="dark"] .ciyu-phonetic {
-  color: rgba(235, 235, 245, 0.76);
-}
-
-.ciyu-ui .ciyu-phonetic {
-  white-space: nowrap;
-  flex-shrink: 0;
+  color: rgba(235, 235, 245, 0.72);
 }
 
 .ciyu-ui .ciyu-result-reading > .ciyu-phonetic-row {
@@ -2278,7 +2354,7 @@
 }
 
 .ciyu-ui .ciyu-rate-hint {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 
@@ -2396,7 +2472,7 @@
 }
 
 .ciyu-ui .ciyu-review-ring-label {
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 560;
   color: var(--ciyu-text-tertiary);
 }
@@ -2583,20 +2659,39 @@
 .ciyu-ui .ciyu-archive-block-actions {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
   margin-left: auto;
 }
 
+/* 归档词块操作降噪：无厚重边框与阴影，平时柔和退后，悬停轻染胶囊底色 */
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-archive-block-actions .ciyu-mini-btn {
+  background: transparent;
+  border: 0.5px solid transparent;
+  box-shadow: none;
+  color: var(--ciyu-text-secondary);
+  font-weight: 500;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-archive-block-actions .ciyu-mini-btn:hover {
+  background: rgba(118, 118, 128, 0.11);
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-archive-block-actions .ciyu-mini-btn.ciyu-mini-btn--accent {
+  background: color-mix(in srgb, var(--ciyu-accent) 12%, transparent);
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+}
+
 @container (max-width: 410px) {
   .ciyu-ui .ciyu-archive-block-actions {
-    gap: 3px;
+    gap: 2px;
   }
 
   .ciyu-ui .ciyu-archive-block-actions .ciyu-mini-btn {
     min-width: 0;
     padding: 3px 6px;
-    font-size: 10.5px;
+    font-size: var(--ciyu-fs-caption, 11px);
   }
 }
 
@@ -2624,19 +2719,20 @@
   white-space: nowrap;
 }
 
+/* Apple 静谧等宽序数：去厚重蓝底块，把视觉重心让给单词本身 */
 .ciyu-ui .ciyu-archive-block-index {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 6px;
-  background: var(--ciyu-accent-soft);
-  color: var(--ciyu-accent-text);
+  justify-content: flex-end;
+  min-width: 18px;
+  height: auto;
+  padding: 0 2px 0 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ciyu-text-tertiary);
   font-family: var(--ciyu-font-mono);
-  font-size: 11px;
-  font-weight: 700;
+  font-size: var(--ciyu-fs-footnote, 12px);
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
 }
@@ -2769,7 +2865,7 @@
 
 .ciyu-ui .ciyu-morpheme-model-tag {
   font-family: var(--ciyu-font-mono);
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
   padding: 1px 6px;
   border-radius: 999px;
@@ -2902,7 +2998,7 @@
 }
 
 .ciyu-ui .ciyu-theme-tag {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-secondary);
 }
 
@@ -3130,7 +3226,7 @@
 .ciyu-ui .ciyu-changelog-date {
   margin-left: auto;
   font-family: var(--ciyu-font-mono);
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 
@@ -3498,10 +3594,6 @@
     box-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.96),
       0 6px 20px rgba(15, 23, 42, 0.04);
-    backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(var(--ciyu-glass-saturate))
-      brightness(var(--ciyu-glass-brightness, 1));
-    -webkit-backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(var(--ciyu-glass-saturate))
-      brightness(var(--ciyu-glass-brightness, 1));
     touch-action: none;
     user-select: none;
     -webkit-user-select: none;
@@ -4504,7 +4596,7 @@
   padding: 0 5px;
   border-radius: 5px;
   font-family: var(--ciyu-font-mono);
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   line-height: 1;
   background: rgba(120, 120, 128, 0.14);
@@ -4656,7 +4748,7 @@
 
   .ciyu-ui .ciyu-seg-btn {
     min-height: 38px;
-    font-size: 10.5px;
+    font-size: var(--ciyu-fs-caption, 11px);
   }
 
   .ciyu-ui .ciyu-result-reading {
@@ -4691,7 +4783,7 @@
   }
 
   .ciyu-ui .ciyu-rate-hint {
-    font-size: 9.5px;
+    font-size: var(--ciyu-fs-caption, 11px);
   }
 
   .ciyu-ui .ciyu-rate-btn .ciyu-kbd {
@@ -4759,8 +4851,6 @@
 /* Fluent 2 轻亚克力面板 + Terminal CSS 1px 控制台边框（关闭玻璃时自动降级实色） */
 .ciyu-ui[data-ui-style="powershell"] .ciyu-glass,
 .ciyu-ui[data-ui-style="powershell"] .ciyu-apple-settings-nav {
-  backdrop-filter: blur(10px) saturate(140%);
-  -webkit-backdrop-filter: blur(10px) saturate(140%);
   background-color: color-mix(in srgb, var(--ciyu-reading-bg-solid) 86%, transparent);
   border-radius: 6px;
   border: 1px solid var(--ciyu-border-outer);
@@ -4806,8 +4896,6 @@
   background: var(--ciyu-accent-soft);
   border: 1px solid var(--ciyu-accent-border);
   box-shadow: inset 0 -2px 0 var(--ciyu-accent);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="powershell"] .ciyu-seg-lens::before,
@@ -4879,8 +4967,6 @@
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="geist"] .ciyu-surface,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="geist"] .ciyu-apple-group,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="geist"] .ciyu-apple-settings-nav {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   background-image: none;
   background-color: var(--ciyu-reading-bg-solid);
   border-radius: 8px;
@@ -4909,8 +4995,6 @@
   background: var(--ciyu-reading-bg-solid);
   border: 1px solid var(--ciyu-border-outer);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .ciyu-ui[data-ui-style="geist"] .ciyu-btn,
@@ -4940,8 +5024,6 @@
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="editorial"] .ciyu-surface,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="editorial"] .ciyu-apple-group,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="editorial"] .ciyu-apple-settings-nav {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   background-image: none;
   background-color: var(--ciyu-reading-bg-solid);
   border: 1px solid var(--ciyu-border-subtle);
@@ -4958,8 +5040,6 @@
   background: var(--ciyu-reading-bg-solid);
   border: 1px solid var(--ciyu-border-outer);
   box-shadow: 0 1px 2px rgba(36, 33, 30, 0.06);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .ciyu-ui[data-ui-style="editorial"] .ciyu-archive-block-meaning,
@@ -4990,8 +5070,6 @@
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="primer"] .ciyu-surface,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="primer"] .ciyu-apple-group,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-ui-style="primer"] .ciyu-apple-settings-nav {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   background-image: none;
   background-color: var(--ciyu-reading-bg-solid);
   border-radius: 6px;
@@ -5019,8 +5097,6 @@
   background: var(--ciyu-reading-bg-solid);
   border: 1px solid var(--ciyu-border-outer);
   box-shadow: 0 1px 2px rgba(31, 35, 40, 0.08);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .ciyu-ui[data-ui-style="primer"] .ciyu-btn,
@@ -6229,7 +6305,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 /* 2. 列表状态微标去噪：告别刺眼彩色方框，改为 Apple 克制柔灰/低饱和微标 */
 .ciyu-ui .ciyu-badge {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 500;
   padding: 2px 7px;
   border-radius: 999px;
@@ -6257,8 +6333,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 /* 5. 静态内容卡片回归极净哑光静画布（零多余模糊合成层，与悬浮玻璃形成鲜明高级对比） */
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-surface {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border: 0.5px solid color-mix(in srgb, var(--ciyu-text-primary) 7%, transparent);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03), 0 4px 14px rgba(15, 23, 42, 0.025);
 }
@@ -6283,8 +6357,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
     rgba(255, 255, 255, 0.56) 0%,
     rgba(242, 246, 252, 0.34) 100%
   );
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border: 0.5px solid rgba(15, 23, 42, 0.085);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
@@ -6327,8 +6399,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
     rgba(255, 255, 255, 0.96) 0%,
     color-mix(in srgb, var(--ciyu-accent) 13%, rgba(255, 255, 255, 0.9)) 100%
   );
-  backdrop-filter: blur(6px) saturate(185%) brightness(1.03);
-  -webkit-backdrop-filter: blur(6px) saturate(185%) brightness(1.03);
   box-shadow:
     inset 0 1.5px 2px rgba(255, 255, 255, 1),
     inset 0 -1px 1.5px color-mix(in srgb, var(--ciyu-accent) 13%, transparent),
@@ -6458,14 +6528,10 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 /* 仅在透镜主动拖拽/滑移瞬态启用 SVG 色散滤镜，避免静止滚动吸顶栏每帧重绘耗电 */
 .ciyu-ui.ciyu-ui.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-dragging="true"] .ciyu-apple-nav-lens,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-dispersion="svg"] .ciyu-apple-settings-nav[data-gliding="true"] .ciyu-apple-nav-lens {
-  backdrop-filter: url(#ciyu-liquid-dispersion) blur(16px) saturate(210%) brightness(1.02);
-  -webkit-backdrop-filter: url(#ciyu-liquid-dispersion) blur(16px) saturate(210%) brightness(1.02);
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui[data-dispersion="svg"] .ciyu-transcript-sticky-head,
 .ciyu-ui.ciyu-ui.ciyu-ui[data-dispersion="prism"] .ciyu-transcript-sticky-head {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 /* ==========================================================================
@@ -6546,8 +6612,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   border-radius: 0;
   box-shadow: none;
   background: transparent;
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   padding: 10px 14px;
   gap: 5px;
   transition: background 140ms ease;
@@ -6689,7 +6753,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-rate-btn--again .ciyu-rate-dot {
-  background: #ff453a;
+  background: var(--ciyu-danger, #ff453a);
 }
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rate-btn--again:hover {
   background: rgba(255, 69, 58, 0.09);
@@ -6705,7 +6769,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-rate-btn--good .ciyu-rate-dot {
-  background: #30d158;
+  background: var(--ciyu-ok, #30d158);
 }
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-rate-btn--good:hover {
   background: rgba(48, 209, 88, 0.1);
@@ -6949,7 +7013,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-pos-tag {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 500;
   padding: 1px 6px;
   border-radius: 999px;
@@ -7053,7 +7117,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 
@@ -7256,8 +7320,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   padding: 12px 15px 9px;
   gap: 0;
   background: color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 84%, transparent);
-  backdrop-filter: blur(22px) saturate(185%);
-  -webkit-backdrop-filter: blur(22px) saturate(185%);
   border-bottom: none;
   box-shadow: none;
 }
@@ -7408,7 +7470,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #ff453a;
+  background: var(--ciyu-danger, #ff453a);
   box-shadow: 0 0 0 1.5px var(--ciyu-canvas-bg, #f6f6f8);
 }
 
@@ -7440,9 +7502,16 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   background: rgba(255, 255, 255, 0.1);
 }
 
-/* 2. iOS 26 底部悬浮 Liquid Glass 胶囊栏（Floating Tab Bar） */
+/* 2. iOS 26 底部悬浮 Liquid Glass 胶囊栏（Floating Tab Bar）
+   桌面端自动抬升 34px 避让 Obsidian 右下角常驻 .status-bar 状态栏；移动端无状态栏保持贴底 */
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-sidebar-body {
-  padding: 4px 15px calc(96px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 15px calc(118px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+}
+
+.is-mobile .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-sidebar-body,
+.is-phone .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-sidebar-body {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
   scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
 }
 
@@ -7450,7 +7519,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   position: absolute;
   left: 12px;
   right: 12px;
-  bottom: calc(11px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(34px + env(safe-area-inset-bottom, 0px));
   z-index: 32;
   display: flex;
   justify-content: center;
@@ -7458,8 +7527,9 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   contain: layout style;
 }
 
+.is-mobile .ciyu-ui .ciyu-floating-tab-dock,
 .is-phone .ciyu-ui .ciyu-floating-tab-dock {
-  bottom: 10px;
+  bottom: calc(10px + env(safe-area-inset-bottom, 0px));
 }
 
 .ciyu-ui .ciyu-floating-tab-dock::before {
@@ -7467,13 +7537,13 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   position: absolute;
   left: -14px;
   right: -14px;
-  bottom: -16px;
-  height: 92px;
+  bottom: -38px;
+  height: 118px;
   background: linear-gradient(
     to top,
     color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 98%, transparent) 0%,
-    color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 84%, transparent) 48%,
-    color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 32%, transparent) 78%,
+    color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 90%, transparent) 54%,
+    color-mix(in srgb, var(--ciyu-canvas-bg, #f6f6f8) 34%, transparent) 82%,
     transparent 100%
   );
   pointer-events: none;
@@ -7737,7 +7807,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   line-height: 1.1;
   white-space: nowrap;
@@ -7772,7 +7842,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-seg-refract-free-item small {
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 500;
   opacity: 0.78;
   max-width: 100%;
@@ -7866,7 +7936,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   gap: 2px;
   min-height: 44px;
   padding: 5px 2px;
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 550;
   line-height: 1.1;
   border-radius: 999px;
@@ -7884,7 +7954,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   min-width: 15px;
   height: 15px;
   padding: 0 4px;
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
 }
 
 /* 3. iOS 26 / macOS 原生 UIMenu 毛玻璃弹出菜单 */
@@ -9099,7 +9169,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-pinyin-chip-count {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   opacity: 0.72;
   font-variant-numeric: tabular-nums;
 }
@@ -9222,7 +9292,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-reverse-filter-count {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   opacity: 0.68;
   font-variant-numeric: tabular-nums;
 }
@@ -9304,7 +9374,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-reverse-exact-tag {
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   line-height: 1.3;
   padding: 1px 5px;
@@ -9314,7 +9384,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-reverse-saved-tag {
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   line-height: 1.3;
   padding: 1px 5px;
@@ -9527,7 +9597,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-mm-source-tag {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
   padding: 1px 7px;
   border-radius: var(--ciyu-radius-pill);
@@ -9575,13 +9645,13 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-mm-check:hover {
-  border-color: #007aff;
+  border-color: var(--ciyu-accent, #007aff);
   transform: scale(1.06);
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-mm-check--on.ciyu-mm-check--blue {
-  background: #007aff;
-  border-color: #007aff;
+  background: var(--ciyu-accent, #007aff);
+  border-color: var(--ciyu-accent, #007aff);
 }
 
 /* 窄侧栏分枝卡片态 */
@@ -9834,13 +9904,13 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-mm-chip-dot:hover {
-  border-color: #007aff;
+  border-color: var(--ciyu-accent, #007aff);
   transform: scale(1.12);
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-mm-chip-dot--on {
-  background: #007aff;
-  border-color: #007aff;
+  background: var(--ciyu-accent, #007aff);
+  border-color: var(--ciyu-accent, #007aff);
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-mm-chip-word {
@@ -9865,7 +9935,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-mm-chip-deriv-mark {
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 660;
   padding: 0 4px;
   border-radius: 999px;
@@ -10002,8 +10072,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.78);
   border: 0.5px solid rgba(15, 23, 42, 0.08);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   pointer-events: none;
 }
 
@@ -10017,7 +10085,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 560;
   color: rgba(51, 65, 85, 0.82);
 }
@@ -10077,7 +10145,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-ray--selected {
-  stroke: #007aff;
+  stroke: var(--ciyu-accent, #007aff);
   stroke-opacity: 0.78;
   stroke-width: 1.45;
 }
@@ -10098,14 +10166,14 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-center-core {
-  fill: #007aff;
+  fill: var(--ciyu-accent, #007aff);
   stroke: #ffffff;
   stroke-width: 2.2;
 }
 
 .theme-dark .ciyu-og-center-core,
 .ciyu-ui[data-theme="dark"] .ciyu-og-center-core {
-  fill: #0a84ff;
+  fill: var(--ciyu-accent, #0a84ff);
   stroke: #f8fafc;
 }
 
@@ -10172,7 +10240,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-mini-pill-text {
-  font-size: 9.6px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 580;
   fill: #334155;
 }
@@ -10202,7 +10270,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   opacity: 0.28;
 }
 
-.ciyu-og-t1-halo--syn { fill: #007aff; }
+.ciyu-og-t1-halo--syn { fill: var(--ciyu-accent, #007aff); }
 .ciyu-og-t1-halo--fam { fill: #22a559; }
 .ciyu-og-t1-halo--ant { fill: #e54d66; }
 .ciyu-og-t1-halo--assoc { fill: #f59e0b; }
@@ -10227,7 +10295,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   fill: #070a10;
 }
 
-.ciyu-og-t1-ring--syn { stroke: #007aff; }
+.ciyu-og-t1-ring--syn { stroke: var(--ciyu-accent, #007aff); }
 .ciyu-og-t1-ring--fam { stroke: #22a559; }
 .ciyu-og-t1-ring--ant { stroke: #e54d66; }
 .ciyu-og-t1-ring--assoc { stroke: #d97706; }
@@ -10246,7 +10314,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-t1-selected-core {
-  fill: #007aff;
+  fill: var(--ciyu-accent, #007aff);
 }
 
 .theme-dark .ciyu-og-t1-selected-core,
@@ -10269,7 +10337,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 .ciyu-og-node:hover .ciyu-og-t1-pill-bg,
 .ciyu-og-t1-pill-bg--inspected {
-  stroke: #007aff;
+  stroke: var(--ciyu-accent, #007aff);
   fill: rgba(255, 255, 255, 0.96);
 }
 
@@ -10318,7 +10386,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-deriv-tag-text {
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 680;
   fill: #0066d6;
 }
@@ -10340,7 +10408,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-node:hover .ciyu-og-t2-dot--syn,
-.ciyu-og-node--inspected .ciyu-og-t2-dot--syn { fill: #007aff; }
+.ciyu-og-node--inspected .ciyu-og-t2-dot--syn { fill: var(--ciyu-accent, #007aff); }
 .ciyu-og-node:hover .ciyu-og-t2-dot--fam,
 .ciyu-og-node--inspected .ciyu-og-t2-dot--fam { fill: #22a559; }
 .ciyu-og-node:hover .ciyu-og-t2-dot--ant,
@@ -10358,7 +10426,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 .theme-dark .ciyu-og-node--inspected .ciyu-og-t2-dot--assoc { fill: #fbbf24; }
 
 .ciyu-og-t2-dot--selected {
-  fill: #007aff;
+  fill: var(--ciyu-accent, #007aff);
 }
 
 .theme-dark .ciyu-og-t2-dot--selected,
@@ -10372,7 +10440,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   stroke-opacity: 0.65;
 }
 
-.ciyu-og-t2-ring--syn { stroke: #007aff; }
+.ciyu-og-t2-ring--syn { stroke: var(--ciyu-accent, #007aff); }
 .ciyu-og-t2-ring--fam { stroke: #22a559; }
 .ciyu-og-t2-ring--ant { stroke: #e54d66; }
 .ciyu-og-t2-ring--assoc { stroke: #f59e0b; }
@@ -10401,7 +10469,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-og-t2-cue {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   fill: #94a3b8;
 }
 
@@ -10432,7 +10500,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   stroke-width: 1.5;
 }
 
-.ciyu-og-svg--focusing .ciyu-og-ray--syn.ciyu-og-active { stroke: #007aff; }
+.ciyu-og-svg--focusing .ciyu-og-ray--syn.ciyu-og-active { stroke: var(--ciyu-accent, #007aff); }
 .ciyu-og-svg--focusing .ciyu-og-ray--fam.ciyu-og-active { stroke: #22a559; }
 .ciyu-og-svg--focusing .ciyu-og-ray--ant.ciyu-og-active { stroke: #e54d66; }
 .ciyu-og-svg--focusing .ciyu-og-ray--assoc.ciyu-og-active { stroke: #f59e0b; }
@@ -10575,8 +10643,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   box-shadow: none;
   font-size: 12px;
   font-weight: 560;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   cursor: pointer;
   transition: background 150ms ease, border-color 150ms ease, color 150ms ease;
 }
@@ -10590,7 +10656,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-pill-btn:hover {
   border-color: rgba(0, 122, 255, 0.4);
-  color: #007aff;
+  color: var(--ciyu-accent, #007aff);
 }
 
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-pill-btn:hover,
@@ -10626,8 +10692,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
   cursor: pointer;
   transition: background 150ms ease, color 150ms ease, border-color 150ms ease;
 }
@@ -10699,8 +10763,6 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
   font-size: 12px;
   font-weight: 560;
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
   cursor: pointer;
   transition: opacity 160ms ease, border-color 160ms ease, transform 140ms ease;
 }
@@ -10841,7 +10903,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-act-btn:hover {
   border-color: rgba(0, 122, 255, 0.42);
-  color: #007aff;
+  color: var(--ciyu-accent, #007aff);
 }
 
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-act-btn:hover {
@@ -10850,8 +10912,8 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-act-btn--primary {
-  background: #007aff;
-  border-color: #007aff;
+  background: var(--ciyu-accent, #007aff);
+  border-color: var(--ciyu-accent, #007aff);
   color: #ffffff;
 }
 
@@ -10981,7 +11043,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-dock-count:hover {
-  color: #007aff;
+  color: var(--ciyu-accent, #007aff);
 }
 
 .ciyu-og-dock-seg {
@@ -11086,7 +11148,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-dock-secondary:hover {
   border-color: rgba(0, 122, 255, 0.38);
-  color: #007aff;
+  color: var(--ciyu-accent, #007aff);
 }
 
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-og-dock-secondary:hover {
@@ -11223,7 +11285,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   padding: 0 4.5px;
   border-radius: 5px;
   font-family: var(--ciyu-font-mono);
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 680;
   line-height: 1.45;
   letter-spacing: -0.01em;
@@ -11302,7 +11364,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   border-radius: var(--ciyu-radius-pill);
   background: var(--ciyu-accent);
   color: var(--ciyu-on-accent, #ffffff);
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 700;
   line-height: 1;
 }
@@ -11831,8 +11893,8 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-cn-check--on {
-  background: #007aff;
-  border-color: #007aff;
+  background: var(--ciyu-accent, #007aff);
+  border-color: var(--ciyu-accent, #007aff);
 }
 
 .ciyu-cn-scenario-body {
@@ -11917,7 +11979,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   padding: 1px 6px;
   border-radius: 999px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 640;
   line-height: 1.3;
   letter-spacing: 0.01em;
@@ -11957,7 +12019,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   height: 16px;
   border-radius: 5px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
-  font-size: 10px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 700;
   letter-spacing: 0.02em;
 }
@@ -12075,16 +12137,14 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   transform: scale(0.95);
 }
 
-/* 2. 查词结果卡吸底主操作条（紧贴底栏胶囊上方常驻，展开词根词网也不用往下滑，并无缝遮罩下方滚动缝隙） */
+/* 2. 查词结果卡吸底主操作条（紧贴底栏胶囊上方常驻，避让桌面端 Obsidian 状态栏，并无缝遮罩下方滚动缝隙） */
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky {
   position: sticky;
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
   z-index: 12;
   margin: 10px -15px 0;
   padding: 10px 15px 12px;
   background: var(--ciyu-canvas-bg, #f6f6f8);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
   border-top: 0.5px solid var(--ciyu-border-outer, rgba(0, 0, 0, 0.08));
   box-shadow: 0 -8px 18px -14px rgba(0, 0, 0, 0.14);
 }
@@ -12095,9 +12155,19 @@ body.ciyu-reading-lock-active .markdown-reading-view {
   left: -16px;
   right: -16px;
   top: 100%;
-  height: 92px;
+  height: 118px;
   background: var(--ciyu-canvas-bg, #f6f6f8);
   pointer-events: none;
+}
+
+.is-mobile .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky,
+.is-phone .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky {
+  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
+}
+
+.is-mobile .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after,
+.is-phone .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after {
+  height: 92px;
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui.ciyu-dock-hidden .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky,
@@ -12886,7 +12956,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-wotd-eyebrow {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   letter-spacing: 0.06em;
   color: var(--ciyu-accent);
@@ -13072,7 +13142,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-forecast-count {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   color: var(--ciyu-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -13107,7 +13177,7 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 }
 
 .ciyu-ui .ciyu-forecast-label {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 
@@ -13188,7 +13258,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-alt-peek-stars {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-warn, #ff9500);
   margin-left: auto;
 }
@@ -13304,8 +13374,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   z-index: 8;
   margin-top: 6px;
   background: var(--ciyu-reading-bg-solid, #ffffff);
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
 }
 
 .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-review-view .ciyu-rating-grid::after {
@@ -13760,7 +13828,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
   font-variant-numeric: tabular-nums;
   padding: 2px 1px 0;
@@ -13817,7 +13885,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   justify-content: center;
   gap: 5px 8px;
   padding-top: 4px;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 
@@ -13888,7 +13956,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   padding: 1px 6px;
   margin-right: 4px;
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   letter-spacing: 0.01em;
   color: #fff;
@@ -13902,48 +13970,108 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   color: var(--ciyu-text-tertiary);
 }
 
-.ciyu-ui .ciyu-result-tabbar {
-  display: flex;
+/* Apple HIG UISegmentedControl 规范分段轨道（浅灰凹槽 + 0.5px 内描边 + 立体白胶囊滑块 + 等宽计数徽章） */
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tabbar {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   align-items: center;
-  gap: 4px;
-  margin-top: 10px;
+  gap: 2px;
+  margin-top: 12px;
   padding: 3px;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--ciyu-text) 5%, transparent);
+  border-radius: 10px;
+  background: rgba(118, 118, 128, 0.12);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
 }
 
-.ciyu-ui .ciyu-result-tab-btn {
-  flex: 1 1 0;
+.theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tabbar,
+.ciyu-ui.ciyu-ui.ciyu-ui[data-theme="dark"] .ciyu-result-tabbar {
+  background: rgba(118, 118, 128, 0.24);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
   min-width: 0;
-  padding: 5px 8px;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7.5px;
   background: transparent;
+  box-shadow: none;
   color: var(--ciyu-text-secondary);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
+  letter-spacing: -0.004em;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
+  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-label {
+  overflow: hidden;
   text-overflow: ellipsis;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease;
 }
 
-.ciyu-ui .ciyu-result-tab-btn:hover {
-  color: var(--ciyu-text);
-}
-
-.ciyu-ui .ciyu-result-tab-btn--active {
-  background: var(--ciyu-reading-bg-solid, #fff);
-  color: var(--ciyu-text);
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(118, 118, 128, 0.14);
+  color: var(--ciyu-text-secondary);
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  flex-shrink: 0;
 }
 
-.theme-dark .ciyu-ui .ciyu-result-tab-btn--active,
-.ciyu-ui[data-theme="dark"] .ciyu-result-tab-btn--active {
-  background: rgba(255, 255, 255, 0.14);
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-btn:hover:not(.ciyu-result-tab-btn--active) {
+  color: var(--ciyu-text);
+  background: rgba(118, 118, 128, 0.07);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-btn:active {
+  transform: scale(0.985);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
+  background: #ffffff;
+  color: #1d1d1f;
+  font-weight: 600;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.10),
+    0 0.5px 1px rgba(0, 0, 0, 0.06),
+    0 0 0 0.5px rgba(0, 0, 0, 0.04);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-btn.ciyu-result-tab-btn--active .ciyu-result-tab-count {
+  background: color-mix(in srgb, var(--ciyu-accent, #007aff) 12%, transparent);
+  color: var(--ciyu-accent, #007aff);
+}
+
+.theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-btn.ciyu-result-tab-btn--active,
+.ciyu-ui.ciyu-ui.ciyu-ui[data-theme="dark"] .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
+  background: rgba(255, 255, 255, 0.18);
   color: #f5f5f7;
+  box-shadow:
+    0 1px 3px rgba(0, 0, 0, 0.34),
+    0 0 0 0.5px rgba(255, 255, 255, 0.10);
+}
+
+.theme-dark .ciyu-ui.ciyu-ui.ciyu-ui .ciyu-result-tab-count,
+.ciyu-ui.ciyu-ui.ciyu-ui[data-theme="dark"] .ciyu-result-tab-count {
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.72);
 }
 
 .ciyu-ui .ciyu-result-subpane {
@@ -14026,7 +14154,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   flex-shrink: 0;
   padding: 2px 7px;
   border-radius: 6px;
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
   color: var(--ciyu-text-secondary);
   background: color-mix(in srgb, var(--ciyu-text) 8%, transparent);
@@ -14149,7 +14277,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-hub-ring-pct {
   position: absolute;
-  font-size: 9.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 700;
   color: var(--ciyu-text);
   font-variant-numeric: tabular-nums;
@@ -14202,7 +14330,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-hub-dot--orange { background: #ff9500; }
-.ciyu-ui .ciyu-hub-dot--blue { background: #007aff; }
+.ciyu-ui .ciyu-hub-dot--blue { background: var(--ciyu-accent, #007aff); }
 .ciyu-ui .ciyu-hub-dot--purple { background: #af52de; }
 
 .ciyu-ui .ciyu-hub-row-label {
@@ -14509,7 +14637,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-weekly-metric-label {
-  font-size: 10.5px;
+  font-size: var(--ciyu-fs-caption, 11px);
   color: var(--ciyu-text-tertiary);
 }
 

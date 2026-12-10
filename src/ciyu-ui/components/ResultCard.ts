@@ -151,14 +151,21 @@ export function createResultCard(
     const hasPhonetics = !isMultiWordEn && Boolean(entry.phonetic || entry.phoneticUs || entry.phoneticUk);
     if (hasPhonetics || showHeaderPos) {
       metaRow = el('div', 'ciyu-phonetic-row');
+      const appendPhonetic = (raw: string, prefix = '') => {
+        const cleanPh = raw.trim();
+        if (!cleanPh) return;
+        const formatted = /^[/[]/.test(cleanPh) ? cleanPh : `/${cleanPh}/`;
+        const btn = el('button', 'ciyu-phonetic', prefix ? `${prefix} ${formatted}` : formatted);
+        btn.type = 'button';
+        btn.title = `点击朗读「${entry.term}」`;
+        btn.setAttribute('aria-label', `朗读 ${entry.term}`);
+        btn.addEventListener('click', () => callbacks.onSpeak?.(entry));
+        metaRow!.appendChild(btn);
+      };
       if (!isMultiWordEn) {
-        if (entry.phonetic) metaRow.appendChild(el('span', 'ciyu-phonetic', entry.phonetic));
-        if (entry.phoneticUs) {
-          metaRow.appendChild(el('span', 'ciyu-phonetic', `美 ${entry.phoneticUs}`));
-        }
-        if (entry.phoneticUk) {
-          metaRow.appendChild(el('span', 'ciyu-phonetic', `英 ${entry.phoneticUk}`));
-        }
+        if (entry.phonetic) appendPhonetic(entry.phonetic);
+        if (entry.phoneticUs) appendPhonetic(entry.phoneticUs, '美');
+        if (entry.phoneticUk) appendPhonetic(entry.phoneticUk, '英');
       }
       if (showHeaderPos) {
         for (const pos of entry.partsOfSpeech) {
@@ -343,7 +350,42 @@ export function createResultCard(
 
       toggleAppleMenu(moreBtn, menuItems, { align: 'right', minWidth: 224, ariaLabel: '词条更多操作' });
     });
-    tools.appendChild(moreBtn);
+    const archivedDone = archivedToday && !hasPendingUpdates;
+    const justArchivedPop = !isFreshEntry && archivedDone && !prevArchivedToday;
+    prevArchivedToday = archivedDone;
+
+    const archiveLabel = hasPendingUpdates
+      ? `更新 +${selectedAddonCount}`
+      : archivedDone
+      ? '已归档'
+      : selectedAddonCount > 0
+      ? `归档 +${selectedAddonCount}`
+      : '归档今日';
+    const headArchiveBtn = el(
+      'button',
+      archivedDone
+        ? justArchivedPop
+          ? 'ciyu-head-archive-btn ciyu-head-archive-btn--saved ciyu-motion-confirm-pop'
+          : 'ciyu-head-archive-btn ciyu-head-archive-btn--saved'
+        : 'ciyu-head-archive-btn'
+    );
+    headArchiveBtn.type = 'button';
+    headArchiveBtn.disabled = archivedDone;
+    headArchiveBtn.setAttribute('aria-pressed', String(archivedDone));
+    headArchiveBtn.title = archivedDone
+      ? '已写入今日归档（勾选词根或可数性模块后可点击更新）'
+      : '将当前词条一键写入今日归档';
+    headArchiveBtn.append(
+      createIcon(archivedDone ? 'calendar-check' : 'calendar-plus', 'sm'),
+      el('span', undefined, archiveLabel)
+    );
+    headArchiveBtn.addEventListener('click', () => {
+      optimisticArchivedId = entry.id;
+      render();
+      callbacks.onSaveToToday?.(entry);
+    });
+
+    tools.append(moreBtn, headArchiveBtn);
 
     header.append(titleWrap, tools);
     reading.appendChild(header);
@@ -560,6 +602,15 @@ export function createResultCard(
         if (p === 'prep' || p === 'conj' || p === 'pron' || p === 'art' || p === 'int' || p === 'num') return 'func';
         return 'other';
       };
+      const stripLeadingPos = (meaning: string, pos?: string): string => {
+        const text = (meaning ?? '').trim();
+        if (!text || !pos) return text;
+        const stripped = text.replace(
+          /^(?:(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|aux|modal|n|v|a)\.?\s*(?:[\/&]\s*(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|n|v|a)\.?)?\s+)+/iu,
+          ''
+        ).trim();
+        return stripped || text;
+      };
       const senseList = el('ul', 'ciyu-sense-list');
       for (const sense of entry.senses) {
         const li = el(
@@ -578,7 +629,10 @@ export function createResultCard(
           posEl.dataset.pos = classifyPos(sense.partOfSpeech);
           li.appendChild(posEl);
         }
-        const meaningSpan = el('span', 'ciyu-sense-meaning-text', sense.meaningZh);
+        const cleanMeaning = sense.partOfSpeech
+          ? stripLeadingPos(sense.meaningZh, sense.partOfSpeech)
+          : sense.meaningZh;
+        const meaningSpan = el('span', 'ciyu-sense-meaning-text', cleanMeaning);
         li.appendChild(meaningSpan);
         if (sense.isContextMatch && sense.contextReason) {
           li.appendChild(el('span', 'ciyu-context-sense-reason', sense.contextReason));
@@ -1155,19 +1209,21 @@ export function createResultCard(
 
       const tabBar = el('div', 'ciyu-result-tabbar');
       tabBar.setAttribute('role', 'tablist');
-      const tabs: Array<{ id: 'senses' | 'examples' | 'roots'; label: string }> = [
+      const tabs: Array<{ id: 'senses' | 'examples' | 'roots'; label: string; count?: number }> = [
         { id: 'senses', label: '释义' },
       ];
       if (hasExamplesPane) {
         tabs.push({
           id: 'examples',
-          label: examplesBadgeCount > 0 ? `搭配例句 ${examplesBadgeCount}` : '搭配例句',
+          label: '搭配例句',
+          count: examplesBadgeCount > 0 ? examplesBadgeCount : undefined,
         });
       }
       if (hasRootsPane) {
         tabs.push({
           id: 'roots',
-          label: rootsBadgeCount > 0 ? `词根词网 ${rootsBadgeCount}` : '词根词网',
+          label: '词根词网',
+          count: rootsBadgeCount > 0 ? rootsBadgeCount : undefined,
         });
       }
 
@@ -1183,9 +1239,13 @@ export function createResultCard(
       };
 
       for (const tab of tabs) {
-        const btn = el('button', 'ciyu-result-tab-btn', tab.label);
+        const btn = el('button', 'ciyu-result-tab-btn');
         btn.type = 'button';
         btn.setAttribute('role', 'tab');
+        btn.appendChild(el('span', 'ciyu-result-tab-label', tab.label));
+        if (tab.count !== undefined) {
+          btn.appendChild(el('span', 'ciyu-result-tab-count', String(tab.count)));
+        }
         btn.addEventListener('click', () => {
           activeDetailTab = tab.id;
           callbacks.onToggleDetails?.(tab.id !== 'senses');
@@ -1261,50 +1321,16 @@ export function createResultCard(
     const actionRow = el('div', 'ciyu-action-row ciyu-apple-action-row');
 
     const inVocabVisual = Boolean(entry.inVocabulary || optimisticVocabId === entry.id);
-    const archivedDone = archivedToday && !hasPendingUpdates;
-    const justArchivedPop = !isFreshEntry && archivedDone && !prevArchivedToday;
     const justVocabPop = !isFreshEntry && inVocabVisual && !prevInVocabulary;
     prevInVocabulary = inVocabVisual;
-    prevArchivedToday = archivedDone;
-
-    const archiveLabel = hasPendingUpdates
-      ? `更新归档 +${selectedAddonCount}`
-      : archivedDone
-      ? '已归档'
-      : selectedAddonCount > 0
-      ? `归档今日 +${selectedAddonCount}`
-      : '归档今日';
-    const archiveBtn = el(
-      'button',
-      archivedDone
-        ? justArchivedPop
-          ? 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved ciyu-motion-confirm-pop'
-          : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved'
-        : 'ciyu-btn ciyu-btn--primary ciyu-action-btn ciyu-action-btn--primary'
-    );
-    archiveBtn.type = 'button';
-    archiveBtn.disabled = archivedDone;
-    archiveBtn.setAttribute('aria-pressed', String(archivedDone));
-    archiveBtn.title = archivedDone
-      ? '已写入今日归档（勾选词根或可数性模块后可点击更新）'
-      : '将当前词条写入今日归档 Markdown 笔记';
-    archiveBtn.append(
-      createIcon(archivedDone ? 'calendar-check' : 'calendar-plus', 'sm'),
-      el('span', undefined, archiveLabel)
-    );
-    archiveBtn.addEventListener('click', () => {
-      optimisticArchivedId = entry.id;
-      render();
-      callbacks.onSaveToToday?.(entry);
-    });
 
     const vocabBtn = el(
       'button',
       inVocabVisual
         ? justVocabPop
-          ? 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary ciyu-action-btn--saved ciyu-motion-confirm-pop'
-          : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary ciyu-action-btn--saved'
-        : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary'
+          ? 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved ciyu-motion-confirm-pop'
+          : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved'
+        : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary-flex'
     );
     vocabBtn.type = 'button';
     vocabBtn.disabled = inVocabVisual;
@@ -1312,7 +1338,7 @@ export function createResultCard(
     vocabBtn.title = inVocabVisual ? '已在生词本中' : '加入生词本（参与间隔复习）';
     vocabBtn.append(
       createIcon(inVocabVisual ? 'bookmark-check' : 'bookmark', 'sm'),
-      el('span', undefined, inVocabVisual ? '已入本' : '生词本')
+      el('span', undefined, inVocabVisual ? '已在生词本' : '加入生词本')
     );
     vocabBtn.addEventListener('click', () => {
       optimisticVocabId = entry.id;
@@ -1328,7 +1354,7 @@ export function createResultCard(
       callbacks.onInsertToNote?.(entry, targetNotePath)
     );
 
-    actionRow.append(archiveBtn, vocabBtn, insertBtn);
+    actionRow.append(vocabBtn, insertBtn);
     actionBar.append(targetRow, actionRow);
     root.appendChild(actionBar);
   }

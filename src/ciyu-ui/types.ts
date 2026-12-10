@@ -749,6 +749,12 @@ export interface ArchiveViewProps {
   weeklyReport?: WeeklyInsightReport | null;
 }
 
+export interface ArchiveMorphemeSuggestionResult {
+  roots: string[];
+  derivatives: string[];
+  sourceLabel?: string;
+}
+
 export interface ArchiveViewCallbacks {
   onOpenArchiveNote?: (date: string, notePath: string) => void;
   onSelectEntry?: (term: string, notePath: string, entryId: string) => void;
@@ -762,6 +768,14 @@ export interface ArchiveViewCallbacks {
     term: string,
     patch: { roots: string[]; derivatives: string[] }
   ) => Promise<void> | void;
+  onSuggestEntryMorphemes?: (
+    term: string,
+    options?: {
+      forceRefresh?: boolean;
+      signal?: AbortSignal;
+      onPartial?: (partial: ArchiveMorphemeSuggestionResult) => void;
+    }
+  ) => Promise<ArchiveMorphemeSuggestionResult>;
   onChangeTypography?: (next: StudyTypographySettings) => void;
   onExportDocument?: (format: StudyDocFormat) => void | Promise<void>;
   onImportDocument?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;

@@ -48,6 +48,26 @@ function splitMetaInput(raw: string): string[] {
     .filter(Boolean);
 }
 
+function normalizeMetaKey(raw: string): string {
+  const text = raw.trim();
+  if (!text) return '';
+  const head = text.split(/\s*(?:[—–|]|:\s|：\s?)\s*|\s+-\s+|[（(]/u)[0]?.trim() || text;
+  return head.toLowerCase();
+}
+
+function parseMorphemeChip(raw: string): { label: string; meaningZh: string } {
+  const text = raw.trim();
+  const dashMatch = text.match(/^(.+?)\s*(?:[—–|]|:\s|：\s?|\s+-\s+)\s*(.+)$/u);
+  if (dashMatch) {
+    return { label: dashMatch[1].trim(), meaningZh: dashMatch[2].trim() };
+  }
+  const parenMatch = text.match(/^([^（(]+?)\s*[（(]([^）)]+)[）)]$/u);
+  if (parenMatch) {
+    return { label: parenMatch[1].trim(), meaningZh: parenMatch[2].trim() };
+  }
+  return { label: text, meaningZh: '' };
+}
+
 function localIsoDate(d: Date): string {
   const y = d.getFullYear();
   const m = String(d.getMonth() + 1).padStart(2, '0');
@@ -113,6 +133,80 @@ export function createArchiveView(
   let deletingEntryId: string | null = null;
   let activeToolDrawer: null | 'typo' | 'doc' = null;
   let archiveSearchQuery = '';
+  let draftRootsText = '';
+  let draftDerivsText = '';
+  let suggestAbort: AbortController | null = null;
+  let suggestState: {
+    entryId: string;
+    status: 'idle' | 'loading' | 'ready' | 'error';
+    sourceLabel: string;
+    roots: string[];
+    derivatives: string[];
+    errorMessage?: string;
+  } = { entryId: '', status: 'idle', sourceLabel: '', roots: [], derivatives: [] };
+
+  function closeEditor(): void {
+    suggestAbort?.abort();
+    suggestAbort = null;
+    editingEntryId = null;
+    draftRootsText = '';
+    draftDerivsText = '';
+    suggestState = { entryId: '', status: 'idle', sourceLabel: '', roots: [], derivatives: [] };
+  }
+
+  function loadEntrySuggestions(entryId: string, term: string, forceRefresh = false): void {
+    if (!callbacks.onSuggestEntryMorphemes) return;
+    suggestAbort?.abort();
+    const ctrl = new AbortController();
+    suggestAbort = ctrl;
+    suggestState = {
+      entryId,
+      status: 'loading',
+      sourceLabel: '',
+      roots: forceRefresh ? [] : suggestState.entryId === entryId ? suggestState.roots : [],
+      derivatives: forceRefresh ? [] : suggestState.entryId === entryId ? suggestState.derivatives : [],
+    };
+    renderContent();
+    void callbacks
+      .onSuggestEntryMorphemes(term, {
+        forceRefresh,
+        signal: ctrl.signal,
+        onPartial: (partial) => {
+          if (ctrl.signal.aborted || editingEntryId !== entryId) return;
+          suggestState = {
+            entryId,
+            status: 'ready',
+            sourceLabel: partial.sourceLabel || '离线词库构词分析',
+            roots: partial.roots || [],
+            derivatives: partial.derivatives || [],
+          };
+          renderContent();
+        },
+      })
+      .then((res) => {
+        if (ctrl.signal.aborted || editingEntryId !== entryId) return;
+        suggestState = {
+          entryId,
+          status: 'ready',
+          sourceLabel: res.sourceLabel || '',
+          roots: res.roots || [],
+          derivatives: res.derivatives || [],
+        };
+        renderContent();
+      })
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted || editingEntryId !== entryId) return;
+        suggestState = {
+          entryId,
+          status: 'error',
+          sourceLabel: '',
+          roots: suggestState.entryId === entryId ? suggestState.roots : [],
+          derivatives: suggestState.entryId === entryId ? suggestState.derivatives : [],
+          errorMessage: err instanceof Error ? err.message : '解析失败，可手动输入或点击重析。',
+        };
+        renderContent();
+      });
+  }
 
   const root = el('section', 'ciyu-archive-view');
 
@@ -586,15 +680,23 @@ export function createArchiveView(
                 : 'ciyu-mini-btn ciyu-toggle-stable-btn--md'
             );
             editMetaBtn.type = 'button';
-            editMetaBtn.title = '自主添加或编辑该单词的词根词缀与派生词';
+            editMetaBtn.title = '点选词根与派生词';
             editMetaBtn.setAttribute('aria-expanded', String(isEditing));
             editMetaBtn.append(
               createIcon(isEditing ? 'x' : 'plus', 'sm'),
               el('span', undefined, isEditing ? '收起词根' : '词根/派生')
             );
             editMetaBtn.addEventListener('click', () => {
-              editingEntryId = isEditing ? null : entry.id;
-              render();
+              if (isEditing) {
+                closeEditor();
+                renderContent();
+                return;
+              }
+              editingEntryId = entry.id;
+              draftRootsText = roots.join('；');
+              draftDerivsText = derivatives.join('；');
+              renderContent();
+              loadEntrySuggestions(entry.id, entry.term, false);
             });
             actions.appendChild(editMetaBtn);
           }
@@ -719,7 +821,16 @@ export function createArchiveView(
           }
 
           if (entry.meaningZh) {
-            card.appendChild(el('p', 'ciyu-archive-block-meaning', entry.meaningZh));
+            const cleanMeaningZh = cleanPos
+              ? entry.meaningZh
+                  .trim()
+                  .replace(
+                    /^(?:(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|aux|modal|n|v|a)\.?\s*(?:[\/&]\s*(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|n|v|a)\.?)?\s+)+/iu,
+                    ''
+                  )
+                  .trim() || entry.meaningZh
+              : entry.meaningZh;
+            card.appendChild(el('p', 'ciyu-archive-block-meaning', cleanMeaningZh));
           }
 
           // 已添加的词根词缀与派生词标签展示
@@ -758,39 +869,199 @@ export function createArchiveView(
             card.appendChild(metaBox);
           }
 
-          // 原地自主编辑：词根词缀 + 派生词
+          // 原地自主编辑：可点选候选词根/派生词 + 自定义文本微调
           if (isEditing) {
             const form = el('form', 'ciyu-archive-inline-form');
 
+            const currentRoots = splitMetaInput(draftRootsText);
+            const currentDerivs = splitMetaInput(draftDerivsText);
+
+            const toggleDraftValue = (kind: 'root' | 'derivative', rawText: string) => {
+              const list = kind === 'root' ? splitMetaInput(draftRootsText) : splitMetaInput(draftDerivsText);
+              const key = normalizeMetaKey(rawText);
+              const idx = list.findIndex((item) => normalizeMetaKey(item) === key);
+              if (idx >= 0) {
+                list.splice(idx, 1);
+              } else {
+                list.push(rawText);
+              }
+              if (kind === 'root') {
+                draftRootsText = list.join('；');
+              } else {
+                draftDerivsText = list.join('；');
+              }
+              renderContent();
+            };
+
+            // 候选词根与派生词点选区（自动拉取离线词库 + 本地/云端模型分析）
+            if (callbacks.onSuggestEntryMorphemes) {
+              const s =
+                suggestState.entryId === entry.id
+                  ? suggestState
+                  : { entryId: entry.id, status: 'idle' as const, sourceLabel: '', roots: [], derivatives: [] };
+              const pickerBox = el('div', 'ciyu-morpheme-assist ciyu-archive-morpheme-picker');
+
+              const pickerHead = el('div', 'ciyu-morpheme-assist-head');
+              const headTitle = el('span', 'ciyu-section-label');
+              headTitle.append(
+                createIcon('sparkles', 'sm'),
+                document.createTextNode('点选词根与派生词')
+              );
+
+              const headTools = el('div', 'ciyu-archive-block-actions');
+              if (s.sourceLabel) {
+                headTools.appendChild(el('span', 'ciyu-morpheme-model-tag', s.sourceLabel));
+              }
+
+              const totalCandidates = s.roots.length + s.derivatives.length;
+              if (totalCandidates > 0) {
+                const selectedRootKeys = new Set(currentRoots.map(normalizeMetaKey));
+                const selectedDerivKeys = new Set(currentDerivs.map(normalizeMetaKey));
+                const allPicked =
+                  s.roots.every((r) => selectedRootKeys.has(normalizeMetaKey(r))) &&
+                  s.derivatives.every((d) => selectedDerivKeys.has(normalizeMetaKey(d)));
+                const toggleAllBtn = el(
+                  'button',
+                  'ciyu-mini-btn',
+                  allPicked ? '清空勾选' : '全选'
+                );
+                toggleAllBtn.type = 'button';
+                toggleAllBtn.addEventListener('click', () => {
+                  if (allPicked) {
+                    const candRootKeys = new Set(s.roots.map(normalizeMetaKey));
+                    const candDerivKeys = new Set(s.derivatives.map(normalizeMetaKey));
+                    draftRootsText = currentRoots
+                      .filter((r) => !candRootKeys.has(normalizeMetaKey(r)))
+                      .join('；');
+                    draftDerivsText = currentDerivs
+                      .filter((d) => !candDerivKeys.has(normalizeMetaKey(d)))
+                      .join('；');
+                  } else {
+                    const nextRoots = [...currentRoots];
+                    const nextDerivs = [...currentDerivs];
+                    for (const r of s.roots) {
+                      if (!selectedRootKeys.has(normalizeMetaKey(r))) nextRoots.push(r);
+                    }
+                    for (const d of s.derivatives) {
+                      if (!selectedDerivKeys.has(normalizeMetaKey(d))) nextDerivs.push(d);
+                    }
+                    draftRootsText = nextRoots.join('；');
+                    draftDerivsText = nextDerivs.join('；');
+                  }
+                  renderContent();
+                });
+                headTools.appendChild(toggleAllBtn);
+              }
+
+              const refreshBtn = el('button', 'ciyu-mini-btn');
+              refreshBtn.type = 'button';
+              refreshBtn.disabled = s.status === 'loading';
+              refreshBtn.title = '重新解析该词的候选词根与派生词';
+              refreshBtn.append(createIcon('refresh-cw', 'sm'), el('span', undefined, '重析'));
+              refreshBtn.addEventListener('click', () => loadEntrySuggestions(entry.id, entry.term, true));
+              headTools.appendChild(refreshBtn);
+
+              pickerHead.append(headTitle, headTools);
+              pickerBox.appendChild(pickerHead);
+
+              if (s.status === 'loading' && totalCandidates === 0) {
+                const loadingRow = el('div', 'ciyu-morpheme-loading');
+                loadingRow.append(
+                  el('span', 'ciyu-spinner'),
+                  el('span', undefined, `正在解析「${entry.term}」的候选词根与派生词…`)
+                );
+                pickerBox.appendChild(loadingRow);
+              } else if (totalCandidates === 0) {
+                pickerBox.appendChild(
+                  el(
+                    'p',
+                    'ciyu-toggle-desc',
+                    s.errorMessage || '暂未自动匹配到候选词根或派生词，可在下方直接手动输入或点「重析」。'
+                  )
+                );
+              } else {
+                const renderPickerGroup = (
+                  label: string,
+                  kind: 'root' | 'derivative',
+                  candidates: string[],
+                  selectedList: string[]
+                ) => {
+                  if (candidates.length === 0) return;
+                  const selectedKeys = new Set(selectedList.map(normalizeMetaKey));
+                  const grp = el('div', 'ciyu-morpheme-group');
+                  grp.appendChild(el('span', 'ciyu-archive-meta-label', label));
+                  const grid = el('div', 'ciyu-morpheme-grid');
+                  for (const rawItem of candidates) {
+                    const picked = selectedKeys.has(normalizeMetaKey(rawItem));
+                    const { label: chipLabel, meaningZh } = parseMorphemeChip(rawItem);
+                    const chipBtn = el(
+                      'button',
+                      picked
+                        ? 'ciyu-morpheme-module ciyu-morpheme-module--selected'
+                        : 'ciyu-morpheme-module'
+                    );
+                    chipBtn.type = 'button';
+                    chipBtn.setAttribute('aria-pressed', String(picked));
+                    chipBtn.title = picked ? '点击取消勾选' : '点击勾选加入词块';
+                    chipBtn.appendChild(createIcon(picked ? 'check' : 'plus', 'sm'));
+                    chipBtn.appendChild(el('span', 'ciyu-morpheme-module-label', chipLabel));
+                    if (meaningZh) {
+                      chipBtn.appendChild(el('span', 'ciyu-morpheme-module-zh', meaningZh));
+                    }
+                    chipBtn.addEventListener('click', () => toggleDraftValue(kind, rawItem));
+                    grid.appendChild(chipBtn);
+                  }
+                  grp.appendChild(grid);
+                  pickerBox.appendChild(grp);
+                };
+
+                renderPickerGroup('词根 / 前缀 / 词尾', 'root', s.roots, currentRoots);
+                renderPickerGroup('派生词', 'derivative', s.derivatives, currentDerivs);
+              }
+
+              form.appendChild(pickerBox);
+            }
+
             const rootField = el('div', 'ciyu-field');
-            rootField.appendChild(el('label', undefined, '词根词缀 / 词尾（多项用分号或换行分隔）'));
+            rootField.appendChild(el('label', undefined, '已选 / 自定义词根词缀（分号或换行分隔）'));
             const rootInput = el('input', 'ciyu-input');
             rootInput.type = 'text';
-            rootInput.placeholder = '例如：re-（回）+ sil-（跳）+ -ience（名词后缀）';
-            rootInput.value = roots.join('；');
+            rootInput.placeholder = '点选上方标签自动填入，或手动补充…';
+            rootInput.value = draftRootsText;
+            rootInput.addEventListener('input', () => {
+              draftRootsText = rootInput.value;
+            });
             rootField.appendChild(rootInput);
 
             const derivField = el('div', 'ciyu-field');
-            derivField.appendChild(el('label', undefined, '派生词（多项用分号或换行分隔）'));
+            derivField.appendChild(el('label', undefined, '已选 / 自定义派生词（分号或换行分隔）'));
             const derivInput = el('input', 'ciyu-input');
             derivInput.type = 'text';
-            derivInput.placeholder = '例如：resilient — 有韧性的；resiliently — 有弹性地';
-            derivInput.value = derivatives.join('；');
+            derivInput.placeholder = '点选上方标签自动填入，或手动补充…';
+            derivInput.value = draftDerivsText;
+            derivInput.addEventListener('input', () => {
+              draftDerivsText = derivInput.value;
+            });
             derivField.appendChild(derivInput);
 
+            const pickedTotal = currentRoots.length + currentDerivs.length;
             const formActions = el('div', 'ciyu-form-actions');
             const cancelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
             cancelBtn.type = 'button';
             cancelBtn.disabled = isSaving;
             cancelBtn.addEventListener('click', () => {
-              editingEntryId = null;
-              render();
+              closeEditor();
+              renderContent();
             });
 
             const saveBtn = el(
               'button',
               'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-              isSaving ? '保存中…' : '保存到词块'
+              isSaving
+                ? '保存中…'
+                : pickedTotal > 0
+                ? `保存到词块（${pickedTotal} 项）`
+                : '保存到词块'
             );
             saveBtn.type = 'submit';
             saveBtn.disabled = isSaving;
@@ -800,13 +1071,13 @@ export function createArchiveView(
               e.preventDefault();
               if (savingEntryId) return;
               savingEntryId = entry.id;
-              render();
+              renderContent();
               try {
                 await callbacks.onUpdateEntryMeta?.(group.notePath, entry.term, {
                   roots: splitMetaInput(rootInput.value),
                   derivatives: splitMetaInput(derivInput.value),
                 });
-                editingEntryId = null;
+                closeEditor();
               } finally {
                 savingEntryId = null;
                 render();
@@ -864,12 +1135,14 @@ export function createArchiveView(
       if (!editingEntryId || !same) {
         lastPropsSig = nextSig;
         if (editingEntryId && !nextProps.groups.some((g) => g.entries.some((e) => e.id === editingEntryId))) {
-          editingEntryId = null;
+          closeEditor();
         }
         if (!editingEntryId) render();
       }
     },
     destroy() {
+      suggestAbort?.abort();
+      suggestAbort = null;
       root.remove();
     },
   };

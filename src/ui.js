@@ -3258,6 +3258,77 @@ class StudyView extends ItemView {
           await this.loadArchive();
           new Notice(`已更新「${term}」的词根词缀与派生词。`);
         }),
+        onSuggestEntryMorphemes: async (term, options = {}) => {
+          const cleanTerm = clean(term, 120);
+          if (!cleanTerm) return { roots: [], derivatives: [], sourceLabel: '' };
+          const settings = this.plugin.settings;
+          const forceRefresh = Boolean(options.forceRefresh);
+          const signal = options.signal;
+          const modelName = settings.inference?.model || settings.model || '本地模型';
+          const cacheKey = JSON.stringify([settings.port, settings.model, settings.inference, cleanTerm.toLowerCase()]);
+          this.plugin.morphemeCache ??= new Map();
+          if (!forceRefresh && this.plugin.morphemeCache.has(cacheKey)) {
+            const cached = this.plugin.morphemeCache.get(cacheKey);
+            return {
+              roots: Array.isArray(cached?.roots) ? cached.roots : [],
+              derivatives: Array.isArray(cached?.derivatives) ? cached.derivatives : [],
+              sourceLabel: cached?.sourceLabel || modelName,
+            };
+          }
+          const offline = await this.plugin.dictionaries?.analyzeWordFamily?.(cleanTerm)
+            .catch(() => ({ roots: [], derivatives: [] }))
+            || { roots: [], derivatives: [] };
+          if (signal?.aborted) return { roots: [], derivatives: [], sourceLabel: '' };
+          const provider = settings.inference?.provider || 'ollama';
+          if (detectPlatform().isMobile && provider === 'ollama') {
+            this.plugin.morphemeCache.set(cacheKey, { ...offline, sourceLabel: '离线词库构词分析' });
+            return { ...offline, sourceLabel: '离线词库构词分析' };
+          }
+          if (offline.roots.length > 0 || offline.derivatives.length > 0) {
+            options.onPartial?.({
+              roots: offline.roots,
+              derivatives: offline.derivatives,
+              sourceLabel: '离线词库 · AI 增强中…',
+            });
+          }
+          const mergeUnique = (primary = [], fallback = [], maxCount = 8) => {
+            const seen = new Set();
+            const out = [];
+            for (const raw of [...primary, ...fallback]) {
+              const text = String(raw || '').trim();
+              if (!text) continue;
+              const head = text.split(/\s+(?:—|–|\||-)\s+|[（(]/u)[0].trim().toLowerCase();
+              const k = head || text.toLowerCase();
+              if (seen.has(k)) continue;
+              seen.add(k);
+              out.push(text);
+              if (out.length >= maxCount) break;
+            }
+            return out;
+          };
+          try {
+            const data = await fetchWordMorphemesWithModel(settings, cleanTerm, signal);
+            if (signal?.aborted) return { roots: [], derivatives: [], sourceLabel: '' };
+            const merged = {
+              roots: mergeUnique(data.roots || [], offline.roots || [], 6),
+              derivatives: mergeUnique(data.derivatives || [], offline.derivatives || [], 8),
+            };
+            const sourceLabel = (data.roots?.length || data.derivatives?.length)
+              ? modelName
+              : '离线词库构词分析';
+            this.plugin.morphemeCache.set(cacheKey, { ...merged, sourceLabel });
+            if (this.plugin.morphemeCache.size > 128) {
+              this.plugin.morphemeCache.delete(this.plugin.morphemeCache.keys().next().value);
+            }
+            return { ...merged, sourceLabel };
+          } catch {
+            return {
+              roots: offline.roots || [],
+              derivatives: offline.derivatives || [],
+              sourceLabel: (offline.roots?.length || offline.derivatives?.length) ? '离线词库构词分析' : '',
+            };
+          }
+        },
         onChangeTypography: next => safeUi(async () => {
           const cleanTypo = normalizeStudyTypography(next);
           await this.plugin.commit(draft => {

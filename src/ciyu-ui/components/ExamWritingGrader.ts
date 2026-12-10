@@ -74,6 +74,8 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
   const isWriting = kind === 'writing';
 
   const box = el('div', 'ciyu-examiner-box');
+  box.setAttribute('role', 'region');
+  box.setAttribute('aria-label', isWriting ? '写作练笔与 AI 考官精批' : '汉译英练笔与 AI 考官精批');
 
   const topRow = el('div', 'ciyu-examiner-head');
   const title = el('span', 'ciyu-section-label');
@@ -87,11 +89,13 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
     'ciyu-examiner-wc',
     `${countEnglishWords(initialDraft)} 词${isWriting ? ' / 建议 150–200 词' : ''}`
   );
+  wcBadge.setAttribute('aria-live', 'polite');
   topRow.append(title, wcBadge);
   box.appendChild(topRow);
 
   const textarea = el('textarea', 'ciyu-textarea ciyu-examiner-textarea');
   textarea.rows = isWriting ? 6 : 4;
+  textarea.setAttribute('aria-label', isWriting ? '英文作文草稿输入框' : '英文翻译草稿输入框');
   textarea.placeholder = isWriting
     ? '在这里写下你的英文作文草稿，写完点「AI 考官批改」获取 15 分制评分、硬伤纠错与高分升级句…'
     : '在这里输入你的英文翻译草稿，点「AI 考官批改」逐句对照纠错并提取高分短语…';
@@ -108,6 +112,8 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
   const gradeBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
   gradeBtn.type = 'button';
   gradeBtn.disabled = isLoading;
+  gradeBtn.setAttribute('aria-busy', String(isLoading));
+  gradeBtn.setAttribute('aria-label', isLoading ? '考官批改中' : '提交 AI 考官批改');
   gradeBtn.append(
     isLoading ? el('span', 'ciyu-spinner') : createIcon('sparkles', 'sm'),
     el('span', undefined, isLoading ? '考官批改中…' : grade?.status === 'ready' ? '重新批改' : 'AI 考官批改')
@@ -137,6 +143,7 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
     );
   } else if (grade?.status === 'ready') {
     const resultCard = el('div', 'ciyu-examiner-result');
+    resultCard.setAttribute('aria-live', 'polite');
 
     // 1. 分数与档位总评
     const scoreHead = el('div', 'ciyu-examiner-score-row');
@@ -200,6 +207,7 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
           saved ? 'ciyu-breakdown-kw-chip ciyu-breakdown-kw-chip--saved' : 'ciyu-breakdown-kw-chip'
         );
         btn.type = 'button';
+        btn.setAttribute('aria-pressed', String(saved));
         btn.title = saved ? `「${exp.phrase}」已收词` : `一键收进生词本：${exp.phrase}`;
         btn.append(
           createIcon(saved ? 'check' : 'plus', 'sm'),
@@ -210,6 +218,7 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
           if (saved) return;
           COLLECTED_PHRASE_KEYS.add(keyLower);
           btn.classList.add('ciyu-breakdown-kw-chip--saved');
+          btn.setAttribute('aria-pressed', 'true');
           btn.replaceChildren(
             createIcon('check', 'sm'),
             el('strong', undefined, exp.phrase),

@@ -2448,4 +2448,129 @@ test('P0/P1 audit regressions: commit/commitDebounced concurrency, TodayHub ctrl
   assert.equal(ctrl2.userAnswers('202606-1').get(47), 'B');
   ctrl.destroy();
   ctrl2.destroy();
+
+  // 3. ArchiveView interactive root/derivative candidate picker
+  let savedPatch = null;
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const makeTestNode = tag => {
+    const listeners = new Map();
+    return {
+      tagName: String(tag).toUpperCase(),
+      children: [],
+      attributes: new Map(),
+      dataset: {},
+      style: { setProperty() {}, removeProperty() {} },
+      className: '',
+      textContent: '',
+      value: '',
+      hidden: false,
+      disabled: false,
+      classList: {
+        add(...t) { this._s ??= new Set(); t.forEach(x => this._s.add(x)); },
+        remove(...t) { this._s ??= new Set(); t.forEach(x => this._s.delete(x)); },
+        toggle(x, f) { this._s ??= new Set(); const on = f === undefined ? !this._s.has(x) : Boolean(f); if (on) this._s.add(x); else this._s.delete(x); return on; },
+        contains(x) { return Boolean(this._s?.has(x)); },
+      },
+      appendChild(c) { this.children.push(c); return c; },
+      append(...items) { for (const it of items) this.children.push(it); },
+      replaceChildren(...items) { this.children = [...items]; },
+      setAttribute(k, v) { this.attributes.set(k, String(v)); },
+      getAttribute(k) { return this.attributes.get(k) ?? null; },
+      addEventListener(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, []); listeners.get(ev).push(fn); },
+      removeEventListener() {},
+      dispatch(ev, payload = { stopPropagation() {}, preventDefault() {} }) {
+        for (const fn of (listeners.get(ev) || [])) fn(payload);
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      remove() {},
+    };
+  };
+  const nodeText = n => {
+    if (!n) return '';
+    if (typeof n === 'string') return n;
+    let out = n.textContent || '';
+    for (const c of (n.children || [])) out += nodeText(c);
+    return out;
+  };
+  globalThis.document = {
+    body: makeTestNode('body'),
+    createElement: tag => makeTestNode(tag),
+    createElementNS: (_ns, tag) => makeTestNode(tag),
+    createTextNode: text => ({ nodeType: 3, textContent: String(text) }),
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.window = { setTimeout, clearTimeout };
+  try {
+    const archiveHost = runtime.CiyuUI.createArchiveView(
+      {
+        groups: [
+          {
+            date: '2026-12-10',
+            notePath: '英语学习/每日归档/2026-12-10.md',
+            entries: [
+              {
+                id: 'e-authentic',
+                term: 'authentic',
+                phonetic: "/ɔː'θentɪk/",
+                partOfSpeech: 'adj.',
+                meaningZh: '真实的，可信的',
+                roots: [],
+                derivatives: [],
+                inVocabulary: false,
+              },
+            ],
+          },
+        ],
+      },
+      {
+        onSuggestEntryMorphemes: async () => ({
+          roots: ['auth-（作者/权威）', '-ic（形容词后缀）'],
+          derivatives: ['authenticity — n. 真实性', 'authenticate — v. 证明…是真实的'],
+          sourceLabel: '离线词库构词分析',
+        }),
+        onUpdateEntryMeta: async (_notePath, _term, patch) => {
+          savedPatch = patch;
+        },
+      }
+    );
+    const findButtons = (node, pred, out = []) => {
+      if (!node || typeof node !== 'object') return out;
+      if (node.tagName === 'BUTTON' && pred(node)) out.push(node);
+      for (const c of (node.children || [])) findButtons(c, pred, out);
+      return out;
+    };
+    const openBtn = findButtons(archiveHost.element, b => nodeText(b).includes('词根/派生'))[0];
+    assert.ok(openBtn, 'should render + 词根/派生 button');
+    openBtn.dispatch('click');
+    await new Promise(r => setTimeout(r, 15));
+    const chips = findButtons(archiveHost.element, b => (b.className || '').includes('ciyu-morpheme-module'));
+    assert.equal(chips.length, 4, 'should render 2 root chips + 2 derivative chips');
+    // User picks ONLY 1 root and 1 derivative
+    chips[0].dispatch('click');
+    const chipsAfter = findButtons(archiveHost.element, b => (b.className || '').includes('ciyu-morpheme-module'));
+    chipsAfter[2].dispatch('click');
+    const form = (function findForm(node) {
+      if (!node || typeof node !== 'object') return null;
+      if (node.tagName === 'FORM') return node;
+      for (const c of (node.children || [])) {
+        const f = findForm(c);
+        if (f) return f;
+      }
+      return null;
+    })(archiveHost.element);
+    assert.ok(form, 'should render inline morpheme form');
+    form.dispatch('submit', { preventDefault() {} });
+    await new Promise(r => setTimeout(r, 15));
+    assert.deepEqual(savedPatch, {
+      roots: ['auth-（作者/权威）'],
+      derivatives: ['authenticity — n. 真实性'],
+    });
+    archiveHost.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
 });

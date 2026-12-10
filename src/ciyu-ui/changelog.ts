@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.0.1';
+export const CIYU_VERSION = '2.0.2';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.2',
+    date: '2026-12-10',
+    title: 'Apple HIG 视觉去噪精修：归档词根点选、词头右置归档、避让状态栏与全站设计系统收口 🍎✨',
+    highlights: [
+      '【每日归档「+ 词根/派生」交互式点选器】点击自动拉取 0ms 缓存 / 离线 ECDICT 构词候选并后台 AI 增强，支持逐项勾选、全选/清空、重析与下方手动微调',
+      '【查词卡 Apple 原生精修】「归档今日」胶囊移至词头最右侧，查完零滚动即点即归；音标去胶囊化（点击音标直接朗读）并自动清洗释义开头重复词性前缀；「释义 | 词根词网」升级标准凹槽式 UISegmentedControl 与等宽计数徽章',
+      '【桌面端底栏避让 Obsidian 状态栏 & 归档行降噪】桌面端底部 5 格悬浮导航自动抬升 34px 彻底避开右下角常驻 .status-bar；归档序号改静谧等宽淡灰数字，右侧操作改为无框轻按钮',
+      '【Apple 设计系统 P0–P2 收口】剥离 64 处非悬浮内容层毛玻璃、消灭全站 56 处 <11px 蚂蚁字、建立标准 Dynamic Type/动效/Z-Index Token、补齐写作批改无障碍属性与键盘焦点环并写入自动化护栏',
+    ],
+  },
   {
     version: '2.0.1',
     date: '2026-12-10',

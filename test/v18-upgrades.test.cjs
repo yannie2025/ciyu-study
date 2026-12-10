@@ -242,26 +242,26 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.1 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.2 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.0.1');
-  assert.equal(pkg.version, '2.0.1');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.1');
+  assert.equal(manifest.version, '2.0.2');
+  assert.equal(pkg.version, '2.0.2');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.2');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
     '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
-    '2.0.0', '2.0.1',
+    '2.0.0', '2.0.1', '2.0.2',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.0.1');
+  assert.equal(parsed[0].version, '2.0.2');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -272,6 +272,10 @@ test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zer
   assert.equal((css.match(/:has\(/g) || []).length, 0, 'zero :has(');
   assert.equal((css.match(/cubic-bezier\([^)]*(?:1\.[1-9]|-[0-9])/g) || []).length, 0, 'zero overshoot springs');
   assert.equal((css.match(/transition\s*:[^;]*\ball\b/g) || []).length, 0, 'zero transition: all');
+  const sub11 = [...css.matchAll(/font-size\s*:\s*([0-9.]+)px/g)].filter(m => parseFloat(m[1]) < 11);
+  assert.equal(sub11.length, 0, `zero sub-11px ant fonts (found: ${sub11.map(m => m[0]).join(', ')})`);
+  assert.ok(css.includes('--ciyu-fs-caption'), 'canonical Apple Dynamic Type tokens must be present');
+  assert.ok(css.includes('--ciyu-motion-fast'), 'canonical Apple motion tokens must be present');
 });
 
 test('psychology engines: Flow Queue Shaping, Cross-Note Encounters Cloze, and Word Wise knownSet skip', () => {
