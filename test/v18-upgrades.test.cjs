@@ -242,26 +242,26 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.3 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.8 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.0.3');
-  assert.equal(pkg.version, '2.0.3');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.3');
+  assert.equal(manifest.version, '2.0.8');
+  assert.equal(pkg.version, '2.0.8');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.8');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
     '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
-    '2.0.0', '2.0.1', '2.0.2', '2.0.3',
+    '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.0.3');
+  assert.equal(parsed[0].version, '2.0.8');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -570,4 +570,146 @@ test('Full Listening 1-Pass exam mode and full-track Paper scrubbing work end-to
   assert.equal(ctrl.listeningSection, 'C');
   assert.equal(ctrl.listeningGroupId, 'grp-c1');
   assert.equal(ctrl.transcriptMode, 'bilingual');
+});
+
+test('Item 1 ruthless simplification: unified save default, 5 pure Apple themes, zero retired skin CSS & zero joke models', () => {
+  // 1. archiveAutoAddVocab defaults to true
+  const defaults = runtime.initialData({}).settings;
+  assert.equal(defaults.archiveAutoAddVocab, true, 'archiveAutoAddVocab must default to true');
+
+  // 2. Compiled CSS has 0 retired non-Apple skin selectors and 0 dead sticky result-footer selectors
+  const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  assert.equal(
+    /data-ui-style="(powershell|geist|editorial|primer)"/.test(css),
+    false,
+    'Compiled CSS must not contain retired non-Apple UI skins'
+  );
+  assert.equal(
+    /data-card-style="(powershell|geist|primer)"/.test(css),
+    false,
+    'Compiled CSS must not contain retired theme card styles'
+  );
+  assert.equal(
+    css.includes('.ciyu-apple-result-footer'),
+    false,
+    'Compiled CSS must not contain dead duplicate sticky result footer rules'
+  );
+
+  // 3. Compiled main.js has zero joke fake models and only 5 pure Apple/Obsidian/Custom themes
+  const mainJs = readFileSync(path.join(__dirname, '../dist/ciyu-study/main.js'), 'utf8');
+  assert.equal(mainJs.includes('王者灵宝'), false, 'Production bundle must not contain joke model 王者灵宝');
+  assert.equal(mainJs.includes('会说话的汤姆猫'), false, 'Production bundle must not contain joke model 会说话的汤姆猫');
+
+  const themes = runtime.CiyuUI.CIYU_COLOR_THEMES;
+  assert.deepEqual(
+    themes.map((t) => t.id),
+    ['system', 'obsidian', 'apple-light', 'apple-dark', 'custom'],
+    'Theme catalog must stay focused on the 5 Apple/Obsidian/Custom presets'
+  );
+  // Legacy retired skin IDs gracefully map to apple-dark / apple-light without throwing
+  const retiredDark = runtime.CiyuUI.resolveThemeColors('powershell-classic');
+  assert.equal(retiredDark?.isDark, true);
+  const retiredLight = runtime.CiyuUI.resolveThemeColors('pure-white');
+  assert.equal(retiredLight?.isDark, false);
+});
+
+test('Item 2 retention engine: status bar pulse, configurable daily goal & ring celebration, warmup 5, exam countdown, and stale-day reset', () => {
+  const defaults = runtime.initialData({}).settings;
+  assert.equal(defaults.dailyGoalWords, 10);
+  assert.equal(defaults.showStatusBarReminder, true);
+
+  // Build a lightweight plugin instance with mock status bar
+  const plugin = new runtime.Plugin();
+  const futureDate = new Date(Date.now() + 30 * 86_400_000);
+  const targetStr = `${futureDate.getFullYear()}-${String(futureDate.getMonth() + 1).padStart(2, '0')}-${String(futureDate.getDate()).padStart(2, '0')}`;
+  const yesterdayTs = Date.now() - 86_400_000;
+  const twoDaysAgoTs = Date.now() - 2 * 86_400_000;
+
+  plugin.data = runtime.initialData({
+    settings: { dailyGoalWords: 5, showStatusBarReminder: true, examTargetDate: targetStr },
+    cards: [
+      { id: 'c1', term: 'resilience', translation: '韧性', created: yesterdayTs, due: Date.now() + 2 * 86_400_000, reviews: [{ at: yesterdayTs, grade: 'good' }], fsrs: { stability: 1.2, difficulty: 5, reps: 1, lapses: 0 } },
+      { id: 'c2', term: 'ubiquitous', translation: '无处不在的', created: twoDaysAgoTs, due: Date.now() + 10 * 86_400_000, reviews: [{ at: twoDaysAgoTs, grade: 'good' }], fsrs: { stability: 9.0, difficulty: 4, reps: 3, lapses: 0 } },
+    ],
+  });
+  plugin.settings = plugin.data.settings;
+  plugin.cards = plugin.data.cards;
+
+  const statusEl = {
+    hidden: false,
+    textContent: '',
+    dataset: {},
+    title: '',
+    setAttribute() {},
+  };
+  plugin.statusBarEl = statusEl;
+
+  // 1. Streak at risk (2 days streak, 0 activity today) + exam countdown
+  const hub1 = plugin.computeTodayHub();
+  assert.equal(hub1.dailyGoalWords, 5);
+  assert.equal(hub1.streakDays, 2);
+  assert.equal(hub1.streakAtRisk, true);
+  assert.ok(hub1.examDaysLeft >= 29 && hub1.examDaysLeft <= 31, 'examDaysLeft must reflect target exam date');
+
+  plugin.updateStatusBar();
+  assert.equal(statusEl.hidden, false);
+  assert.equal(statusEl.dataset.state, 'streak');
+  assert.ok(statusEl.textContent.includes('保 2 天连胜'), 'Status bar must nudge streak preservation');
+  assert.ok(statusEl.title.includes('距考期'), 'Status bar tooltip must include exam countdown');
+
+  // Toggle status bar off
+  plugin.settings.showStatusBarReminder = false;
+  plugin.updateStatusBar();
+  assert.equal(statusEl.hidden, true);
+  plugin.settings.showStatusBarReminder = true;
+
+  // 2. pickWarmupCards orders higher-risk / sooner-due card first even when 0 cards are due
+  assert.equal(plugin.dueCards().length, 0);
+  const warmup = plugin.pickWarmupCards(5);
+  assert.equal(warmup.length, 2);
+  assert.equal(warmup[0].term, 'resilience', 'Warmup must prioritize lower-stability / sooner-due card');
+
+  // 3. Daily goal ring closure celebrates once per day when reaching dailyGoalWords (5)
+  assert.equal(plugin.maybeCelebrateDailyGoal(), false, 'Must not celebrate before reaching goal');
+  const now = Date.now();
+  for (let i = 0; i < 5; i++) {
+    plugin.cards.push({ id: `t${i}`, term: `word${i}`, translation: '释义', created: now, due: now + 86_400_000, reviews: [] });
+  }
+  assert.equal(plugin.maybeCelebrateDailyGoal(), true, 'Must celebrate first time reaching daily goal');
+  assert.equal(plugin.maybeCelebrateDailyGoal(), false, 'Must not repeat celebration on the same day');
+
+  plugin.updateStatusBar();
+  assert.equal(statusEl.dataset.state, 'clear');
+  assert.ok(statusEl.textContent.includes('今日 5/5'), 'Status bar must reflect completed daily goal');
+});
+
+test('Item 3 craft polish: unified dock clearance token, zero nested double-blur scrims, dead CSS pruned, recursive CSS optimizer', () => {
+  const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  assert.ok(css.includes('--ciyu-dock-clearance'), 'Unified --ciyu-dock-clearance token must exist in compiled CSS');
+  assert.equal(css.includes('.ciyu-action-row{'), false, 'Dead .ciyu-action-row must be pruned');
+  assert.equal(css.includes('.ciyu-theme-expand-btn'), false, 'Dead .ciyu-theme-expand-btn must be pruned');
+  assert.equal(css.includes('.ciyu-target-file-prefix'), false, 'Dead .ciyu-target-file-prefix must be pruned');
+
+  // Verify backdrop scrims & scrollable mindmap drawer do not apply nested backdrop-filter
+  assert.equal(
+    /\.ciyu-rings-modal-backdrop\{[^}]*backdrop-filter:blur/.test(css),
+    false,
+    'Rings modal backdrop scrim must not double-blur'
+  );
+  assert.equal(
+    /\.ciyu-cn-popover-backdrop\{[^}]*backdrop-filter:blur/.test(css),
+    false,
+    'Countability modal backdrop scrim must not double-blur'
+  );
+  assert.equal(
+    /\.ciyu-og-drawer\{[^}]*backdrop-filter:blur/.test(css),
+    false,
+    'Scrollable mindmap drawer must not run per-frame backdrop-filter'
+  );
+
+  // Verify optimize-css recursively optimizes @container/@media and deduplicates exact duplicate rules
+  const { optimizeMinifiedCss } = require(path.join(__dirname, '../scripts/optimize-css.cjs'));
+  const sample = '.a{color:red}.b{padding:4px}.a{color:red}@media (min-width:1px){.c{margin:0}.c{margin:2px}}';
+  const opt = optimizeMinifiedCss(sample);
+  assert.equal(opt, '.b{padding:4px}.a{color:red}@media (min-width:1px){.c{margin:2px}}');
 });

@@ -28,58 +28,6 @@
   transform: scale(0.95);
 }
 
-/* 2. 查词结果卡吸底主操作条（紧贴底栏胶囊上方常驻，避让桌面端 Obsidian 状态栏，并无缝遮罩下方滚动缝隙） */
-.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky {
-  position: sticky;
-  bottom: calc(92px + env(safe-area-inset-bottom, 0px));
-  z-index: 12;
-  margin: 10px -15px 0;
-  padding: 10px 15px 12px;
-  background: var(--ciyu-canvas-bg, #f6f6f8);
-  border-top: 0.5px solid var(--ciyu-border-outer, rgba(0, 0, 0, 0.08));
-  box-shadow: 0 -8px 18px -14px rgba(0, 0, 0, 0.14);
-}
-
-.ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after {
-  content: '';
-  position: absolute;
-  left: -16px;
-  right: -16px;
-  top: 100%;
-  height: 118px;
-  background: var(--ciyu-canvas-bg, #f6f6f8);
-  pointer-events: none;
-}
-
-.is-mobile .ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky,
-.is-phone .ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky {
-  bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-}
-
-.is-mobile .ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after,
-.is-phone .ciyu-ui.ciyu-ui .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after {
-  height: 92px;
-}
-
-.ciyu-ui.ciyu-ui.ciyu-dock-hidden .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky,
-.ciyu-ui.ciyu-ui .ciyu-wide-study-body .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky {
-  bottom: 0;
-}
-
-.ciyu-ui.ciyu-ui.ciyu-dock-hidden .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after,
-.ciyu-ui.ciyu-ui .ciyu-wide-study-body .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after {
-  height: 24px;
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky {
-  background: var(--ciyu-canvas-bg, #141416);
-  border-top-color: rgba(255, 255, 255, 0.1);
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-apple-result-footer.ciyu-apple-result-footer--sticky::after {
-  background: var(--ciyu-canvas-bg, #141416);
-}
-
 /* 3. 可点击派生词芯片与词形跳转 */
 .ciyu-ui .ciyu-chip--clickable {
   padding: 0;
@@ -831,31 +779,26 @@
 .ciyu-ui .ciyu-wotd-card {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 14px 16px;
+  gap: 5px;
+  padding: 10px 12px;
   margin-bottom: 10px;
   border-radius: var(--ciyu-radius-lg);
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
 }
 
-.ciyu-ui .ciyu-wotd-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+.ciyu-ui .ciyu-wotd-card:hover {
+  border-color: color-mix(in srgb, var(--ciyu-accent) 30%, var(--ciyu-border-outer));
 }
 
 .ciyu-ui .ciyu-wotd-eyebrow {
+  flex-shrink: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ciyu-accent-soft, rgba(0, 122, 255, 0.1));
   font-size: var(--ciyu-fs-caption, 11px);
   font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--ciyu-accent);
-  text-transform: uppercase;
-}
-
-.ciyu-ui .ciyu-wotd-date {
-  font-size: 11px;
-  color: var(--ciyu-text-tertiary);
-  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
 }
 
 .ciyu-ui .ciyu-wotd-head {
@@ -863,6 +806,15 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+}
+
+.ciyu-ui .ciyu-wotd-lead {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-wotd-word {
@@ -873,11 +825,12 @@
   box-shadow: none;
   background: transparent;
   font-family: var(--ciyu-font-sans);
-  font-size: 22px;
+  font-size: 16.5px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  letter-spacing: -0.015em;
   color: var(--ciyu-text-primary);
   text-align: left;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 140ms ease;
 }
@@ -886,26 +839,45 @@
   color: var(--ciyu-accent);
 }
 
-.ciyu-ui .ciyu-wotd-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
+.ciyu-ui .ciyu-wotd-phonetic {
   font-size: 11.5px;
+  font-family: var(--ciyu-font-mono);
+  color: var(--ciyu-text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ciyu-ui .ciyu-wotd-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-wotd-subrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 .ciyu-ui .ciyu-wotd-meaning {
-  margin: 2px 0 4px;
-  font-size: 13px;
-  line-height: 1.5;
+  margin: 0;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
   color: var(--ciyu-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.ciyu-ui .ciyu-wotd-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 2px;
+.ciyu-ui .ciyu-wotd-tag {
+  flex-shrink: 0;
+  font-size: var(--ciyu-fs-caption, 11px);
+  color: var(--ciyu-text-tertiary);
 }
 
 /* 5. 肌肉记忆盲打拼写模式（Spelling Mode） */
@@ -1778,14 +1750,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   color: #f5f5f7;
 }
 
-/* 7. 设置页：折叠主题展开按钮 + 单行五等分不透明度按钮 */
-.ciyu-ui .ciyu-theme-expand-btn {
-  width: 100%;
-  justify-content: center;
-  margin-top: 6px;
-  padding: 6px 10px;
-}
-
+/* 7. 设置页：单行五等分不透明度按钮 */
 .ciyu-ui .ciyu-opacity-presets-row {
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
@@ -1958,11 +1923,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   display: flex;
   flex-direction: column;
   gap: 10px;
-}
-
-.ciyu-ui .ciyu-action-btn--saved {
-  color: var(--ciyu-ok, #30d158);
-  border-color: color-mix(in srgb, var(--ciyu-ok, #30d158) 32%, transparent);
 }
 
 /* 方案 4d：长难句一键拆解 */
@@ -2162,6 +2122,44 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-variant-numeric: tabular-nums;
 }
 
+.ciyu-ui .ciyu-hub-ring-wrap--done .ciyu-hub-ring-arc {
+  stroke: #34c759;
+}
+
+.ciyu-ui .ciyu-hub-ring-wrap--done .ciyu-hub-ring-pct {
+  color: #248a3d;
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-hub-ring-wrap--done .ciyu-hub-ring-pct {
+  color: #30d158;
+}
+
+.ciyu-ui .ciyu-hub-head-text {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-hub-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-hub-exam-pill {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: var(--ciyu-fs-caption, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  background: var(--ciyu-accent-soft, rgba(0, 122, 255, 0.1));
+  border: 0.5px solid var(--ciyu-accent-border, rgba(0, 122, 255, 0.24));
+}
+
 .ciyu-ui .ciyu-hub-title {
   font-size: 13.5px;
   font-weight: 650;
@@ -2172,6 +2170,70 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-size: 11.5px;
   color: var(--ciyu-text-secondary);
   margin-top: 1px;
+}
+
+.ciyu-ui .ciyu-hub-sub--nudge {
+  color: #c77c14;
+  font-weight: 560;
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-hub-sub--nudge {
+  color: #f6b756;
+}
+
+/* 复习完成里程碑胶囊 */
+.ciyu-ui .ciyu-review-milestones {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px;
+  margin-top: -2px;
+}
+
+.ciyu-ui .ciyu-review-milestone-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: var(--ciyu-fs-caption, 11px);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  background: var(--ciyu-accent-soft, rgba(0, 122, 255, 0.1));
+  border: 0.5px solid var(--ciyu-accent-border, rgba(0, 122, 255, 0.22));
+}
+
+/* Obsidian 桌面底部状态栏静音脉搏 */
+.status-bar-item.ciyu-status-bar-item {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.status-bar-item.ciyu-status-bar-item[data-state="due"] {
+  color: var(--interactive-accent, #007aff);
+}
+
+.status-bar-item.ciyu-status-bar-item[data-state="streak"] {
+  color: #d97706;
+}
+
+.theme-dark .status-bar-item.ciyu-status-bar-item[data-state="streak"] {
+  color: #fbbf24;
+}
+
+.status-bar-item.ciyu-status-bar-item[data-state="clear"] {
+  color: #1f8a5b;
+}
+
+.theme-dark .status-bar-item.ciyu-status-bar-item[data-state="clear"] {
+  color: #4cd995;
 }
 
 .ciyu-ui .ciyu-today-hub-rows {
@@ -2572,4 +2634,53 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-weekly-stubborn-zh {
   color: var(--ciyu-text-secondary);
+}
+
+/* ==========================================================================
+   Item 3 Apple 工艺收尾：窄侧栏呼吸感 + 统一微按压阻尼 + 深色发丝线校准
+   ========================================================================== */
+
+@container ciyu-root (max-width: 380px) {
+  .ciyu-ui .ciyu-sidebar-header {
+    padding-top: 8px;
+    padding-bottom: 6px;
+  }
+
+  .ciyu-ui .ciyu-nav-large-title {
+    font-size: 18.5px;
+  }
+
+  .ciyu-ui.ciyu-ui .ciyu-sidebar-body {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+
+  .ciyu-ui .ciyu-today-hub {
+    padding: 10px 11px;
+    gap: 8px;
+  }
+
+  .ciyu-ui .ciyu-wotd-card {
+    padding: 9px 11px;
+  }
+}
+
+/* 全站统一克制按压微缩反馈（尊重减弱动态效果） */
+.ciyu-ui :is(.ciyu-btn, .ciyu-mini-btn, .ciyu-apple-row-pill, .ciyu-apple-circle-btn, .ciyu-head-archive-btn):active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.ciyu-ui.ciyu-reduced-motion :is(.ciyu-btn, .ciyu-mini-btn, .ciyu-apple-row-pill, .ciyu-apple-circle-btn, .ciyu-head-archive-btn):active:not(:disabled) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui :is(.ciyu-btn, .ciyu-mini-btn, .ciyu-apple-row-pill, .ciyu-apple-circle-btn, .ciyu-head-archive-btn):active:not(:disabled) {
+    transform: none;
+  }
+}
+
+/* 深色模式卡片发丝线统一校准（0.5px 柔和透亮，消除明暗割裂） */
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-today-hub, .ciyu-wotd-card, .ciyu-apple-inset-list) {
+  border-color: rgba(255, 255, 255, 0.09);
 }

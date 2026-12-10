@@ -1042,11 +1042,9 @@ export function createSettingsView(
     });
     themeGrid.appendChild(appleCard);
 
-    const otherThemes = CIYU_COLOR_THEMES.filter(
+    const coreThemes = CIYU_COLOR_THEMES.filter(
       (p) => p.id !== 'system' && p.id !== 'apple-light' && p.id !== 'apple-dark'
     );
-    const coreThemes = otherThemes.filter((p) => (p.uiStyle ?? 'apple') === 'apple');
-    const experimentalThemes = otherThemes.filter((p) => (p.uiStyle ?? 'apple') !== 'apple');
 
     const createThemeSwatchButton = (preset: (typeof CIYU_COLOR_THEMES)[number]): HTMLButtonElement => {
       const isSelected = activeThemeId === preset.id;
@@ -1285,7 +1283,7 @@ export function createSettingsView(
       createAppleGroup(
         '主题配色',
         themeRows,
-        '默认呈现 Apple 液态玻璃、跟随 Obsidian 原生主题与 4 色自由调色；极简、纸墨与终端风格已收纳至下方「高级外观与实验选项」。'
+        '纯净 Apple 液态玻璃（浅白 / 深黑 / 自动）、跟随 Obsidian 原生主题与 4 色自由调色。'
       )
     );
 
@@ -1432,14 +1430,12 @@ export function createSettingsView(
       )
     );
 
-    // 高级外观与实验选项（默认折叠，仅在用户选中非 Apple 实验皮肤或开启无障碍覆写时自动展开）
-    const activeIsExperimentalSkin = experimentalThemes.some((p) => p.id === activeThemeId);
+    // 高级视觉与无障碍（默认折叠，仅在用户开启无障碍覆写时自动展开）
     const hasCustomOpticalOverride =
       Boolean(props.preferences.reducedTransparency) ||
       Boolean(props.preferences.reducedMotion) ||
       (glassActive && !props.preferences.edgeRefraction);
-    const shouldOpenAdvanced =
-      advancedAppearanceExpanded || activeIsExperimentalSkin || hasCustomOpticalOverride;
+    const shouldOpenAdvanced = advancedAppearanceExpanded || hasCustomOpticalOverride;
 
     const advDetails = el('details', 'ciyu-apple-disclosure');
     advDetails.open = shouldOpenAdvanced;
@@ -1452,14 +1448,8 @@ export function createSettingsView(
       (() => {
         const t = el('div', 'ciyu-toggle-text');
         t.append(
-          el('span', 'ciyu-toggle-title', '高级外观与实验选项'),
-          el(
-            'span',
-            'ciyu-toggle-desc',
-            activeIsExperimentalSkin && activePreset
-              ? `当前实验皮肤：${activePreset.name} · 含光学折射、刷新率与无障碍`
-              : `收录 ${experimentalThemes.length} 套实验皮肤（极简 / 纸墨 / 终端 / 工作台）、边缘微折射与无障碍`
-          )
+          el('span', 'ciyu-toggle-title', '高级视觉与无障碍'),
+          el('span', 'ciyu-toggle-desc', 'ProMotion 刷新率、边缘微折射、纯色模式与减少动态效果')
         );
         return t;
       })()
@@ -1470,22 +1460,6 @@ export function createSettingsView(
     advSummary.append(advLead, advChevron);
 
     const advBody = el('div', 'ciyu-apple-disclosure-body');
-
-    if (experimentalThemes.length > 0) {
-      const expPaletteRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
-      const expGrid = el('div', 'ciyu-theme-grid ciyu-apple-theme-grid');
-      for (const preset of experimentalThemes) {
-        expGrid.appendChild(createThemeSwatchButton(preset));
-      }
-      expPaletteRow.appendChild(expGrid);
-      advBody.appendChild(
-        createAppleGroup(
-          '实验性界面皮肤',
-          [expPaletteRow],
-          'Geist 极简、Oyaishi 纸墨、Windows Terminal / PowerShell 与 GitHub Primer 风格；随时可一键切回 Apple 默认玻璃。'
-        )
-      );
-    }
 
     advBody.appendChild(
       createAppleGroup(
@@ -2029,50 +2003,6 @@ export function createSettingsView(
       modelRows.push(dlRow);
     }
 
-    const easterEggModels: ReadonlyArray<{
-      id: string;
-      name: string;
-      size: string;
-      tag: string;
-      reply: string;
-    }> = [
-      {
-        id: 'lingbao-honor:v99',
-        name: '王者灵宝',
-        size: '0.01 GB',
-        tag: '峡谷伴学',
-        reply: '🦊 王者灵宝正在峡谷帮你抢蓝 Buff，暂时没空背单词，请选用上方正经本地模型~',
-      },
-      {
-        id: 'talking-tom:pro',
-        name: '会说话的汤姆猫',
-        size: '1.14 MB',
-        tag: '复读机引擎',
-        reply: '🐱 汤姆猫只会用尖嗓子学你读单词，不会拆解词根，还是交给 Qwen 吧！',
-      },
-    ];
-
-    for (const egg of easterEggModels) {
-      const eggRow = el('div', 'ciyu-apple-row');
-      const eggLead = el('div', 'ciyu-toggle-text');
-      const eggHead = el('div', 'ciyu-paper-info');
-      eggHead.append(
-        el('span', 'ciyu-toggle-title', egg.name),
-        el('span', 'ciyu-badge ciyu-badge--neutral', egg.tag)
-      );
-      eggLead.append(
-        eggHead,
-        el('span', 'ciyu-toggle-desc', `${egg.id} · ${egg.size}`)
-      );
-      const eggBtn = el('button', 'ciyu-mini-btn', '选用');
-      eggBtn.type = 'button';
-      eggBtn.addEventListener('click', () => {
-        showCiyuToast(egg.reply, { tone: 'info' });
-      });
-      eggRow.append(eggLead, eggBtn);
-      modelRows.push(eggRow);
-    }
-
     modelPane.appendChild(createAppleGroup('翻译与释义模型', modelRows));
 
     // 测试翻译分组
@@ -2168,19 +2098,75 @@ export function createSettingsView(
       });
       dirRow.append(dirLead, form);
 
-      vaultPane.appendChild(
-        createAppleGroup('每日归档与划词上下文', [
-          dirRow,
-          createToggleRow({
-            title: '划词使用附近上下文',
-            description: '将选区附近句子一并交给本地模型提升释义准确度',
-            icon: 'file-text',
-            tone: 'orange',
-            checked: Boolean(props.useContext),
-            onChange: (next) => callbacks.onContextChange?.(next),
-          }),
-        ])
+      const dailyGoalVal = Math.max(5, Math.min(100, Number(props.dailyGoalWords) || 10));
+      const goalPresets: ReadonlyArray<{ id: string; label: string }> = [
+        { id: '5', label: '5 词' },
+        { id: '10', label: '10 词' },
+        { id: '20', label: '20 词' },
+        { id: '30', label: '30 词' },
+      ];
+      const activeGoalId = goalPresets.some((g) => Number(g.id) === dailyGoalVal)
+        ? String(dailyGoalVal)
+        : '10';
+      const dailyGoalRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
+      const goalLead = el('div', 'ciyu-apple-row-lead');
+      goalLead.append(
+        createSquircleIcon('sparkles', 'green'),
+        (() => {
+          const t = el('div', 'ciyu-toggle-text');
+          t.append(
+            el('span', 'ciyu-toggle-title', '每日学习目标'),
+            el('span', 'ciyu-toggle-desc', '驱动首页学习环与达标庆祝（收词 + 复习合计）')
+          );
+          return t;
+        })()
       );
+      dailyGoalRow.append(
+        goalLead,
+        createAppleSegmented(
+          goalPresets,
+          activeGoalId,
+          (id) => callbacks.onDailyGoalWordsChange?.(Number(id)),
+          '每日学习目标'
+        )
+      );
+
+      const vaultRows: HTMLElement[] = [
+        dirRow,
+        dailyGoalRow,
+        createToggleRow({
+          title: '归档今日时自动加入生词本',
+          description: '开启后点「归档今日」自动同步纳入 FSRS 间隔复习，不再需要点两次',
+          icon: 'bookmark',
+          tone: 'blue',
+          checked: props.archiveAutoAddVocab !== false,
+          onChange: (next) => callbacks.onArchiveAutoAddVocabChange?.(next),
+        }),
+      ];
+      if (!props.isMobile) {
+        vaultRows.push(
+          createToggleRow({
+            title: '状态栏待复习提醒',
+            description: '在 Obsidian 底部状态栏常驻待复习计数与连胜提醒，点击直达复习',
+            icon: 'calendar-days',
+            tone: 'green',
+            checked: props.showStatusBarReminder !== false,
+            onChange: (next) => callbacks.onToggleStatusBarReminder?.(next),
+          })
+        );
+      }
+      vaultRows.push(
+        createToggleRow({
+          title: '划词使用附近上下文',
+          description: '将选区附近句子一并交给本地模型提升释义准确度',
+          icon: 'file-text',
+          tone: 'orange',
+          checked: Boolean(props.useContext),
+          onChange: (next) => callbacks.onContextChange?.(next),
+        })
+      );
+
+      vaultPane.appendChild(createAppleGroup('每日归档与学习节律', vaultRows));
 
       // 记忆调度（FSRS-6 动态记忆引擎 + 考期收敛）
       const schedulerMode = props.reviewScheduler === 'classic' ? 'classic' : 'fsrs';

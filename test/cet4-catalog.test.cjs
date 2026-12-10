@@ -587,7 +587,7 @@ test('Verified listening answer overrides cover all 42 CET-4/CET-6 papers and pa
   assert.equal(overrides['202406-3'], overrides['202406-1']);
   assert.equal(overrides['202412-3'], overrides['202412-1']);
   assert.equal(overrides['202506-3'], overrides['202506-1']);
-  assert.equal(overrides['202512-3'], overrides['202512-1']);
+  assert.equal(overrides['202512-3'], overrides['202512-2']);
   assert.equal(overrides['202606-3'], overrides['202606-1']);
   assert.equal(overrides['cet4-202306-3'], overrides['cet4-202306-1']);
   assert.equal(overrides['cet4-202312-3'], overrides['cet4-202312-1']);
@@ -608,8 +608,8 @@ test('Verified listening answer overrides cover all 42 CET-4/CET-6 papers and pa
   assert.equal(api.verifiedListeningAnswerFor('202412-1', 21), 'B');
   assert.equal(api.verifiedListeningAnswerFor('202412-1', 25), 'A');
 
-  // Spot-check 2025-12 CET-6 Set 1 (Q16-Q25 were empty upstream and previously defaulted to A)
-  const q16to25 = Array.from({ length: 10 }, (_, i) => api.verifiedListeningAnswerFor('202512-1', 16 + i)).join('');
+  // Spot-check 2025-12 CET-6 Set 2 (Lord Blackwell recording; Q16-Q25 were empty upstream and previously defaulted to A)
+  const q16to25 = Array.from({ length: 10 }, (_, i) => api.verifiedListeningAnswerFor('202512-2', 16 + i)).join('');
   assert.equal(q16to25, 'BADCBDCACD');
 
   // Patching legacy Markdown note replaces ONLY the listening table and stays strictly idempotent
@@ -975,9 +975,22 @@ test('All 29 bundled official papers (14 CET-6 + 15 CET-4) pass full structural,
         }
       }
 
-      // 5. Writing & Translation: non-empty, zero leaked site footers
+      // 5. Writing & Translation: non-empty, zero leaked site footers or Chinese rubric tails
       assert.ok(doc.writing.prompt.length > 40, `${pid} writing prompt must be non-empty`);
+      assert.ok(!/[\u4e00-\u9fff]/u.test(doc.writing.prompt), `${pid} writing prompt must not leak Chinese rubric fragments`);
       assert.ok(doc.writing.sampleEssay.length > 150, `${pid} writing sampleEssay must be non-empty`);
+      if (pid === '202512-1') {
+        assert.ok(doc.writing.prompt.includes('While striving for the Chinese Dream'));
+        assert.ok(doc.bankedCloze.paragraphsWithBlanks[0].includes('We  humans') || doc.bankedCloze.paragraphsWithBlanks[0].includes('We humans'));
+      }
+      if (pid === '202512-2') {
+        assert.ok(doc.writing.prompt.includes('teachers can exert a profound influence'));
+        assert.ok(doc.bankedCloze.paragraphsWithBlanks[0].includes("It's  best  to  think") || doc.bankedCloze.paragraphsWithBlanks[0].includes("It's best to think"));
+      }
+      if (pid === '202512-3') {
+        assert.ok(doc.writing.prompt.includes('Living in an increasingly competitive world'));
+        assert.ok(doc.bankedCloze.paragraphsWithBlanks[0].includes('By  now') || doc.bankedCloze.paragraphsWithBlanks[0].includes('By now'));
+      }
       assert.ok(doc.translation.sourceZh.length > 40, `${pid} translation sourceZh must be non-empty`);
       assert.ok(doc.translation.referenceEn.length > 120, `${pid} translation referenceEn must be non-empty`);
       assert.ok(!/本资源根据|无商业用途/.test(doc.translation.sourceZh), `${pid} translation must not leak site footer`);

@@ -51,6 +51,10 @@ export interface TodayHubData {
   dueVocabEtaMin: number;
   dueMistakeCount: number;
   streakDays: number;
+  /** 连续打卡 >= 2 天且今日尚未行动时为 true */
+  streakAtRisk?: boolean;
+  /** 若已设置目标考期且未过期，距考试剩余天数 */
+  examDaysLeft?: number;
   resumeExam?: {
     paperId: string;
     paperTitle: string;
@@ -696,6 +700,16 @@ export interface ReviewViewProps {
   sleepConsolidationHint?: string;
   /** 可选目标考期收敛提示（如「距考期 42 天 · 间隔已自动收敛」） */
   examCountdownLabel?: string;
+  /** 连续打卡天数（完成页 / 空态激励） */
+  streakDays?: number;
+  /** 今日学习环进度（0-100） */
+  todayRingPct?: number;
+  /** 生词本总词数（用于决定是否可开启「抢先热身 5 词」） */
+  totalVocabCount?: number;
+  /** 到期错题数（完成页 / 空态顺手接力） */
+  dueMistakeCount?: number;
+  /** 进行中的未交卷真题标题（完成页顺手接力） */
+  resumeExamTitle?: string;
   /** 是否允许撤销上一张卡片的评分 */
   canUndoLastRating?: boolean;
 }
@@ -710,6 +724,9 @@ export interface ReviewViewCallbacks {
   onPlayAudioClip?: (clip: AudioClipRef) => void;
   onOpenSourceNote?: (notePath: string) => void;
   onRestartPractice?: () => void;
+  onStartWarmupReview?: () => void;
+  onGoToDueMistakes?: () => void;
+  onResumeExam?: () => void;
   onGoToVocabulary?: () => void;
 }
 
@@ -816,17 +833,6 @@ export type CiyuColorThemeId =
   | 'obsidian'
   | 'apple-light'
   | 'apple-dark'
-  | 'pure-white'
-  | 'pure-black'
-  | 'oyaishi-silk'
-  | 'oyaishi-ink'
-  | 'powershell-classic'
-  | 'powershell-7'
-  | 'powershell-ise'
-  | 'powershell-campbell'
-  | 'powershell-onehalf'
-  | 'primer-light'
-  | 'primer-dark'
   | 'custom';
 
 export interface CiyuCustomThemeColors {
@@ -905,6 +911,9 @@ export interface SettingsViewProps {
   inference?: Pick<DiscoveredModel, 'provider' | 'port' | 'model'> | null;
   endpoint: string;
   archiveFolder?: string;
+  archiveAutoAddVocab?: boolean;
+  dailyGoalWords?: number;
+  showStatusBarReminder?: boolean;
   useContext?: boolean;
   ipadReadingLock?: boolean;
   ipadPenOnlyLock?: boolean;
@@ -934,6 +943,9 @@ export interface SettingsViewProps {
 export interface SettingsViewCallbacks {
   onCustomModel?: (name: string) => void;
   onArchiveFolderChange?: (path: string) => void;
+  onArchiveAutoAddVocabChange?: (enabled: boolean) => void;
+  onDailyGoalWordsChange?: (goal: number) => void;
+  onToggleStatusBarReminder?: (enabled: boolean) => void;
   onSetHotkey?: (commandId: string, binding: { modifiers: string[]; key: string }) => void;
   onClearHotkey?: (commandId: string) => void;
   onOpenObsidianHotkeys?: () => void;
@@ -1029,6 +1041,7 @@ export interface Cet6PaperSummary {
   audioFilePath?: string;
   sharedListeningWithId?: string;
   sourceUrl?: string;
+  searchKeywords?: string;
   errorMessage?: string;
 }
 

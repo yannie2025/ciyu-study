@@ -63,6 +63,7 @@ class LookupSession {
     this.breakdownRequest = null;
     this.status = 'empty';
     this.expanded = true;
+    this.lastActivityDay = localDay();
     this.runningActions = new Set();
     this.suggestions = [];
     this.suggestionsKind = 'prefix';
@@ -291,6 +292,7 @@ class LookupSession {
     this.entry = null;
     this.resultProvider = undefined;
     this.expanded = true;
+    this.lastActivityDay = localDay();
     if (!detailed || !this.target) {
       this.target = this.initialTarget || this.plugin.targetFor(this.plugin.noteView());
       this.source = this.target?.source || '';
@@ -1761,9 +1763,29 @@ class LookupSession {
         if (this.examSourceLabel && !payload.examSourceLabel) {
           payload.examSourceLabel = this.examSourceLabel;
         }
+        const key = duplicateKey(payload);
+        const existing = this.plugin.cards.find(c => duplicateKey(c) === key);
+        if (existing && ((!existing.context && payload.context) || (!existing.source && this.source))) {
+          await this.plugin.commit(draft => {
+            const target = draft.cards.find(c => duplicateKey(c) === key);
+            if (!target) return;
+            if (!target.context && payload.context) target.context = payload.context;
+            if (!target.source && this.source) target.source = this.source;
+            target.updated = Date.now();
+          });
+          this.update();
+          new Notice('已补充生词本原句上下文。');
+          return;
+        }
         await this.plugin.addCard(payload, this.source);
+        this.lastActivityDay = localDay();
         this.update();
-        new Notice('已加入生词本。');
+        const hubAfterVocab = this.plugin.computeTodayHub?.();
+        const progressTag = hubAfterVocab
+          ? `（今日 ${hubAfterVocab.todayCollectedCount + hubAfterVocab.todayReviewedCount}/${hubAfterVocab.dailyGoalWords}）`
+          : '';
+        new Notice(`已加入生词本${progressTag}。`);
+        this.plugin.maybeCelebrateDailyGoal?.();
       }),
       onSaveToToday: displayed => this.runAction('archive', displayed, async (entry, id) => {
         const date = localDay();
@@ -1771,6 +1793,35 @@ class LookupSession {
         const payload = this.entryWithSelectedCountability(
           this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
         );
+        if (this.examSourceLabel && !payload.examSourceLabel) {
+          payload.examSourceLabel = this.examSourceLabel;
+        }
+        const autoVocab = this.plugin.settings.archiveAutoAddVocab !== false;
+        let addedToVocab = false;
+        if (autoVocab) {
+          const key = duplicateKey(payload);
+          const existingVocab = this.plugin.cards.find(c => duplicateKey(c) === key);
+          if (!existingVocab) {
+            try {
+              await this.plugin.addCard(payload, this.source);
+              addedToVocab = true;
+            } catch (err) {
+              ciyuDiagLog('archive:autoAddVocab', err);
+            }
+          } else if ((!existingVocab.context && payload.context) || (!existingVocab.source && this.source)) {
+            try {
+              await this.plugin.commit(draft => {
+                const target = draft.cards.find(c => duplicateKey(c) === key);
+                if (!target) return;
+                if (!target.context && payload.context) target.context = payload.context;
+                if (!target.source && this.source) target.source = this.source;
+                target.updated = Date.now();
+              });
+            } catch (err) {
+              ciyuDiagLog('archive:enrichVocabContext', err);
+            }
+          }
+        }
         const existingBefore = await this.plugin.findArchivedWord?.(payload.term);
         await this.plugin.archive(payload, this.source);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);
@@ -1785,23 +1836,35 @@ class LookupSession {
             isToday: currentHit.isToday,
           };
         }
+        this.lastActivityDay = localDay();
         this.update();
+        const hubAfterSave = this.plugin.computeTodayHub?.();
+        const progressTag = hubAfterSave
+          ? `（今日 ${hubAfterSave.todayCollectedCount + hubAfterSave.todayReviewedCount}/${hubAfterSave.dailyGoalWords}）`
+          : '';
         if (existingBefore?.isToday) {
           this.plugin.notifyArchiveWithJump(
-            `「${payload.term}」已在今日归档中，已合并更新到该词块。`,
+            addedToVocab
+              ? `「${payload.term}」已更新今日归档并加入生词本${progressTag}`
+              : `「${payload.term}」已在今日归档中，已合并更新到该词块。`,
             currentHit || existingBefore
           );
         } else if (existingBefore) {
           this.plugin.notifyArchiveWithJump(
-            `提示：「${payload.term}」此前已在 ${existingBefore.date} 归档过，本次已同步保存到今日归档。`,
+            addedToVocab
+              ? `提示：「${payload.term}」此前已在 ${existingBefore.date} 归档过，本次已写入今日归档并加入复习${progressTag}`
+              : `提示：「${payload.term}」此前已在 ${existingBefore.date} 归档过，本次已同步保存到今日归档。`,
             existingBefore
           );
         } else {
           this.plugin.notifyArchiveWithJump(
-            `已保存「${payload.term}」到今日独立词块。`,
+            addedToVocab
+              ? `已归档「${payload.term}」并加入生词本${progressTag}`
+              : `已保存「${payload.term}」到今日独立词块${progressTag}`,
             currentHit
           );
         }
+        this.plugin.maybeCelebrateDailyGoal?.();
       }),
     };
   }
@@ -2579,7 +2642,29 @@ class StudyView extends ItemView {
   getDisplayText() { return '词屿'; }
   getIcon() { return typeof addIcon === 'function' ? 'ciyu-island' : 'languages'; }
 
+  /**
+   * 跨天首次打开词屿侧栏时，若仍停留在昨天的旧查词结果，自动回到干净的「今日摘要」起跑线
+   * （不会清空历史搜索记录，点搜索框依然可以一键找回）
+   */
+  resetIfStaleDay(todayStr = localDay()) {
+    if (
+      this.lookupSession &&
+      this.lookupSession.status !== 'empty' &&
+      this.lookupSession.lastActivityDay &&
+      this.lookupSession.lastActivityDay !== todayStr
+    ) {
+      this.lookupSession.request?.abort();
+      this.lookupSession.breakdownRequest?.abort();
+      this.lookupSession.onUpdate = null;
+      this.lookupSession = new LookupSession(this.plugin);
+      this.lookupSession.onUpdate = () => this.refresh();
+      return true;
+    }
+    return false;
+  }
+
   async onOpen() {
+    this.resetIfStaleDay();
     this.contentEl.addClass('ciyu-view-host');
     this.handle = CiyuUI.createCiyuSidebar(this.props(), this.callbacks());
     this.contentEl.appendChild(this.handle.element);
@@ -2605,6 +2690,8 @@ class StudyView extends ItemView {
       this.lookupSession.onUpdate = null;
       this.lookupSession = session;
       this.lookupSession.onUpdate = () => this.refresh();
+    } else if (tab === 'lookup' && !session) {
+      this.resetIfStaleDay();
     }
     if (tab === 'review' && this.tab !== 'review') {
       this.reviewCard = null;
@@ -2624,14 +2711,14 @@ class StudyView extends ItemView {
   /**
    * 方案 10：将顽固词 Top 5 直接拉入专项狙击复习队列（即使尚未到期也可立刻回炉重测）
    */
-  startCustomReviewQueue(cards = []) {
+  startCustomReviewQueue(cards = [], feedbackText) {
     if (!Array.isArray(cards) || !cards.length) return;
     this.tab = 'review';
     this.reviewCard = null;
     this.revealed = false;
     this.ratings = [];
     this.relearnQueue = cards.map(c => ({ id: c.id, afterCount: 0 }));
-    this.effortFeedback = `已开启顽固词专项狙击（共 ${cards.length} 词），逐个攻克！`;
+    this.effortFeedback = feedbackText || `已开启顽固词专项狙击（共 ${cards.length} 词），逐个攻克！`;
     this.refresh();
   }
 
@@ -2755,6 +2842,7 @@ class StudyView extends ItemView {
     const totalCountAll = totalReviewed + pendingDueIds.size;
     const sprintSize = totalCountAll > 10 ? 10 : undefined;
     const sprintCurrent = sprintSize ? (totalReviewed % sprintSize) + 1 : undefined;
+    const hub = typeof this.plugin.computeTodayHub === 'function' ? this.plugin.computeTodayHub() : null;
 
     return {
       status: card ? 'active' : totalReviewed ? 'completed' : 'empty',
@@ -2766,6 +2854,11 @@ class StudyView extends ItemView {
       effortFeedback: card ? this.effortFeedback : '',
       sleepConsolidationHint,
       examCountdownLabel,
+      streakDays: hub?.streakDays ?? 0,
+      todayRingPct: hub?.ringPct ?? 0,
+      totalVocabCount: this.plugin.cards.length,
+      dueMistakeCount: hub?.dueMistakeCount ?? 0,
+      resumeExamTitle: hub?.resumeExam?.paperTitle || '',
       forecast7d,
       summary, nextUpcomingHint: Number.isFinite(next) ? '下次复习：' + reviewTimestamp(next) : '',
       currentCard: card ? (() => {
@@ -3162,6 +3255,7 @@ class StudyView extends ItemView {
               this.effortFeedback = '';
             }
             this.refresh();
+            this.plugin.maybeCelebrateDailyGoal?.();
             this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-flashcard .ciyu-btn--primary, [data-tab-panel="review"] .ciyu-state-card button')?.focus();
           } finally {
             this.ratingPending = false;
@@ -3205,6 +3299,33 @@ class StudyView extends ItemView {
           this.revealed = false;
           this.refresh();
         },
+        onStartWarmupReview: () => safeUi(() => {
+          const picked = this.plugin.pickWarmupCards?.(5) || [];
+          if (!picked.length) {
+            new Notice('生词本里还没有词条，先去查词或收词吧。');
+            return;
+          }
+          this.startCustomReviewQueue(
+            picked,
+            `已开启抢先热身（按遗忘风险精选 ${picked.length} 词），随时保持语感！`
+          );
+        }),
+        onGoToDueMistakes: () => safeUi(() => {
+          if (this.plugin.cet6Controller) this.plugin.cet6Controller.subView = 'mistakes';
+          this.show('exams');
+        }),
+        onResumeExam: () => safeUi(async () => {
+          const hub = this.plugin.computeTodayHub?.();
+          const ex = hub?.resumeExam;
+          const ctrl = this.plugin.cet6Controller;
+          if (!ex || !ctrl) {
+            this.show('exams');
+            return;
+          }
+          this.show('exams');
+          await ctrl.openPaperReader(ex.paperId);
+          if (ex.lastSection) ctrl.setActiveSection?.(ex.lastSection);
+        }),
         onGoToVocabulary: () => this.show('vocabulary'),
       },
       archive: {

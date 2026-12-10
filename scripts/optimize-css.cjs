@@ -84,13 +84,27 @@ function dedupBlockBody(body) {
   return out.join(';');
 }
 
-function optimizeMinifiedCss(css) {
+function optimizeRuleList(css) {
   const rules = parseTopLevelRules(css);
   const merged = [];
   for (const raw of rules) {
     const r = raw.trim();
     if (!r) continue;
-    if (r.startsWith('@') || !r.includes('{') || !r.endsWith('}')) {
+    if (r.startsWith('@')) {
+      const brace = r.indexOf('{');
+      if (brace > 0 && r.endsWith('}')) {
+        const prelude = r.slice(0, brace).trim();
+        const inner = r.slice(brace + 1, -1).trim();
+        if (/^@(?:media|container|supports)\b/i.test(prelude)) {
+          const optInner = optimizeRuleList(inner);
+          if (optInner) merged.push(`${prelude}{${optInner}}`);
+          continue;
+        }
+      }
+      merged.push(r);
+      continue;
+    }
+    if (!r.includes('{') || !r.endsWith('}')) {
       merged.push(r);
       continue;
     }
@@ -106,9 +120,23 @@ function optimizeMinifiedCss(css) {
       merged.push({ sel, body });
     }
   }
-  return merged
-    .map(item => (typeof item === 'string' ? item : `${item.sel}{${dedupBlockBody(item.body)}}`))
-    .join('');
+  const finalized = merged.map(item =>
+    typeof item === 'string' ? item : `${item.sel}{${dedupBlockBody(item.body)}}`
+  );
+  // 严格保持层叠顺序的精确去重：若同一条 sel{body} 在后方再次出现，仅保留后方那一条
+  const lastExact = new Map();
+  for (let i = 0; i < finalized.length; i++) {
+    lastExact.set(finalized[i], i);
+  }
+  const out = [];
+  for (let i = 0; i < finalized.length; i++) {
+    if (lastExact.get(finalized[i]) === i) out.push(finalized[i]);
+  }
+  return out.join('');
+}
+
+function optimizeMinifiedCss(css) {
+  return optimizeRuleList(css);
 }
 
 module.exports = { optimizeMinifiedCss };

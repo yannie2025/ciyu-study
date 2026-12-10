@@ -2263,36 +2263,6 @@
   animation: ciyuSoftReveal 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* 5 套 UI 风格与暗黑模式对新增听力/题目控件的一致性精修 */
-.ciyu-ui.ciyu-ui[data-ui-style="powershell"] .ciyu-translate-chip,
-.ciyu-ui.ciyu-ui[data-ui-style="powershell"] .ciyu-mistake-chip,
-.ciyu-ui.ciyu-ui[data-ui-style="powershell"] .ciyu-offset-stepper,
-.ciyu-ui.ciyu-ui[data-ui-style="powershell"] .ciyu-audio-help-card,
-.ciyu-ui.ciyu-ui[data-ui-style="powershell"] .ciyu-audio-help-btn {
-  border-radius: 4px;
-  font-family: var(--ciyu-font-mono);
-}
-
-.ciyu-ui[data-ui-style="geist"] .ciyu-translate-chip,
-.ciyu-ui[data-ui-style="geist"] .ciyu-mistake-chip,
-.ciyu-ui[data-ui-style="geist"] .ciyu-offset-stepper,
-.ciyu-ui[data-ui-style="geist"] .ciyu-audio-help-card {
-  border-radius: 6px;
-}
-
-.ciyu-ui[data-ui-style="editorial"] .ciyu-audio-help-card,
-.ciyu-ui[data-ui-style="editorial"] .ciyu-offset-stepper {
-  border-radius: 8px;
-  border-color: var(--ciyu-border-outer);
-}
-
-.ciyu-ui[data-ui-style="primer"] .ciyu-translate-chip,
-.ciyu-ui[data-ui-style="primer"] .ciyu-mistake-chip,
-.ciyu-ui[data-ui-style="primer"] .ciyu-offset-stepper,
-.ciyu-ui[data-ui-style="primer"] .ciyu-audio-help-card {
-  border-radius: 6px;
-}
-
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-audio-help-card {
   background: rgba(255, 255, 255, 0.04);
 }

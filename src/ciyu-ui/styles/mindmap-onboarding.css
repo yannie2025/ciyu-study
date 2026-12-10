@@ -1414,11 +1414,9 @@
   max-width: calc(100% - 44px);
   padding: 12px;
   border-radius: 18px;
-  background: rgba(255, 255, 255, 0.92);
+  background: rgba(255, 255, 255, 0.96);
   border: 0.5px solid rgba(15, 23, 42, 0.1);
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.1);
-  backdrop-filter: blur(22px);
-  -webkit-backdrop-filter: blur(22px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -1859,9 +1857,7 @@
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
+  background: rgba(15, 23, 42, 0.34);
 }
 
 .theme-dark .ciyu-cn-popover-backdrop {

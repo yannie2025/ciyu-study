@@ -1345,9 +1345,7 @@
   align-items: center;
   justify-content: center;
   padding: 20px;
-  background: rgba(15, 20, 32, 0.28);
-  backdrop-filter: blur(12px) saturate(135%);
-  -webkit-backdrop-filter: blur(12px) saturate(135%);
+  background: rgba(15, 20, 32, 0.42);
   opacity: 0;
   transition: opacity 260ms cubic-bezier(0.22, 1, 0.36, 1);
 }
@@ -3583,4 +3581,84 @@
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-retest-due-hero {
   background: rgba(77, 142, 247, 0.12);
   border-color: rgba(77, 142, 247, 0.34);
+}
+
+/* 题库套卷编号差异声明（单行可关闭极轻提示条） */
+.ciyu-ui .ciyu-exam-bank-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--ciyu-radius-md);
+  background: color-mix(in srgb, var(--ciyu-text-primary) 4%, transparent);
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-exam-bank-notice-lead {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ciyu-ui .ciyu-exam-bank-notice-icon {
+  flex-shrink: 0;
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui .ciyu-exam-bank-notice-text {
+  margin: 0;
+  font-size: var(--ciyu-fs-caption);
+  line-height: 1.4;
+  color: var(--ciyu-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ciyu-ui .ciyu-exam-bank-notice-title {
+  font-weight: 600;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-exam-bank-notice-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 0;
+  background: transparent;
+  color: var(--ciyu-text-tertiary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background var(--ciyu-motion-fast) var(--ciyu-ease-standard), color var(--ciyu-motion-fast) var(--ciyu-ease-standard);
+}
+
+.ciyu-ui .ciyu-exam-bank-notice-close:hover {
+  background: color-mix(in srgb, var(--ciyu-text-primary) 8%, transparent);
+  color: var(--ciyu-text-primary);
+}
+
+/* 选卷页首句/主题搜索条 */
+.ciyu-ui .ciyu-bank-search-host {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-bank-search-capsule {
+  min-height: 36px;
+  padding: 4px 10px;
+}
+
+.ciyu-ui .ciyu-bank-empty-search {
+  padding: 20px 14px;
+  text-align: center;
+  font-size: var(--ciyu-fs-meta);
+  color: var(--ciyu-text-secondary);
+  border-radius: var(--ciyu-radius-lg);
 }

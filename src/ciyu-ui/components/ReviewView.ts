@@ -218,6 +218,20 @@ export function createReviewView(
       if (emptyForecast) card.appendChild(emptyForecast);
 
       const actions = el('div', 'ciyu-quick-picks');
+      if ((props.totalVocabCount ?? 0) > 0 && callbacks.onStartWarmupReview) {
+        const warmupBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+        warmupBtn.type = 'button';
+        warmupBtn.title = '按 FSRS 遗忘风险精选 5 个词提前热身，不影响原定计划';
+        warmupBtn.append(createIcon('sparkles', 'sm'), el('span', undefined, '抢先热身 5 词'));
+        warmupBtn.addEventListener('click', () => callbacks.onStartWarmupReview?.());
+        actions.appendChild(warmupBtn);
+      }
+      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
+        const mistakeBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `清错题 (${props.dueMistakeCount})`);
+        mistakeBtn.type = 'button';
+        mistakeBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
+        actions.appendChild(mistakeBtn);
+      }
       const vocabBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
       vocabBtn.type = 'button';
       vocabBtn.append(createIcon('book-open', 'sm'), el('span', undefined, '浏览生词本'));
@@ -229,7 +243,7 @@ export function createReviewView(
       return;
     }
 
-    // 2. 复习完成状态（Apple Fitness 极简环 + 一键复制今日复盘摘要）
+    // 2. 复习完成状态（Apple Fitness 极简环 + 连续打卡/考期里程碑 + 顺手接力）
     if (props.status === 'completed') {
       persistentTopbar.hidden = true;
       persistentProgressTrack.hidden = true;
@@ -263,6 +277,22 @@ export function createReviewView(
           `今日清空 ${summary.totalReviewed} 词 · 稳固掌握 ${masteredCount} 词（${masteryPct}%），间隔重复曲线已同步更新。`
         )
       );
+
+      const milestonePills: string[] = [];
+      if ((props.streakDays ?? 0) > 0) milestonePills.push(`连续打卡 ${props.streakDays} 天`);
+      if (typeof props.todayRingPct === 'number') {
+        milestonePills.push(
+          props.todayRingPct >= 100 ? '今日学习环已闭合 ✓' : `今日学习环 ${props.todayRingPct}%`
+        );
+      }
+      if (props.examCountdownLabel) milestonePills.push(props.examCountdownLabel);
+      if (milestonePills.length > 0) {
+        const milestoneBar = el('div', 'ciyu-review-milestones');
+        for (const text of milestonePills) {
+          milestoneBar.appendChild(el('span', 'ciyu-review-milestone-pill', text));
+        }
+        card.appendChild(milestoneBar);
+      }
 
       const stats = el('div', 'ciyu-review-stats');
       for (const item of items) {
@@ -319,16 +349,35 @@ export function createReviewView(
         }, 1800);
       });
 
-      const restartBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
-      restartBtn.type = 'button';
-      restartBtn.append(createIcon('refresh-cw', 'sm'), el('span', undefined, '检查待复习'));
-      restartBtn.addEventListener('click', () => callbacks.onRestartPractice?.());
+      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
+        const mistakeBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `去清 ${props.dueMistakeCount} 道错题`);
+        mistakeBtn.type = 'button';
+        mistakeBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
+        actions.appendChild(mistakeBtn);
+      } else if (props.resumeExamTitle && callbacks.onResumeExam) {
+        const examBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '继续真题');
+        examBtn.type = 'button';
+        examBtn.title = props.resumeExamTitle;
+        examBtn.addEventListener('click', () => callbacks.onResumeExam?.());
+        actions.appendChild(examBtn);
+      }
+
+      if ((props.totalVocabCount ?? 0) > 0 && callbacks.onStartWarmupReview) {
+        const warmupMoreBtn = el(
+          'button',
+          actions.children.length === 0 ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm' : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
+        );
+        warmupMoreBtn.type = 'button';
+        warmupMoreBtn.append(createIcon('sparkles', 'sm'), el('span', undefined, '抢先热身 5 词'));
+        warmupMoreBtn.addEventListener('click', () => callbacks.onStartWarmupReview?.());
+        actions.appendChild(warmupMoreBtn);
+      }
 
       const vocabBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '返回生词本');
       vocabBtn.type = 'button';
       vocabBtn.addEventListener('click', () => callbacks.onGoToVocabulary?.());
 
-      actions.append(restartBtn, copySummaryBtn, vocabBtn);
+      actions.append(copySummaryBtn, vocabBtn);
       if (props.canUndoLastRating && callbacks.onUndoLastRating) {
         const undoDoneBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '撤销上次评分 (Z)');
         undoDoneBtn.type = 'button';

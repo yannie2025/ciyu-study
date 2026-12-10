@@ -129,7 +129,11 @@ class ModelSettings {
       endpoint: (detectPlatform().isMobile && settings.baseUrl)
         ? settings.baseUrl
         : 'http://127.0.0.1:' + settings.port,
-      archiveFolder: settings.archiveFolder, useContext: settings.useContext,
+      archiveFolder: settings.archiveFolder,
+      archiveAutoAddVocab: settings.archiveAutoAddVocab !== false,
+      dailyGoalWords: Math.max(5, Math.min(100, Number(settings.dailyGoalWords) || 10)),
+      showStatusBarReminder: settings.showStatusBarReminder !== false,
+      useContext: settings.useContext,
       ipadReadingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? settings.ipadReadingLock),
       ipadPenOnlyLock: Boolean(this.plugin.ipadPencil?.penOnlyLock ?? settings.ipadPenOnlyLock),
       speechEngine: settings.speechEngine || 'human',
@@ -932,6 +936,16 @@ class ModelSettings {
         if (!value || value.startsWith('/') || value.split('/').some(part => ['.', '..'].includes(part))
             || /[\\:*?"<>|]/u.test(value)) throw new Error('请输入有效的库内相对目录。');
         return this.save('archiveFolder', normalizePath(value), ['archive']);
+      }),
+      onArchiveAutoAddVocabChange: launch(enabled => this.save('archiveAutoAddVocab', Boolean(enabled), ['lookup', 'settings'])),
+      onDailyGoalWordsChange: launch(async goal => {
+        const clamped = Math.max(5, Math.min(100, Math.round(Number(goal) || 10)));
+        await this.save('dailyGoalWords', clamped, ['lookup', 'review', 'settings']);
+        this.plugin.updateStatusBar?.();
+      }),
+      onToggleStatusBarReminder: launch(async enabled => {
+        await this.save('showStatusBarReminder', Boolean(enabled), ['settings']);
+        this.plugin.updateStatusBar?.();
       }),
     };
   }

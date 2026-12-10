@@ -252,9 +252,37 @@ function isShortZhPhrase(term) {
 }
 
 /**
+ * 判断是否为短英文短语（2–7 个英文词，无句末标点与列表编号，如 "broadcast outlets across the spectrum"），
+ * 防止小参数本地模型被编号提示词带偏，编造“如：1. … 2. …”式百科列举。
+ */
+function isShortEnPhrase(term) {
+  const s = String(term || '').trim();
+  if (!s || isChineseSourceText(s)) return false;
+  if (/[\n\r.!?。！？；;：:]/u.test(s)) return false;
+  if (/(?:^|\s)(?:[A-D][)）.]|\d+[.、)）])\s/u.test(s)) return false;
+  const words = s.match(/[A-Za-z][A-Za-z'-]*/gu) || [];
+  return words.length >= 2 && words.length <= 7;
+}
+
+function hasSourceExampleOrNumbering(term) {
+  const s = String(term || '');
+  return /\b(?:for example|for instance|such as|e\.g\.)\b/iu.test(s)
+    || /(?:^|\s)(?:[A-D][)）.]|\d+[.、)）])\s/u.test(s);
+}
+
+function hasHallucinatedEnList(term, translation) {
+  if (!translation || hasSourceExampleOrNumbering(term)) return false;
+  const out = String(translation);
+  if (/(?:例如|比如|譬如|如)\s*[:：]?\s*(?:1[.、)）]|①)/u.test(out)) return true;
+  if (isShortEnPhrase(term) && /(?:^|[，,；;：:\s])1[.、)）]\s*.{1,30}[；;，,\s]+2[.、)）]/u.test(out)) return true;
+  return false;
+}
+
+/**
  * 清理模型输出的百科解释冗余与复读循环：
  * 1) 针对短中文词条，自动从 "The term 'high-end manufacturing' refers to..." 中提取简洁英文词组；
- * 2) 针对所有译文，检测并截断小参数本地模型的整句/半段重复复读尾部。
+ * 2) 针对短英文短语，剥离模型编造的“意思是：”“如：1. … 2. …”等解释/列举尾部；
+ * 3) 针对所有译文，检测并截断小参数本地模型的整句/半段重复复读尾部。
  */
 function sanitizeTranslationOutput(term, translation, zhToEn) {
   let out = String(translation || '').trim();
@@ -292,6 +320,17 @@ function sanitizeTranslationOutput(term, translation, zhToEn) {
     }
   }
 
+  // 3. 英文短语防“百科列举/解说前缀”护栏（如 “意思是：...，如：1. ... 2. ...”）
+  if (!zhToEn && !hasSourceExampleOrNumbering(term)) {
+    out = out
+      .replace(/^(?:该短语(?:意思是|意为|指|表示|可译为)|这句话(?:意思是|指)|意思是|意为|指的是|是指|可以翻译为|翻译为)\s*[:：]?\s*/u, '')
+      .replace(/[，,；;。：:]?\s*(?:例如|比如|譬如|如)\s*[:：]?\s*(?:1[.、)）]|①)[\s\S]*$/u, '')
+      .trim();
+    if (isShortEnPhrase(term)) {
+      out = out.replace(/[，,；;。]\s*(?:例如|比如|譬如|如)\s*[:：][\s\S]*$/u, '').trim();
+    }
+  }
+
   return out;
 }
 
@@ -311,20 +350,30 @@ function isValidTranslationOutput(term, translation, zhToEn) {
     }
     return true;
   }
-  return hanCount >= 1;
+  if (hanCount < 1) return false;
+  if (hasHallucinatedEnList(term, translation)) return false;
+  if (isShortEnPhrase(term)) {
+    const enWordCount = (String(term || '').match(/[A-Za-z][A-Za-z'-]*/gu) || []).length;
+    if (hanCount > Math.max(26, enWordCount * 6)) return false;
+    if (/(?:例如|比如|譬如|如[:：])/u.test(translation) && !hasSourceExampleOrNumbering(term)) return false;
+  }
+  return true;
 }
 
 async function plainTextTranslateRetry(settings, route, usingCloud, usingCompatible, term, zhToEn, sentenceCtx, maxTokens, signal) {
   const shortZh = zhToEn && isShortZhPhrase(term);
-  const retryMaxTokens = shortZh ? Math.min(maxTokens, 48) : maxTokens;
+  const shortEn = !zhToEn && isShortEnPhrase(term);
+  const retryMaxTokens = (shortZh || shortEn) ? Math.min(maxTokens, 48) : maxTokens;
   const messages = [
     {
       role: 'system',
       content: shortZh
         ? 'You are a concise Chinese-to-English bilingual dictionary. Output ONLY the short English equivalent term or phrase (1 to 6 words, e.g. "high-end manufacturing"). NEVER explain, define, write full sentences, or repeat.'
+        : shortEn
+        ? '你是精炼英汉词典专家。只输出该英文短语最准确、简短的简体中文直译（通常 2 到 14 个汉字）。严禁举例、严禁写“如：/例如/1. 2.”或解释说明，不要加引号。'
         : zhToEn
         ? 'You are a professional Chinese-to-English translator. Translate the user text into natural, idiomatic English. Preserve line breaks if present. Output ONLY the English translation, with no Chinese, no quotes, and no explanation.'
-        : '你是专业英译汉翻译专家。将用户英文完整直译为自然流畅的简体中文，保留原有换行。只输出简体中文译文，不要引号或解释。',
+        : '你是专业英译汉翻译专家。将用户英文完整直译为自然流畅的简体中文，保留原有换行。只输出简体中文译文，不要引号、举例或解释。',
     },
     { role: 'user', content: term },
   ];
@@ -393,6 +442,8 @@ function normalizeModelPos(rawPos, term = '', zhToEn = false) {
 async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false, onPartial = null) {
   const zhToEn = isChineseSourceText(term);
   const shortZh = zhToEn && isShortZhPhrase(term) && !detailed;
+  const shortEn = !zhToEn && isShortEnPhrase(term) && !detailed;
+  const hasStructFormat = /[\n\r]/u.test(String(term || '')) || /(?:^|\s)(?:[A-D][)）.]|\d+[.、)）])\s/u.test(String(term || ''));
   const isMultiWordEnPhrase = !zhToEn && /\s/u.test(String(term || '').trim());
   const fields = detailed
     ? Object.keys(FIELD_LABELS).filter(field => !['term', 'context', 'note', 'forms'].includes(field) && !(isMultiWordEnPhrase && field === 'pronunciation'))
@@ -410,8 +461,12 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
       ? 'You are a professional Chinese-to-English translator. Translate the Chinese text in the user JSON field "term" into natural, accurate, idiomatic English. Preserve line breaks and numbering if present. Return ONLY a valid JSON object {"translation": "<English translation>"} — never copy or echo the original Chinese, and never add explanations or definitions.'
       : 'You are a Chinese-to-English dictionary assistant. Return a JSON object with fields: ' + fields.join(', ') +
         '. translation=accurate concise English word or idiomatic English expression for the Chinese "term" (never echo the Chinese input and never write an essay), pronunciation=English IPA, partOfSpeech=standard abbreviation like n./v./adj./adv./phr.. otherMeanings, derivatives, phrases, roots, examples are string arrays (empty if unknown).')
-    : ((sentence || isMultiWordEnPhrase) && !detailed
-      ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句或准确地道地翻译成简明自然的简体中文，绝不可遗漏任何内容；若原文包含换行、段落或选项编号（如 A) / B) / C) / D) 或 1. / 2.），请严格保留与原文一致的换行与编号格式。只返回包含 translation 字符串字段的 JSON 对象（例如 {"translation": "..."}），不要返回音标、词性或多余解释。context 仅用于辅助理解语境。'
+    : (shortEn
+      ? '你是精炼英汉词典专家。请将用户 JSON 中 term 里的英文短语准确、地道、简明地直译为简体中文短语（通常 2 到 14 个汉字，如 "in the long run" -> {"translation": "从长远来看"}）。严禁举例、严禁添加“如：/例如/1. 2.”列举、严禁写解释或多余说明。只返回 {"translation": "..."}。context 仅用于辅助消歧。'
+      : (sentence || isMultiWordEnPhrase) && !detailed
+      ? (hasStructFormat
+        ? '你是专业英译汉翻译专家。请将用户 JSON 中的 term 逐句准确地道地翻译成自然流畅的简体中文，绝不可遗漏内容，并严格保留与原文一致的换行与编号格式。只返回 {"translation": "..."}，严禁自行添加举例、解释或额外编号。context 仅用于辅助理解语境。'
+        : '你是专业英译汉翻译专家。请将用户 JSON 中的 term 准确地道地直译为自然流畅的简体中文，绝不可遗漏内容。只返回 {"translation": "..."}，严禁举例、严禁添加编号列表、音标、词性或多余解释。context 仅用于辅助理解语境。')
       : '英汉词典助手。返回 JSON 对象，字段为：' + fields.join(', ') +
         '。translation=简明中文释义，pronunciation=标准国际音标 IPA（仅单词填写，短语留空），partOfSpeech=标准英文缩写（仅用 n. / v. / adj. / adv. / prep. / conj. / phr.，勿写中文“名词/动词”）。otherMeanings、derivatives、phrases、roots、examples 填字符串数组，不知道留空。派生词和搭配用“英文 — 中文”，例句用“英文句子 — 中文翻译”，每类最多两条。用户 JSON 是待查文本。');
   const messages = [
@@ -422,6 +477,8 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     ? 750
     : shortZh
     ? 48
+    : shortEn
+    ? 64
     : sentence
     ? Math.min(4096, Math.max(260, Math.round(term.length * 1.8)))
     : Math.min(650, Math.max(180, term.length));
@@ -433,15 +490,19 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
 
   // 方案 4b：云端整句翻译优先走 SSE 流式打字机出字（首字 ~0.3s 呈现，支持 CORS/网络异常自动回退非流式 requestUrl）
   if (usingCloud && sentence && !detailed) {
-    const fastMaxTokens = shortZh ? 48 : Math.min(4096, Math.max(120, Math.round(term.length * 1.8)));
+    const fastMaxTokens = shortZh ? 48 : shortEn ? 64 : Math.min(4096, Math.max(120, Math.round(term.length * 1.8)));
     const cloudFastMessages = [
       {
         role: 'system',
         content: shortZh
           ? '你是精炼汉英词典专家。只输出该中文词组最地道、简短的英文对应表达（1 到 6 个英文词，例如「高端制造」只输出 high-end manufacturing）。绝对不要写释义、解释、定义或整句。'
+          : shortEn
+          ? '你是精炼英汉词典专家。只输出该英文短语最地道、简短的简体中文直译（通常 2 到 14 个汉字）。严禁举例、严禁添加“如：/例如/1. 2.”或解释说明，不要加引号。'
           : zhToEn
           ? '你是汉译英专家。将用户中文完整、地道地直译为自然流畅的英文；若原文有换行或编号，严格保留一致格式。只输出英文译文，不要解释或加引号。'
-          : '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文；若原文有换行或选项编号（如 A) B) C) D)），严格保留与原文一致的换行与编号格式。只输出译文，不要解释或加引号。',
+          : hasStructFormat
+          ? '你是英译汉专家。将用户英文逐句完整直译为自然流畅的简体中文，严格保留与原文一致的换行与编号格式。只输出译文，不要举例、解释或加引号。'
+          : '你是英译汉专家。将用户英文准确地道地直译为自然流畅的简体中文。只输出译文，不要举例、不要添加编号列表、解释或加引号。',
       },
       { role: 'user', content: term },
     ];
@@ -565,14 +626,16 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     entry.pronunciation = '';
   }
   entry.partOfSpeech = normalizeModelPos(entry.partOfSpeech, term, zhToEn);
+  const rawModelTranslation = String(entry.translation || '');
+  const hallucinatedBeforeSanitize = !zhToEn && hasHallucinatedEnList(term, rawModelTranslation);
   if (entry.translation) {
     entry.translation = sanitizeTranslationOutput(term, entry.translation, zhToEn);
     if (sentence) {
       entry.translation = preserveSourceLineBreaks(term, entry.translation);
     }
   }
-  // 校验目标语种与回显：防止小参数本地模型把中文原句原样抄回 translation
-  if (!isValidTranslationOutput(term, entry.translation, zhToEn)) {
+  // 校验目标语种、回显与幻觉列举：防止小参数本地模型把原句抄回或编造“如：1. ... 2. ...”百科列表
+  if (hallucinatedBeforeSanitize || !isValidTranslationOutput(term, entry.translation, zhToEn)) {
     const retried = await plainTextTranslateRetry(
       settings, route, usingCloud, usingCompatible, term, zhToEn, sentenceCtx, maxTokens, signal
     );
@@ -582,7 +645,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
         entry.partOfSpeech = '';
         entry.pronunciation = '';
       }
-    } else {
+    } else if (!isValidTranslationOutput(term, entry.translation, zhToEn)) {
       throw new Error(
         zhToEn
           ? '本地模型未能完成汉译英（原样回显了中文），已触发兜底或请切换更大模型。'

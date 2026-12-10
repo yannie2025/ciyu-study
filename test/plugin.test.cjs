@@ -2782,3 +2782,48 @@ test('ciyuDiagLog captures errors into a bounded 40-entry diagnostic ring buffer
   assert.equal(entries[entries.length - 1].message, 'boom-44');
   assert.ok(entries[0].ts && typeof entries[0].ts === 'string');
 });
+
+test('short English phrase translation blocks hallucinated numbered example lists and retries cleanly', async () => {
+  const phrase = 'broadcast outlets across the spectrum';
+  const bad = '广播覆盖范围从广到窄，如：1. 航空电视；2. 网络视频；3. 广播电台等';
+  assert.equal(runtime.isValidTranslationOutput(phrase, bad, false), false);
+  assert.equal(
+    runtime.sanitizeTranslationOutput(phrase, '意思是：各领域的广播媒体，如：1. 电视台；2. 电台', false),
+    '各领域的广播媒体'
+  );
+  assert.equal(runtime.isValidTranslationOutput(phrase, '各领域的广播媒体', false), true);
+
+  let calls = 0;
+  const payloads = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', chunk => { body += chunk; });
+    req.on('end', () => {
+      calls += 1;
+      payloads.push(JSON.parse(body || '{}'));
+      const content = calls === 1
+        ? JSON.stringify({ translation: bad })
+        : '各立场的广播媒体';
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: { content } }));
+    });
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const port = server.address().port;
+    const entry = await runtime.translateWithModel(
+      { model: 'qwen2.5:1.5b', port, baseUrl: '', inference: null },
+      phrase,
+      '',
+      new AbortController().signal,
+      false,
+      true
+    );
+    assert.equal(calls, 2, 'Hallucinated numbered list on short English phrase must trigger concise retry');
+    assert.equal(entry.translation, '各立场的广播媒体');
+    assert.ok(!/1\.\s*\/\s*2\./.test(payloads[0].messages[0].content), 'Short English phrase prompt must not prime numbered lists');
+    assert.ok(payloads[0].options.num_predict <= 64, 'Short English phrase max tokens must be tightly bounded');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});

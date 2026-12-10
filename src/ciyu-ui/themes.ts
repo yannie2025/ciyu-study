@@ -1,17 +1,12 @@
 /**
- * 词屿 (Ciyu) — 开源配色方案与自定义配色引擎
- * 收录多套经典 MIT / 开源社区配色方案：
- * - Catppuccin (Latte / Mocha) — github.com/catppuccin/catppuccin (MIT)
- * - Nord — github.com/nordtheme/nord (MIT)
- * - Rosé Pine (Dawn / Main) — github.com/rose-pine/rose-pine (MIT)
- * - Everforest (Light / Dark) — github.com/sainnhe/everforest (MIT)
- * - Solarized Light — github.com/altercation/solarized (MIT)
- * 并支持用户任意自定义 4 项核心色值（强调色 / 背景色 / 卡片色 / 正文色），自动推算可读对比度与玻璃质感派生变量。
+ * 词屿 (Ciyu) — Apple Liquid Glass 主题与自定义配色引擎
+ * 收敛为三套高质感主视觉：Apple 黑白玻璃（自动 / 浅白 / 深黑）、跟随 Obsidian 原生主题、4 色自由调色。
+ * 历史已下线的实验皮肤 ID 自动平滑回落至 Apple 浅白 / 深黑，零报错零白屏。
  */
 
 import type { CiyuColorThemeId, CiyuCustomThemeColors } from './types';
 
-export type CiyuUiStyleId = 'apple' | 'geist' | 'editorial' | 'powershell' | 'primer';
+export type CiyuUiStyleId = 'apple';
 
 export interface CiyuColorThemePreset {
   id: CiyuColorThemeId;
@@ -29,6 +24,23 @@ export const DEFAULT_CUSTOM_THEME: CiyuCustomThemeColors = {
   surfaceBg: '#ffffff',
   textPrimary: '#1c1c1e',
 };
+
+const RETIRED_DARK_THEME_IDS = new Set([
+  'pure-black',
+  'oyaishi-ink',
+  'powershell-classic',
+  'powershell-7',
+  'powershell-campbell',
+  'powershell-onehalf',
+  'primer-dark',
+]);
+
+const RETIRED_LIGHT_THEME_IDS = new Set([
+  'pure-white',
+  'oyaishi-silk',
+  'powershell-ise',
+  'primer-light',
+]);
 
 export const CIYU_COLOR_THEMES: ReadonlyArray<CiyuColorThemePreset> = [
   {
@@ -71,160 +83,6 @@ export const CIYU_COLOR_THEMES: ReadonlyArray<CiyuColorThemePreset> = [
       canvasBg: '#16171a',
       surfaceBg: '#1f2125',
       textPrimary: '#e4e6eb',
-    },
-  },
-  {
-    id: 'pure-white',
-    name: 'Geist 极简纯白',
-    tag: 'Vercel 黑白',
-    source: 'Geist / shadcn',
-    uiStyle: 'geist',
-    isDark: false,
-    colors: {
-      accent: '#111111',
-      canvasBg: '#fafafa',
-      surfaceBg: '#ffffff',
-      textPrimary: '#0a0a0a',
-    },
-  },
-  {
-    id: 'pure-black',
-    name: 'Linear 极简纯黑',
-    tag: 'Linear 黑白',
-    source: 'Linear / Geist',
-    uiStyle: 'geist',
-    isDark: true,
-    colors: {
-      accent: '#fafafa',
-      canvasBg: '#09090b',
-      surfaceBg: '#121215',
-      textPrimary: '#f4f4f5',
-    },
-  },
-  {
-    id: 'oyaishi-silk',
-    name: 'Oyaishi 墨韵浅纸',
-    tag: '纸墨排版',
-    source: 'Oyaishi / Baseline',
-    uiStyle: 'editorial',
-    isDark: false,
-    colors: {
-      accent: '#2d2a26',
-      canvasBg: '#f6f4ef',
-      surfaceBg: '#fffefb',
-      textPrimary: '#24211e',
-    },
-  },
-  {
-    id: 'oyaishi-ink',
-    name: 'Oyaishi 墨夜深灰',
-    tag: '纸墨深色',
-    source: 'Oyaishi / Baseline',
-    uiStyle: 'editorial',
-    isDark: true,
-    colors: {
-      accent: '#d6cab6',
-      canvasBg: '#1b1a18',
-      surfaceBg: '#242220',
-      textPrimary: '#ebe6dc',
-    },
-  },
-  {
-    id: 'powershell-classic',
-    name: 'PowerShell 经典蓝',
-    tag: 'Fluent 2 终端',
-    source: 'Windows Terminal',
-    uiStyle: 'powershell',
-    isDark: true,
-    colors: {
-      accent: '#61d6d6',
-      canvasBg: '#012456',
-      surfaceBg: '#07326e',
-      textPrimary: '#eeedf0',
-    },
-  },
-  {
-    id: 'powershell-7',
-    name: 'PowerShell 7 现代黑',
-    tag: 'Fluent 2 终端',
-    source: 'PowerShell 7',
-    uiStyle: 'powershell',
-    isDark: true,
-    colors: {
-      accent: '#3b78ff',
-      canvasBg: '#0c0c0c',
-      surfaceBg: '#171923',
-      textPrimary: '#d8dee9',
-    },
-  },
-  {
-    id: 'powershell-ise',
-    name: 'PowerShell ISE 浅蓝',
-    tag: 'ISE 浅终端',
-    source: 'PowerShell ISE',
-    uiStyle: 'powershell',
-    isDark: false,
-    colors: {
-      accent: '#012456',
-      canvasBg: '#f2f5fa',
-      surfaceBg: '#ffffff',
-      textPrimary: '#10203a',
-    },
-  },
-  {
-    id: 'powershell-campbell',
-    name: 'Campbell 终端绿',
-    tag: 'Win Terminal',
-    source: 'Campbell',
-    uiStyle: 'powershell',
-    isDark: true,
-    colors: {
-      accent: '#16c60c',
-      canvasBg: '#0c0c0c',
-      surfaceBg: '#181818',
-      textPrimary: '#f2f2f2',
-    },
-  },
-  {
-    id: 'powershell-onehalf',
-    name: 'One Half 终端灰',
-    tag: 'Win Terminal',
-    source: 'One Half Dark',
-    uiStyle: 'powershell',
-    isDark: true,
-    colors: {
-      accent: '#61afef',
-      canvasBg: '#282c34',
-      surfaceBg: '#313640',
-      textPrimary: '#dcdfe4',
-    },
-  },
-  {
-    id: 'primer-light',
-    name: 'GitHub Primer 浅色',
-    tag: '工作台浅色',
-    source: 'Primer / Radix',
-    uiStyle: 'primer',
-    isDark: false,
-    colors: {
-      accent: '#0969da',
-      canvasBg: '#f6f8fa',
-      surfaceBg: '#ffffff',
-      textPrimary: '#1f2328',
-    },
-  },
-  {
-    id: 'primer-dark',
-    name: 'GitHub Primer 深色',
-    tag: '工作台深色',
-    source: 'Primer / Radix',
-    uiStyle: 'primer',
-    isDark: true,
-    colors: {
-      accent: '#58a6ff',
-      canvasBg: '#0d1117',
-      surfaceBg: '#161b22',
-      textPrimary: '#e6edf3',
     },
   },
   {
@@ -324,10 +182,15 @@ function relativeLuminance(hex: string): number {
 }
 
 export function resolveThemeColors(
-  themeId: CiyuColorThemeId | undefined,
+  themeId: CiyuColorThemeId | string | undefined,
   customColors?: Partial<CiyuCustomThemeColors>
 ): { isDark: boolean; colors: CiyuCustomThemeColors } | null {
-  const id = themeId || 'system';
+  const rawId = themeId || 'system';
+  const id = RETIRED_DARK_THEME_IDS.has(rawId)
+    ? 'apple-dark'
+    : RETIRED_LIGHT_THEME_IDS.has(rawId)
+      ? 'apple-light'
+      : rawId;
   if (id === 'system') return null;
   if (id === 'custom') {
     const colors: CiyuCustomThemeColors = {
@@ -351,12 +214,11 @@ export function resolveThemeColors(
 
 export function applyColorTheme(
   root: HTMLElement,
-  themeId?: CiyuColorThemeId,
+  themeId?: CiyuColorThemeId | string,
   customColors?: Partial<CiyuCustomThemeColors>
 ): void {
   const id = themeId || 'system';
-  const matchedPreset = CIYU_COLOR_THEMES.find((t) => t.id === id);
-  root.setAttribute('data-ui-style', matchedPreset?.uiStyle ?? 'apple');
+  root.setAttribute('data-ui-style', 'apple');
 
   // 原生融合 Obsidian 主题：自动继承当前库的强调色、文字与画布变量（Minimal / Things / Catppuccin 等零违和）
   if (id === 'obsidian') {

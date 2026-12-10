@@ -51,10 +51,10 @@ const CET4_CATALOG = ['202606', '202512', '202506', '202412', '202406', '202312'
 const ALL_EXAM_CATALOG = [...CET6_CATALOG, ...CET4_CATALOG];
 
 // 权威第 3 套共享听力映射表（唯一真相源：消除硬编码 -1 / -2 导致的音题错位）
-// 四级 2024-12 卷三、2025-12 卷三共享第 2 套听力；其余卷三均共享同考次第 1 套听力
+// 六级 2025-12 卷三、四级 2024-12 卷三与 2025-12 卷三共享第 2 套听力；其余卷三均共享同考次第 1 套听力
 const EXAM_SHARED_LISTENING_SOURCE = {
   '202606-3': '202606-1',
-  '202512-3': '202512-1',
+  '202512-3': '202512-2',
   '202506-3': '202506-1',
   '202412-3': '202412-1',
   '202406-3': '202406-1',
@@ -712,6 +712,36 @@ class Cet6StudyController {
     return loading;
   }
 
+  indexPaperSearchKeywords(papersMap) {
+    if (!papersMap || typeof papersMap !== 'object') return;
+    this._paperSearchKeywords ??= new Map();
+    for (const [id, raw] of Object.entries(papersMap)) {
+      if (!raw || typeof raw !== 'object') continue;
+      const parts = [
+        raw.writing?.prompt?.slice(0, 180) || '',
+        raw.bankedCloze?.paragraphsWithBlanks?.[0]?.slice(0, 140) || '',
+        raw.matching?.title || '',
+        raw.matching?.paragraphs?.[0]?.text?.slice(0, 120) || '',
+        raw.carefulReading?.passages?.[0]?.paragraphs?.[0]?.slice(0, 100) || '',
+        raw.carefulReading?.passages?.[1]?.paragraphs?.[0]?.slice(0, 100) || '',
+        raw.translation?.sourceZh?.slice(0, 90) || '',
+      ];
+      const text = parts.filter(Boolean).join(' ').replace(/\s+/gu, ' ').trim();
+      if (text) this._paperSearchKeywords.set(id, text);
+    }
+  }
+
+  paperSearchKeywordsFor(paperId) {
+    const cached = this._paperSearchKeywords?.get(paperId);
+    if (cached) return cached;
+    const doc = this.docCache?.get(paperId);
+    if (doc) {
+      this.indexPaperSearchKeywords({ [paperId]: doc });
+      return this._paperSearchKeywords?.get(paperId) || '';
+    }
+    return '';
+  }
+
   async loadBundledOfficialPapers(level = 'cet6') {
     const key = level === 'cet4' ? 'cet4' : 'cet6';
     if (this.bundledOfficialPapersCache.has(key)) return this.bundledOfficialPapersCache.get(key);
@@ -728,18 +758,32 @@ class Cet6StudyController {
             if (bin && bin.byteLength > 0) {
               const text = await gunzipBytesToUtf8(bin);
               const parsed = JSON.parse(text);
-              if (parsed && typeof parsed === 'object') return parsed.papers || parsed;
+              if (parsed && typeof parsed === 'object') {
+                const papersMap = parsed.papers || parsed;
+                this.indexPaperSearchKeywords(papersMap);
+                return papersMap;
+              }
             }
-          } catch {}
+          } catch (err) {
+            ciyuDiagLog(`officialPapers:gz:${key}`, err);
+          }
         }
         if (typeof adapter.read === 'function') {
           try {
             const text = await adapter.read(jsonPath);
             const parsed = JSON.parse(text);
-            if (parsed && typeof parsed === 'object') return parsed.papers || parsed;
-          } catch {}
+            if (parsed && typeof parsed === 'object') {
+              const papersMap = parsed.papers || parsed;
+              this.indexPaperSearchKeywords(papersMap);
+              return papersMap;
+            }
+          } catch (err) {
+            ciyuDiagLog(`officialPapers:json:${key}`, err);
+          }
         }
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog(`officialPapers:load:${key}`, err);
+      }
       return {};
     })();
     this.bundledOfficialPapersCache.set(key, loading);
@@ -1146,6 +1190,17 @@ class Cet6StudyController {
   }
 
   sessionsProps() {
+    this._paperSearchKeywordsWarmed ??= new Set();
+    if (!this._paperSearchKeywordsWarmed.has(this.examLevel)) {
+      this._paperSearchKeywordsWarmed.add(this.examLevel);
+      void this.loadBundledOfficialPapers(this.examLevel)
+        .then(map => {
+          if (map && Object.keys(map).length > 0 && !this.plugin.lifecycle?.signal?.aborted) {
+            this.notify();
+          }
+        })
+        .catch(err => ciyuDiagLog('bank:warmSearchKeywords', err));
+    }
     const grouped = new Map();
     for (const paper of this.activeCatalog()) {
       if (!grouped.has(paper.sessionId)) {
@@ -1181,6 +1236,7 @@ class Cet6StudyController {
         audioFilePath: offlineAudio ? this.audioPathFor(paper) : undefined,
         sharedListeningWithId: sharedListeningSourceId(paper) || undefined,
         sourceUrl: paper.url,
+        searchKeywords: this.paperSearchKeywordsFor(paper.id) || undefined,
         errorMessage: err,
       });
     }
@@ -4895,16 +4951,16 @@ class CiyuCet6WorkspaceView extends ItemView {
     const mistakeCount = ctrl.mistakes().length;
     const examLevel = ctrl.examLevel === 'cet4' ? '四级' : '六级';
     const tabs = [
-      ['bank', '题库'],
-      ['index', '索引'],
+      ['bank', '选卷'],
       ['paper', '原卷'],
       ['listening', '听力'],
       ['mistakes', mistakeCount ? `错题 ${mistakeCount}` : '错题'],
     ];
-    let activeIdx = tabs.findIndex(([id]) => ctrl.subView === id);
+    const effectiveSubView = ctrl.subView === 'index' ? 'bank' : ctrl.subView;
+    let activeIdx = tabs.findIndex(([id]) => effectiveSubView === id);
     if (activeIdx < 0) activeIdx = 0;
 
-    const headerSig = `${ctrl.subView}::${mistakeCount}::${examLevel}`;
+    const headerSig = `${effectiveSubView}::${mistakeCount}::${examLevel}`;
     if (!this._wideNavHost || !this._wideNavHost.isConnected) {
       this._lastHeaderSig = headerSig;
       this._wideLensHandle?.destroy?.();
@@ -4973,7 +5029,7 @@ class CiyuCet6WorkspaceView extends ItemView {
       this._wideLensHandle?.setActive?.(activeIdx);
     }
 
-    const activeView = ctrl.subView;
+    const activeView = effectiveSubView;
     if (activeView === 'bank') {
       if (!this.bankHandle) {
         this.bankHandle = CiyuUI.createExamBankView(ctrl.examBankProps(), ctrl.examBankCallbacks());
@@ -4981,7 +5037,7 @@ class CiyuCet6WorkspaceView extends ItemView {
       } else {
         this.bankHandle.update(ctrl.examBankProps());
       }
-    } else if (activeView === 'index' || activeView === 'paper') {
+    } else if (activeView === 'paper') {
       if (!this.workspaceHandle) {
         this.workspaceHandle = CiyuUI.createExamWorkspaceView(ctrl.examWorkspaceProps(true), ctrl.examWorkspaceCallbacks(true));
         this.body.appendChild(this.workspaceHandle.element);
@@ -5005,7 +5061,7 @@ class CiyuCet6WorkspaceView extends ItemView {
     }
 
     if (this.bankHandle) this.bankHandle.element.hidden = activeView !== 'bank';
-    if (this.workspaceHandle) this.workspaceHandle.element.hidden = activeView !== 'index' && activeView !== 'paper';
+    if (this.workspaceHandle) this.workspaceHandle.element.hidden = activeView !== 'paper';
     if (this.listeningHandle) this.listeningHandle.element.hidden = activeView !== 'listening';
     if (this.mistakesHandle) this.mistakesHandle.element.hidden = activeView !== 'mistakes';
   }

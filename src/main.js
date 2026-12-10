@@ -231,6 +231,35 @@ module.exports = class CiyuPlugin extends Plugin {
       '打开词屿',
       () => this.showStudy('lookup').catch(reportError)
     );
+    if (!detectPlatform().isMobile && typeof this.addStatusBarItem === 'function') {
+      const sb = this.addStatusBarItem();
+      sb.classList.add('ciyu-status-bar-item', 'mod-clickable');
+      sb.setAttribute('role', 'button');
+      sb.setAttribute('tabindex', '0');
+      const openFromStatusBar = () => {
+        const hub = this.computeTodayHub();
+        if (hub.dueVocabCount > 0 || hub.streakAtRisk) {
+          this.showStudy('review').catch(reportError);
+        } else if (hub.dueMistakeCount > 0 && this.cet6Controller) {
+          this.cet6Controller.subView = 'mistakes';
+          this.showStudy('exams').catch(reportError);
+        } else {
+          this.showStudy('lookup').catch(reportError);
+        }
+      };
+      sb.addEventListener('click', openFromStatusBar);
+      sb.addEventListener('keydown', event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          openFromStatusBar();
+        }
+      });
+      this.statusBarEl = sb;
+      this.updateStatusBar();
+      if (typeof this.registerInterval === 'function') {
+        this.registerInterval(window.setInterval(() => this.updateStatusBar(), 5 * 60 * 1000));
+      }
+    }
     this.addCommand({
       id: 'lookup', name: '搜词翻译', callback: () => this.lookup({ view: this.noteView() }),
     });
@@ -555,6 +584,12 @@ module.exports = class CiyuPlugin extends Plugin {
     if (parsed && Array.isArray(parsed.entries)) {
       for (const item of parsed.entries.slice(-300)) {
         if (item?.k && item?.v) {
+          const cachedTerm = item.v?.term || '';
+          const cachedTrans = item.v?.translation || '';
+          if (cachedTerm && cachedTrans && typeof isValidTranslationOutput === 'function') {
+            const zhToEn = typeof isChineseSourceText === 'function' ? isChineseSourceText(cachedTerm) : false;
+            if (!isValidTranslationOutput(cachedTerm, cachedTrans, zhToEn)) continue;
+          }
           this.modelCache.set(item.k, item.v);
         }
       }
@@ -663,9 +698,21 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     }
 
-    const dailyGoalWords = 10;
-    const vocabProgress = Math.min(1, (todayCollectedCount + todayReviewedCount) / dailyGoalWords);
+    const dailyGoalWords = Math.max(5, Math.min(100, Number(this.settings?.dailyGoalWords) || 10));
+    const todayActivity = todayCollectedCount + todayReviewedCount;
+    const vocabProgress = Math.min(1, todayActivity / dailyGoalWords);
     const ringPct = Math.round(vocabProgress * 100);
+    const streakAtRisk = streakDays >= 2 && todayActivity === 0;
+
+    let examDaysLeft;
+    const targetDateStr = clean(this.settings?.examTargetDate || '', 20);
+    if (targetDateStr) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(targetDateStr);
+      if (m) {
+        const daysLeft = Math.ceil((new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime() - now) / 86_400_000);
+        if (daysLeft > 0) examDaysLeft = daysLeft;
+      }
+    }
 
     return {
       ringPct,
@@ -676,8 +723,108 @@ module.exports = class CiyuPlugin extends Plugin {
       dueVocabEtaMin,
       dueMistakeCount,
       streakDays,
+      streakAtRisk,
+      examDaysLeft,
       resumeExam,
     };
+  }
+
+  /**
+   * 桌面端 Obsidian 底部状态栏静音脉搏（待复习 / 保连胜 / 今日已清）
+   */
+  updateStatusBar() {
+    const sb = this.statusBarEl;
+    if (!sb) return;
+    if (this.settings?.showStatusBarReminder === false) {
+      sb.hidden = true;
+      return;
+    }
+    sb.hidden = false;
+    const hub = this.computeTodayHub();
+    const todayDone = hub.todayCollectedCount + hub.todayReviewedCount;
+    let label = '词屿';
+    let state = 'idle';
+    if (hub.streakAtRisk && hub.dueVocabCount > 0) {
+      label = `词屿 · 待复习 ${hub.dueVocabCount} · 保 ${hub.streakDays} 天连胜`;
+      state = 'streak';
+    } else if (hub.dueVocabCount > 0) {
+      label = `词屿 · 待复习 ${hub.dueVocabCount}`;
+      state = 'due';
+    } else if (hub.streakAtRisk) {
+      label = `词屿 · 刷 1 词保 ${hub.streakDays} 天连胜`;
+      state = 'streak';
+    } else if (hub.dueMistakeCount > 0) {
+      label = `词屿 · 错题 ${hub.dueMistakeCount}`;
+      state = 'due';
+    } else if (todayDone > 0) {
+      label = `词屿 ✓ 今日 ${todayDone}/${hub.dailyGoalWords}${hub.streakDays > 0 ? ` · ${hub.streakDays}天` : ''}`;
+      state = 'clear';
+    }
+    sb.textContent = label;
+    sb.dataset.state = state;
+    const tipParts = [
+      `今日收词 ${hub.todayCollectedCount} · 复习 ${hub.todayReviewedCount}（目标 ${hub.dailyGoalWords}）`,
+    ];
+    if (hub.streakDays > 0) tipParts.push(`连续 ${hub.streakDays} 天`);
+    if (hub.examDaysLeft) tipParts.push(`距考期 ${hub.examDaysLeft} 天`);
+    tipParts.push(hub.dueVocabCount > 0 ? '点击直达今日复习' : '点击打开词屿');
+    sb.setAttribute('aria-label', tipParts.join(' · '));
+    sb.title = tipParts.join(' · ');
+  }
+
+  /**
+   * 每日首次闭合学习环（达到 dailyGoalWords）时触发一次轻庆祝提示，绝不重复打扰
+   */
+  maybeCelebrateDailyGoal() {
+    const hub = this.computeTodayHub();
+    const todayDone = hub.todayCollectedCount + hub.todayReviewedCount;
+    if (todayDone < hub.dailyGoalWords) return false;
+    const todayStr = localDay();
+    let celebratedDay = this._lastGoalCelebratedDay || '';
+    if (!celebratedDay) {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          celebratedDay = localStorage.getItem('ciyu-goal-celebrated-day') || '';
+        }
+      } catch {}
+    }
+    if (celebratedDay === todayStr) return false;
+    this._lastGoalCelebratedDay = todayStr;
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('ciyu-goal-celebrated-day', todayStr);
+      }
+    } catch {}
+    const streakText = hub.streakDays > 0 ? ` · 连续第 ${hub.streakDays} 天打卡` : '';
+    const msg = `今日学习环已闭合（${todayDone}/${hub.dailyGoalWords}）${streakText}！`;
+    if (typeof document !== 'undefined' && typeof CiyuUI?.showCiyuToast === 'function') {
+      CiyuUI.showCiyuToast(msg, { tone: 'success', durationMs: 3600 });
+    } else {
+      new Notice(msg, 3600);
+    }
+    return true;
+  }
+
+  /**
+   * 抢先热身：按 FSRS 遗忘风险（低可提取性 / 最快到期 / 低稳定度）挑出最多 limit 词，无到期词也能随时开刷
+   */
+  pickWarmupCards(limit = 5) {
+    const now = Date.now();
+    const list = Array.isArray(this.cards) ? this.cards : [];
+    if (!list.length) return [];
+    const scored = list.map(card => {
+      const metrics = typeof cardMemoryMetrics === 'function' ? cardMemoryMetrics(card, now) : { retrievability: null, stability: 1 };
+      const retr = metrics.retrievability === null ? 0.85 : metrics.retrievability;
+      const stab = Number(metrics.stability || 0);
+      const dueDelta = Number(card.due || now) - now;
+      return { card, retr, stab, dueDelta };
+    });
+    scored.sort((a, b) => {
+      if (Math.abs(a.retr - b.retr) > 0.03) return a.retr - b.retr;
+      if (a.dueDelta !== b.dueDelta) return a.dueDelta - b.dueDelta;
+      return a.stab - b.stab;
+    });
+    return scored.slice(0, Math.max(1, limit)).map(item => item.card);
   }
 
   /**
@@ -700,6 +847,7 @@ module.exports = class CiyuPlugin extends Plugin {
     if (panels.includes('settings')) this.refreshWideCet6Views();
     if (panels.includes('dictionaries')) this.modelUi?.notify?.();
     if (panels.includes('lookup') || panels.includes('settings')) this.selectionPopup?.render();
+    this.updateStatusBar();
   }
 
   refreshWideCet6Views() {

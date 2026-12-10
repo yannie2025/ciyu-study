@@ -286,46 +286,37 @@ export function createResultCard(
         });
       }
 
-      if (callbacks.onQuickCollect || callbacks.onSaveToToday || callbacks.onAddToVocabulary) {
+      if (callbacks.onInsertToNote || callbacks.onOpenTargetNote || callbacks.onAddToVocabulary) {
         menuItems.push({ type: 'separator' });
-        if (callbacks.onQuickCollect) {
-          const collectedBoth = Boolean(entry.inVocabulary) && archivedToday;
+        if (callbacks.onInsertToNote) {
+          const targetDisplay = targetNotePath
+            ? targetNotePath.split('/').pop()?.replace(/\.md$/i, '') || targetNotePath
+            : '选择笔记';
           menuItems.push({
-            label: collectedBoth ? '已双收（生词本 + 今日归档）' : '一键双收（生词本 + 归档今日）',
-            subtitle: '同时加入间隔复习生词本并写入今日归档',
-            icon: collectedBoth ? 'bookmark-check' : 'sparkles',
-            checked: collectedBoth,
-            onSelect: () => {
-              optimisticVocabId = entry.id;
-              optimisticArchivedId = entry.id;
-              render();
-              callbacks.onQuickCollect?.(entry);
-            },
+            label: targetNotePath ? `写入笔记 · ${targetDisplay}` : '写入到指定笔记',
+            subtitle: targetNotePath || '选择要插入释义的 Obsidian 笔记',
+            icon: 'file-plus',
+            onSelect: () => callbacks.onInsertToNote?.(entry, targetNotePath),
+          });
+        }
+        if (callbacks.onOpenTargetNote && targetNotePath) {
+          menuItems.push({
+            label: '更换插入目标笔记',
+            subtitle: targetNotePath,
+            icon: 'file-text',
+            onSelect: () => callbacks.onOpenTargetNote?.(targetNotePath),
           });
         }
         if (callbacks.onAddToVocabulary) {
           menuItems.push({
-            label: entry.inVocabulary ? '已在生词本中' : '加入生词本',
-            subtitle: '单独加入间隔复习牌组',
+            label: entry.inVocabulary ? '已在生词本中' : '仅加入生词本复习',
+            subtitle: '不写入今日归档，单独加入 FSRS 间隔复习',
             icon: entry.inVocabulary ? 'bookmark-check' : 'bookmark',
             checked: Boolean(entry.inVocabulary),
             onSelect: () => {
               optimisticVocabId = entry.id;
               render();
               callbacks.onAddToVocabulary?.(entry);
-            },
-          });
-        }
-        if (callbacks.onSaveToToday) {
-          menuItems.push({
-            label: archivedToday ? '更新今日归档词块' : '归档到今日',
-            subtitle: '写入今日归档 Markdown 笔记',
-            icon: archivedToday ? 'calendar-check' : 'calendar-plus',
-            checked: archivedToday,
-            onSelect: () => {
-              optimisticArchivedId = entry.id;
-              render();
-              callbacks.onSaveToToday?.(entry);
             },
           });
         }
@@ -350,6 +341,30 @@ export function createResultCard(
 
       toggleAppleMenu(moreBtn, menuItems, { align: 'right', minWidth: 224, ariaLabel: '词条更多操作' });
     });
+    const inVocabVisual = Boolean(entry.inVocabulary || optimisticVocabId === entry.id);
+    const justVocabPop = !isFreshEntry && inVocabVisual && !prevInVocabulary;
+    prevInVocabulary = inVocabVisual;
+
+    const vocabIconBtn = el(
+      'button',
+      inVocabVisual
+        ? justVocabPop
+          ? 'ciyu-icon-btn ciyu-icon-btn--accent ciyu-motion-confirm-pop'
+          : 'ciyu-icon-btn ciyu-icon-btn--accent'
+        : 'ciyu-icon-btn'
+    );
+    vocabIconBtn.type = 'button';
+    vocabIconBtn.disabled = inVocabVisual;
+    vocabIconBtn.setAttribute('aria-pressed', String(inVocabVisual));
+    vocabIconBtn.setAttribute('aria-label', inVocabVisual ? '已在生词本中' : '加入生词本');
+    vocabIconBtn.title = inVocabVisual ? '已在生词本中（参与 FSRS 间隔复习）' : '单独加入生词本复习';
+    vocabIconBtn.appendChild(createIcon(inVocabVisual ? 'bookmark-check' : 'bookmark', 'sm'));
+    vocabIconBtn.addEventListener('click', () => {
+      optimisticVocabId = entry.id;
+      render();
+      callbacks.onAddToVocabulary?.(entry);
+    });
+
     const archivedDone = archivedToday && !hasPendingUpdates;
     const justArchivedPop = !isFreshEntry && archivedDone && !prevArchivedToday;
     prevArchivedToday = archivedDone;
@@ -374,7 +389,7 @@ export function createResultCard(
     headArchiveBtn.setAttribute('aria-pressed', String(archivedDone));
     headArchiveBtn.title = archivedDone
       ? '已写入今日归档（勾选词根或可数性模块后可点击更新）'
-      : '将当前词条一键写入今日归档';
+      : '写入今日归档（默认同步加入生词本间隔复习）';
     headArchiveBtn.append(
       createIcon(archivedDone ? 'calendar-check' : 'calendar-plus', 'sm'),
       el('span', undefined, archiveLabel)
@@ -385,7 +400,7 @@ export function createResultCard(
       callbacks.onSaveToToday?.(entry);
     });
 
-    tools.append(moreBtn, headArchiveBtn);
+    tools.append(vocabIconBtn, moreBtn, headArchiveBtn);
 
     header.append(titleWrap, tools);
     reading.appendChild(header);
@@ -1290,73 +1305,6 @@ export function createResultCard(
       reading.appendChild(metaFoot);
     }
     root.appendChild(reading);
-
-    // 2. 极简苹果底部常驻吸底操作条：显式「归档今日」主按钮 + 「生词本」+「写入笔记」
-    const actionBar = el(
-      'footer',
-      props.compact
-        ? 'ciyu-apple-result-footer ciyu-apple-result-footer--compact'
-        : 'ciyu-apple-result-footer ciyu-apple-result-footer--sticky'
-    );
-    actionBar.setAttribute('role', 'toolbar');
-
-    const targetRow = el('div', 'ciyu-target-file');
-    const targetDisplay = targetNotePath
-      ? targetNotePath.split('/').pop()?.replace(/\.md$/i, '') || targetNotePath
-      : '选择笔记';
-    const targetBtn = el('button', 'ciyu-target-file-link');
-    targetBtn.type = 'button';
-    targetBtn.title = targetNotePath
-      ? `插入目标：${targetNotePath}（点击更换）`
-      : '选择或更换插入笔记';
-    targetBtn.setAttribute('aria-label', targetNotePath ? `更换插入笔记（当前：${targetDisplay}）` : '选择插入笔记');
-    targetBtn.appendChild(createIcon('file-text', 'sm'));
-    targetBtn.appendChild(el('span', 'ciyu-target-file-prefix', '写入'));
-    targetBtn.appendChild(el('span', 'ciyu-target-file-path', targetDisplay));
-    targetBtn.addEventListener('click', () =>
-      callbacks.onOpenTargetNote?.(targetNotePath)
-    );
-    targetRow.appendChild(targetBtn);
-
-    const actionRow = el('div', 'ciyu-action-row ciyu-apple-action-row');
-
-    const inVocabVisual = Boolean(entry.inVocabulary || optimisticVocabId === entry.id);
-    const justVocabPop = !isFreshEntry && inVocabVisual && !prevInVocabulary;
-    prevInVocabulary = inVocabVisual;
-
-    const vocabBtn = el(
-      'button',
-      inVocabVisual
-        ? justVocabPop
-          ? 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved ciyu-motion-confirm-pop'
-          : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved'
-        : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary-flex'
-    );
-    vocabBtn.type = 'button';
-    vocabBtn.disabled = inVocabVisual;
-    vocabBtn.setAttribute('aria-pressed', String(inVocabVisual));
-    vocabBtn.title = inVocabVisual ? '已在生词本中' : '加入生词本（参与间隔复习）';
-    vocabBtn.append(
-      createIcon(inVocabVisual ? 'bookmark-check' : 'bookmark', 'sm'),
-      el('span', undefined, inVocabVisual ? '已在生词本' : '加入生词本')
-    );
-    vocabBtn.addEventListener('click', () => {
-      optimisticVocabId = entry.id;
-      render();
-      callbacks.onAddToVocabulary?.(entry);
-    });
-
-    const insertBtn = el('button', 'ciyu-apple-text-btn');
-    insertBtn.type = 'button';
-    insertBtn.appendChild(createIcon('file-plus', 'sm'));
-    insertBtn.appendChild(el('span', undefined, targetNotePath ? '写入笔记' : '选择笔记'));
-    insertBtn.addEventListener('click', () =>
-      callbacks.onInsertToNote?.(entry, targetNotePath)
-    );
-
-    actionRow.append(vocabBtn, insertBtn);
-    actionBar.append(targetRow, actionRow);
-    root.appendChild(actionBar);
   }
 
   render();

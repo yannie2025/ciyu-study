@@ -233,16 +233,6 @@
   border-color: rgba(48, 209, 88, 0.32);
 }
 
-.ciyu-ui.ciyu-ui .ciyu-apple-action-row .ciyu-action-btn--secondary-flex {
-  flex: 1 1 auto;
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 560;
-  white-space: nowrap;
-}
-
 @container ciyu-root (max-width: 340px) {
   .ciyu-ui .ciyu-headword {
     font-size: 19px;
@@ -637,27 +627,6 @@
   white-space: nowrap;
   font-family: var(--ciyu-font-mono);
   font-size: 11px;
-}
-
-.ciyu-ui .ciyu-action-row {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.ciyu-ui .ciyu-action-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-height: 32px;
-  padding: 0 8px;
-  border-radius: var(--ciyu-radius-pill);
-  font-size: 12px;
-  font-weight: 550;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 /* ==========================================================================

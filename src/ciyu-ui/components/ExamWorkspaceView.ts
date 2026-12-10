@@ -379,8 +379,11 @@ export function createExamWorkspaceView(
     const left = el('div', 'ciyu-apple-subbar-left');
     const backIdx = el('button', 'ciyu-nav-back-btn');
     backIdx.type = 'button';
-    backIdx.append(createIcon('arrow-left', 'sm'), el('span', undefined, '索引'));
-    backIdx.addEventListener('click', () => callbacks.onChangeMode?.('index'));
+    backIdx.append(createIcon('arrow-left', 'sm'), el('span', undefined, '选卷'));
+    backIdx.addEventListener('click', () => {
+      if (callbacks.onBackToBank) callbacks.onBackToBank();
+      else callbacks.onChangeMode?.('index');
+    });
     left.append(backIdx, el('strong', 'ciyu-apple-paper-head-title', paper.title));
 
     const right = el('div', 'ciyu-apple-subbar-right');

@@ -1306,7 +1306,6 @@ export function createCiyuSidebar(
           examSubNav.replaceChildren();
           const items: Array<{ id: ExamSubViewId; label: string }> = [
             { id: 'bank', label: '选卷' },
-            { id: 'index', label: '索引' },
             { id: 'paper', label: '做题' },
             { id: 'listening', label: '精听' },
             {
@@ -1314,11 +1313,12 @@ export function createCiyuSidebar(
               label: mistakeTotal > 0 ? `错题 ${mistakeTotal}` : '错题',
             },
           ];
+          const normalizedSub = subView === 'index' ? 'bank' : subView;
           const track = el('div', 'ciyu-exam-subnav-track');
           const subBtns: HTMLButtonElement[] = [];
           let activeSubIdx = 0;
           items.forEach((it, idx) => {
-            const isCurrent = subView === it.id;
+            const isCurrent = normalizedSub === it.id;
             if (isCurrent) activeSubIdx = idx;
             const btn = el(
               'button',
@@ -1345,7 +1345,8 @@ export function createCiyuSidebar(
       }
 
       if (!wideOpenNonListening && !wideOpenDualPaper) {
-        if (subView === 'bank' && props.examBank) {
+        const effectiveSub = subView === 'index' ? 'bank' : subView;
+        if (effectiveSub === 'bank' && props.examBank) {
           if (!examBankHandle) {
             examBankHandle = createExamBankView(props.examBank, {
               onOpenBatchDownloadModal:
@@ -1363,12 +1364,12 @@ export function createCiyuSidebar(
             examBankHandle.update(props.examBank);
           }
         }
-        if (examBankHandle) examBankHandle.element.hidden = subView !== 'bank';
+        if (examBankHandle) examBankHandle.element.hidden = effectiveSub !== 'bank';
 
-        if ((subView === 'index' || subView === 'paper') && props.examWorkspace) {
+        if (effectiveSub === 'paper' && props.examWorkspace) {
           const wsProps = {
             ...props.examWorkspace,
-            mode: subView === 'paper' ? ('paper' as const) : ('index' as const),
+            mode: 'paper' as const,
           };
           if (!examWorkspaceHandle) {
             examWorkspaceHandle = createExamWorkspaceView(wsProps, callbacks.examWorkspace);
@@ -1377,9 +1378,9 @@ export function createCiyuSidebar(
             examWorkspaceHandle.update(wsProps);
           }
         }
-        if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = subView !== 'index' && subView !== 'paper';
+        if (examWorkspaceHandle) examWorkspaceHandle.element.hidden = effectiveSub !== 'paper';
 
-        if (subView === 'listening' && props.listening) {
+        if (effectiveSub === 'listening' && props.listening) {
           if (!listeningHandle) {
             listeningHandle = createListeningIntensiveView(
               props.listening,
@@ -1390,9 +1391,9 @@ export function createCiyuSidebar(
             listeningHandle.update(props.listening);
           }
         }
-        if (listeningHandle) listeningHandle.element.hidden = subView !== 'listening';
+        if (listeningHandle) listeningHandle.element.hidden = effectiveSub !== 'listening';
 
-        if (subView === 'mistakes' && props.mistakes) {
+        if (effectiveSub === 'mistakes' && props.mistakes) {
           if (!mistakesHandle) {
             mistakesHandle = createMistakeBookView(props.mistakes, callbacks.mistakes);
             examsPanel.appendChild(mistakesHandle.element);

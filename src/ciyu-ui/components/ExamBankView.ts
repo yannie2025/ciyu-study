@@ -37,11 +37,51 @@ export function createExamBankView(
   let showFolderTree = false;
   let selectionMode = false;
   let yearFilter: string = 'all';
+  let searchQuery = '';
+  let searchExpanded = false;
+  let noticeDismissed = false;
+  try {
+    noticeDismissed = typeof localStorage !== 'undefined' && localStorage.getItem('ciyu-exam-numbering-notice-dismissed') === '1';
+  } catch {}
 
   const root = el('section', 'ciyu-exam-bank');
+  const headHost = el('div', 'ciyu-bank-head-host');
+  const searchHost = el('div', 'ciyu-bank-search-host');
+  const searchCapsule = el('div', 'ciyu-glass ciyu-search-capsule ciyu-bank-search-capsule');
+  searchCapsule.setAttribute('role', 'search');
+  const searchIconEl = createIcon('search', 'sm');
+  searchIconEl.classList.add('ciyu-search-icon');
+  const searchInput = el('input', 'ciyu-search-input');
+  searchInput.type = 'search';
+  searchInput.placeholder = '搜年份、套次、文章首句或翻译主题（如 accent / 自强自立）…';
+  searchInput.setAttribute('aria-label', '搜索历年真题');
+  const searchClearBtn = el('button', 'ciyu-icon-btn');
+  searchClearBtn.type = 'button';
+  searchClearBtn.title = '清空搜索';
+  searchClearBtn.hidden = true;
+  searchClearBtn.appendChild(createIcon('x', 'sm'));
+  searchCapsule.append(searchIconEl, searchInput, searchClearBtn);
+  searchHost.appendChild(searchCapsule);
+  searchHost.hidden = true;
+  const listHost = el('div', 'ciyu-bank-list-host');
+  root.append(headHost, searchHost, listHost);
+
+  searchInput.addEventListener('input', () => {
+    searchQuery = searchInput.value;
+    searchClearBtn.hidden = !searchQuery.trim();
+    renderListOnly();
+  });
+  searchClearBtn.addEventListener('click', () => {
+    searchQuery = '';
+    searchInput.value = '';
+    searchClearBtn.hidden = true;
+    renderListOnly();
+    searchInput.focus();
+  });
 
   function render(): void {
-    root.replaceChildren();
+    headHost.replaceChildren();
+    listHost.replaceChildren();
     const isDownloading = props.overallStatus === 'downloading';
     const selectedSet = new Set(props.selectedPaperIds);
     const examLevel = props.examLevel === 'cet4' ? 'cet4' : 'cet6';
@@ -277,6 +317,16 @@ export function createExamBankView(
           disabled: isDownloading,
           onSelect: () => callbacks.onPickTargetFolder?.(),
         },
+        ...(props.indexNotePath && callbacks.onOpenCet6Index
+          ? [
+              {
+                label: '打开真题索引笔记',
+                subtitle: props.indexNotePath,
+                icon: 'file-text' as const,
+                onSelect: () => callbacks.onOpenCet6Index?.(),
+              },
+            ]
+          : []),
         {
           label: showFolderTree ? '收起目录结构' : '查看库内目录结构',
           subtitle: '预览真题、听力原文与错题本保存路径',
@@ -313,10 +363,60 @@ export function createExamBankView(
       toggleAppleMenu(moreBtn, items, { align: 'right', minWidth: 256 });
     });
 
+    const searchToggleBtn = el(
+      'button',
+      searchExpanded || searchQuery.trim()
+        ? 'ciyu-apple-circle-btn ciyu-apple-circle-btn--active'
+        : 'ciyu-apple-circle-btn'
+    );
+    searchToggleBtn.type = 'button';
+    searchToggleBtn.title = '按年份、文章首句或主题搜索真题（如 accent / 自强自立）';
+    searchToggleBtn.setAttribute('aria-pressed', String(searchExpanded || Boolean(searchQuery.trim())));
+    searchToggleBtn.appendChild(createIcon('search', 'sm'));
+    searchToggleBtn.addEventListener('click', () => {
+      searchExpanded = !searchExpanded;
+      searchHost.hidden = !searchExpanded && !searchQuery.trim();
+      searchToggleBtn.classList.toggle('ciyu-apple-circle-btn--active', !searchHost.hidden);
+      searchToggleBtn.setAttribute('aria-pressed', String(!searchHost.hidden));
+      if (!searchHost.hidden) {
+        searchInput.focus();
+      }
+    });
+
     if (autoWideBtn) rightGroup.appendChild(autoWideBtn);
-    rightGroup.append(listenQuickBtn, moreBtn);
+    rightGroup.append(searchToggleBtn, listenQuickBtn, moreBtn);
     topBar.append(leftGroup, rightGroup);
-    root.appendChild(topBar);
+
+    // 0. 题库套次编号差异声明（单行可关闭，绝不常年霸占上半屏）
+    if (!noticeDismissed) {
+      const numberingNote = el('div', 'ciyu-exam-bank-notice');
+      numberingNote.setAttribute('role', 'note');
+      numberingNote.title = '全国四六级考场原卷不印“第 1/2/3 套”编号，不同出版社与在线题库套次号可能不同；本库每套卷内部全对齐，可用搜索按文章首句或主题秒定位。';
+      const noteLead = el('div', 'ciyu-exam-bank-notice-lead');
+      const noteIcon = createIcon('alert-circle', 'sm');
+      noteIcon.classList.add('ciyu-exam-bank-notice-icon');
+      const noteBody = el('p', 'ciyu-exam-bank-notice-text');
+      noteBody.append(
+        el('strong', 'ciyu-exam-bank-notice-title', '套卷编号提示：'),
+        document.createTextNode('考场原卷无统一套次号，若与纸质书编号不同，点右侧搜索文章首句或主题即可定位')
+      );
+      noteLead.append(noteIcon, noteBody);
+      const closeBtn = el('button', 'ciyu-exam-bank-notice-close');
+      closeBtn.type = 'button';
+      closeBtn.title = '收起此提示';
+      closeBtn.setAttribute('aria-label', '收起套卷编号提示');
+      closeBtn.appendChild(createIcon('x', 'sm'));
+      closeBtn.addEventListener('click', () => {
+        noticeDismissed = true;
+        try { localStorage.setItem('ciyu-exam-numbering-notice-dismissed', '1'); } catch {}
+        numberingNote.remove();
+      });
+      numberingNote.append(noteLead, closeBtn);
+      headHost.appendChild(numberingNote);
+    }
+
+    headHost.appendChild(topBar);
+    searchHost.hidden = !searchExpanded && !searchQuery.trim();
 
     if (showFolderTree) {
       const treePre = el('pre', 'ciyu-vault-tree');
@@ -331,7 +431,7 @@ export function createExamBankView(
         `    听力音频/\n` +
         `  错题本/\n` +
         `    ${levelLabel}错题索引.md`;
-      root.appendChild(treePre);
+      headHost.appendChild(treePre);
     }
 
     if (audioBusy && props.audioBatchProgressText) {
@@ -339,7 +439,7 @@ export function createExamBankView(
       const m = el('div', 'ciyu-banner-main');
       m.append(el('span', 'ciyu-spinner'), el('span', undefined, props.audioBatchProgressText));
       audioProg.appendChild(m);
-      root.appendChild(audioProg);
+      headHost.appendChild(audioProg);
     }
 
     if (props.readingTransBatchBusy && props.readingTransBatchProgressText) {
@@ -347,7 +447,7 @@ export function createExamBankView(
       const m = el('div', 'ciyu-banner-main');
       m.append(el('span', 'ciyu-spinner'), el('span', undefined, props.readingTransBatchProgressText));
       rtProg.appendChild(m);
-      root.appendChild(rtProg);
+      headHost.appendChild(rtProg);
     }
 
     // 2. 导入成功即时直达横幅（「打开试卷」与「打开索引」）
@@ -374,7 +474,7 @@ export function createExamBankView(
       openIdxBtn.addEventListener('click', () => callbacks.onOpenCet6Index?.());
       btns.append(openPaperBtn, openIdxBtn);
       okBanner.append(main, btns);
-      root.appendChild(okBanner);
+      headHost.appendChild(okBanner);
     }
 
     // 3. 重复点击已导入套卷的防覆盖保护横幅
@@ -410,7 +510,7 @@ export function createExamBankView(
 
       btns.append(openExisting, openMd, dismiss);
       dupBanner.append(main, btns);
-      root.appendChild(dupBanner);
+      headHost.appendChild(dupBanner);
     }
 
     // 3b. 删除真题完成反馈横幅（移入回收站时支持一键撤销恢复）
@@ -443,7 +543,7 @@ export function createExamBankView(
       closeDel.addEventListener('click', () => callbacks.onDismissDeleteNotice?.());
       btns.appendChild(closeDel);
       delBanner.append(main, btns);
-      root.appendChild(delBanner);
+      headHost.appendChild(delBanner);
     }
 
     // 4. 下载进度 / 部分成功 / 失败重试状态条
@@ -469,7 +569,7 @@ export function createExamBankView(
         track.appendChild(fill);
         banner.appendChild(track);
       }
-      root.appendChild(banner);
+      headHost.appendChild(banner);
     } else if (props.overallStatus === 'partial' && failedIds.length > 0) {
       const banner = el('div', 'ciyu-banner ciyu-banner--warn');
       banner.setAttribute('role', 'status');
@@ -488,7 +588,7 @@ export function createExamBankView(
       retryBtn.append(createIcon('refresh-cw', 'sm'), el('span', undefined, '重试失败套卷'));
       retryBtn.addEventListener('click', () => callbacks.onRetryFailedPapers?.(failedIds));
       banner.append(main, retryBtn);
-      root.appendChild(banner);
+      headHost.appendChild(banner);
     } else if (props.overallStatus === 'error') {
       const banner = el('div', 'ciyu-banner ciyu-banner--error');
       banner.setAttribute('role', 'alert');
@@ -506,7 +606,7 @@ export function createExamBankView(
         )
       );
       banner.append(main, retryBtn);
-      root.appendChild(banner);
+      headHost.appendChild(banner);
     }
 
     // 5. 年份液态玻璃拖拽分段胶囊（与底部导航一致的真光学水滴）
@@ -543,7 +643,7 @@ export function createExamBankView(
         }
       },
     });
-    root.appendChild(yearNav);
+    headHost.appendChild(yearNav);
 
     // 5b. 按需展开的 iOS 批量选择条（平时完全隐藏，进入「选择」模式才浮现）
     if (selectionMode) {
@@ -593,15 +693,74 @@ export function createExamBankView(
 
       batchRight.append(dlSelBtn, doneBtn);
       batchBar.append(batchLeft, batchRight);
-      root.appendChild(batchBar);
+      headHost.appendChild(batchBar);
     }
 
-    // 6. Apple Inset Grouped 按考次分组列表（组标题外置 + 纯净白卡 + 0.5px 发丝线分隔）
+    renderListOnly();
+  }
+
+  function renderListOnly(): void {
+    listHost.replaceChildren();
+    const isDownloading = props.overallStatus === 'downloading';
+    const selectedSet = new Set(props.selectedPaperIds);
+    const q = searchQuery.trim().toLowerCase();
+
+    // 6. Apple Inset Grouped 按考次分组列表（支持年份筛选 + 文章首句/主题/年份秒搜）
     const groupsWrap = el('div', 'ciyu-apple-bank-groups');
-    const visibleSessions =
+    const yearScopedSessions =
       yearFilter === 'all'
         ? props.sessions
         : props.sessions.filter((s) => s.year === yearFilter);
+
+    const visibleSessions = q
+      ? yearScopedSessions
+          .map((session) => {
+            const sessionHaystack = `${session.year}年${session.month} ${session.year} ${session.month} ${session.sessionId}`.toLowerCase();
+            const papers = session.papers.filter((paper) => {
+              const hay = [
+                sessionHaystack,
+                paper.id,
+                paper.title,
+                `第 ${paper.setNumber} 套`,
+                `第${paper.setNumber}套`,
+                `卷${paper.setNumber}`,
+                paper.searchKeywords || '',
+              ]
+                .join(' ')
+                .toLowerCase();
+              return hay.includes(q);
+            });
+            return { ...session, papers };
+          })
+          .filter((s) => s.papers.length > 0)
+      : yearScopedSessions;
+
+    if (visibleSessions.length === 0) {
+      const emptyBox = el('div', 'ciyu-surface ciyu-bank-empty-search');
+      emptyBox.appendChild(
+        el(
+          'p',
+          undefined,
+          q
+            ? `未找到匹配「${searchQuery.trim()}」的真题，可试试搜索文章首句英文词、翻译主题或年份`
+            : '当前筛选下暂无真题'
+        )
+      );
+      if (q) {
+        const resetBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '清空搜索');
+        resetBtn.type = 'button';
+        resetBtn.addEventListener('click', () => {
+          searchQuery = '';
+          searchInput.value = '';
+          searchClearBtn.hidden = true;
+          renderListOnly();
+          searchInput.focus();
+        });
+        emptyBox.appendChild(resetBtn);
+      }
+      listHost.appendChild(emptyBox);
+      return;
+    }
 
     for (const session of visibleSessions) {
       const section = el('div', 'ciyu-apple-bank-section');
@@ -791,7 +950,7 @@ export function createExamBankView(
       groupsWrap.appendChild(section);
     }
 
-    root.appendChild(groupsWrap);
+    listHost.appendChild(groupsWrap);
   }
 
   render();

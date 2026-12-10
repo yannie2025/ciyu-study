@@ -23,6 +23,20 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
   const allPapers = props.sessions.flatMap((s) => s.papers);
   const importedCount = allPapers.filter((p) => p.status === 'downloaded').length;
 
+  const indexNotice = el('div', 'ciyu-exam-bank-notice');
+  indexNotice.setAttribute('role', 'note');
+  const indexNoticeIcon = createIcon('alert-circle', 'sm');
+  indexNoticeIcon.classList.add('ciyu-exam-bank-notice-icon');
+  const indexNoticeText = el('p', 'ciyu-exam-bank-notice-text');
+  indexNoticeText.append(
+    el('strong', 'ciyu-exam-bank-notice-title', '套卷编号说明：'),
+    document.createTextNode(
+      '四六级考场原卷无官方套次号，不同纸质真题册的“第 1/2/3 套”编号可能与本库略有差异，刷题对照请以文章首句或主题为准。'
+    )
+  );
+  indexNotice.append(indexNoticeIcon, indexNoticeText);
+  host.appendChild(indexNotice);
+
   // 苹果无框副顶栏：已导入进度 + 右侧「•••」UIMenu
   const topBar = el('div', 'ciyu-apple-subbar');
   const leftMeta = el('div', 'ciyu-apple-subbar-left');

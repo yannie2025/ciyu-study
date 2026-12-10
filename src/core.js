@@ -110,6 +110,9 @@ const DEFAULT_SETTINGS = {
   sidebarWidthPx: 0,
   githubRepo: 'yannie2025/ciyu-study',
   autoCheckUpdates: true,
+  archiveAutoAddVocab: true,
+  dailyGoalWords: 10,
+  showStatusBarReminder: true,
   useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,
 };
 

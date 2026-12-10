@@ -904,10 +904,13 @@ export function createLookupView(
           const hubHead = el('div', 'ciyu-today-hub-head');
 
           // 迷你 Apple 健身环
-          const ringWrap = el('div', 'ciyu-hub-ring-wrap');
           const r = 14;
           const circ = 2 * Math.PI * r;
           const pct = Math.max(0, Math.min(100, hub.ringPct));
+          const ringWrap = el(
+            'div',
+            pct >= 100 ? 'ciyu-hub-ring-wrap ciyu-hub-ring-wrap--done' : 'ciyu-hub-ring-wrap'
+          );
           const dashOffset = circ * (1 - pct / 100);
           const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
           svg.setAttribute('viewBox', '0 0 36 36');
@@ -926,15 +929,27 @@ export function createLookupView(
           arc.setAttribute('stroke-dasharray', circ.toFixed(2));
           arc.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
           svg.append(track, arc);
-          ringWrap.append(svg, el('span', 'ciyu-hub-ring-pct', `${pct}%`));
+          ringWrap.append(svg, el('span', 'ciyu-hub-ring-pct', pct >= 100 ? '✓' : `${pct}%`));
 
           const headText = el('div', 'ciyu-hub-head-text');
+          const titleRow = el('div', 'ciyu-hub-title-row');
+          titleRow.appendChild(
+            el('div', 'ciyu-hub-title', pct >= 100 ? '今日已达标' : '今日摘要')
+          );
+          if (hub.examDaysLeft && hub.examDaysLeft > 0) {
+            titleRow.appendChild(
+              el('span', 'ciyu-hub-exam-pill', `距考期 ${hub.examDaysLeft} 天`)
+            );
+          }
+          const subText = hub.streakAtRisk
+            ? `今日还未打卡 · 刷 1 词保住 ${hub.streakDays} 天连胜`
+            : `今日收词 ${hub.todayCollectedCount} · 复习 ${hub.todayReviewedCount}（目标 ${hub.dailyGoalWords}）${hub.streakDays > 0 ? ` · 连续 ${hub.streakDays} 天` : ''}`;
           headText.append(
-            el('div', 'ciyu-hub-title', '今日摘要'),
+            titleRow,
             el(
               'div',
-              'ciyu-hub-sub',
-              `今日收词 ${hub.todayCollectedCount} · 复习 ${hub.todayReviewedCount}${hub.streakDays > 0 ? ` · 连续 ${hub.streakDays} 天` : ''}`
+              hub.streakAtRisk ? 'ciyu-hub-sub ciyu-hub-sub--nudge' : 'ciyu-hub-sub',
+              subText
             )
           );
           hubHead.append(ringWrap, headText);
@@ -1011,62 +1026,57 @@ export function createLookupView(
         stage.appendChild(auditPill);
       }
 
-      // 2. LookUp 风格「今日一词」极简卡（仅完全未输入时呈现，首键即刻退场）
+      // 2. 紧凑双行「今日一词」微卡（窄侧栏首屏不抢戏，整卡点击直达完整释义）
       if (!hasTypedQuery && props.wordOfDay) {
         const wotd = props.wordOfDay;
-        const wotdCard = el('article', 'ciyu-surface ciyu-wotd-card');
-        const wotdTop = el('div', 'ciyu-wotd-top');
-        wotdTop.append(
-          el('span', 'ciyu-wotd-eyebrow', '今日一词'),
-          el('span', 'ciyu-wotd-date', wotd.date)
-        );
+        const wotdCard = el('article', 'ciyu-surface ciyu-wotd-card ciyu-wotd-card--compact');
+        wotdCard.title = `点击查看「${wotd.term}」完整释义`;
+        const openWotd = () => {
+          input.value = wotd.term;
+          clearBtn.hidden = false;
+          callbacks.onSearch?.(wotd.term);
+        };
+        wotdCard.addEventListener('click', (ev) => {
+          if ((ev.target as HTMLElement | null)?.closest('button')) return;
+          openWotd();
+        });
+
         const wotdHead = el('div', 'ciyu-wotd-head');
+        const wotdLead = el('div', 'ciyu-wotd-lead');
+        wotdLead.appendChild(el('span', 'ciyu-wotd-eyebrow', '今日一词'));
         const wotdWordBtn = el('button', 'ciyu-wotd-word', wotd.term);
         wotdWordBtn.type = 'button';
-        wotdWordBtn.title = `查看「${wotd.term}」完整释义`;
-        wotdWordBtn.addEventListener('click', () => {
-          input.value = wotd.term;
-          clearBtn.hidden = false;
-          callbacks.onSearch?.(wotd.term);
-        });
-        wotdHead.appendChild(wotdWordBtn);
+        wotdWordBtn.addEventListener('click', openWotd);
+        wotdLead.appendChild(wotdWordBtn);
+        if (wotd.phonetic) {
+          wotdLead.appendChild(el('span', 'ciyu-wotd-phonetic', `/${wotd.phonetic}/`));
+        }
+
+        const wotdTools = el('div', 'ciyu-wotd-tools');
         if (callbacks.onSpeakQuery) {
           const speakWotd = speechButton(wotd.term, false, () => callbacks.onSpeakQuery?.(wotd.term));
-          wotdHead.appendChild(speakWotd);
+          wotdTools.appendChild(speakWotd);
         }
-
-        const wotdMeta = el('div', 'ciyu-wotd-meta');
-        if (wotd.phonetic) wotdMeta.appendChild(el('span', 'ciyu-phonetic', `/${wotd.phonetic}/`));
-        if (wotd.collinsStar && wotd.collinsStar > 0) {
-          wotdMeta.appendChild(
-            el('span', 'ciyu-word-meta-stars', '★'.repeat(wotd.collinsStar) + '☆'.repeat(5 - wotd.collinsStar))
-          );
-        }
-        if (wotd.examTags && wotd.examTags.length > 0) {
-          wotdMeta.appendChild(el('span', 'ciyu-word-meta-exams', wotd.examTags.slice(0, 3).join(' · ')));
-        }
-
-        const wotdMeaning = el('p', 'ciyu-wotd-meaning', wotd.meaningZh);
-
-        const wotdActions = el('div', 'ciyu-wotd-actions');
-        const openBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '查看词条');
-        openBtn.type = 'button';
-        openBtn.addEventListener('click', () => {
-          input.value = wotd.term;
-          clearBtn.hidden = false;
-          callbacks.onSearch?.(wotd.term);
-        });
-        wotdActions.appendChild(openBtn);
         if (callbacks.onArchiveWordOfDay) {
-          const archBtn = el('button', 'ciyu-mini-btn', '归档今日');
+          const archBtn = el('button', 'ciyu-mini-btn', '归档');
           archBtn.type = 'button';
-          archBtn.addEventListener('click', () => callbacks.onArchiveWordOfDay?.(wotd));
-          wotdActions.appendChild(archBtn);
+          archBtn.title = `将「${wotd.term}」归档今日并加入复习`;
+          archBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            callbacks.onArchiveWordOfDay?.(wotd);
+          });
+          wotdTools.appendChild(archBtn);
+        }
+        wotdHead.append(wotdLead, wotdTools);
+
+        const wotdSub = el('div', 'ciyu-wotd-subrow');
+        wotdSub.appendChild(el('p', 'ciyu-wotd-meaning', wotd.meaningZh));
+        const tagLabel = wotd.examTags && wotd.examTags.length > 0 ? wotd.examTags[0] : '';
+        if (tagLabel) {
+          wotdSub.appendChild(el('span', 'ciyu-wotd-tag', tagLabel));
         }
 
-        wotdCard.append(wotdTop, wotdHead);
-        if (wotdMeta.childElementCount > 0) wotdCard.appendChild(wotdMeta);
-        wotdCard.append(wotdMeaning, wotdActions);
+        wotdCard.append(wotdHead, wotdSub);
         stage.appendChild(wotdCard);
       }
 

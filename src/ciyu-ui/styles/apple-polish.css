@@ -312,12 +312,6 @@
   background-size: 240% 100%;
 }
 
-.ciyu-ui .ciyu-target-file-prefix {
-  color: var(--ciyu-text-tertiary);
-  font-weight: 450;
-  flex-shrink: 0;
-}
-
 .ciyu-ui .ciyu-target-file-path {
   font-weight: 450;
   color: var(--ciyu-text-primary);
@@ -548,10 +542,8 @@
   font-weight: 400;
 }
 
-/* 弹窗统一毛玻璃背板 + 轻弹簧入场 */
+/* 弹窗轻暗遮罩（两层材质法则：仅前景弹窗卡片启用模糊，遮罩层不二次叠加 blur） */
 .ciyu-ui.ciyu-modal-backdrop {
-  backdrop-filter: blur(12px) saturate(140%);
-  -webkit-backdrop-filter: blur(12px) saturate(140%);
   animation: ciyu-vaul-backdrop-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
@@ -1225,14 +1217,17 @@
 /* 2. iOS 26 底部悬浮 Liquid Glass 胶囊栏（Floating Tab Bar）
    桌面端自动抬升 34px 避让 Obsidian 右下角常驻 .status-bar 状态栏；移动端无状态栏保持贴底 */
 .ciyu-ui.ciyu-ui .ciyu-sidebar-body {
-  padding: 4px 15px calc(118px + env(safe-area-inset-bottom, 0px));
-  scroll-padding-bottom: calc(118px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 15px calc(var(--ciyu-dock-clearance, 118px) + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(var(--ciyu-dock-clearance, 118px) + env(safe-area-inset-bottom, 0px));
 }
 
-.is-mobile .ciyu-ui.ciyu-ui .ciyu-sidebar-body,
-.is-phone .ciyu-ui.ciyu-ui .ciyu-sidebar-body {
-  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
-  scroll-padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+.is-mobile .ciyu-ui.ciyu-ui,
+.is-phone .ciyu-ui.ciyu-ui {
+  --ciyu-dock-clearance: 96px;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-dock-hidden {
+  --ciyu-dock-clearance: 20px;
 }
 
 .ciyu-ui .ciyu-floating-tab-dock {
@@ -1353,16 +1348,14 @@
     0 4px 12px rgba(0, 0, 0, 0.32);
 }
 
-/* iOS 26 拖动中的真实凸透镜水滴（向上下微隆出胶囊边界，内部放大+曲壁青蓝/紫红真实图标色散） */
+/* iOS 26 拖动中的真实凸透镜水滴（父级悬浮 Dock 已具 26px 模糊，内层水滴避免二次嵌套 backdrop-filter） */
 .ciyu-ui.ciyu-ui .ciyu-floating-tab-dock .ciyu-segmented[data-dragging="true"] .ciyu-seg-lens {
   z-index: 6;
   top: -7px;
   bottom: -7px;
   height: auto;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(4px) saturate(165%) brightness(1.02);
-  -webkit-backdrop-filter: blur(4px) saturate(165%) brightness(1.02);
+  background: rgba(255, 255, 255, 0.94);
   border: 0.75px solid rgba(255, 255, 255, 0.96);
   box-shadow:
     inset 0 2px 3px rgba(255, 255, 255, 0.98),
@@ -2006,53 +1999,6 @@
   opacity: 0.78;
 }
 
-/* 查词极简底栏：单填色主按钮 + 纯蓝文字次操作 */
-.ciyu-ui .ciyu-apple-result-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 12px 2px 4px;
-  margin-top: 4px;
-  border-top: 0.5px solid var(--ciyu-border-subtle);
-}
-
-.ciyu-ui .ciyu-apple-action-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.ciyu-ui.ciyu-ui .ciyu-apple-action-row .ciyu-action-btn--primary {
-  flex: 1 1 auto;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.ciyu-ui.ciyu-ui .ciyu-apple-action-row .ciyu-action-btn--secondary {
-  flex: 0 0 auto;
-  min-height: 36px;
-  padding: 0 11px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 560;
-  white-space: nowrap;
-}
-
-.ciyu-ui.ciyu-ui .ciyu-apple-action-row .ciyu-action-btn--saved:not(.ciyu-action-btn--secondary) {
-  flex: 1 1 auto;
-  min-height: 36px;
-  padding: 0 12px;
-  border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 .ciyu-ui.ciyu-ui .ciyu-apple-text-btn {
   display: inline-flex;
   align-items: center;
@@ -2104,10 +2050,6 @@
 
 .ciyu-ui.ciyu-ui.ciyu-popover-shell .ciyu-result-reading--apple-paper {
   padding: 12px 14px 10px;
-}
-
-.ciyu-ui.ciyu-ui.ciyu-popover-shell .ciyu-apple-result-footer {
-  padding: 10px 14px 12px;
 }
 
 /* ==========================================================================
@@ -2300,11 +2242,9 @@
   -webkit-backdrop-filter: none;
 }
 
-/* 3. 全站弹窗 Apple iOS 26 Frosted Sheet 统一材质 */
+/* 3. 全站弹窗 Apple iOS 26 Frosted Sheet 统一材质（仅弹窗本体模糊，背景遮罩轻暗化零双层模糊） */
 .ciyu-ui.ciyu-ui.ciyu-modal-backdrop {
-  background: rgba(15, 23, 42, 0.28);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
+  background: rgba(15, 23, 42, 0.34);
 }
 
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-modal-backdrop,
