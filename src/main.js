@@ -783,18 +783,19 @@ module.exports = class CiyuPlugin extends Plugin {
     let celebratedDay = this._lastGoalCelebratedDay || '';
     if (!celebratedDay) {
       try {
-        if (typeof localStorage !== 'undefined') {
-          celebratedDay = localStorage.getItem('ciyu-goal-celebrated-day') || '';
-        }
-      } catch {}
+        const stored = this.app?.loadLocalStorage?.('ciyu-goal-celebrated-day');
+        if (typeof stored === 'string') celebratedDay = stored;
+      } catch (err) {
+        ciyuDiagLog('goal:loadCelebrated', err);
+      }
     }
     if (celebratedDay === todayStr) return false;
     this._lastGoalCelebratedDay = todayStr;
     try {
-      if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('ciyu-goal-celebrated-day', todayStr);
-      }
-    } catch {}
+      this.app?.saveLocalStorage?.('ciyu-goal-celebrated-day', todayStr);
+    } catch (err) {
+      ciyuDiagLog('goal:saveCelebrated', err);
+    }
     const streakText = hub.streakDays > 0 ? ` · 连续第 ${hub.streakDays} 天打卡` : '';
     const msg = `今日学习环已闭合（${todayDone}/${hub.dailyGoalWords}）${streakText}！`;
     if (typeof document !== 'undefined' && typeof CiyuUI?.showCiyuToast === 'function') {

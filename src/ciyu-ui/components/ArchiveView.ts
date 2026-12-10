@@ -825,7 +825,7 @@ export function createArchiveView(
               ? entry.meaningZh
                   .trim()
                   .replace(
-                    /^(?:(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|aux|modal|n|v|a)\.?\s*(?:[\/&]\s*(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|n|v|a)\.?)?\s+)+/iu,
+                    /^(?:(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|aux|modal|n|v|a)\.?\s*(?:[/&]\s*(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|n|v|a)\.?)?\s+)+/iu,
                     ''
                   )
                   .trim() || entry.meaningZh

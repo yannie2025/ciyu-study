@@ -591,7 +591,7 @@ export function buildWordMindMapCompactCard(opts: WordMindMapCompactOptions): HT
       el('span', undefined, selectedCount > 0 ? `插导图（${selectedCount}）` : '一键插 Mermaid')
     );
     quickMermaid.addEventListener('click', () => {
-      callbacks.onInsertSelectedMindMap?.(entry, 'note', 'mermaid' as WordMindMapInsertFormat);
+      callbacks.onInsertSelectedMindMap?.(entry, 'note', 'mermaid');
     });
     footActions.appendChild(quickMermaid);
   }

@@ -242,26 +242,26 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.8 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.9 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.0.8');
-  assert.equal(pkg.version, '2.0.8');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.8');
+  assert.equal(manifest.version, '2.0.9');
+  assert.equal(pkg.version, '2.0.9');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.9');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
     '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
-    '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8',
+    '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8', '2.0.9',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.0.8');
+  assert.equal(parsed[0].version, '2.0.9');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {

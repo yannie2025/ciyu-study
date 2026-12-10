@@ -4,7 +4,6 @@ import {
   inferCountabilityBadgeFromLines,
   parseCountabilityLine,
 } from './CountabilityPopover';
-import { speechButton } from './LookupTools';
 import { createIcon } from '../icons';
 import {
   applyStudyTypographyVars,

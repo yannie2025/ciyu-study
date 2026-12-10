@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, readVaultStorage, writeVaultStorage } from '../dom';
 import { createIcon } from '../icons';
 import type { ExamWorkspaceCallbacks, ExamWritingGradeResult } from '../types';
 
@@ -6,18 +6,14 @@ import type { ExamWorkspaceCallbacks, ExamWritingGradeResult } from '../types';
 const EXAM_DRAFT_CACHE = new Map<string, string>();
 const COLLECTED_PHRASE_KEYS = new Set<string>();
 const DRAFT_STORAGE_PREFIX = 'ciyu:exam-draft:';
-const DRAFT_WRITE_TIMERS = new Map<string, ReturnType<typeof setTimeout>>();
+const DRAFT_WRITE_TIMERS = new Map<string, number>();
 
 function readPersistedDraft(cacheKey: string): string {
   if (EXAM_DRAFT_CACHE.has(cacheKey)) return EXAM_DRAFT_CACHE.get(cacheKey) ?? '';
-  try {
-    const saved = globalThis.localStorage?.getItem(DRAFT_STORAGE_PREFIX + cacheKey);
-    if (typeof saved === 'string' && saved.length > 0) {
-      EXAM_DRAFT_CACHE.set(cacheKey, saved);
-      return saved;
-    }
-  } catch {
-    // 忽略无 localStorage 环境
+  const saved = readVaultStorage(DRAFT_STORAGE_PREFIX + cacheKey);
+  if (typeof saved === 'string' && saved.length > 0) {
+    EXAM_DRAFT_CACHE.set(cacheKey, saved);
+    return saved;
   }
   return '';
 }
@@ -25,15 +21,10 @@ function readPersistedDraft(cacheKey: string): string {
 function writePersistedDraftDebounced(cacheKey: string, value: string): void {
   EXAM_DRAFT_CACHE.set(cacheKey, value);
   const prev = DRAFT_WRITE_TIMERS.get(cacheKey);
-  if (prev !== undefined) globalThis.clearTimeout(prev);
-  const timer = globalThis.setTimeout(() => {
+  if (prev !== undefined) window.clearTimeout(prev);
+  const timer = window.setTimeout(() => {
     DRAFT_WRITE_TIMERS.delete(cacheKey);
-    try {
-      if (value) globalThis.localStorage?.setItem(DRAFT_STORAGE_PREFIX + cacheKey, value);
-      else globalThis.localStorage?.removeItem(DRAFT_STORAGE_PREFIX + cacheKey);
-    } catch {
-      // 忽略存储空间受限
-    }
+    writeVaultStorage(DRAFT_STORAGE_PREFIX + cacheKey, value || null);
   }, 350);
   DRAFT_WRITE_TIMERS.set(cacheKey, timer);
 }
@@ -42,14 +33,10 @@ function clearPersistedDraft(cacheKey: string): void {
   EXAM_DRAFT_CACHE.delete(cacheKey);
   const prev = DRAFT_WRITE_TIMERS.get(cacheKey);
   if (prev !== undefined) {
-    globalThis.clearTimeout(prev);
+    window.clearTimeout(prev);
     DRAFT_WRITE_TIMERS.delete(cacheKey);
   }
-  try {
-    globalThis.localStorage?.removeItem(DRAFT_STORAGE_PREFIX + cacheKey);
-  } catch {
-    // 忽略无 localStorage 环境
-  }
+  writeVaultStorage(DRAFT_STORAGE_PREFIX + cacheKey, null);
 }
 
 export interface ExamWritingGraderOptions {

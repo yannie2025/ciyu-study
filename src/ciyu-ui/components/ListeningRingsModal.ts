@@ -296,8 +296,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   const split = el('div', 'ciyu-rm-split');
 
   const ringsVisual = el('div', 'ciyu-rm-rings-visual');
-  const canvas = document.createElement('canvas');
-  canvas.className = 'ciyu-rm-canvas';
+  const canvas = el('canvas', 'ciyu-rm-canvas');
   const dpr = Math.min(window.devicePixelRatio || 2, 3);
   const logicalSize = 360;
   canvas.width = Math.round(logicalSize * dpr);

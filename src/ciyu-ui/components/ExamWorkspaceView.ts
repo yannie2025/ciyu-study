@@ -1,4 +1,4 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, readVaultStorage, writeVaultStorage } from '../dom';
 import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { buildExamWritingGraderCard } from './ExamWritingGrader';
@@ -8,7 +8,6 @@ import {
   formatClock,
   TOC_ITEMS,
   type BankedPosFilter,
-  type BankedPosTag,
   stripBankedDirectionsBoilerplate,
   splitBankedSentences,
   inferBankedPosFallback,
@@ -16,7 +15,6 @@ import {
 } from './exam/exam-helpers';
 import {
   buildMistakeActionControl,
-  buildUncertainToggle,
   buildChoiceQuestionItem,
   type MistakeActionParams,
 } from './exam/exam-choice-card';
@@ -51,14 +49,8 @@ export function createExamWorkspaceView(
   const eliminatedOptions = new Set<string>();
   // 选词填空（Banked Cloze）交互工作台状态
   let bankedStudyMode = false;
-  let bankedBankSide: 'left' | 'right' = (() => {
-    try {
-      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('ciyu-bc-bank-side') : null;
-      return saved === 'left' ? 'left' : 'right';
-    } catch {
-      return 'right';
-    }
-  })();
+  let bankedBankSide: 'left' | 'right' =
+    readVaultStorage('ciyu-bc-bank-side') === 'left' ? 'left' : 'right';
   let activeBankedNo: number | null = null;
   let bankedPosFilter: BankedPosFilter = 'all';
   let peekedBankWordKey: string | null = null;
@@ -211,9 +203,9 @@ export function createExamWorkspaceView(
     const stickyOffset = tocEl ? Math.ceil(tocEl.getBoundingClientRect().height) + 8 : 56;
     if (scroller) {
       const computeNextTop = () => {
-        const sRect = scroller!.getBoundingClientRect();
+        const sRect = scroller.getBoundingClientRect();
         const tRect = target.getBoundingClientRect();
-        return Math.max(0, scroller!.scrollTop + (tRect.top - sRect.top) - stickyOffset);
+        return Math.max(0, scroller.scrollTop + (tRect.top - sRect.top) - stickyOffset);
       };
       const targetTop = computeNextTop();
       const distance = Math.abs(targetTop - scroller.scrollTop);
@@ -336,10 +328,6 @@ export function createExamWorkspaceView(
   /** 渲染每题右上角低干扰「加入错题」或「查看错题记录（双向块跳转）」 */
   function createMistakeActionControl(params: MistakeActionParams): HTMLElement {
     return buildMistakeActionControl({ props, callbacks }, params);
-  }
-
-  function createUncertainToggle(questionNumber: number): HTMLButtonElement {
-    return buildUncertainToggle({ props, callbacks }, questionNumber);
   }
 
   function renderChoiceQuestion(
@@ -1166,11 +1154,7 @@ export function createExamWorkspaceView(
       swapSideBtn.title = '一键切换宽屏备选词库在左侧还是右侧';
       swapSideBtn.addEventListener('click', () => {
         bankedBankSide = bankedBankSide === 'left' ? 'right' : 'left';
-        try {
-          localStorage.setItem('ciyu-bc-bank-side', bankedBankSide);
-        } catch {
-          // 忽略隐私存储受限
-        }
+        writeVaultStorage('ciyu-bc-bank-side', bankedBankSide);
         render();
       });
       bcHeaderTools.appendChild(swapSideBtn);

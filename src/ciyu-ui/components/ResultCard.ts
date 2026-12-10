@@ -24,7 +24,6 @@ export function createResultCard(
 ): UIComponentHandle<ResultCardProps> {
   let props = initialProps;
   let editing = false;
-  let detailsExpanded = initialProps.detailsExpanded ?? true;
   let activeDetailTab: 'senses' | 'examples' | 'roots' = 'senses';
   let copiedFeedback = false;
   let copiedTimer: number | null = null;
@@ -101,8 +100,6 @@ export function createResultCard(
   }
 
   const root = el('article', 'ciyu-result-card');
-
-  const detailsId = `ciyu-details-${Math.random().toString(36).slice(2, 8)}`;
 
   function render(): void {
     root.replaceChildren();
@@ -563,9 +560,6 @@ export function createResultCard(
             .filter(Boolean);
         const nextRoots = splitList(rootsInput.value);
         const nextDerivs = splitList(derivInput.value);
-        if (nextRoots.length > 0 || nextDerivs.length > 0) {
-          detailsExpanded = true;
-        }
         callbacks.onEditEntry?.(entry.id, {
           meaningSummary: meaningInput.value.trim(),
           sourceSentence: sourceInput.value.trim(),
@@ -621,7 +615,7 @@ export function createResultCard(
         const text = (meaning ?? '').trim();
         if (!text || !pos) return text;
         const stripped = text.replace(
-          /^(?:(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|aux|modal|n|v|a)\.?\s*(?:[\/&]\s*(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|n|v|a)\.?)?\s+)+/iu,
+          /^(?:(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|aux|modal|n|v|a)\.?\s*(?:[/&]\s*(?:vt|vi|adj|adv|prep|conj|pron|num|art|int|phr|n|v|a)\.?)?\s+)+/iu,
           ''
         ).trim();
         return stripped || text;
@@ -1322,9 +1316,6 @@ export function createResultCard(
         prevArchivedToday = Boolean(nextProps.entry.savedToday || nextProps.entry.archivedMatch?.isToday);
         prevInVocabulary = Boolean(nextProps.entry.inVocabulary);
         closeCountabilityPopover();
-      }
-      if (nextProps.detailsExpanded !== undefined) {
-        detailsExpanded = nextProps.detailsExpanded;
       }
 
       // 方案 3：流式打字机出字时局部精准修补译文节点，零整卡推倒重画、120Hz 零闪烁

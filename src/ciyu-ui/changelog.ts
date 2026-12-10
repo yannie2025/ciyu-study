@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.0.8';
+export const CIYU_VERSION = '2.0.9';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.9',
+    date: '2026-12-10',
+    title: 'Obsidian 官方插件审核规范全量合规精修 🛡️✅',
+    highlights: [
+      '【iOS 兼容性 & 样式规范清零】移除 PaperCompanionView 正则后行断言以兼容 iOS 16.4 以前版本；全量改用 setCssProps（applyCssProps）替换直接 style 赋值',
+      '【Obsidian 原生 API 对齐】全源码将浏览器 localStorage 统一迁移至 Obsidian 官方 App#loadLocalStorage / App#saveLocalStorage；改用 createEl / createSvg 与跨窗口安全元素判断并替换 globalThis 为 window',
+      '【代码与 CSS 净洁度】清理全部 TypeScript/ESLint 警告、未用符号以及 Obsidian 1.6.5 CSS 兼容性告警（ui-monospace / text-decoration-thickness）',
+    ],
+  },
   {
     version: '2.0.8',
     date: '2026-12-10',

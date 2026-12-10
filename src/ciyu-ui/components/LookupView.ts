@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, svgEl } from '../dom';
 import { createIcon } from '../icons';
 import type {
   LookupSuggestion,
@@ -912,22 +912,25 @@ export function createLookupView(
             pct >= 100 ? 'ciyu-hub-ring-wrap ciyu-hub-ring-wrap--done' : 'ciyu-hub-ring-wrap'
           );
           const dashOffset = circ * (1 - pct / 100);
-          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          svg.setAttribute('viewBox', '0 0 36 36');
-          svg.setAttribute('class', 'ciyu-hub-ring-svg');
-          svg.setAttribute('aria-hidden', 'true');
-          const track = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-          track.setAttribute('class', 'ciyu-hub-ring-track');
-          track.setAttribute('cx', '18');
-          track.setAttribute('cy', '18');
-          track.setAttribute('r', String(r));
-          const arc = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-          arc.setAttribute('class', 'ciyu-hub-ring-arc');
-          arc.setAttribute('cx', '18');
-          arc.setAttribute('cy', '18');
-          arc.setAttribute('r', String(r));
-          arc.setAttribute('stroke-dasharray', circ.toFixed(2));
-          arc.setAttribute('stroke-dashoffset', dashOffset.toFixed(2));
+          const svg = svgEl('svg', {
+            viewBox: '0 0 36 36',
+            class: 'ciyu-hub-ring-svg',
+            'aria-hidden': 'true',
+          });
+          const track = svgEl('circle', {
+            class: 'ciyu-hub-ring-track',
+            cx: '18',
+            cy: '18',
+            r: String(r),
+          });
+          const arc = svgEl('circle', {
+            class: 'ciyu-hub-ring-arc',
+            cx: '18',
+            cy: '18',
+            r: String(r),
+            'stroke-dasharray': circ.toFixed(2),
+            'stroke-dashoffset': dashOffset.toFixed(2),
+          });
           svg.append(track, arc);
           ringWrap.append(svg, el('span', 'ciyu-hub-ring-pct', pct >= 100 ? '✓' : `${pct}%`));
 

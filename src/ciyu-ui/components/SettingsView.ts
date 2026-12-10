@@ -302,8 +302,8 @@ export function createSettingsView(
       searchEmptyState.hidden = true;
       detail.querySelectorAll<HTMLElement>('.ciyu-apple-pane, .ciyu-apple-group, .ciyu-apple-row, .ciyu-apple-disclosure').forEach((node) => {
         node.hidden = false;
-        if (node instanceof HTMLDetailsElement && node.classList.contains('ciyu-apple-disclosure')) {
-          node.open = node.dataset.defaultOpen === 'true';
+        if (node.tagName === 'DETAILS' && node.classList.contains('ciyu-apple-disclosure')) {
+          (node as HTMLDetailsElement).open = node.dataset.defaultOpen === 'true';
         }
       });
       return;

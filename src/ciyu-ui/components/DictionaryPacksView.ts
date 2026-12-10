@@ -52,9 +52,11 @@ export function createDictionaryPacksView(
   const root = el('section', 'ciyu-dict-packs-view');
 
   function renderPackRow(pack: DictionaryPackItem): HTMLDivElement {
-    const metaInfo = pack.isCustom
-      ? { group: 'custom' as const, tone: 'purple' as SquircleTone, icon: 'file-text' as IconName }
-      : (PACK_META[pack.id] ?? { group: 'base' as const, tone: 'blue' as SquircleTone, icon: 'book-open' as IconName });
+    const defaultMeta: { group: 'base' | 'domestic' | 'abroad' | 'domain' | 'custom'; tone: SquircleTone; icon: IconName } =
+      pack.isCustom
+        ? { group: 'custom', tone: 'purple', icon: 'file-text' }
+        : { group: 'base', tone: 'blue', icon: 'book-open' };
+    const metaInfo = pack.isCustom ? defaultMeta : (PACK_META[pack.id] ?? defaultMeta);
     const row = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
 
     const lead = el('div', 'ciyu-apple-row-lead');
@@ -102,7 +104,9 @@ export function createDictionaryPacksView(
       delBtn.title = `删除自定义词库「${pack.label}」`;
       delBtn.setAttribute('aria-label', `删除自定义词库 ${pack.label}`);
       delBtn.appendChild(createIcon('trash-2', 'sm'));
-      delBtn.addEventListener('click', () => callbacks.onDeleteCustomPack?.(pack.id));
+      delBtn.addEventListener('click', () => {
+        void callbacks.onDeleteCustomPack?.(pack.id);
+      });
       actions.appendChild(delBtn);
     }
 

@@ -1,4 +1,4 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, readVaultStorage, writeVaultStorage } from '../dom';
 import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens } from './LiquidSegmented';
@@ -39,10 +39,7 @@ export function createExamBankView(
   let yearFilter: string = 'all';
   let searchQuery = '';
   let searchExpanded = false;
-  let noticeDismissed = false;
-  try {
-    noticeDismissed = typeof localStorage !== 'undefined' && localStorage.getItem('ciyu-exam-numbering-notice-dismissed') === '1';
-  } catch {}
+  let noticeDismissed = readVaultStorage('ciyu-exam-numbering-notice-dismissed') === '1';
 
   const root = el('section', 'ciyu-exam-bank');
   const headHost = el('div', 'ciyu-bank-head-host');
@@ -408,7 +405,7 @@ export function createExamBankView(
       closeBtn.appendChild(createIcon('x', 'sm'));
       closeBtn.addEventListener('click', () => {
         noticeDismissed = true;
-        try { localStorage.setItem('ciyu-exam-numbering-notice-dismissed', '1'); } catch {}
+        writeVaultStorage('ciyu-exam-numbering-notice-dismissed', '1');
         numberingNote.remove();
       });
       numberingNote.append(noteLead, closeBtn);

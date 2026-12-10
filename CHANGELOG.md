@@ -12,6 +12,12 @@
 
 ---
 
+## v2.0.9 · 2026-12-10 · Obsidian 官方插件审核规范全量合规精修 🛡️✅
+
+- **iOS 兼容性与样式赋值合规**：移除 `PaperCompanionView` 正则后行断言以兼容旧版 iOS；`SelectionPopover` 与 `themes` 全面改用 `setCssProps`（`applyCssProps`），清零静态样式直接赋值
+- **Obsidian 官方存储与 DOM API 对齐**：全源码将 `localStorage` 迁移至 Obsidian 官方 `App#loadLocalStorage` / `App#saveLocalStorage`（按库隔离）；画布与 SVG 改用 `createEl` / `createSvg` 辅助器，替换 `globalThis` 与跨窗口 `instanceof`
+- **静态分析与 CSS 兼容性清零**：清理全部未用符号、多余断言/转义与 Promise 回调告警，移除 Obsidian 1.6.5 不完全支持的 `ui-monospace` 与 `text-decoration-thickness`
+
 ## v2.0.8 · 2026-12-10 · Apple 两层材质降噪、窄侧栏呼吸感精修与递归 CSS 优化 ✨📐
 
 - **Apple 两层材质降噪**：剥离模态遮罩层、思维导图滚动抽屉与悬浮 Dock 内层的嵌套双层 `backdrop-filter`，把高斯模糊算力集中留给前景浮层，滚动与拖拽更跟手省电

@@ -29,7 +29,7 @@ function stripBankedDirections(paragraph: string): string {
 function splitBankedSentences(paragraph: string): string[] {
   const clean = String(paragraph || '').replace(/\s+/gu, ' ').trim();
   if (!clean) return [];
-  const raw = clean.split(/(?<=[.!?]["”’）)]?)\s+(?=[A-Z“"‘'〔])/u);
+  const raw = clean.replace(/([.!?]["”’）)]?)\s+(?=[A-Z“"‘'〔])/gu, '$1\n').split('\n');
   const out: string[] = [];
   for (const part of raw) {
     const trimmed = part.trim();

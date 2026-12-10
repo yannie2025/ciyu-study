@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { applyCssProps, el } from '../dom';
 import { createIcon } from '../icons';
 import type {
   SelectionPopoverCallbacks,
@@ -124,9 +124,11 @@ export function createSelectionPopover(
     };
     shell.dataset.dragging = 'true';
     dragHandleEl.setPointerCapture?.(e.pointerId);
-    shell.style.left = `${baseLeft}px`;
-    shell.style.top = `${baseTop}px`;
-    shell.style.transform = 'translate3d(0, 0, 0)';
+    applyCssProps(shell, {
+      left: `${baseLeft}px`,
+      top: `${baseTop}px`,
+      transform: 'translate3d(0, 0, 0)',
+    });
     e.preventDefault();
   };
 
@@ -155,9 +157,11 @@ export function createSelectionPopover(
     dragHandleEl = null;
     const finalX = Math.round(dragState.lastX);
     const finalY = Math.round(dragState.lastY);
-    shell.style.transform = '';
-    shell.style.left = `${finalX}px`;
-    shell.style.top = `${finalY}px`;
+    applyCssProps(shell, {
+      transform: '',
+      left: `${finalX}px`,
+      top: `${finalY}px`,
+    });
     callbacks.onDragMove?.({ x: finalX, y: finalY });
     dragState = null;
     delete shell.dataset.dragging;

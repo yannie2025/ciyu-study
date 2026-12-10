@@ -1985,7 +1985,6 @@
 .ciyu-ui .ciyu-option-btn--eliminated .ciyu-option-en,
 .ciyu-ui .ciyu-option-btn--eliminated .ciyu-option-zh {
   text-decoration: line-through;
-  text-decoration-thickness: 1.5px;
 }
 
 .ciyu-ui .ciyu-retest-head-tools {

@@ -4,6 +4,7 @@
  * 历史已下线的实验皮肤 ID 自动平滑回落至 Apple 浅白 / 深黑，零报错零白屏。
  */
 
+import { applyCssProps } from './dom';
 import type { CiyuColorThemeId, CiyuCustomThemeColors } from './types';
 
 export type CiyuUiStyleId = 'apple';
@@ -182,7 +183,7 @@ function relativeLuminance(hex: string): number {
 }
 
 export function resolveThemeColors(
-  themeId: CiyuColorThemeId | string | undefined,
+  themeId: string | undefined,
   customColors?: Partial<CiyuCustomThemeColors>
 ): { isDark: boolean; colors: CiyuCustomThemeColors } | null {
   const rawId = themeId || 'system';
@@ -214,7 +215,7 @@ export function resolveThemeColors(
 
 export function applyColorTheme(
   root: HTMLElement,
-  themeId?: CiyuColorThemeId | string,
+  themeId?: string,
   customColors?: Partial<CiyuCustomThemeColors>
 ): void {
   const id = themeId || 'system';
@@ -224,33 +225,23 @@ export function applyColorTheme(
   if (id === 'obsidian') {
     root.setAttribute('data-color-theme', 'obsidian');
     root.removeAttribute('data-theme');
+    const clearProps: Record<string, string> = {};
     for (const v of MANAGED_CSS_VARS) {
-      root.style.removeProperty(v);
+      clearProps[v] = '';
     }
-    root.style.setProperty('--ciyu-accent', 'var(--interactive-accent, #007aff)');
-    root.style.setProperty('--ciyu-accent-hover', 'var(--interactive-accent-hover, #0066d6)');
-    root.style.setProperty(
-      '--ciyu-accent-active',
-      'color-mix(in srgb, var(--interactive-accent, #007aff) 84%, #000000)'
-    );
-    root.style.setProperty(
-      '--ciyu-accent-soft',
-      'color-mix(in srgb, var(--interactive-accent, #007aff) 12%, transparent)'
-    );
-    root.style.setProperty(
-      '--ciyu-accent-soft-strong',
-      'color-mix(in srgb, var(--interactive-accent, #007aff) 20%, transparent)'
-    );
-    root.style.setProperty(
-      '--ciyu-accent-border',
-      'color-mix(in srgb, var(--interactive-accent, #007aff) 30%, transparent)'
-    );
-    root.style.setProperty('--ciyu-accent-text', 'var(--text-accent, var(--interactive-accent, #0066d6))');
-    root.style.setProperty('--ciyu-on-accent', 'var(--text-on-accent, #ffffff)');
-    root.style.setProperty(
-      '--ciyu-focus-ring',
-      '0 0 0 2px var(--background-primary, #ffffff), 0 0 0 4px color-mix(in srgb, var(--interactive-accent, #007aff) 44%, transparent)'
-    );
+    applyCssProps(root, {
+      ...clearProps,
+      '--ciyu-accent': 'var(--interactive-accent, #007aff)',
+      '--ciyu-accent-hover': 'var(--interactive-accent-hover, #0066d6)',
+      '--ciyu-accent-active': 'color-mix(in srgb, var(--interactive-accent, #007aff) 84%, #000000)',
+      '--ciyu-accent-soft': 'color-mix(in srgb, var(--interactive-accent, #007aff) 12%, transparent)',
+      '--ciyu-accent-soft-strong': 'color-mix(in srgb, var(--interactive-accent, #007aff) 20%, transparent)',
+      '--ciyu-accent-border': 'color-mix(in srgb, var(--interactive-accent, #007aff) 30%, transparent)',
+      '--ciyu-accent-text': 'var(--text-accent, var(--interactive-accent, #0066d6))',
+      '--ciyu-on-accent': 'var(--text-on-accent, #ffffff)',
+      '--ciyu-focus-ring':
+        '0 0 0 2px var(--background-primary, #ffffff), 0 0 0 4px color-mix(in srgb, var(--interactive-accent, #007aff) 44%, transparent)',
+    });
     return;
   }
 

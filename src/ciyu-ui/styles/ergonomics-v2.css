@@ -917,7 +917,7 @@
   height: 30px;
   padding: 0 2px;
   border-bottom: 1.5px solid var(--ciyu-border-outer);
-  font-family: var(--ciyu-font-mono, "SF Mono", ui-monospace, Menlo, monospace);
+  font-family: var(--ciyu-font-mono, "SF Mono", Menlo, Consolas, monospace);
   font-size: 18px;
   font-weight: 600;
   color: var(--ciyu-text-primary);

@@ -20,6 +20,64 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
+export function svgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs?: Record<string, string>
+): SVGElementTagNameMap[K] {
+  const maybeCreateSvg =
+    typeof window !== 'undefined'
+      ? (window as Window & { createSvg?: (t: K, o?: { attr?: Record<string, string> }) => SVGElementTagNameMap[K] }).createSvg
+      : undefined;
+  if (typeof maybeCreateSvg === 'function') {
+    return maybeCreateSvg(tag, attrs ? { attr: attrs } : undefined);
+  }
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  if (attrs) {
+    for (const [k, v] of Object.entries(attrs)) {
+      node.setAttribute(k, v);
+    }
+  }
+  return node;
+}
+
+const VAULT_STORAGE_FALLBACK = new Map<string, string>();
+
+type ObsidianStorageApp = {
+  loadLocalStorage?: (key: string) => unknown;
+  saveLocalStorage?: (key: string, value: unknown) => void;
+};
+
+function getObsidianStorageApp(): ObsidianStorageApp | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as Window & { app?: ObsidianStorageApp }).app;
+}
+
+export function readVaultStorage(key: string): string | null {
+  try {
+    const app = getObsidianStorageApp();
+    if (typeof app?.loadLocalStorage === 'function') {
+      const value = app.loadLocalStorage(key);
+      return typeof value === 'string' ? value : null;
+    }
+  } catch {
+    return VAULT_STORAGE_FALLBACK.get(key) ?? null;
+  }
+  return VAULT_STORAGE_FALLBACK.get(key) ?? null;
+}
+
+export function writeVaultStorage(key: string, value: string | null): void {
+  if (value === null) VAULT_STORAGE_FALLBACK.delete(key);
+  else VAULT_STORAGE_FALLBACK.set(key, value);
+  try {
+    const app = getObsidianStorageApp();
+    if (typeof app?.saveLocalStorage === 'function') {
+      app.saveLocalStorage(key, value);
+    }
+  } catch {
+    // 忽略宿主存储受限
+  }
+}
+
 export function applyCssProps(el: HTMLElement | SVGElement, props: Record<string, string>): void {
   const maybeObsidianEl = el as (HTMLElement | SVGElement) & { setCssProps?: (p: Record<string, string>) => void };
   if (typeof maybeObsidianEl.setCssProps === 'function') {

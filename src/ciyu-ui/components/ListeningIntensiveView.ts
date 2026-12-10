@@ -8,7 +8,6 @@ import {
   extractOptionKeywords,
   appendDecoratedEnglishText,
   formatTime,
-  computeListeningWeightedScore,
   getSectionMeta,
   RATES,
   resolveActiveGroup,
