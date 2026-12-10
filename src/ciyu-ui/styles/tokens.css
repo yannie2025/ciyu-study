@@ -70,6 +70,21 @@
   --ciyu-radius-xl: 26px;
   --ciyu-radius-pill: 999px;
 
+  /* ---------- 统一 7 档语义层级阶梯（彻底终结野生 z-index 互相遮盖） ---------- */
+  --ciyu-z-sticky: 24;
+  --ciyu-z-dock: 32;
+  --ciyu-z-popover: 1200;
+  --ciyu-z-modal: 9998;
+  --ciyu-z-menu: 10020;
+  --ciyu-z-modal-top: 10040;
+  --ciyu-z-toast: 10090;
+
+  /* ---------- Apple 4 档标准物理海拔阴影（浅色） ---------- */
+  --ciyu-elev-0: none;
+  --ciyu-elev-1: 0 1px 2px rgba(0, 0, 0, 0.04), 0 4px 12px rgba(0, 0, 0, 0.03);
+  --ciyu-elev-2: 0 8px 24px rgba(0, 0, 0, 0.09), 0 1px 3px rgba(0, 0, 0, 0.05);
+  --ciyu-elev-3: 0 20px 48px rgba(0, 0, 0, 0.16), 0 4px 14px rgba(0, 0, 0, 0.08);
+
   /* ---------- Apple HIG 临界阻尼动效曲线（零卡通弹跳） ---------- */
   --ciyu-ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
   --ciyu-ease-snappy: cubic-bezier(0.25, 1, 0.5, 1);
@@ -88,6 +103,8 @@
   --ciyu-accent-border: rgba(0, 122, 255, 0.24);
   --ciyu-accent-text: #0066d6;
   --ciyu-on-accent: var(--text-on-accent, #ffffff);
+  --ciyu-text: var(--ciyu-text-primary);
+  --ciyu-hairline: var(--ciyu-border-subtle);
 
   /* ---------- Apple 系统语义色（浅色） ---------- */
   --ciyu-switch-on: #34c759;
@@ -185,8 +202,10 @@
   --ciyu-danger-soft: rgba(255, 69, 58, 0.18);
 
   --ciyu-text-primary: var(--text-normal, #f5f5f7);
+  --ciyu-text: var(--ciyu-text-primary);
   --ciyu-text-secondary: var(--text-muted, #aeaeb2);
   --ciyu-text-tertiary: var(--text-faint, #8e8e93);
+  --ciyu-hairline: var(--ciyu-border-subtle);
 
   /* Apple Dark Mode 三阶材质海拔：#111215 画布 → #1a1c20 一级卡片 → #23262c 二级嵌槽 → #2b2f37 悬浮浮层 */
   --ciyu-canvas-bg: var(--background-secondary, #111215);
@@ -216,6 +235,11 @@
     rgba(255, 255, 255, 0.01) 34%,
     rgba(255, 255, 255, 0) 60%
   );
+
+  --ciyu-elev-0: none;
+  --ciyu-elev-1: 0 1px 2px rgba(0, 0, 0, 0.28), 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  --ciyu-elev-2: 0 10px 28px rgba(0, 0, 0, 0.42), 0 2px 6px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  --ciyu-elev-3: 0 24px 56px rgba(0, 0, 0, 0.56), 0 6px 18px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.11);
 
   --ciyu-shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.26), 0 0 0 0.5px rgba(255, 255, 255, 0.03);
   --ciyu-shadow-sm: 0 4px 14px rgba(0, 0, 0, 0.34), 0 1px 2px rgba(0, 0, 0, 0.24);

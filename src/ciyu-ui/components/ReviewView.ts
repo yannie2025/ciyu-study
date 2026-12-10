@@ -1,4 +1,4 @@
-import { appendClozeSentence, appendHighlightedText, el } from '../dom';
+import { appendClozeSentence, appendHighlightedText, applyCssProps, el } from '../dom';
 import { parseCountabilityLine } from './CountabilityPopover';
 import { speechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
@@ -125,6 +125,7 @@ export function createReviewView(
   let spellPeeks = 0;
   let spellShakeTimer: number | null = null;
   let copiedSummaryTimer: number | null = null;
+  let swipeCommitTimer: number | null = null;
   // 隐形提取耗时元记忆校准（Benjamin, Bjork & Schwartz 1998）
   let latencyCardId: string | null = null;
   let cardShownAt = 0;
@@ -306,6 +307,37 @@ export function createReviewView(
       }
       card.appendChild(stats);
 
+      if (props.vocabMilestone && props.vocabMilestone.totalCount > 0) {
+        const ms = props.vocabMilestone;
+        const msBox = el('div', 'ciyu-milestone-bar-box ciyu-milestone-bar-box--review');
+        const msHead = el('div', 'ciyu-milestone-bar-head');
+        msHead.append(
+          el('span', 'ciyu-milestone-bar-title', `累计稳固掌握 · ${ms.masteredCount} / ${ms.nextTier} 词`),
+          el('span', 'ciyu-milestone-bar-pct', `${ms.pct}%`)
+        );
+        const msTrack = el('div', 'ciyu-milestone-track');
+        msTrack.setAttribute('role', 'progressbar');
+        msTrack.setAttribute('aria-valuemin', '0');
+        msTrack.setAttribute('aria-valuemax', '100');
+        msTrack.setAttribute('aria-valuenow', String(ms.pct));
+        const msFill = el('div', 'ciyu-milestone-fill');
+        applyCssProps(msFill, { width: `${ms.pct}%` });
+        msTrack.appendChild(msFill);
+        const remain = Math.max(0, ms.nextTier - ms.masteredCount);
+        msBox.append(
+          msHead,
+          msTrack,
+          el(
+            'span',
+            'ciyu-milestone-bar-sub',
+            ms.currentTier > 0
+              ? `已突破 ${ms.currentTier} 词大关 · 距下一里程碑还差 ${remain} 词`
+              : `再稳固 ${remain} 词即可解锁 ${ms.nextTier} 词里程碑`
+          )
+        );
+        card.appendChild(msBox);
+      }
+
       if (distTotal > 0) {
         const distBar = el('div', 'ciyu-rating-dist-bar');
         for (const item of items) {
@@ -469,6 +501,129 @@ export function createReviewView(
         if (sel && !sel.isCollapsed) return;
         callbacks.onReveal?.();
       });
+    }
+
+    // 揭晓后：iPad / 触控板 / 鼠标物理跟手左滑（忘记）与右滑（记得）手势（纵向滚动零抢占）
+    if (props.revealed && callbacks.onRate) {
+      const swipeLeftStamp = el('span', 'ciyu-swipe-stamp ciyu-swipe-stamp--again', '← 忘记');
+      const swipeRightStamp = el('span', 'ciyu-swipe-stamp ciyu-swipe-stamp--good', '记得 →');
+      swipeLeftStamp.setAttribute('aria-hidden', 'true');
+      swipeRightStamp.setAttribute('aria-hidden', 'true');
+      flashcard.append(swipeLeftStamp, swipeRightStamp);
+
+      const SWIPE_THRESHOLD = 84;
+      let swipe: {
+        pointerId: number;
+        startX: number;
+        startY: number;
+        dx: number;
+        locked: 'none' | 'x' | 'y';
+        rafId: number | null;
+      } | null = null;
+
+      const applySwipeFrame = () => {
+        if (!swipe) return;
+        swipe.rafId = null;
+        const dx = swipe.dx;
+        const clampedDx = Math.max(-150, Math.min(150, dx));
+        const rot = clampedDx * 0.032;
+        applyCssProps(flashcard, {
+          transform: `translate3d(${clampedDx.toFixed(1)}px, 0, 0) rotate(${rot.toFixed(2)}deg)`,
+        });
+        const progress = Math.min(1, Math.abs(clampedDx) / SWIPE_THRESHOLD);
+        applyCssProps(swipeLeftStamp, { opacity: clampedDx < -12 ? progress.toFixed(2) : '0' });
+        applyCssProps(swipeRightStamp, { opacity: clampedDx > 12 ? progress.toFixed(2) : '0' });
+      };
+
+      flashcard.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('button, a, input, textarea, select, kbd')) return;
+        const sel = root.ownerDocument?.getSelection?.();
+        if (sel && !sel.isCollapsed) return;
+        swipe = {
+          pointerId: e.pointerId,
+          startX: e.clientX,
+          startY: e.clientY,
+          dx: 0,
+          locked: 'none',
+          rafId: null,
+        };
+      });
+
+      flashcard.addEventListener('pointermove', (e) => {
+        if (!swipe || e.pointerId !== swipe.pointerId) return;
+        const dx = e.clientX - swipe.startX;
+        const dy = e.clientY - swipe.startY;
+        if (swipe.locked === 'none') {
+          if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) {
+            swipe.locked = 'y';
+            return;
+          }
+          if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+            swipe.locked = 'x';
+            flashcard.classList.remove('ciyu-flashcard--spring-back');
+            flashcard.classList.add('ciyu-flashcard--swiping');
+            flashcard.setPointerCapture?.(e.pointerId);
+          } else {
+            return;
+          }
+        }
+        if (swipe.locked !== 'x') return;
+        swipe.dx = dx;
+        if (swipe.rafId === null) {
+          swipe.rafId = window.requestAnimationFrame(applySwipeFrame);
+        }
+      });
+
+      const finishSwipe = (e: PointerEvent, cancelled = false) => {
+        if (!swipe || e.pointerId !== swipe.pointerId) return;
+        if (swipe.rafId !== null) {
+          window.cancelAnimationFrame(swipe.rafId);
+          swipe.rafId = null;
+        }
+        const wasHorizontal = swipe.locked === 'x';
+        const finalDx = swipe.dx;
+        swipe = null;
+        if (flashcard.hasPointerCapture?.(e.pointerId)) {
+          flashcard.releasePointerCapture(e.pointerId);
+        }
+        if (!wasHorizontal) return;
+        flashcard.classList.remove('ciyu-flashcard--swiping');
+
+        if (!cancelled && Math.abs(finalDx) >= SWIPE_THRESHOLD) {
+          const rating: ReviewRating = finalDx > 0 ? 'good' : 'again';
+          const flyX = finalDx > 0 ? 156 : -156;
+          const flyRot = finalDx > 0 ? 5.5 : -5.5;
+          flashcard.classList.add('ciyu-flashcard--fly-out');
+          applyCssProps(flashcard, {
+            transform: `translate3d(${flyX}px, 0, 0) rotate(${flyRot}deg)`,
+            opacity: '0',
+          });
+          if (swipeCommitTimer !== null) window.clearTimeout(swipeCommitTimer);
+          swipeCommitTimer = window.setTimeout(() => {
+            swipeCommitTimer = null;
+            if (root.isConnected) callbacks.onRate?.(cardData.id, rating);
+          }, 135);
+          return;
+        }
+
+        // 未越阈值：临界阻尼弹性回中，回正后清空 transform 释放合成层
+        flashcard.classList.add('ciyu-flashcard--spring-back');
+        applyCssProps(flashcard, { transform: 'translate3d(0, 0, 0)' });
+        applyCssProps(swipeLeftStamp, { opacity: '0' });
+        applyCssProps(swipeRightStamp, { opacity: '0' });
+        if (swipeCommitTimer !== null) window.clearTimeout(swipeCommitTimer);
+        swipeCommitTimer = window.setTimeout(() => {
+          swipeCommitTimer = null;
+          if (!flashcard.isConnected) return;
+          flashcard.classList.remove('ciyu-flashcard--spring-back');
+          applyCssProps(flashcard, { transform: '' });
+        }, 230);
+      };
+
+      flashcard.addEventListener('pointerup', (e) => finishSwipe(e, false));
+      flashcard.addEventListener('pointercancel', (e) => finishSwipe(e, true));
     }
 
     // FSRS-6 透明元认知状态条（当前可提取性 / 本轮回炉 / 跨夜巩固 / 考期收敛）
@@ -1100,6 +1255,10 @@ export function createReviewView(
       if (copiedSummaryTimer !== null) {
         window.clearTimeout(copiedSummaryTimer);
         copiedSummaryTimer = null;
+      }
+      if (swipeCommitTimer !== null) {
+        window.clearTimeout(swipeCommitTimer);
+        swipeCommitTimer = null;
       }
       modeLensHandle?.destroy?.();
       modeLensHandle = null;

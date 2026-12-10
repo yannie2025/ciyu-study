@@ -75,8 +75,9 @@ function shouldAnnotateWordWise(word, level, cardMap, metaMap, knownSet = null) 
   const card = cardMap?.get(low);
   if (card) {
     const stability = Number(card.fsrs?.stability || 0);
-    // 已稳定掌握（stability >= 21 天）的词不再标注，保持阅读清爽
-    if (stability >= 21) return false;
+    const dueSoon = Number(card.due || Infinity) <= Date.now() + 86_400_000;
+    // 已稳定掌握（stability >= 21 天）且尚未临近到期的词不再标注；临近到期则保留以便偶遇复习
+    if (stability >= 21 && !dueSoon) return false;
     return true;
   }
   if (level === 'vocab') return false;
@@ -327,6 +328,13 @@ module.exports = class CiyuPlugin extends Plugin {
     } });
     this.addCommand({ id: 'open-dictionaries', name: '打开词库', callback: () => this.showStudy('dictionaries').catch(reportError) });
     this.addCommand({
+      id: 'write-in-place-translate',
+      name: '原地译文替换选中文本（中译英 / 英译中）',
+      editorCallback: (editor, view) => {
+        void this.writeInPlaceTranslate(editor, view).catch(reportError);
+      },
+    });
+    this.addCommand({
       id: 'toggle-word-wise',
       name: '切换行间伴读（Word Wise）',
       callback: async () => {
@@ -454,6 +462,7 @@ module.exports = class CiyuPlugin extends Plugin {
   }
 
   onunload() {
+    this.closeIncidentalReviewPopover?.();
     if (this.updateCheckTimer) {
       window.clearTimeout(this.updateCheckTimer);
       this.updateCheckTimer = null;
@@ -2292,7 +2301,7 @@ module.exports = class CiyuPlugin extends Plugin {
           ruby.parentNode?.replaceChild(text, ruby);
         }
       }
-    } catch {}
+    } catch (err) { ciyuDiagLog('wordWise:removeRubyDom', err); }
     const existing = new Set((this.settings.wordWiseKnownWords || []).map(w => String(w).toLowerCase()));
     if (!existing.has(low)) {
       await this.commit(draft => {
@@ -2344,7 +2353,7 @@ module.exports = class CiyuPlugin extends Plugin {
     for (const leaf of this.app.workspace.getLeavesOfType('markdown') || []) {
       try {
         leaf.view?.previewMode?.rerender?.(true);
-      } catch {}
+      } catch (err) { ciyuDiagLog('wordWise:rerender', err); }
     }
   }
 
@@ -2432,9 +2441,22 @@ module.exports = class CiyuPlugin extends Plugin {
         const gloss = glossByWord.get(low);
         if (!gloss || seenInBlock.has(low) || annotatedCount >= MAX_PER_BLOCK) continue;
         if (m.index > lastIndex) frag.appendChild(document.createTextNode(text.slice(lastIndex, m.index)));
+        const card = cardMap.get(low);
+        const nowTs = Date.now();
+        const cardMetrics = card && typeof cardMemoryMetrics === 'function' ? cardMemoryMetrics(card, nowTs) : null;
+        const isIncidentalDue = Boolean(
+          card && (
+            Number(card.due || 0) <= nowTs + 86_400_000
+            || (cardMetrics?.retrievability !== null && cardMetrics?.retrievability !== undefined && cardMetrics.retrievability < 0.82)
+          )
+        );
         const ruby = document.createElement('ruby');
-        ruby.className = 'ciyu-ww-ruby';
+        ruby.className = isIncidentalDue ? 'ciyu-ww-ruby ciyu-ww-ruby--incidental' : 'ciyu-ww-ruby';
         ruby.dataset.ciyuWord = word;
+        if (isIncidentalDue && card) {
+          ruby.dataset.ciyuCardId = card.id;
+          ruby.title = '偶遇复习 · 点击直接确认记住或模糊，推进 FSRS 记忆曲线';
+        }
         const base = document.createElement('span');
         base.className = 'ciyu-ww-base';
         base.textContent = word;
@@ -2447,6 +2469,10 @@ module.exports = class CiyuPlugin extends Plugin {
           ev.stopPropagation();
           const rect = ruby.getBoundingClientRect();
           const sentence = ruby.closest('p, li, blockquote, td')?.textContent?.trim() || word;
+          if (ruby.classList.contains('ciyu-ww-ruby--incidental') && card) {
+            this.openIncidentalReviewPopover(ruby, card, word, sentence.slice(0, 420));
+            return;
+          }
           this.lookup({ term: word, context: sentence.slice(0, 420), view: this.noteView(), point: { x: rect.left, y: rect.bottom + 6 } });
         });
         frag.appendChild(ruby);
@@ -2460,6 +2486,199 @@ module.exports = class CiyuPlugin extends Plugin {
         tn.parentNode.replaceChild(frag, tn);
       }
     }
+  }
+
+  closeIncidentalReviewPopover() {
+    this._incidentalCleanup?.();
+    this._incidentalCleanup = null;
+    this._incidentalPopoverEl?.remove();
+    this._incidentalPopoverEl = null;
+  }
+
+  openIncidentalReviewPopover(anchorEl, card, word, sentence) {
+    this.closeIncidentalReviewPopover();
+    const doc = anchorEl?.ownerDocument || document;
+    const win = doc.defaultView || window;
+    const now = Date.now();
+    const liveCard = this.cards.find(c => c.id === card.id) || card;
+    const metrics = typeof cardMemoryMetrics === 'function' ? cardMemoryMetrics(liveCard, now) : null;
+    const retPct = metrics?.retrievability != null ? Math.round(metrics.retrievability * 100) : null;
+
+    const pop = doc.createElement('div');
+    pop.className = 'ciyu-ui ciyu-incidental-popover';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', `偶遇复习 ${word}`);
+    const themeCarrier = doc.querySelector('.ciyu-ui[data-theme]');
+    if (themeCarrier?.dataset?.theme) pop.dataset.theme = themeCarrier.dataset.theme;
+    pop.addEventListener('pointerdown', ev => ev.stopPropagation());
+
+    const head = doc.createElement('div');
+    head.className = 'ciyu-incidental-head';
+    const wordStrong = doc.createElement('strong');
+    wordStrong.className = 'ciyu-incidental-word';
+    wordStrong.textContent = liveCard.term || word;
+    const badge = doc.createElement('span');
+    badge.className = 'ciyu-incidental-badge';
+    badge.textContent = retPct !== null ? `偶遇复习 · 回忆度 ${retPct}%` : '偶遇复习';
+    head.append(wordStrong, badge);
+
+    const gloss = doc.createElement('p');
+    gloss.className = 'ciyu-incidental-gloss';
+    const firstGloss = typeof compactWordWiseGloss === 'function'
+      ? compactWordWiseGloss(liveCard.translation || '')
+      : String(liveCard.translation || '').split(/\r?\n/u)[0];
+    gloss.textContent = String(liveCard.translation || firstGloss || '').split(/\r?\n/u)[0].slice(0, 72);
+
+    const actions = doc.createElement('div');
+    actions.className = 'ciyu-incidental-actions';
+
+    const commitIncidentalGrade = async grade => {
+      this.closeIncidentalReviewPopover();
+      try {
+        const latest = this.cards.find(c => c.id === liveCard.id) || liveCard;
+        const updated = await this.rateCard(latest.id, latest.due, grade, { allowRelearn: true });
+        if (updated) {
+          for (const node of doc.querySelectorAll(`.ciyu-ww-ruby--incidental[data-ciyu-card-id="${latest.id}"]`)) {
+            node.classList.remove('ciyu-ww-ruby--incidental');
+          }
+          const delayLabel = typeof reviewDelay === 'function' ? reviewDelay(Date.now(), updated.due) : '';
+          this.updateStatusBar?.();
+          if (typeof CiyuUI !== 'undefined' && typeof CiyuUI.showCiyuToast === 'function') {
+            CiyuUI.showCiyuToast(
+              `偶遇复习完成：「${latest.term}」${delayLabel ? ` · 下次 ${delayLabel}` : ''}`,
+              { tone: 'ok', duration: 2600 }
+            );
+          } else {
+            new Notice(`偶遇复习完成：「${latest.term}」`);
+          }
+        }
+      } catch (err) {
+        ciyuDiagLog('incidentalReview:rate', err);
+      }
+    };
+
+    const goodBtn = doc.createElement('button');
+    goodBtn.type = 'button';
+    goodBtn.className = 'ciyu-incidental-btn ciyu-incidental-btn--good';
+    goodBtn.textContent = '记得 ✓';
+    goodBtn.addEventListener('click', ev => { ev.stopPropagation(); void commitIncidentalGrade('good'); });
+
+    const hardBtn = doc.createElement('button');
+    hardBtn.type = 'button';
+    hardBtn.className = 'ciyu-incidental-btn ciyu-incidental-btn--hard';
+    hardBtn.textContent = '模糊';
+    hardBtn.addEventListener('click', ev => { ev.stopPropagation(); void commitIncidentalGrade('hard'); });
+
+    const lookupBtn = doc.createElement('button');
+    lookupBtn.type = 'button';
+    lookupBtn.className = 'ciyu-incidental-btn';
+    lookupBtn.textContent = '详查';
+    lookupBtn.addEventListener('click', ev => {
+      ev.stopPropagation();
+      const rect = anchorEl.getBoundingClientRect();
+      this.closeIncidentalReviewPopover();
+      this.lookup({ term: word, context: sentence, view: this.noteView(), point: { x: rect.left, y: rect.bottom + 6 } });
+    });
+
+    actions.append(goodBtn, hardBtn, lookupBtn);
+    pop.append(head, gloss, actions);
+    doc.body.appendChild(pop);
+
+    const aRect = anchorEl.getBoundingClientRect();
+    const pRect = pop.getBoundingClientRect();
+    const pW = pRect.width || 246;
+    const pH = pRect.height || 92;
+    const left = Math.max(10, Math.min(win.innerWidth - pW - 10, aRect.left + aRect.width / 2 - pW / 2));
+    const aboveTop = aRect.top - pH - 8;
+    const top = aboveTop >= 10 ? aboveTop : Math.min(win.innerHeight - pH - 10, aRect.bottom + 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.top = `${Math.round(top)}px`;
+
+    this._incidentalPopoverEl = pop;
+    const openedAt = Date.now();
+    const onDown = ev => {
+      if (pop.contains(ev.target) || anchorEl.contains(ev.target)) return;
+      this.closeIncidentalReviewPopover();
+    };
+    const onKey = ev => { if (ev.key === 'Escape') this.closeIncidentalReviewPopover(); };
+    const onScroll = () => {
+      if (Date.now() - openedAt < 180) return;
+      this.closeIncidentalReviewPopover();
+    };
+    doc.addEventListener('pointerdown', onDown, true);
+    doc.addEventListener('keydown', onKey, true);
+    win.addEventListener('scroll', onScroll, true);
+    this._incidentalCleanup = () => {
+      doc.removeEventListener('pointerdown', onDown, true);
+      doc.removeEventListener('keydown', onKey, true);
+      win.removeEventListener('scroll', onScroll, true);
+    };
+  }
+
+  async writeInPlaceTranslate(editor) {
+    if (!editor?.getSelection || !editor?.replaceRange) {
+      new Notice('请在 Markdown 编辑模式下选中文本后再使用原地译文替换。');
+      return false;
+    }
+    const raw = String(editor.getSelection() || '').trim();
+    if (!raw) {
+      new Notice('请先选中需要替换的中文或英文词句。');
+      return false;
+    }
+    const from = editor.getCursor('from');
+    const to = editor.getCursor('to');
+    const hasZh = /[\u4e00-\u9fff]/u.test(raw);
+    const hasAi = Boolean(resolveCloudRoute(this.settings) || this.settings.inference || this.settings.model);
+
+    let replacement = '';
+    if (hasAi) {
+      new Notice(hasZh ? '正在生成地道英文原地替换…' : '正在生成中文译文原地替换…', 1800);
+      try {
+        const res = await translateWithModel(this.settings, raw, '', this.lifecycle?.signal, false, true);
+        replacement = clean(String(res?.translation || '').split(/\r?\n/u).map(s => s.trim()).filter(Boolean).join(' '), 1200);
+      } catch (err) {
+        ciyuDiagLog('writeInPlace:model', err);
+      }
+    }
+
+    // 离线零配置降级：短词/短语直接走内置离线正反查词典
+    if (!replacement) {
+      if (hasZh && raw.length <= 16) {
+        try {
+          const rev = await this.dictionaries?.searchByChinese?.(raw, { limit: 1 });
+          if (rev?.items?.[0]?.word) replacement = rev.items[0].word;
+        } catch (err) {
+          ciyuDiagLog('writeInPlace:offlineZh', err);
+        }
+      } else if (!hasZh && !/\s/u.test(raw)) {
+        try {
+          const hit = await this.dictionaries?.findAnyPack?.(raw, '');
+          const gloss = hit?.entry?.translation ? String(hit.entry.translation).split(/\r?\n/u)[0].trim() : '';
+          if (gloss) replacement = gloss;
+        } catch (err) {
+          ciyuDiagLog('writeInPlace:offlineEn', err);
+        }
+      }
+    }
+
+    if (!replacement || replacement.toLowerCase() === raw.toLowerCase()) {
+      new Notice(hasAi ? '未获取到有效译文，请稍后重试。' : '长句原地替换需先在「设置」连接本地 Ollama 或云端 AI 模型。');
+      return false;
+    }
+
+    // 防并发写脏：确认选区文本未被修改后再精确原地替换（天然支持 ⌘Z 一键撤销）
+    const currentRangeText = typeof editor.getRange === 'function' ? String(editor.getRange(from, to) || '').trim() : raw;
+    if (currentRangeText !== raw) {
+      new Notice('原选区文本已变动，已取消替换以防覆盖你的编辑。');
+      return false;
+    }
+    editor.replaceRange(replacement, from, to);
+    if (typeof CiyuUI !== 'undefined' && typeof CiyuUI.showCiyuToast === 'function') {
+      CiyuUI.showCiyuToast('已原地替换为译文（⌘Z 可一键撤销）', { tone: 'ok', duration: 2400 });
+    } else {
+      new Notice('已原地替换为译文（⌘Z 可一键撤销）');
+    }
+    return true;
   }
 
   extractWordAtClientPoint(x, y) {

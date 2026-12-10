@@ -1201,11 +1201,19 @@ class LookupSession {
           isStreaming: Boolean(this.isStreaming),
           sentenceBreakdown: this.sentenceBreakdown || null,
           examSourceLabel: this.examSourceLabel || this.entry?.examSourceLabel || undefined,
+          confusableGroup: !this.sentenceTranslation && typeof findConfusableGroup === 'function'
+            ? findConfusableGroup(this.entry?.term)
+            : null,
         });
       })(),
       todayHub: this.status === 'empty' && typeof this.plugin.computeTodayHub === 'function'
         ? this.plugin.computeTodayHub()
         : null,
+      showOnboarding: !this.plugin.settings.onboardingDone
+        && (this.plugin.cards?.length || 0) === 0
+        && (this.plugin.recentQueries?.length || 0) === 0,
+      onboardingExamGoal: this.plugin.cet6Controller?.examLevel === 'cet4' ? 'cet4' : 'cet6',
+      onboardingDailyGoal: Math.max(5, Math.min(100, Number(this.plugin.settings.dailyGoalWords) || 10)),
     };
   }
 
@@ -1386,6 +1394,28 @@ class LookupSession {
       onQuickTranslate: query => this.search(query, false, true),
       onTranslateSentence: query => this.search(query, false, true, true),
       onOpenSettings: openSettings,
+      onCompleteOnboarding: payload => safeUi(async () => {
+        const goal = Math.max(5, Math.min(100, Math.round(Number(payload?.dailyGoalWords) || 10)));
+        await this.plugin.commit(draft => {
+          draft.settings.onboardingDone = true;
+          draft.settings.dailyGoalWords = goal;
+        }, ['lookup', 'review', 'settings']);
+        if (
+          (payload?.examGoal === 'cet4' || payload?.examGoal === 'cet6') &&
+          typeof this.plugin.cet6Controller?.switchExamLevel === 'function'
+        ) {
+          await this.plugin.cet6Controller.switchExamLevel(payload.examGoal);
+        }
+        this.plugin.updateStatusBar?.();
+        new Notice(`词屿已就绪：每日目标 ${goal} 词 · 离线词库随时可用`);
+        this.update();
+      }),
+      onDismissOnboarding: () => safeUi(async () => {
+        await this.plugin.commit(draft => {
+          draft.settings.onboardingDone = true;
+        }, ['lookup', 'settings']);
+        this.update();
+      }),
       onManualEntry: () => {
         const context = this.query === this.initialTerm && this.plugin.settings.useContext ? this.context : '';
         this.plugin.editEntry(entryFields({ term: this.query, context }), entry => this.setEntry(entry));
@@ -1397,6 +1427,51 @@ class LookupSession {
         if (displayed.id === this.id) void this.search(this.entry.term, true);
       },
       onSpeak: entry => safeUi(() => this.plugin.speak(entry.term)),
+      onSpeakWord: word => safeUi(() => this.plugin.speak(word)),
+      onPeekWord: async rawWord => {
+        const cleanW = String(rawWord || '').trim().replace(/^[^A-Za-z]+|[^A-Za-z'-]+$/gu, '');
+        if (!cleanW || cleanW.length < 2) return null;
+        const candidates = [cleanW];
+        // 兼容名词所有格（如 women's / today's）与尾部单引号
+        const noPoss = cleanW.replace(/(?:'s|'|\u2019s|\u2019)$/iu, '');
+        if (noPoss && noPoss.length >= 2 && noPoss !== cleanW) candidates.push(noPoss);
+        try {
+          for (const cand of candidates) {
+            const key = dictionaryKey(cand);
+            const savedCard = this.plugin.cards.find(c => dictionaryKey(c.term || '') === key);
+            if (savedCard?.translation) {
+              const firstLine = typeof compactDictGloss === 'function'
+                ? compactDictGloss(savedCard.translation)
+                : String(savedCard.translation).split(/\r?\n/u)[0].trim();
+              return {
+                word: savedCard.term || cand,
+                phonetic: savedCard.pronunciation ? String(savedCard.pronunciation).replace(/^\/+|\/+$/gu, '') : '',
+                meaningZh: firstLine || String(savedCard.translation).slice(0, 80),
+                inVocabulary: true,
+              };
+            }
+            const hit = await this.plugin.dictionaries?.findAnyPack?.(cand, '');
+            const entry = hit?.entry;
+            if (entry?.translation) {
+              const firstLine = typeof compactDictGloss === 'function'
+                ? compactDictGloss(entry.translation)
+                : String(entry.translation).split(/\r?\n/u)[0].trim();
+              const hitKey = dictionaryKey(entry.term || cand);
+              const inVocab = this.plugin.cards.some(c => dictionaryKey(c.term || '') === hitKey);
+              return {
+                word: entry.term || cand,
+                phonetic: entry.pronunciation ? String(entry.pronunciation).replace(/^\/+|\/+$/gu, '') : '',
+                meaningZh: firstLine || String(entry.translation).slice(0, 80),
+                inVocabulary: inVocab,
+              };
+            }
+          }
+          return null;
+        } catch (err) {
+          ciyuDiagLog('lookup:onPeekWord', err);
+          return null;
+        }
+      },
       onPlayAudioClip: clip => safeUi(() => this.plugin.cet6Controller?.playAudioSlice?.(clip)),
       onToggleDetails: expanded => { this.expanded = expanded; this.update(); },
       onEditEntry: (id, patch) => {
@@ -1713,7 +1788,7 @@ class LookupSession {
         const key = duplicateKey(payload);
         const alreadyInVocab = this.plugin.cards.some(c => duplicateKey(c) === key);
         if (!alreadyInVocab) {
-          try { await this.plugin.addCard(payload, this.source); } catch {}
+          try { await this.plugin.addCard(payload, this.source); } catch (err) { ciyuDiagLog('quickCollect:addCard', err); }
         }
         await this.plugin.archive(payload, this.source);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);
@@ -1897,7 +1972,7 @@ class SelectionPopup {
       if (!this.host?.isConnected) return;
       // 有更上层弹窗/菜单时交由上层先响应 Esc
       const hasUpperOverlay = Boolean(
-        this.document.querySelector('.modal-container, .ciyu-apple-menu, .ciyu-cn-popover')
+        this.document.querySelector('.modal-container, .ciyu-apple-menu, .ciyu-cn-popover, .ciyu-inline-peek-bubble, .ciyu-incidental-popover')
       );
       if (event.key === 'Escape') {
         if (hasUpperOverlay) return;
@@ -1950,7 +2025,10 @@ class SelectionPopup {
       }
     }, { capture: true, signal });
     this.document.addEventListener('pointerdown', event => {
-      if (!this.host?.contains(event.target) && !event.target.closest?.('.modal-container')) {
+      if (
+        !this.host?.contains(event.target) &&
+        !event.target.closest?.('.modal-container, .ciyu-inline-peek-bubble, .ciyu-incidental-popover')
+      ) {
         this.plugin.closeSelection(false);
       }
     }, { signal });
@@ -1966,6 +2044,8 @@ class SelectionPopup {
       this.session.breakdownRequest?.abort();
     }
     this.session.onUpdate = null;
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
     this.handle?.destroy();
     this.host?.remove();
     if (restoreFocus && this.previousFocus?.isConnected) this.previousFocus.focus();
@@ -1984,41 +2064,103 @@ class SelectionPopup {
 
   bindPendingHeaderDrag(header) {
     let drag = null;
+    const commit = () => {
+      if (!drag || !this.host) return;
+      drag.rafId = null;
+      const dx = drag.lastX - drag.baseLeft;
+      const dy = drag.lastY - drag.baseTop;
+      this.host.style.transform = `translate3d(${dx.toFixed(1)}px, ${dy.toFixed(1)}px, 0)`;
+    };
     header.addEventListener('pointerdown', event => {
-      if (event.button !== 0 || event.target.closest?.('button, a, input, textarea, select')) return;
+      if (event.button !== 0 || event.target.closest?.('button, a, input, textarea, select') || !this.host) return;
       const rect = this.host.getBoundingClientRect();
-      drag = { id: event.pointerId, offsetX: event.clientX - rect.left, offsetY: event.clientY - rect.top };
+      const width = rect.width || 360;
+      const height = rect.height || 220;
+      const baseLeft = Math.max(8, Math.min(rect.left, this.window.innerWidth - width - 8));
+      const baseTop = Math.max(8, Math.min(rect.top, this.window.innerHeight - height - 8));
+      drag = {
+        id: event.pointerId,
+        startX: event.clientX,
+        startY: event.clientY,
+        baseLeft,
+        baseTop,
+        width,
+        height,
+        lastX: baseLeft,
+        lastY: baseTop,
+        rafId: null,
+      };
       this.host.dataset.dragging = 'true';
+      this.host.style.left = baseLeft + 'px';
+      this.host.style.top = baseTop + 'px';
+      this.host.style.transform = 'translate3d(0, 0, 0)';
       header.setPointerCapture?.(event.pointerId);
       event.preventDefault();
     });
     header.addEventListener('pointermove', event => {
       if (!drag || event.pointerId !== drag.id || !this.host) return;
-      const width = this.host.offsetWidth || 360;
-      const height = this.host.offsetHeight || 220;
-      const x = Math.max(8, Math.min(this.window.innerWidth - width - 8, event.clientX - drag.offsetX));
-      const y = Math.max(8, Math.min(this.window.innerHeight - height - 8, event.clientY - drag.offsetY));
-      this.draggedPos = { x, y };
-      this.host.style.left = x + 'px';
-      this.host.style.top = y + 'px';
+      const rawX = drag.baseLeft + (event.clientX - drag.startX);
+      const rawY = drag.baseTop + (event.clientY - drag.startY);
+      drag.lastX = Math.max(8, Math.min(this.window.innerWidth - drag.width - 8, rawX));
+      drag.lastY = Math.max(8, Math.min(this.window.innerHeight - drag.height - 8, rawY));
+      if (drag.rafId === null) {
+        drag.rafId = this.window.requestAnimationFrame(commit);
+      }
     });
     const stop = event => {
       if (!drag || event.pointerId !== drag.id) return;
+      if (drag.rafId !== null) {
+        this.window.cancelAnimationFrame(drag.rafId);
+        drag.rafId = null;
+      }
       if (header.hasPointerCapture?.(event.pointerId)) header.releasePointerCapture(event.pointerId);
+      const finalX = Math.round(drag.lastX);
+      const finalY = Math.round(drag.lastY);
+      this.draggedPos = { x: finalX, y: finalY };
+      if (this.host) {
+        this.host.style.transform = '';
+        this.host.style.left = finalX + 'px';
+        this.host.style.top = finalY + 'px';
+        delete this.host.dataset.dragging;
+      }
       drag = null;
-      if (this.host) delete this.host.dataset.dragging;
     };
     header.addEventListener('pointerup', stop);
     header.addEventListener('pointercancel', stop);
+  }
+
+  observeHostSize() {
+    this.resizeObserver?.disconnect();
+    this.resizeObserver = null;
+    if (!this.host || typeof ResizeObserver !== 'function') return;
+    let rafId = null;
+    this.resizeObserver = new ResizeObserver(() => {
+      if (this.host?.dataset?.dragging === 'true') return;
+      if (rafId !== null) return;
+      rafId = this.window.requestAnimationFrame(() => {
+        rafId = null;
+        this.place();
+      });
+    });
+    this.resizeObserver.observe(this.host);
   }
 
   render() {
     if (this.listening?.signal.aborted) return;
     const props = this.session.props();
     const success = props.status === 'success';
+    let prevHandle = null;
+    let prevHost = null;
     if (this.handle && this.success !== success) {
-      this.handle.destroy();
-      this.host?.remove();
+      // 无缝交接：先记录旧浮窗坐标并延迟销毁，等新浮窗挂载落位后再移除，彻底消除 1 帧白闪与跳位
+      if (!this.draggedPos && this.host?.isConnected) {
+        const prevRect = this.host.getBoundingClientRect();
+        if (prevRect.width > 0 && prevRect.height > 0) {
+          this.draggedPos = { x: Math.round(prevRect.left), y: Math.round(prevRect.top) };
+        }
+      }
+      prevHandle = this.handle;
+      prevHost = this.host;
       this.handle = null;
     }
     const callbacks = this.session.callbacks(() => {
@@ -2074,6 +2216,7 @@ class SelectionPopup {
       }
       this.host.addClass('ciyu-selection-host');
       this.document.body.appendChild(this.host);
+      this.observeHostSize();
     } else {
       this.handle.update(success ? cardProps : props);
     }
@@ -2084,7 +2227,13 @@ class SelectionPopup {
       edgeRefraction: false,
     });
     this.place();
-    if (mount) this.host.querySelector('[aria-label="关闭划词浮窗"]')?.focus({ preventScroll: true });
+    if (prevHandle) {
+      prevHandle.destroy();
+      prevHost?.remove();
+    }
+    if (mount && !prevHandle) {
+      this.host.querySelector('[aria-label="关闭划词浮窗"]')?.focus({ preventScroll: true });
+    }
   }
 
   place() {
@@ -2859,6 +3008,9 @@ class StudyView extends ItemView {
       totalVocabCount: this.plugin.cards.length,
       dueMistakeCount: hub?.dueMistakeCount ?? 0,
       resumeExamTitle: hub?.resumeExam?.paperTitle || '',
+      vocabMilestone: typeof computeVocabMilestone === 'function'
+        ? computeVocabMilestone(this.plugin.cards)
+        : null,
       forecast7d,
       summary, nextUpcomingHint: Number.isFinite(next) ? '下次复习：' + reviewTimestamp(next) : '',
       currentCard: card ? (() => {
@@ -2907,8 +3059,7 @@ class StudyView extends ItemView {
     let items;
     if (
       this._cachedVocabItems &&
-      this._cachedVocabCardsRef === this.plugin.cards &&
-      this._cachedVocabKey === vocabCacheKey
+      (this.tab !== 'vocabulary' || (this._cachedVocabCardsRef === this.plugin.cards && this._cachedVocabKey === vocabCacheKey))
     ) {
       items = this._cachedVocabItems;
     } else {
@@ -2954,10 +3105,16 @@ class StudyView extends ItemView {
       lookupProps.wordOfDay = this.wordOfDay || null;
       lookupProps.noteAudit = this.noteAudit || null;
     }
+    const hubForSidebar = typeof this.plugin.computeTodayHub === 'function'
+      ? this.plugin.computeTodayHub()
+      : null;
     return {
       activeTab: this.tab,
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
       readingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? this.plugin.settings.ipadReadingLock),
+      isMobile: Boolean(detectPlatform().isMobile),
+      streakDays: hubForSidebar?.streakDays ?? 0,
+      streakAtRisk: Boolean(hubForSidebar?.streakAtRisk),
       dueTodayCount: due.length, connectionStatus: settings.connectionStatus,
       activeModelName: this.plugin.settings.inference?.model || settings.selectedModelId, preferences: settings.preferences,
       lookup: lookupProps,
@@ -2970,14 +3127,31 @@ class StudyView extends ItemView {
       review,
       archive: {
         groups: (() => {
+          if (this.tab !== 'archive' && this._cachedArchiveGroups) {
+            return this._cachedArchiveGroups;
+          }
+          const archiveSig = `${this.groups.length}|${this.plugin.cards.length}`;
+          if (
+            this._cachedArchiveGroups &&
+            this._cachedArchiveGroupsRef === this.groups &&
+            this._cachedArchiveCardsRef === this.plugin.cards &&
+            this._cachedArchiveSig === archiveSig
+          ) {
+            return this._cachedArchiveGroups;
+          }
           const vocabSet = new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')));
-          return this.groups.map(group => ({
+          const mapped = this.groups.map(group => ({
             ...group,
             entries: group.entries.map(entry => ({
               ...entry,
               inVocabulary: vocabSet.has(dictionaryKey(entry.term || '')),
             })),
           }));
+          this._cachedArchiveGroupsRef = this.groups;
+          this._cachedArchiveCardsRef = this.plugin.cards;
+          this._cachedArchiveSig = archiveSig;
+          this._cachedArchiveGroups = mapped;
+          return mapped;
         })(),
         typography: normalizeStudyTypography(this.plugin.settings.studyTypography),
         returnTarget: this.plugin.archiveReturnTarget

@@ -113,6 +113,7 @@ const DEFAULT_SETTINGS = {
   archiveAutoAddVocab: true,
   dailyGoalWords: 10,
   showStatusBarReminder: true,
+  onboardingDone: false,
   useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,
 };
 
@@ -944,9 +945,9 @@ function clozeSentence(card, options = {}) {
   const term = clean(card?.term);
   if (!term) return null;
   const escaped = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/gu, '\\s+');
-  const left = /^[\p{Script=Latin}\d]/u.test(term) ? '(?<![\\p{Script=Latin}\\d])' : '';
+  const needsLeft = /^[\p{Script=Latin}\d]/u.test(term);
   const right = /[\p{Script=Latin}\d]$/u.test(term) ? '(?![\\p{Script=Latin}\\d])' : '';
-  const pattern = new RegExp(left + escaped + right, 'giu');
+  const pattern = new RegExp(escaped + right, 'giu');
 
   const candidates = [];
   const seen = new Set();
@@ -955,7 +956,12 @@ function clozeSentence(card, options = {}) {
     if (!sentence) return;
     const key = sentence.toLowerCase().replace(/\s+/gu, ' ').trim();
     if (seen.has(key)) return;
-    const masked = sentence.replace(pattern, '_____');
+    const masked = sentence.replace(pattern, (match, offset) => {
+      if (needsLeft && offset > 0 && /[\p{Script=Latin}\d]/u.test(sentence[offset - 1])) {
+        return match;
+      }
+      return '_____';
+    });
     if (masked !== sentence) {
       seen.add(key);
       candidates.push({ sentence, masked, sourceLabel, isAnchor });
@@ -2141,6 +2147,47 @@ function gradeExamWritingOffline({ kind = 'writing', draftText = '', referenceTe
 }
 
 /**
+ * 方案 Cut 3：计算掌握词汇里程碑进度（10 → 30 → 50 → 100 → 200 → 500 → 1000 → 2000）
+ */
+function computeVocabMilestone(cards = []) {
+  const list = Array.isArray(cards) ? cards : [];
+  let masteredCount = 0;
+  for (const c of list) {
+    const stab = Number(c?.fsrs?.stability || 0);
+    const step = Number(c?.step ?? -1);
+    const passReviews = Array.isArray(c?.reviews)
+      ? c.reviews.filter(r => r?.grade === 'good' || r?.grade === 'easy').length
+      : 0;
+    if (stab >= 7 || step >= 2 || passReviews >= 2) {
+      masteredCount++;
+    }
+  }
+  const tiers = [10, 30, 50, 100, 200, 500, 1000, 2000];
+  let currentTier = 0;
+  let nextTier = tiers[tiers.length - 1];
+  for (const t of tiers) {
+    if (masteredCount >= t) {
+      currentTier = t;
+    } else {
+      nextTier = t;
+      break;
+    }
+  }
+  if (masteredCount >= tiers[tiers.length - 1]) {
+    nextTier = Math.ceil((masteredCount + 500) / 500) * 500;
+  }
+  const span = Math.max(1, nextTier - currentTier);
+  const pct = Math.min(100, Math.max(0, Math.round(((masteredCount - currentTier) / span) * 100)));
+  return {
+    masteredCount,
+    totalCount: list.length,
+    currentTier,
+    nextTier,
+    pct,
+  };
+}
+
+/**
  * 方案 10：计算「本周词屿简报」+ 顽固词 Top 5 + 最薄弱真题题型诊断
  */
 function computeWeeklyInsightReport(data) {
@@ -2260,6 +2307,7 @@ function computeWeeklyInsightReport(data) {
     masteryRatePct,
     streakDays,
     examAttemptsCount,
+    milestone: computeVocabMilestone(cards),
     weakestSection,
     stubbornWords: stubbornCandidates,
   };

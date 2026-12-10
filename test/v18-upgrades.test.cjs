@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { readFileSync, existsSync } = require('node:fs');
+const { readFileSync, existsSync, readdirSync } = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { test } = require('node:test');
@@ -38,6 +38,7 @@ function loadRuntime() {
       extractWordBankPosTags, analyzeBankedBlankCue, splitBankedParagraphSentences, Cet6StudyController,
       parseCustomDictionaryText, decodeWordMetaRecord, Dictionaries, initialData, localDay,
       compactWordWiseGloss, shouldAnnotateWordWise, analyzeEnglishNoteReadability,
+      computeVocabMilestone, computeWeeklyInsightReport, findConfusableGroup,
     };
   `)(requireMock, module, { platform: process.platform });
 }
@@ -242,26 +243,27 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.0.9 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.1.2 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.0.9');
-  assert.equal(pkg.version, '2.0.9');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.0.9');
+  assert.equal(manifest.version, '2.1.2');
+  assert.equal(pkg.version, '2.1.2');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.1.2');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
     '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
-    '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8', '2.0.9',
+    '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8', '2.0.9', '2.0.10',
+    '2.1.0', '2.1.1', '2.1.2',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.0.9');
+  assert.equal(parsed[0].version, '2.1.2');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -712,4 +714,181 @@ test('Item 3 craft polish: unified dock clearance token, zero nested double-blur
   const sample = '.a{color:red}.b{padding:4px}.a{color:red}@media (min-width:1px){.c{margin:0}.c{margin:2px}}';
   const opt = optimizeMinifiedCss(sample);
   assert.equal(opt, '.b{padding:4px}.a{color:red}@media (min-width:1px){.c{margin:2px}}');
+});
+
+test('Final 4-Cut polish: zero regex lookbehinds across src/, onboarding & vocab milestones, exam score delta, tier-aware CSS shadow pruning', () => {
+  // 1. Cut 1: Zero regex lookbehinds (?<= / (?<! anywhere in src/ (iOS <16.4 Safari safety)
+  const srcRoot = path.join(__dirname, '../src');
+  const lookbehindHits = [];
+  function scanDir(dir) {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) scanDir(full);
+      else if (/\.(ts|js)$/.test(entry.name)) {
+        const text = readFileSync(full, 'utf8');
+        if (/\(\?<[=!]/.test(text)) lookbehindHits.push(path.relative(srcRoot, full));
+      }
+    }
+  }
+  scanDir(srcRoot);
+  assert.deepEqual(lookbehindHits, [], `Found regex lookbehind in src/: ${lookbehindHits.join(', ')}`);
+
+  // 2. Cut 2 & Cut 3: onboardingDone defaults to false; computeVocabMilestone tracks mastered tiers
+  const init = runtime.initialData({});
+  assert.equal(init.settings.onboardingDone, false, 'onboardingDone must default to false for fresh installs');
+
+  const emptyMs = runtime.computeVocabMilestone([]);
+  assert.equal(emptyMs.masteredCount, 0);
+  assert.equal(emptyMs.currentTier, 0);
+  assert.equal(emptyMs.nextTier, 10);
+  assert.equal(emptyMs.pct, 0);
+
+  const cards15 = Array.from({ length: 15 }, (_, idx) => ({
+    id: `m${idx}`,
+    term: `word${idx}`,
+    fsrs: { stability: idx < 12 ? 9.5 : 1.0 },
+    reviews: [],
+  }));
+  const ms12 = runtime.computeVocabMilestone(cards15);
+  assert.equal(ms12.masteredCount, 12);
+  assert.equal(ms12.totalCount, 15);
+  assert.equal(ms12.currentTier, 10);
+  assert.equal(ms12.nextTier, 30);
+  assert.equal(ms12.pct, 10);
+
+  const report = runtime.computeWeeklyInsightReport({ cards: cards15, mistakes: [] });
+  assert.equal(report.milestone.masteredCount, 12);
+  assert.equal(report.milestone.nextTier, 30);
+
+  // 3. Cut 3: Exam 2nd-attempt score delta & personal best tracking
+  const ctrl = new runtime.Cet6StudyController({
+    settings: runtime.initialData({}).settings,
+    app: { vault: { adapter: {} } },
+    cards: [],
+  });
+  const mockPaperId = '202506-1';
+  ctrl.docCache.set(mockPaperId, {
+    listening: {
+      groups: [
+        { questions: [{ number: 1, answer: 'A' }, { number: 16, answer: 'B' }] },
+      ],
+    },
+    bankedCloze: { questions: [{ number: 26, answer: 'C' }] },
+    matching: { questions: [{ number: 36, answer: 'D' }] },
+    carefulReading: { passages: [{ questions: [{ number: 46, answer: 'A' }] }] },
+  });
+  const ans = ctrl.userAnswers(mockPaperId);
+  ans.set(1, 'A');   // +7.1
+  ans.set(16, 'C');  // wrong
+  ans.set(26, 'C');  // +3.55
+  const s1 = ctrl.recordPaperScoreAttempt(mockPaperId);
+  assert.ok(s1, 'First graded attempt must record score summary');
+  assert.equal(s1.latestScore, 10.7);
+  assert.equal(s1.attemptCount, 1);
+  assert.equal(s1.deltaFromPrev, undefined);
+  assert.equal(s1.isNewBest, false);
+
+  // Simulate second attempt with higher score (avoid 2.5s dedup by shifting first timestamp)
+  ctrl.paperScoreHistory.get(mockPaperId)[0].at -= 10_000;
+  ans.set(16, 'B');  // +14.2
+  ans.set(46, 'A');  // +14.2
+  const s2 = ctrl.recordPaperScoreAttempt(mockPaperId);
+  assert.equal(s2.latestScore, 39.1);
+  assert.equal(s2.attemptCount, 2);
+  assert.equal(s2.deltaFromPrev, 28.4);
+  assert.equal(s2.isNewBest, true);
+  assert.equal(s2.bestScore, 39.1);
+
+  // 4. Cut 4: Tier-aware CSS shadowed declaration pruning & zero dead legacy classes
+  const { optimizeMinifiedCss } = require(path.join(__dirname, '../scripts/optimize-css.cjs'));
+  const shadowSample =
+    '.ciyu-ui .ciyu-x{color:red;padding:8px}.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{color:blue}';
+  assert.equal(
+    optimizeMinifiedCss(shadowSample),
+    '.ciyu-ui .ciyu-x{padding:8px}.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{color:blue}'
+  );
+  const compiledCss = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  assert.equal(compiledCss.includes('.ciyu-action-btn'), false, 'Dead .ciyu-action-btn must be removed');
+  assert.equal(compiledCss.includes('.ciyu-vocab-card'), false, 'Dead .ciyu-vocab-card must be removed');
+  assert.equal(compiledCss.includes('.ciyu-onboarding-card'), true, 'New .ciyu-onboarding-card must be compiled');
+  assert.equal(compiledCss.includes('.ciyu-paper-score-banner'), true, 'New .ciyu-paper-score-banner must be compiled');
+  assert.equal(compiledCss.includes('.ciyu-milestone-bar-box'), true, 'New .ciyu-milestone-bar-box must be compiled');
+  assert.equal(compiledCss.includes('.ciyu-mobile-pulse-pill'), true, 'New .ciyu-mobile-pulse-pill must be compiled');
+});
+
+test('Masterpiece Round 1 & 2: zero JSON.stringify in ResultCard/CiyuSidebar hot paths, IME guard, unified z-index & elevation tokens, touch hover & swipe CSS', () => {
+  const resultCardSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ResultCard.ts'), 'utf8');
+  assert.equal(resultCardSrc.includes('JSON.stringify(props)'), false, 'ResultCard must not JSON.stringify full props on render');
+  assert.equal(resultCardSrc.includes('JSON.stringify(nextProps)'), false, 'ResultCard must not JSON.stringify full props on update');
+  assert.ok(resultCardSrc.includes('updateSpeechButton(liveSpeakBtn'), 'ResultCard must patch speaking state in-place');
+
+  const lookupSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/LookupView.ts'), 'utf8');
+  assert.ok(lookupSrc.includes('compositionstart') && lookupSrc.includes('isComposing'), 'LookupView must guard Chinese IME composition');
+
+  const reviewSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ReviewView.ts'), 'utf8');
+  assert.ok(reviewSrc.includes('ciyu-swipe-stamp--good') && reviewSrc.includes('ciyu-flashcard--fly-out'), 'ReviewView must support physical swipe-to-rate');
+
+  const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  for (const tok of ['--ciyu-z-sticky', '--ciyu-z-dock', '--ciyu-z-popover', '--ciyu-z-modal', '--ciyu-z-menu', '--ciyu-z-toast', '--ciyu-elev-1', '--ciyu-elev-2', '--ciyu-elev-3']) {
+    assert.ok(css.includes(tok), `Compiled CSS must define semantic token ${tok}`);
+  }
+  assert.ok(css.includes('focus-visible'), 'Compiled CSS must include keyboard :focus-visible ring');
+  assert.ok(css.includes('ciyu-skeleton-shimmer'), 'Compiled CSS must include Apple shimmer skeleton keyframes');
+  assert.ok(css.includes('ciyu-swipe-stamp--again'), 'Compiled CSS must include swipe-to-rate stamp styles');
+  assert.ok(css.includes('ciyu-word-meta-strip--inline'), 'Compiled CSS must include single-row ResultCard metadata');
+});
+
+test('Masterpiece Round 3: offline confusables (40+ groups), Write-in-Place offline/range-guard, click-any-word micro-peek & FSRS incidental review', async () => {
+  // 1. Offline confusable word groups + inflection handling
+  const g1 = runtime.findConfusableGroup('affect');
+  assert.ok(g1 && g1.items.some(x => x.word === 'effect'), 'affect must match effect confusable group');
+  const g2 = runtime.findConfusableGroup('adapting');
+  assert.ok(g2 && g2.matchedWord === 'adapt' && g2.items.length === 3, 'inflected adapting must match adapt/adopt/adept');
+  const g3 = runtime.findConfusableGroup('economical');
+  assert.ok(g3 && g3.items.some(x => x.word === 'economic'), 'economical must match economic group');
+  assert.equal(runtime.findConfusableGroup('hello'), null, 'non-confusable word must return null');
+
+  // 2. Write-in-Place editor translation (offline ZH -> EN + concurrent edit range safety)
+  const plugin = new runtime.Plugin();
+  plugin.data = runtime.initialData({});
+  plugin.lifecycle = new AbortController();
+  plugin.dictionaries = {
+    searchByChinese: async q => (q === '责任' ? { items: [{ word: 'responsibility' }] } : { items: [] }),
+    findAnyPack: async w => (w === 'resilience' ? { entry: { translation: 'n. 韧性，恢复力' } } : null),
+  };
+  let replaced = null;
+  const mockEditor = {
+    getSelection: () => '责任',
+    getCursor: side => (side === 'from' ? { line: 0, ch: 0 } : { line: 0, ch: 2 }),
+    getRange: () => '责任',
+    replaceRange: (text, from, to) => { replaced = { text, from, to }; },
+  };
+  const okZh = await plugin.writeInPlaceTranslate(mockEditor);
+  assert.equal(okZh, true);
+  assert.equal(replaced.text, 'responsibility');
+
+  // Concurrent edit guard: if editor range changed while awaiting model, refuse overwrite
+  replaced = null;
+  const staleEditor = {
+    getSelection: () => 'resilience',
+    getCursor: side => (side === 'from' ? { line: 0, ch: 0 } : { line: 0, ch: 10 }),
+    getRange: () => 'something-else',
+    replaceRange: (text, from, to) => { replaced = { text, from, to }; },
+  };
+  const okStale = await plugin.writeInPlaceTranslate(staleEditor);
+  assert.equal(okStale, false, 'Must abort replacement if editor range was concurrently modified');
+  assert.equal(replaced, null);
+
+  // 3. Click-any-word micro-peek & FSRS incidental review compiled CSS + code hooks
+  const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  assert.ok(css.includes('.ciyu-inline-peek-bubble'), 'Compiled CSS must include click-any-word micro-peek bubble');
+  assert.ok(/\.ciyu-inline-peek-bubble\{[^}]*container-type:normal/.test(css), 'Micro-peek bubble must reset container-type:normal to avoid 0px collapse');
+  assert.ok(/\.ciyu-inline-peek-bubble\{[^}]*z-index:var\(--ciyu-z-menu/.test(css), 'Micro-peek bubble must sit above SelectionPopover (z-index 9998)');
+  const domSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/dom.ts'), 'utf8');
+  assert.ok(domSrc.includes('style.setProperty'), 'applyCssProps must apply standard CSS properties via style.setProperty');
+  const rcSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ResultCard.ts'), 'utf8');
+  assert.ok(rcSrc.includes('root.contains(sel.anchorNode)'), 'ResultCard micro-peek click must NOT be blocked by external note text selection');
+  assert.ok(css.includes('.ciyu-confusable-card'), 'Compiled CSS must include confusable distinction card');
+  assert.ok(css.includes('.ciyu-incidental-popover'), 'Compiled CSS must include FSRS incidental review popover');
+  assert.ok(css.includes('.ciyu-ww-ruby--incidental'), 'Compiled CSS must include incidental review underline');
 });

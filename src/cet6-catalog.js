@@ -278,6 +278,7 @@ class Cet6StudyController {
     this.bundledQTransCache = new Map();
     this.userAnswersByPaper = new Map();
     this.gradedPapers = new Set();
+    this.paperScoreHistory = new Map();
     this.selfCheckByPaper = new Map();
     this.questionTranslations = new Map();
 
@@ -509,6 +510,21 @@ class Cet6StudyController {
         if (typeof pid === 'string' && pid) this.gradedPapers.add(pid);
       }
     }
+    if (parsed.scoreHistory && typeof parsed.scoreHistory === 'object') {
+      for (const [pid, arr] of Object.entries(parsed.scoreHistory)) {
+        if (!Array.isArray(arr)) continue;
+        const cleanArr = arr
+          .filter(it => it && typeof it.score === 'number' && Number.isFinite(it.score))
+          .slice(-10)
+          .map(it => ({
+            score: Number(it.score),
+            correct: Number(it.correct || 0),
+            total: Number(it.total || 55),
+            at: Number(it.at || 0),
+          }));
+        if (cleanArr.length) this.paperScoreHistory.set(pid, cleanArr);
+      }
+    }
     this.plugin.refresh?.(['lookup', 'exams']);
   }
 
@@ -541,7 +557,11 @@ class Cet6StudyController {
       }
     }
     const gradedPapers = [...this.gradedPapers];
-    if (!hasAny && gradedPapers.length === 0) return;
+    const scoreHistory = {};
+    for (const [pid, arr] of this.paperScoreHistory.entries()) {
+      if (Array.isArray(arr) && arr.length > 0) scoreHistory[pid] = arr.slice(-10);
+    }
+    if (!hasAny && gradedPapers.length === 0 && Object.keys(scoreHistory).length === 0) return;
     await adapter.write(
       this.examProgressFilePath(),
       JSON.stringify({
@@ -550,8 +570,88 @@ class Cet6StudyController {
         activePaperSection: this.activePaperSection,
         answers,
         gradedPapers,
+        scoreHistory,
       })
     );
+  }
+
+  computeObjectiveScore497(paperId) {
+    const doc = this.docCache.get(paperId);
+    if (!doc) return { score: 0, correct: 0, total: 0, answered: 0 };
+    const ansMap = this.userAnswers(paperId);
+    let scoreHundredths = 0;
+    let correct = 0;
+    let total = 0;
+    let answered = 0;
+    const scoreQuestion = (q, weightHundredths) => {
+      const truth = String(q?.answer || '').trim().toUpperCase();
+      if (!truth) return;
+      total++;
+      const picked = String(ansMap.get(q.number) || '').trim().toUpperCase();
+      if (!picked) return;
+      answered++;
+      if (picked === truth) {
+        correct++;
+        scoreHundredths += weightHundredths;
+      }
+    };
+    for (const grp of (doc.listening?.groups || [])) {
+      for (const q of (grp?.questions || [])) {
+        scoreQuestion(q, Number(q.number) <= 15 ? 710 : 1420);
+      }
+    }
+    for (const q of (doc.bankedCloze?.questions || [])) {
+      scoreQuestion(q, 355);
+    }
+    for (const q of (doc.matching?.questions || [])) {
+      scoreQuestion(q, 710);
+    }
+    for (const psg of (doc.carefulReading?.passages || [])) {
+      for (const q of (psg?.questions || [])) {
+        scoreQuestion(q, 1420);
+      }
+    }
+    return {
+      score: Math.round(scoreHundredths / 10) / 10,
+      correct,
+      total,
+      answered,
+    };
+  }
+
+  recordPaperScoreAttempt(paperId) {
+    if (!paperId) return null;
+    const { score, correct, total, answered } = this.computeObjectiveScore497(paperId);
+    if (total === 0 || answered === 0) return null;
+    const now = Date.now();
+    const list = this.paperScoreHistory.get(paperId) || [];
+    const last = list.length ? list[list.length - 1] : null;
+    // 防抖：2.5 秒内重复点击「交卷/重判」且分数完全相同不重复计次
+    if (last && now - last.at < 2500 && last.score === score && last.correct === correct) {
+      return this.paperScoreSummary(paperId);
+    }
+    const next = [...list, { score, correct, total, at: now }].slice(-10);
+    this.paperScoreHistory.set(paperId, next);
+    return this.paperScoreSummary(paperId);
+  }
+
+  paperScoreSummary(paperId) {
+    const arr = this.paperScoreHistory.get(paperId);
+    if (!Array.isArray(arr) || arr.length === 0) return null;
+    const latest = arr[arr.length - 1];
+    const prev = arr.length >= 2 ? arr[arr.length - 2] : null;
+    const bestScore = arr.reduce((mx, item) => Math.max(mx, Number(item.score || 0)), 0);
+    const prevBest = arr.length >= 2
+      ? arr.slice(0, -1).reduce((mx, item) => Math.max(mx, Number(item.score || 0)), 0)
+      : -1;
+    return {
+      latestScore: Number(latest.score || 0),
+      bestScore: Number(bestScore.toFixed(1)),
+      prevScore: prev ? Number(prev.score || 0) : undefined,
+      deltaFromPrev: prev ? Number((Number(latest.score || 0) - Number(prev.score || 0)).toFixed(1)) : undefined,
+      attemptCount: arr.length,
+      isNewBest: arr.length >= 2 && Number(latest.score || 0) > prevBest,
+    };
   }
 
   destroy() {
@@ -1089,14 +1189,22 @@ class Cet6StudyController {
     if (!target || /[\p{Script=Han}]/u.test(target)) return [];
     const lowerTarget = target.toLowerCase();
     const escaped = target.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/gu, '\\s+');
-    const left = /^[\p{Script=Latin}\d]/u.test(target) ? '(?<![\\p{Script=Latin}\\d])' : '';
-    const right = /[\p{Script=Latin}\d]$/u.test(target) ? '(?![\\p{Script=Latin}\d])' : '';
-    const re = new RegExp(left + escaped + right, 'iu');
+    const needsLeft = /^[\p{Script=Latin}\d]/u.test(target);
+    const right = /[\p{Script=Latin}\d]$/u.test(target) ? '(?![\\p{Script=Latin}\\d])' : '';
+    const re = new RegExp(escaped + right, 'giu');
+    const matchesSentence = s => {
+      re.lastIndex = 0;
+      let m;
+      while ((m = re.exec(s)) !== null) {
+        if (!needsLeft || m.index === 0 || !/[\p{Script=Latin}\d]/u.test(s[m.index - 1])) return true;
+      }
+      return false;
+    };
     const hits = [];
     for (let i = 0; i < corpus.length && hits.length < limit; i++) {
       const item = corpus[i];
       if (!item.lower.includes(lowerTarget)) continue;
-      if (re.test(item.sentence)) {
+      if (matchesSentence(item.sentence)) {
         hits.push({ sentence: item.sentence, sourceLabel: item.sourceLabel });
       }
     }
@@ -3694,6 +3802,7 @@ class Cet6StudyController {
       activeSection: this.activePaperSection,
       answersExpanded: this.paperAnswersExpanded,
       graded: this.gradedPapers.has(this.activePaperId),
+      scoreHistory: this.paperScoreSummary(this.activePaperId),
       checkedSections: [...(this.checkedReadingSections.get(this.activePaperId) || [])],
       uncertainQuestions: [...this.uncertainQuestions(this.activePaperId)],
       mistakeByQuestion: this.mistakeMapForPaper(this.activePaperId),
@@ -4119,6 +4228,7 @@ class Cet6StudyController {
         this.toggleUncertainQuestion(this.activePaperId, qNo);
       },
       onSubmitGrading: () => {
+        this.recordPaperScoreAttempt(this.activePaperId);
         this.gradedPapers.add(this.activePaperId);
         this.saveExamProgressDebounced();
         this.notify();

@@ -322,7 +322,7 @@ function wordAndSentenceAtPoint(doc, clientX, clientY) {
 
   // 提取所在句子上下文
   const para = (node.parentElement?.textContent || text).replace(/\s+/gu, ' ').trim();
-  const sentences = para.split(/(?<=[.!?])\s+/u);
+  const sentences = para.replace(/([.!?])\s+/gu, '$1\n').split('\n');
   const sentence = sentences.find(s => s.toLowerCase().includes(rawWord.toLowerCase())) || para.slice(0, 220);
 
   return {

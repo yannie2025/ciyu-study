@@ -692,9 +692,10 @@ function stripBankedDirectionsLeak(text) {
 
 function replaceBankedBlanksMonotonic(blocks) {
   let expected = 26;
-  const blankRe = /_{2,}\s*(2[6-9]|3[0-5])\s*_{2,}|\[\s*(2[6-9]|3[0-5])\s*\]|(?<![\w$£€−-])(2[6-9]|3[0-5])(?![\w%°])/gu;
+  const blankRe = /_{2,}\s*(2[6-9]|3[0-5])\s*_{2,}|\[\s*(2[6-9]|3[0-5])\s*\]|(2[6-9]|3[0-5])(?![\w%°])/gu;
   return blocks.map(body =>
-    body.replace(blankRe, (full, under, bracketed, bare) => {
+    body.replace(blankRe, (full, under, bracketed, bare, offset) => {
+      if (bare && offset > 0 && /[\w$£€−-]/u.test(body[offset - 1])) return full;
       const num = Number(under || bracketed || bare);
       if (num === expected && expected <= 35) {
         expected += 1;
@@ -734,7 +735,7 @@ function repairMatchingSection(paragraphs, questions) {
   if (truncQs.length > 0 && paragraphs.length > 0) {
     const lastPara = paragraphs[paragraphs.length - 1];
     const raw = lastPara.text;
-    const chunks = raw.split(/(?<=[.!?]["”’)]?)\s+/u).filter(Boolean);
+    const chunks = raw.replace(/([.!?]["”’)]?)\s+/gu, '$1\n').split('\n').filter(Boolean);
     const k = truncQs.length;
     if (chunks.length > k) {
       const tailChunks = chunks.slice(chunks.length - k);

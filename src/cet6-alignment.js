@@ -15,7 +15,8 @@ function splitEnglishSentences(text) {
     .replace(/\b(e\.g|i\.e|a\.m|p\.m|U\.S|U\.K)\./giu, m => m.replace(/\./g, '\u0001'))
     .replace(/(\d)\.(\d)/gu, '$1\u0001$2');
   const parts = protectedText
-    .split(/(?<=[.!?]["”’）)]?)\s+(?=[A-Z0-9"“‘(\[])/u)
+    .replace(/([.!?]["”’）)]?)\s+(?=[A-Z0-9"“‘(\[])/gu, '$1\n')
+    .split('\n')
     .map(s => s.replace(/\u0001/g, '.').trim())
     .filter(Boolean);
   return parts.length ? parts : [raw];
@@ -25,7 +26,8 @@ function splitChineseSentences(text) {
   const raw = String(text || '').replace(/\s+/gu, ' ').trim();
   if (!raw) return [];
   const parts = raw
-    .split(/(?<=[。！？]["”’）)]?)\s*/u)
+    .replace(/([。！？]["”’）)]?)\s*/gu, '$1\n')
+    .split('\n')
     .map(s => s.trim())
     .filter(Boolean);
   return parts.length ? parts : [raw];
@@ -47,7 +49,7 @@ function pairEnZhSentences(enList, zhText) {
     const expanded = [];
     for (const z of zhList) {
       if (expanded.length + (zhList.length - expanded.length) < enList.length && z.length >= 16) {
-        const sub = z.split(/(?<=[；;，,])\s*/u).map(s => s.trim()).filter(Boolean);
+        const sub = z.replace(/([；;，,])\s*/gu, '$1\n').split('\n').map(s => s.trim()).filter(Boolean);
         if (sub.length > 1) {
           expanded.push(...sub);
           continue;

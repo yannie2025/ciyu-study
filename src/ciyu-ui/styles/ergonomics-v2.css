@@ -96,7 +96,7 @@
 .ciyu-ui.ciyu-shortcuts-overlay {
   position: fixed;
   inset: 0;
-  z-index: 10090;
+  z-index: var(--ciyu-z-modal-top, 10040);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1074,7 +1074,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 /* 8. 桌面端 Alt 悬停零点击微卡（纯实色 Apple 质感，零闪烁） */
 .ciyu-ui.ciyu-alt-peek-card {
   position: fixed;
-  z-index: 1200;
+  z-index: var(--ciyu-z-popover, 1200);
   width: 280px;
   max-width: calc(100vw - 24px);
   padding: 11px 13px;
@@ -1420,8 +1420,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   content-visibility: hidden;
 }
 
-.ciyu-ui .ciyu-vocab-card,
-.ciyu-ui .ciyu-archive-card,
 .ciyu-ui .ciyu-archive-word-block {
   content-visibility: auto;
   contain-intrinsic-size: auto 92px;
@@ -1430,8 +1428,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 /* Obsidian 生态滚动链隔离与零延迟触控反馈（防橡皮筋穿透带偏笔记、防移动端 300ms 延迟） */
 .ciyu-ui .ciyu-sidebar-body,
 .ciyu-ui .ciyu-popover-body,
-.ciyu-ui .ciyu-modal-body,
-.ciyu-ui .ciyu-og-drawer-list {
+.ciyu-ui .ciyu-modal-body {
   overscroll-behavior: contain;
 }
 
@@ -1728,7 +1725,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 .ciyu-ui .ciyu-rating-grid--dock-takeover {
   position: sticky;
   bottom: 10px;
-  z-index: 30;
+  z-index: var(--ciyu-z-dock, 32);
   margin-top: 6px;
 }
 
@@ -2681,6 +2678,675 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 /* 深色模式卡片发丝线统一校准（0.5px 柔和透亮，消除明暗割裂） */
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-today-hub, .ciyu-wotd-card, .ciyu-apple-inset-list) {
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-today-hub, .ciyu-wotd-card, .ciyu-apple-inset-list, .ciyu-onboarding-card, .ciyu-paper-score-banner) {
   border-color: rgba(255, 255, 255, 0.09);
+}
+
+/* ==========================================================================
+   Cut 2 & Cut 3：30 秒首屏引导卡 / 移动端保连签胶囊 / 掌握里程碑 / 二刷提分条
+   ========================================================================== */
+
+.ciyu-ui .ciyu-onboarding-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 16px;
+}
+
+.ciyu-ui .ciyu-onboarding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-onboarding-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-onboarding-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ciyu-text);
+  letter-spacing: -0.01em;
+}
+
+.ciyu-ui .ciyu-onboarding-skip {
+  border: 0;
+  background: transparent;
+  color: var(--ciyu-text-secondary);
+  font-size: 12px;
+  padding: 2px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-onboarding-skip:hover {
+  color: var(--ciyu-text);
+  background: color-mix(in srgb, var(--ciyu-text) 6%, transparent);
+}
+
+.ciyu-ui .ciyu-onboarding-sub {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-onboarding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-onboarding-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-onboarding-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-onboarding-pill {
+  border: 1px solid var(--ciyu-hairline);
+  background: color-mix(in srgb, var(--ciyu-text) 4%, transparent);
+  color: var(--ciyu-text);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ciyu-ui .ciyu-onboarding-pill--active {
+  background: color-mix(in srgb, var(--ciyu-accent) 14%, transparent);
+  border-color: color-mix(in srgb, var(--ciyu-accent) 42%, transparent);
+  color: var(--ciyu-accent);
+  font-weight: 600;
+}
+
+.ciyu-ui .ciyu-onboarding-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+/* 移动端/iPad 顶栏保连签 & 待复习直达胶囊 */
+.ciyu-ui .ciyu-mobile-pulse-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--ciyu-accent) 26%, transparent);
+  background: color-mix(in srgb, var(--ciyu-accent) 11%, transparent);
+  color: var(--ciyu-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-mobile-pulse-pill--urgent {
+  border-color: color-mix(in srgb, var(--ciyu-warning, #ff9500) 36%, transparent);
+  background: color-mix(in srgb, var(--ciyu-warning, #ff9500) 14%, transparent);
+  color: var(--ciyu-warning, #d97706);
+}
+
+/* 掌握词汇里程碑进度条（归档周报 & 复习完成页共用） */
+.ciyu-ui .ciyu-milestone-bar-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ciyu-text) 3.5%, transparent);
+  border: 0.5px solid var(--ciyu-hairline);
+}
+
+.ciyu-ui .ciyu-milestone-bar-box--review {
+  width: 100%;
+  text-align: left;
+}
+
+.ciyu-ui .ciyu-milestone-bar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-milestone-bar-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ciyu-text);
+}
+
+.ciyu-ui .ciyu-milestone-bar-pct {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ciyu-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-milestone-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--ciyu-text) 9%, transparent);
+}
+
+.ciyu-ui .ciyu-milestone-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--ciyu-accent);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui .ciyu-milestone-bar-sub {
+  font-size: 11.5px;
+  color: var(--ciyu-text-secondary);
+}
+
+/* 真题交卷二刷提分对比横幅 */
+.ciyu-ui .ciyu-paper-score-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+  border-radius: 14px;
+}
+
+.ciyu-ui .ciyu-paper-score-left {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-paper-score-num {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ciyu-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-paper-score-meta {
+  font-size: 12px;
+  color: var(--ciyu-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-paper-score-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-score-delta-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ciyu-text) 6%, transparent);
+  color: var(--ciyu-text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-score-delta-pill--up {
+  background: color-mix(in srgb, var(--ciyu-success, #34c759) 14%, transparent);
+  color: var(--ciyu-success, #248a3d);
+}
+
+.ciyu-ui .ciyu-score-delta-pill--down {
+  background: color-mix(in srgb, var(--ciyu-warning, #ff9500) 14%, transparent);
+  color: var(--ciyu-warning, #c96a00);
+}
+
+.ciyu-ui .ciyu-score-delta-pill--best {
+  background: color-mix(in srgb, var(--ciyu-accent) 14%, transparent);
+  color: var(--ciyu-accent);
+}
+
+/* ==========================================================================
+   殿堂级第一 & 第二轮收口：触屏 Hover 可达性 / 键盘焦点环 / OLED 顶高光 /
+   ResultCard 单行元信息 / Apple 骨架微光 / 复习卡物理跟手滑评
+   ========================================================================== */
+
+/* 1. 全局键盘焦点双环（鼠标点击不显示，键盘 Tab/快捷键立刻清晰可见） */
+.ciyu-ui :is(button, a, input, textarea, select, [role="tab"], [role="button"]):focus-visible {
+  outline: 2px solid var(--ciyu-accent);
+  outline-offset: 2px;
+}
+
+/* 2. 触屏端（iPad / 手机）彻底消除 :hover 隐身按钮，保证触控热区可达 */
+@media (hover: none), (pointer: coarse) {
+  .ciyu-ui .ciyu-reverse-item-actions,
+  .ciyu-ui .ciyu-sent-loop-btn,
+  .ciyu-ui .ciyu-quick-chip-del,
+  .ciyu-ui .ciyu-suggest-arrow,
+  .ciyu-ui .ciyu-sonner-close,
+  .ciyu-ui .ciyu-apple-split-picker {
+    opacity: 0.78;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .ciyu-ui :is(.ciyu-reverse-action-btn, .ciyu-sent-loop-btn, .ciyu-quick-chip-del) {
+    min-width: 34px;
+    min-height: 34px;
+  }
+}
+
+/* 3. 深色模式 OLED 统一 1px 顶部镜面内高光与 4 档海拔对齐 */
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-surface, .ciyu-today-hub, .ciyu-wotd-card, .ciyu-onboarding-card, .ciyu-paper-score-banner) {
+  box-shadow: var(--ciyu-elev-1);
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-popover-shell, .ciyu-shortcuts-card) {
+  box-shadow: var(--ciyu-elev-3);
+}
+
+/* 4. Apple HIG 辅助文字 12px 易读底线校准 */
+.ciyu-ui :is(.ciyu-toggle-desc, .ciyu-apple-provider-note, .ciyu-weekly-metric-label, .ciyu-milestone-bar-sub, .ciyu-paper-score-meta) {
+  font-size: 12px;
+}
+
+/* 5. 查词结果卡黄金三层减负：星级/考纲优雅并入音标单行 + 释义区 14px 呼吸留白 */
+.ciyu-ui .ciyu-word-meta-strip--inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding-left: 2px;
+  font-size: 12px;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-senses-list {
+  margin-top: 14px;
+}
+
+/* 6. Apple 柔和骨架微光（Shimmer Skeleton） */
+@keyframes ciyu-skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
+.ciyu-ui .ciyu-skeleton-line {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--ciyu-text) 6%, transparent) 25%,
+    color-mix(in srgb, var(--ciyu-text) 12%, transparent) 50%,
+    color-mix(in srgb, var(--ciyu-text) 6%, transparent) 75%
+  );
+  background-size: 200% 100%;
+  animation: ciyu-skeleton-shimmer 1.5s linear infinite;
+}
+
+.ciyu-ui.ciyu-reduced-motion .ciyu-skeleton-line {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-skeleton-line {
+    animation: none;
+  }
+}
+
+/* 7. 复习卡片物理跟手左右滑评（translate3d + 旋转 + 临界阻尼回中/飞出） */
+.ciyu-ui .ciyu-flashcard {
+  position: relative;
+  touch-action: pan-y;
+}
+
+.ciyu-ui .ciyu-flashcard--swiping {
+  user-select: none;
+  will-change: transform;
+}
+
+.ciyu-ui .ciyu-flashcard--spring-back {
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ciyu-ui .ciyu-flashcard--fly-out {
+  transition: transform 140ms cubic-bezier(0.25, 1, 0.5, 1), opacity 140ms ease;
+  pointer-events: none;
+}
+
+.ciyu-ui .ciyu-swipe-stamp {
+  position: absolute;
+  top: 14px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  opacity: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.ciyu-ui .ciyu-swipe-stamp--again {
+  left: 14px;
+  background: var(--ciyu-danger-soft);
+  color: var(--ciyu-danger);
+  border: 1px solid color-mix(in srgb, var(--ciyu-danger) 36%, transparent);
+}
+
+.ciyu-ui .ciyu-swipe-stamp--good {
+  right: 14px;
+  background: var(--ciyu-success-soft);
+  color: var(--ciyu-success);
+  border: 1px solid color-mix(in srgb, var(--ciyu-success) 36%, transparent);
+}
+
+/* ==========================================================================
+   第三轮杀手级亮点样式：句内点词微气泡 / 易混词 3 秒辨析卡 / FSRS 无痛偶遇复习
+   ========================================================================== */
+
+/* 1. 句内/例句可点查词（静默零打扰，悬停才浮出极轻点状下划线） */
+.ciyu-ui .ciyu-peek-word {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ciyu-ui .ciyu-peek-word:hover {
+  background: color-mix(in srgb, var(--ciyu-accent) 12%, transparent);
+  color: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-peek-word--hl {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--ciyu-accent) 14%, transparent);
+  padding: 0 2px;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-inline-peek-bubble {
+  position: fixed;
+  z-index: var(--ciyu-z-menu, 10020);
+  container-type: normal;
+  width: min(268px, calc(100vw - 20px));
+  padding: 9px 11px;
+  border-radius: 13px;
+  background: var(--ciyu-reading-bg-solid);
+  color: var(--ciyu-text-primary);
+  border: 0.5px solid var(--ciyu-border-outer);
+  box-shadow: var(--ciyu-elev-2);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  visibility: visible;
+  opacity: 1;
+}
+
+.ciyu-ui .ciyu-inline-peek-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-inline-peek-title {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-inline-peek-word {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ciyu-text);
+}
+
+.ciyu-ui .ciyu-inline-peek-ph {
+  font-size: 12px;
+  color: var(--ciyu-text-secondary);
+  font-family: var(--ciyu-font-mono);
+}
+
+.ciyu-ui .ciyu-inline-peek-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-inline-peek-btn {
+  width: 26px;
+  height: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ciyu-text) 6%, transparent);
+  color: var(--ciyu-text-secondary);
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-inline-peek-btn:hover {
+  background: color-mix(in srgb, var(--ciyu-accent) 14%, transparent);
+  color: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-inline-peek-btn--saved {
+  background: var(--ciyu-success-soft);
+  color: var(--ciyu-success);
+}
+
+.ciyu-ui .ciyu-inline-peek-gloss {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ciyu-text);
+}
+
+/* 2. 高频易混词 3 秒辨析卡（Apple 嵌入分组列表美学） */
+.ciyu-ui .ciyu-confusable-card {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--ciyu-warning, #ff9500) 5.5%, var(--ciyu-reading-subtle));
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-warning, #ff9500) 22%, var(--ciyu-hairline));
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ciyu-ui .ciyu-confusable-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--ciyu-warning);
+}
+
+.ciyu-ui .ciyu-confusable-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ciyu-text);
+}
+
+.ciyu-ui .ciyu-confusable-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ciyu-ui .ciyu-confusable-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  border-radius: 9px;
+  border: 0;
+  background: color-mix(in srgb, var(--ciyu-text) 3.5%, transparent);
+  color: var(--ciyu-text);
+  font-size: 12.5px;
+}
+
+.ciyu-ui button.ciyu-confusable-row {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.ciyu-ui button.ciyu-confusable-row:hover {
+  background: color-mix(in srgb, var(--ciyu-accent) 10%, transparent);
+}
+
+.ciyu-ui .ciyu-confusable-row--current {
+  background: color-mix(in srgb, var(--ciyu-accent) 11%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-accent) 26%, transparent);
+}
+
+.ciyu-ui .ciyu-confusable-main {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-confusable-word {
+  font-weight: 700;
+  color: var(--ciyu-text);
+}
+
+.ciyu-ui .ciyu-confusable-pos {
+  font-size: 11.5px;
+  color: var(--ciyu-accent);
+  font-weight: 600;
+}
+
+.ciyu-ui .ciyu-confusable-gloss {
+  color: var(--ciyu-text);
+}
+
+.ciyu-ui .ciyu-confusable-clue {
+  font-size: 11.5px;
+  color: var(--ciyu-text-secondary);
+  font-style: italic;
+}
+
+.ciyu-ui .ciyu-confusable-tip {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--ciyu-text-secondary);
+}
+
+/* 3. FSRS 无痛偶遇复习（阅读视图快遗忘生词柔和点状下划线 + 2 键轻浮窗） */
+.ciyu-ww-ruby--incidental .ciyu-ww-base {
+  border-bottom: 1.5px dotted var(--ciyu-accent, #007aff);
+  cursor: pointer;
+}
+
+.ciyu-ui.ciyu-ui.ciyu-incidental-popover {
+  position: fixed;
+  z-index: var(--ciyu-z-menu, 10020);
+  container-type: normal;
+  width: min(264px, calc(100vw - 20px));
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--ciyu-reading-bg-solid);
+  border: 0.5px solid var(--ciyu-border-outer);
+  box-shadow: var(--ciyu-elev-2);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.ciyu-ui .ciyu-incidental-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-incidental-word {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--ciyu-text);
+}
+
+.ciyu-ui .ciyu-incidental-badge {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--ciyu-accent-soft);
+  color: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-incidental-gloss {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-incidental-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ciyu-ui .ciyu-incidental-btn {
+  flex: 1;
+  height: 30px;
+  border-radius: 999px;
+  border: 0.5px solid var(--ciyu-hairline);
+  background: color-mix(in srgb, var(--ciyu-text) 5%, transparent);
+  color: var(--ciyu-text);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-incidental-btn--good {
+  background: var(--ciyu-success-soft);
+  border-color: color-mix(in srgb, var(--ciyu-success) 32%, transparent);
+  color: var(--ciyu-success);
+}
+
+.ciyu-ui .ciyu-incidental-btn--hard {
+  background: var(--ciyu-warning-soft);
+  border-color: color-mix(in srgb, var(--ciyu-warning) 32%, transparent);
+  color: var(--ciyu-warning);
+}
+
+/* 4. 真题正文、写作题干、选词填空、阅读段落与精听英文统一两端对齐（复刻官方印刷真题卷面） */
+.ciyu-ui :is(.ciyu-paper-prose, .ciyu-bc-para, .ciyu-directions-box, .ciyu-segment-en) {
+  text-align: justify;
+  text-align-last: left;
 }

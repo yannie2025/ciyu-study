@@ -1,4 +1,4 @@
-import { el, runAsync } from '../dom';
+import { applyCssProps, el, runAsync } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { createIcon } from '../icons';
 import {
@@ -345,7 +345,8 @@ export function createArchiveView(
         report.newWordsCount > 0 ||
         report.reviewedCount > 0 ||
         report.stubbornWords.length > 0 ||
-        Boolean(report.weakestSection)
+        Boolean(report.weakestSection) ||
+        (report.milestone?.totalCount ?? 0) > 0
       )
     ) {
       return;
@@ -377,6 +378,34 @@ export function createArchiveView(
     addMetric(report.reviewedCount > 0 ? `${report.masteryRatePct}%` : '—', '掌握率');
     addMetric(`${report.streakDays} 天`, '连续打卡');
     repCard.appendChild(metricsRow);
+
+    if (report.milestone && report.milestone.totalCount > 0) {
+      const ms = report.milestone;
+      const msBox = el('div', 'ciyu-milestone-bar-box');
+      const msHead = el('div', 'ciyu-milestone-bar-head');
+      msHead.append(
+        el('span', 'ciyu-milestone-bar-title', `掌握词汇里程碑 · ${ms.masteredCount} / ${ms.nextTier} 词`),
+        el('span', 'ciyu-milestone-bar-pct', `${ms.pct}%`)
+      );
+      const msTrack = el('div', 'ciyu-milestone-track');
+      msTrack.setAttribute('role', 'progressbar');
+      msTrack.setAttribute('aria-valuemin', '0');
+      msTrack.setAttribute('aria-valuemax', '100');
+      msTrack.setAttribute('aria-valuenow', String(ms.pct));
+      const msFill = el('div', 'ciyu-milestone-fill');
+      applyCssProps(msFill, { width: `${ms.pct}%` });
+      msTrack.appendChild(msFill);
+      const remain = Math.max(0, ms.nextTier - ms.masteredCount);
+      const msSub = el(
+        'span',
+        'ciyu-milestone-bar-sub',
+        ms.currentTier > 0
+          ? `已达成 ${ms.currentTier} 词阶段 · 距 ${ms.nextTier} 词里程碑还差 ${remain} 词`
+          : `共收藏 ${ms.totalCount} 词 · 稳固掌握满 ${ms.nextTier} 词解锁首个里程碑`
+      );
+      msBox.append(msHead, msTrack, msSub);
+      repCard.appendChild(msBox);
+    }
 
     if (report.weakestSection) {
       const weakBox = el('div', 'ciyu-weekly-weak-box');
@@ -1113,7 +1142,7 @@ export function createArchiveView(
       .join(';');
     const rep = p.weeklyReport;
     const repSig = rep
-      ? `${rep.newWordsCount}|${rep.reviewedCount}|${rep.masteryRatePct}|${rep.streakDays}|${rep.weakestSection?.wrongCount ?? 0}|${rep.stubbornWords.map((s) => s.id).join(',')}`
+      ? `${rep.newWordsCount}|${rep.reviewedCount}|${rep.masteryRatePct}|${rep.streakDays}|${rep.milestone?.masteredCount ?? 0}|${rep.milestone?.nextTier ?? 0}|${rep.weakestSection?.wrongCount ?? 0}|${rep.stubbornWords.map((s) => s.id).join(',')}`
       : '';
     const retSig = p.returnTarget ? `${p.returnTarget.path}|${p.returnTarget.jumpedEntryId ?? ''}` : '';
     const typoSig = p.typography

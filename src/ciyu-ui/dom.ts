@@ -79,16 +79,29 @@ export function writeVaultStorage(key: string, value: string | null): void {
 }
 
 export function applyCssProps(el: HTMLElement | SVGElement, props: Record<string, string>): void {
-  const maybeObsidianEl = el as (HTMLElement | SVGElement) & { setCssProps?: (p: Record<string, string>) => void };
-  if (typeof maybeObsidianEl.setCssProps === 'function') {
-    maybeObsidianEl.setCssProps(props);
-    return;
-  }
+  const maybeObsidianEl = el as (HTMLElement | SVGElement) & {
+    setCssProps?: (p: Record<string, string>) => void;
+  };
+  const customProps: Record<string, string> = {};
+  let hasCustom = false;
   for (const [prop, value] of Object.entries(props)) {
-    if (value === '') {
+    if (prop.startsWith('--')) {
+      customProps[prop] = value;
+      hasCustom = true;
+    } else if (value === '') {
       el.style.removeProperty(prop);
     } else {
       el.style.setProperty(prop, value);
+    }
+  }
+  if (hasCustom) {
+    if (typeof maybeObsidianEl.setCssProps === 'function') {
+      maybeObsidianEl.setCssProps(customProps);
+    } else {
+      for (const [prop, value] of Object.entries(customProps)) {
+        if (value === '') el.style.removeProperty(prop);
+        else el.style.setProperty(prop, value);
+      }
     }
   }
 }

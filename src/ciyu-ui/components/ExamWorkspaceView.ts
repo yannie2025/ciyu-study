@@ -679,8 +679,44 @@ export function createExamWorkspaceView(
     };
     bindScrollSpy();
 
-    // 仅在交卷判分后呈现简洁成绩单与元认知校准（超矫正高信心误判 + 低信心蒙对预警）
+    // 仅在交卷判分后呈现简洁成绩单、多刷进步对比条与元认知校准（超矫正高信心误判 + 低信心蒙对预警）
     if (props.graded) {
+      if (props.scoreHistory) {
+        const sh = props.scoreHistory;
+        const scoreBanner = el('div', 'ciyu-surface ciyu-paper-score-banner');
+        const scoreLeft = el('div', 'ciyu-paper-score-left');
+        scoreLeft.append(
+          el('strong', 'ciyu-paper-score-num', `客观题 ${sh.latestScore} / 497`),
+          el('span', 'ciyu-paper-score-meta', `第 ${sh.attemptCount} 次作答`)
+        );
+        if (sh.attemptCount >= 2 && !sh.isNewBest) {
+          scoreLeft.appendChild(el('span', 'ciyu-paper-score-meta', `最高 ${sh.bestScore}`));
+        }
+        const scoreRight = el('div', 'ciyu-paper-score-badges');
+        if (typeof sh.deltaFromPrev === 'number') {
+          const deltaCls =
+            sh.deltaFromPrev > 0
+              ? 'ciyu-score-delta-pill ciyu-score-delta-pill--up'
+              : sh.deltaFromPrev < 0
+                ? 'ciyu-score-delta-pill ciyu-score-delta-pill--down'
+                : 'ciyu-score-delta-pill';
+          const deltaText =
+            sh.deltaFromPrev > 0
+              ? `较上次 +${sh.deltaFromPrev} 分 ↑`
+              : sh.deltaFromPrev < 0
+                ? `较上次 ${sh.deltaFromPrev} 分 ↓`
+                : '与上次持平';
+          scoreRight.appendChild(el('span', deltaCls, deltaText));
+        }
+        if (sh.isNewBest) {
+          scoreRight.appendChild(
+            el('span', 'ciyu-score-delta-pill ciyu-score-delta-pill--best', '刷新个人最高分')
+          );
+        }
+        scoreBanner.append(scoreLeft, scoreRight);
+        host.appendChild(scoreBanner);
+      }
+
       const gradeStrip = el('div', 'ciyu-banner ciyu-banner--ok ciyu-grade-summary-strip');
       const gradeLeft = el('div', 'ciyu-banner-main');
       const parts = [`已判分：作答 ${answered.length} 题，答错 ${wrongAnswered.length} 题`];
@@ -2429,6 +2465,9 @@ export function createExamWorkspaceView(
       p.dualPaneRole || 'standalone',
       p.activeSection,
       p.graded ? 1 : 0,
+      p.scoreHistory
+        ? `${p.scoreHistory.attemptCount}:${p.scoreHistory.latestScore}:${p.scoreHistory.deltaFromPrev ?? ''}`
+        : '',
       (p.checkedSections ?? []).join(','),
       p.bankedStudyMode ? 1 : 0,
       p.answersExpanded ? 1 : 0,

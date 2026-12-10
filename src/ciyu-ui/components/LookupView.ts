@@ -196,7 +196,21 @@ export function createLookupView(
     return li;
   }
 
+  let isImeComposing = false;
+
+  input.addEventListener('compositionstart', () => {
+    isImeComposing = true;
+  });
+
+  input.addEventListener('compositionend', () => {
+    isImeComposing = false;
+    clearBtn.hidden = input.value.length === 0;
+    activeSuggestionIndex = -1;
+    callbacks.onQueryChange?.(input.value);
+  });
+
   input.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (e.isComposing || isImeComposing || e.keyCode === 229) return;
     if (e.key === 'Escape') {
       if (activeSuggestionIndex >= 0) {
         e.preventDefault();
@@ -236,9 +250,10 @@ export function createLookupView(
     }
   });
 
-  input.addEventListener('input', () => {
+  input.addEventListener('input', (e) => {
     const empty = input.value.length === 0;
     clearBtn.hidden = empty;
+    if ((e as InputEvent).isComposing || isImeComposing) return;
     activeSuggestionIndex = -1;
     callbacks.onQueryChange?.(input.value);
   });
@@ -889,6 +904,104 @@ export function createLookupView(
       }
 
       const hasTypedQuery = Boolean((props.query || input.value).trim());
+
+      // -1. 首次使用 30 秒极简引导卡（仅零生词且零查询历史的新用户可见，老用户完全无打扰）
+      if (!hasTypedQuery && props.showOnboarding && callbacks.onCompleteOnboarding) {
+        let selectedExam: 'cet6' | 'cet4' | 'general' = props.onboardingExamGoal ?? 'cet6';
+        let selectedGoal: number = props.onboardingDailyGoal ?? 10;
+
+        const obCard = el('section', 'ciyu-surface ciyu-onboarding-card');
+        const obHead = el('div', 'ciyu-onboarding-head');
+        const obTitleWrap = el('div', 'ciyu-onboarding-title-wrap');
+        obTitleWrap.append(
+          createIcon('sparkles', 'sm'),
+          el('strong', 'ciyu-onboarding-title', '30 秒定制你的词屿')
+        );
+        const skipBtn = el('button', 'ciyu-onboarding-skip', '先逛逛');
+        skipBtn.type = 'button';
+        skipBtn.addEventListener('click', () => callbacks.onDismissOnboarding?.());
+        obHead.append(obTitleWrap, skipBtn);
+        obCard.appendChild(obHead);
+
+        obCard.appendChild(
+          el(
+            'p',
+            'ciyu-onboarding-sub',
+            '内置离线英汉词典开箱即用，无需配置 Ollama 或 API Key 即可秒查与复习。'
+          )
+        );
+
+        const examRow = el('div', 'ciyu-onboarding-row');
+        examRow.appendChild(el('span', 'ciyu-onboarding-label', '备考方向'));
+        const examPills = el('div', 'ciyu-onboarding-pills');
+        const examChoices: ReadonlyArray<{ id: 'cet6' | 'cet4' | 'general'; label: string }> = [
+          { id: 'cet6', label: '六级 CET-6' },
+          { id: 'cet4', label: '四级 CET-4' },
+          { id: 'general', label: '通用精读' },
+        ];
+        const examBtns: Array<{ id: 'cet6' | 'cet4' | 'general'; btn: HTMLButtonElement }> = [];
+        for (const item of examChoices) {
+          const btn = el(
+            'button',
+            selectedExam === item.id ? 'ciyu-onboarding-pill ciyu-onboarding-pill--active' : 'ciyu-onboarding-pill',
+            item.label
+          );
+          btn.type = 'button';
+          btn.setAttribute('aria-pressed', String(selectedExam === item.id));
+          btn.addEventListener('click', () => {
+            selectedExam = item.id;
+            for (const x of examBtns) {
+              const on = x.id === selectedExam;
+              x.btn.classList.toggle('ciyu-onboarding-pill--active', on);
+              x.btn.setAttribute('aria-pressed', String(on));
+            }
+          });
+          examBtns.push({ id: item.id, btn });
+          examPills.appendChild(btn);
+        }
+        examRow.appendChild(examPills);
+        obCard.appendChild(examRow);
+
+        const goalRow = el('div', 'ciyu-onboarding-row');
+        goalRow.appendChild(el('span', 'ciyu-onboarding-label', '每日目标'));
+        const goalPills = el('div', 'ciyu-onboarding-pills');
+        const goalChoices = [5, 10, 20];
+        const goalBtns: Array<{ val: number; btn: HTMLButtonElement }> = [];
+        for (const g of goalChoices) {
+          const btn = el(
+            'button',
+            selectedGoal === g ? 'ciyu-onboarding-pill ciyu-onboarding-pill--active' : 'ciyu-onboarding-pill',
+            `${g} 词 / 天`
+          );
+          btn.type = 'button';
+          btn.setAttribute('aria-pressed', String(selectedGoal === g));
+          btn.addEventListener('click', () => {
+            selectedGoal = g;
+            for (const x of goalBtns) {
+              const on = x.val === selectedGoal;
+              x.btn.classList.toggle('ciyu-onboarding-pill--active', on);
+              x.btn.setAttribute('aria-pressed', String(on));
+            }
+          });
+          goalBtns.push({ val: g, btn });
+          goalPills.appendChild(btn);
+        }
+        goalRow.appendChild(goalPills);
+        obCard.appendChild(goalRow);
+
+        const obFoot = el('div', 'ciyu-onboarding-foot');
+        const startBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '开始使用');
+        startBtn.type = 'button';
+        startBtn.addEventListener('click', () => {
+          callbacks.onCompleteOnboarding?.({
+            examGoal: selectedExam,
+            dailyGoalWords: selectedGoal,
+          });
+        });
+        obFoot.appendChild(startBtn);
+        obCard.appendChild(obFoot);
+        stage.appendChild(obCard);
+      }
 
       // 0. 方案 5：「今日摘要」—— 3 秒扫完今日到期复习、未完成真题、到期错题与轻完成度环
       if (!hasTypedQuery && props.todayHub) {

@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.0.9';
+export const CIYU_VERSION = '2.1.2';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,47 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.1.2',
+    date: '2026-12-10',
+    title: '翻译与记忆四大杀手级亮点：句内点词微气泡、原地译文替换、偶遇复习与易混词辨析 ⚡✨',
+    highlights: [
+      '【句内/例句点任意词 0ms 离线微气泡】查完长句、短语、双语逐行对照或阅读双语例句/来源句时，轻点任意英文词即在正上方弹出 2 行 Apple 轻气泡（兼容所有格还原、朗读、0ms 乐观收词与一键深入查词，绝不被笔记选区误拦）',
+      '【编辑器原地译文替换写作】新增 Obsidian 命令「原地译文替换选中文本（中译英 / 英译中）」，AI 模型整句精译 + 离线短词降级 + 并发选区防覆盖，天然支持 ⌘Z 一键撤销',
+      '【FSRS 无痛偶遇复习】行间伴读中对快遗忘（提取率 < 82%）或临近到期生词自动加苹果蓝点状下划线，点按 2 键（「记得 ✓ / 模糊」）直接推进 FSRS-6 记忆曲线',
+      '【高频易混词 3 秒离线辨析卡】新增离线引擎 confusables.js，覆盖 40 组四六级/考研高频陷阱词（affect/effect、adapt/adopt/adept 等），查词即出避坑口诀与一键对比跳转',
+    ],
+  },
+  {
+    version: '2.1.1',
+    date: '2026-12-10',
+    title: 'Apple 级视觉秩序、物理跟手滑评与印刷级真题卷面排版 🍎📐',
+    highlights: [
+      '【复习闪卡物理跟手左右滑评】揭晓释义后支持触屏 / 触控板 / 鼠标水平跟手拖拽（translate3d 旋转 + 渐显「← 忘记 / 记得 →」印章），超阈值惯性飞出评分、未达阈值临界阻尼回中并自动释放合成层',
+      '【查词卡黄金三层减负】将柯林斯星级与考纲信号并入音标单行辅助区，中文释义留足 14px 呼吸留白；加载态升级 Apple GPU 骨架微光（Shimmer Skeleton）',
+      '【真题卷面两端对齐 & OLED 细节】写作题干、选词填空、阅读段落与精听英文统一印刷级两端对齐（右侧齐平、末行左对齐）；统一 4 档海拔阴影、深色 OLED 1px 镜面高光、仅键盘 :focus-visible 焦点环与 12px 易读底线',
+    ],
+  },
+  {
+    version: '2.1.0',
+    date: '2026-12-10',
+    title: '120Hz 跟手度与零 Bug 底座重塑：FNV-1a 极速指纹、IME 保护与统一层级阶梯 🚀🛡️',
+    highlights: [
+      '【热路径 0 卡顿】砍掉 ResultCard 与 CiyuSidebar 热路径全量 JSON.stringify，升级为全字段 FNV-1a 极速哈希；点击朗读、归档今日、加入生词本全部 0ms 乐观原地微修补、零整卡重建',
+      '【中文 IME 保护 & 浮窗零白闪交接】查词框增加 compositionstart/end 守卫，拼音选字期零误触闪烁；划词浮窗加载态切成功态保位无缝交接，统一 rAF + translate3d 120Hz 拖动与 ResizeObserver 防出界',
+      '【统一 7 档 z-index 阶梯 & 触屏可达性】全站收束语义层级 Token，修复 Obsidian CSSOM 定位分流；iPad/手机触屏端 8 处原仅 :hover 显隐按钮全部常显可达，关键存盘异常接入诊断日志',
+    ],
+  },
+  {
+    version: '2.0.10',
+    date: '2026-12-10',
+    title: 'iOS 兼容性清零、30 秒新用户轻引导与长期留存里程碑 🌱📊',
+    highlights: [
+      '【全库 0 后行断言】清除 src/ 全部 9 处残留正则后行断言（iOS <16.4 彻底免疫）并写入自动化扫描门禁',
+      '【30 秒首屏轻引导卡】仅零数据新用户展示（老用户完全无打扰），一键选定备考方向与每日目标并提示离线词库开箱即用',
+      '【移动端脉搏 + 词汇里程碑 + 二刷提分条】移动端顶栏新增「保连签 / 待复」直达胶囊；归档周报与复习完成页新增 10→2000 词掌握里程碑；真题交卷新增整数精度 497 分制二刷提分与最高分对比；构建期 CSS 升级跨规则死声明裁剪',
+    ],
+  },
   {
     version: '2.0.9',
     date: '2026-12-10',

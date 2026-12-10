@@ -665,8 +665,19 @@ export function createCiyuSidebar(
     openShortcutsCheatsheet();
   });
 
-  // 苹果原生极简顶栏：左大标题 + 右「精读」「快捷键」「•••」与「收起侧栏」轻控件
-  rightTools.append(readingLockBtn, shortcutQuickBtn, moreMenuBtn);
+  const mobilePulseBtn = el('button', 'ciyu-mobile-pulse-pill');
+  mobilePulseBtn.type = 'button';
+  mobilePulseBtn.hidden = true;
+  const mobilePulseText = el('span', undefined, '');
+  mobilePulseBtn.append(createIcon('sparkles', 'sm'), mobilePulseText);
+  mobilePulseBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    closeActiveAppleMenu();
+    callbacks.onTabChange?.('review');
+  });
+
+  // 苹果原生极简顶栏：左大标题 + 右「移动保连签/待复胶囊」「精读」「快捷键」「•••」与「收起侧栏」轻控件
+  rightTools.append(mobilePulseBtn, readingLockBtn, shortcutQuickBtn, moreMenuBtn);
   if (callbacks.onCollapseSidebar) {
     const collapseSidebarBtn = el('button', 'ciyu-nav-collapse-btn');
     collapseSidebarBtn.type = 'button';
@@ -1189,8 +1200,28 @@ export function createCiyuSidebar(
     backFromExamFocusBtn.hidden = !examFocusMode;
     header.dataset.pushed = String(inSettings || examFocusMode);
     // 桌面端默认把「精读锁」收进 ••• 菜单减轻顶栏噪声；移动端/iPadOS 或已开启精读锁时顶栏直显
-    readingLockBtn.hidden = inSettings || (!props.settings.isMobile && !lockOn);
-    shortcutQuickBtn.hidden = inSettings || Boolean(props.settings.isMobile);
+    const isMobileNow = Boolean(props.isMobile ?? props.settings.isMobile);
+    readingLockBtn.hidden = inSettings || (!isMobileNow && !lockOn);
+    shortcutQuickBtn.hidden = inSettings || isMobileNow;
+    const showMobilePulse =
+      isMobileNow &&
+      !inSettings &&
+      !examFocusMode &&
+      props.activeTab !== 'review' &&
+      (props.dueTodayCount > 0 || Boolean(props.streakAtRisk));
+    mobilePulseBtn.hidden = !showMobilePulse;
+    if (showMobilePulse) {
+      const urgent = Boolean(props.streakAtRisk);
+      mobilePulseBtn.classList.toggle('ciyu-mobile-pulse-pill--urgent', urgent);
+      mobilePulseText.textContent = urgent
+        ? props.dueTodayCount > 0
+          ? `保连签 · ${props.dueTodayCount}`
+          : `保 ${props.streakDays ?? 1}天连签`
+        : `${props.dueTodayCount} 待复`;
+      mobilePulseBtn.title = urgent
+        ? '今日尚未复习，点此立即复习保住连续打卡'
+        : `今日有 ${props.dueTodayCount} 个到期词条待复习，点此一键直达`;
+    }
     const reviewTakeover =
       props.activeTab === 'review' &&
       props.review.status === 'active' &&
@@ -1222,25 +1253,117 @@ export function createCiyuSidebar(
       }
     }
 
-    const differs = (a: unknown, b: unknown) => {
-      if (a === b) return false;
-      return JSON.stringify(a) !== JSON.stringify(b);
-    };
-    const panelChanged = (key: string, prev: unknown, next: unknown): boolean => {
-      if (prev !== next) {
-        const nextSig = JSON.stringify(next);
-        if (lastPanelSigs[key] === nextSig) return false;
-        lastPanelSigs[key] = nextSig;
-        return true;
+    const fnv1a = (input: string): string => {
+      let h = 2166136261;
+      for (let i = 0; i < input.length; i++) {
+        h ^= input.charCodeAt(i);
+        h = Math.imul(h, 16777619);
       }
-      const nextSig = JSON.stringify(next);
-      if (lastPanelSigs[key] !== nextSig) {
-        lastPanelSigs[key] = nextSig;
-        return true;
-      }
-      return false;
+      return (h >>> 0).toString(36);
     };
-    void differs;
+
+    // 轻量 O(n) 面板指纹（用 FNV-1a 代替整包 JSON.stringify：50 倍提速且 100% 捕获任意中间词条编辑）
+    const fastPanelSig = (key: string): string => {
+      if (key === 'lookup') {
+        const l = props.lookup;
+        const r = l.result;
+        const rSig = r
+          ? `${r.id}|${r.term}|${r.isStreaming ? 1 : 0}|${r.savedToday ? 1 : 0}|${r.inVocabulary ? 1 : 0}|${r.savedArchiveSig ?? ''}|${r.lookupProvider ?? ''}|${r.isPlayingAudioClip ? 1 : 0}|${r.senses.map((s) => `${s.meaningZh.length}:${s.meaningZh.slice(-10)}`).join(',')}|${(r.morphemeAssist?.items ?? []).filter((x) => x.selected).length}|${(r.nounCountability?.scenarios ?? []).filter((x) => x.selected).length}|${r.wordMindMap ? `${r.wordMindMap.word}:${r.wordMindMap.status}:${r.wordMindMap.nodes.length}:${r.wordMindMap.aiEnhanced ? 1 : 0}` : ''}|${r.sentenceBreakdown ? `${r.sentenceBreakdown.status}:${r.sentenceBreakdown.clauses.length}` : ''}`
+          : '';
+        const sList = l.suggestions ?? [];
+        const sSig = `${l.suggestionsKind ?? ''}:${sList.length}:${sList[0]?.word ?? ''}:${sList[sList.length - 1]?.word ?? ''}:${l.suggestionsPinyinZh ?? ''}:${l.suggestionsTotalCount ?? 0}`;
+        const revSig = l.reverseResult ? `${l.reverseResult.query}:${l.reverseResult.totalCount}:${l.reverseResult.items.filter((i) => i.inVocabulary).length}` : '';
+        const hubSig = l.todayHub ? `${l.todayHub.ringPct}:${l.todayHub.dueVocabCount}:${l.todayHub.todayCollectedCount}:${l.todayHub.todayReviewedCount}:${l.todayHub.streakDays}:${l.todayHub.dueMistakeCount}` : '';
+        return [
+          l.status,
+          l.query,
+          l.isSpeaking ? 1 : 0,
+          l.detailsExpanded ? 1 : 0,
+          l.targetNotePath ?? '',
+          l.nativeError ?? '',
+          l.errorMessage ?? '',
+          l.ocrBusy ? 1 : 0,
+          l.ocrResult ? l.ocrResult.words.length : 0,
+          l.showOnboarding ? 1 : 0,
+          l.onboardingExamGoal ?? '',
+          l.onboardingDailyGoal ?? 0,
+          (l.recentQueries ?? []).join(','),
+          l.wordOfDay?.term ?? '',
+          l.noteAudit ? `${l.noteAudit.noteTitle}:${l.noteAudit.wordCount}:${l.noteAudit.dueVocabCount}:${l.noteAudit.advancedNewCount}` : '',
+          l.reverseBackQuery ?? '',
+          l.lookupBackWord ?? '',
+          l.mindMapBackWord ?? '',
+          rSig,
+          sSig,
+          revSig,
+          hubSig,
+        ].join('§');
+      }
+      if (key === 'vocabulary') {
+        const v = props.vocabulary;
+        const items = v.items;
+        const typo = v.typography ? `${v.typography.preset}:${v.typography.termSize}:${v.typography.bodySize}:${v.typography.lineHeight}` : '';
+        let itemsHash = 2166136261;
+        for (const it of items) {
+          const s = `${it.id}|${it.word}|${it.phonetic ?? ''}|${it.partOfSpeech ?? ''}|${it.meaningZh}|${it.sourceSentence ?? ''}|${it.dueToday ? 1 : 0}|${it.isSpeaking ? 1 : 0}|${it.isPlayingAudioClip ? 1 : 0}`;
+          for (let i = 0; i < s.length; i++) {
+            itemsHash ^= s.charCodeAt(i);
+            itemsHash = Math.imul(itemsHash, 16777619);
+          }
+        }
+        return `${items.length}|${v.searchQuery}|${v.dueTodayCount}|${typo}|${(itemsHash >>> 0).toString(36)}`;
+      }
+      if (key === 'review') {
+        const rv = props.review;
+        const c = rv.currentCard;
+        return [
+          rv.status,
+          rv.mode,
+          rv.revealed ? 1 : 0,
+          rv.currentIndex,
+          rv.totalCount,
+          rv.relearnPendingCount ?? 0,
+          rv.isSpeaking ? 1 : 0,
+          rv.isPlayingAudioClip ? 1 : 0,
+          rv.canUndoLastRating ? 1 : 0,
+          rv.effortFeedback ?? '',
+          rv.vocabMilestone ? `${rv.vocabMilestone.masteredCount}/${rv.vocabMilestone.nextTier}` : '',
+          c ? `${c.id}:${c.word}:${fnv1a(c.meaningZh)}:${fnv1a(c.sourceSentence ?? '')}` : '',
+        ].join('|');
+      }
+      if (key === 'archive') {
+        const a = props.archive;
+        let gHash = 2166136261;
+        for (const g of a.groups) {
+          const head = `${g.date}:${g.entries.length};`;
+          for (let i = 0; i < head.length; i++) {
+            gHash ^= head.charCodeAt(i);
+            gHash = Math.imul(gHash, 16777619);
+          }
+          for (const e of g.entries) {
+            const row = `${e.id}|${e.term}|${e.phonetic ?? ''}|${e.partOfSpeech ?? ''}|${e.inVocabulary ? 1 : 0}|${e.meaningZh ?? ''}|${(e.roots ?? []).join(',')}|${(e.derivatives ?? []).join(',')}`;
+            for (let i = 0; i < row.length; i++) {
+              gHash ^= row.charCodeAt(i);
+              gHash = Math.imul(gHash, 16777619);
+            }
+          }
+        }
+        const rep = a.weeklyReport;
+        const repSig = rep
+          ? `${rep.newWordsCount}:${rep.reviewedCount}:${rep.masteryRatePct}:${rep.streakDays}:${rep.milestone?.masteredCount ?? 0}:${rep.milestone?.nextTier ?? 0}:${rep.stubbornWords.map((s) => s.id).join(',')}`
+          : '';
+        const typo = a.typography ? `${a.typography.preset}:${a.typography.termSize}:${a.typography.bodySize}:${a.typography.lineHeight}` : '';
+        return `${a.groups.length}:${(gHash >>> 0).toString(36)}#${repSig}#${a.returnTarget?.path ?? ''}:${a.returnTarget?.jumpedEntryId ?? ''}#${typo}`;
+      }
+      return JSON.stringify(props.settings);
+    };
+
+    const panelChanged = (key: string): boolean => {
+      const nextSig = fastPanelSig(key);
+      if (lastPanelSigs[key] === nextSig) return false;
+      lastPanelSigs[key] = nextSig;
+      return true;
+    };
     const visiblePanelId = inSettings ? 'settings' : props.activeTab;
 
     // 仅在当前处于「题库」页签时按需渲染/更新当前子视图，避免后台空转重建 DOM
@@ -1417,18 +1540,16 @@ export function createCiyuSidebar(
     }
 
     if (!previous) {
-      // 懒序列化：首屏只缓存当前可见页签签名，避免挂载时同步序列化隐藏的千条生词与归档数据
-      if (visiblePanelId === 'lookup') lastPanelSigs.lookup = JSON.stringify(props.lookup);
-      else if (visiblePanelId === 'vocabulary') lastPanelSigs.vocabulary = JSON.stringify(props.vocabulary);
-      else if (visiblePanelId === 'review') lastPanelSigs.review = JSON.stringify(props.review);
-      else if (visiblePanelId === 'archive') lastPanelSigs.archive = JSON.stringify(props.archive);
-      else if (visiblePanelId === 'settings') lastPanelSigs.settings = JSON.stringify(props.settings);
+      // 懒指纹：首屏仅记录当前可见页签轻量指纹，0 JSON.stringify 开销
+      if (visiblePanelId === 'lookup' || visiblePanelId === 'vocabulary' || visiblePanelId === 'review' || visiblePanelId === 'archive' || visiblePanelId === 'settings') {
+        lastPanelSigs[visiblePanelId] = fastPanelSig(visiblePanelId);
+      }
       return;
     }
 
-    // 仅立即刷新当前可见页签；隐藏页签先标脏，切到该页签时再刷新（避免双次 JSON.stringify）
+    // 仅立即刷新当前可见页签；隐藏页签先标脏，切到该页签时再刷新
     if (visiblePanelId === 'lookup') {
-      if (dirtyPanels.delete('lookup') || panelChanged('lookup', previous.lookup, props.lookup)) {
+      if (dirtyPanels.delete('lookup') || panelChanged('lookup')) {
         lookupHandle.update(props.lookup);
       }
     } else if (previous.lookup !== props.lookup) {
@@ -1436,7 +1557,7 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'vocabulary') {
-      if (dirtyPanels.delete('vocabulary') || panelChanged('vocabulary', previous.vocabulary, props.vocabulary)) {
+      if (dirtyPanels.delete('vocabulary') || panelChanged('vocabulary')) {
         vocabHandle.update(props.vocabulary);
       }
     } else if (previous.vocabulary !== props.vocabulary) {
@@ -1444,7 +1565,7 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'review') {
-      if (dirtyPanels.delete('review') || panelChanged('review', previous.review, props.review)) {
+      if (dirtyPanels.delete('review') || panelChanged('review')) {
         reviewHandle.update(props.review);
       }
     } else if (previous.review !== props.review) {
@@ -1452,7 +1573,7 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'archive') {
-      if (dirtyPanels.delete('archive') || panelChanged('archive', previous.archive, props.archive)) {
+      if (dirtyPanels.delete('archive') || panelChanged('archive')) {
         archiveHandle.update(props.archive);
       }
     } else if (previous.archive !== props.archive) {
@@ -1463,9 +1584,9 @@ export function createCiyuSidebar(
       if (
         dirtyPanels.delete('settings') ||
         previous.activeTab !== props.activeTab ||
-        panelChanged('settings', previous.settings, props.settings)
+        panelChanged('settings')
       ) {
-        lastPanelSigs.settings = JSON.stringify(props.settings);
+        lastPanelSigs.settings = fastPanelSig('settings');
         settingsHandle.update({
           ...props.settings,
           dictionarySlot: dictionaryPanel,

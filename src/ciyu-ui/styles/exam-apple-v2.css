@@ -1340,7 +1340,7 @@
 .ciyu-ui.ciyu-rings-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 10020;
+  z-index: var(--ciyu-z-modal, 9998);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2075,17 +2075,12 @@
 
 }
 
-.ciyu-ui .ciyu-segment-card,
-.ciyu-ui .ciyu-apple-mistake-card,
 .ciyu-ui .ciyu-question-card {
   content-visibility: auto;
   contain-intrinsic-size: auto 108px;
 }
 
-.ciyu-ui .ciyu-wide-study-body,
-.ciyu-ui .ciyu-listening-transcript-col,
-.ciyu-ui .ciyu-listening-questions-col,
-.ciyu-ui .ciyu-paper-view {
+.ciyu-ui .ciyu-wide-study-body {
   overscroll-behavior: contain;
 }
 

@@ -289,7 +289,7 @@ function sanitizeTranslationOutput(term, translation, zhToEn) {
   if (!out) return '';
 
   // 1. 截断小模型复读循环（连续重复同一句子或相同片段）
-  const sents = out.split(/(?<=[.!?。！？])\s+/u).map(s => s.trim()).filter(Boolean);
+  const sents = out.replace(/([.!?。！？])\s+/gu, '$1\n').split('\n').map(s => s.trim()).filter(Boolean);
   if (sents.length >= 2) {
     const deduped = [];
     const seenNorm = new Set();

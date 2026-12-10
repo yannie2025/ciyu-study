@@ -985,7 +985,7 @@
 .ciyu-og-fs-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9999;
+  z-index: var(--ciyu-z-modal, 9998);
   display: flex;
   flex-direction: column;
   background-color: #f6f8fc;

@@ -1144,7 +1144,6 @@
 
 /* cmdk / Emil Tactile Feedback：全插件交互控件统一按压物理微缩回弹 */
 .ciyu-ui .ciyu-btn:active:not(:disabled),
-.ciyu-ui .ciyu-action-btn:active:not(:disabled),
 .ciyu-ui .ciyu-option-btn:active:not(:disabled),
 .ciyu-ui .ciyu-group-pill:active:not(:disabled) {
   transform: scale(0.97);
@@ -2343,7 +2342,7 @@
 /* 3. 轻点/悬停速览微卡（纯白清透液态玻璃，与 v1.4.3 全站一致） */
 .ciyu-ui.ciyu-pencil-peek {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--ciyu-z-modal, 9998);
   width: min(304px, calc(100vw - 24px));
   padding: 11px 13px;
   border-radius: 16px;
@@ -2413,7 +2412,7 @@
 /* 3b. 拖选/微调松手后的纯白清透液态玻璃确认胶囊 */
 .ciyu-ui.ciyu-ui.ciyu-range-action-bar {
   position: fixed;
-  z-index: 9999;
+  z-index: var(--ciyu-z-modal, 9998);
   container-type: normal;
   display: inline-flex;
   align-items: center;
@@ -2466,7 +2465,7 @@
   position: fixed;
   right: 16px;
   bottom: calc(18px + env(safe-area-inset-bottom, 0px));
-  z-index: 9998;
+  z-index: var(--ciyu-z-modal, 9998);
   max-width: calc(100vw - 32px);
   padding: 8px 10px 8px 14px;
   border-radius: 999px;

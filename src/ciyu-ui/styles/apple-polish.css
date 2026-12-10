@@ -515,7 +515,6 @@
 }
 
 .ciyu-ui .ciyu-btn,
-.ciyu-ui .ciyu-action-btn,
 .ciyu-ui .ciyu-group-pill,
 .ciyu-ui .ciyu-count-pill,
 .ciyu-ui .ciyu-note-link {
@@ -1030,7 +1029,7 @@
 .ciyu-ui.ciyu-ui.ciyu-sidebar .ciyu-sidebar-header {
   position: sticky;
   top: 0;
-  z-index: 24;
+  z-index: var(--ciyu-z-sticky, 24);
   contain: layout style;
   padding: 12px 15px 9px;
   gap: 0;
@@ -1235,7 +1234,7 @@
   left: 12px;
   right: 12px;
   bottom: calc(34px + env(safe-area-inset-bottom, 0px));
-  z-index: 32;
+  z-index: var(--ciyu-z-dock, 32);
   display: flex;
   justify-content: center;
   pointer-events: none;
@@ -1676,7 +1675,7 @@
 
 .ciyu-ui.ciyu-ui.ciyu-apple-menu {
   position: fixed;
-  z-index: 10020;
+  z-index: var(--ciyu-z-menu, 10020);
   container-type: normal;
   contain: layout style;
   box-sizing: border-box;

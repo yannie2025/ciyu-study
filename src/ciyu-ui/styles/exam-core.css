@@ -958,7 +958,7 @@
 .ciyu-ui .ciyu-listening-view > .ciyu-glass.ciyu-audio-bar {
   position: sticky;
   top: 0;
-  z-index: 30;
+  z-index: var(--ciyu-z-sticky, 24);
 }
 
 .ciyu-ui .ciyu-audio-main {
@@ -1254,7 +1254,7 @@
 .ciyu-ui.ciyu-ui .ciyu-transcript-sticky-head {
   position: sticky;
   top: var(--ciyu-audio-bar-h, 102px);
-  z-index: 20;
+  z-index: var(--ciyu-z-sticky, 24);
   margin: -13px -13px 0;
   padding: 12px 13px 9px;
   border-radius: var(--ciyu-radius-lg) var(--ciyu-radius-lg) 10px 10px;
@@ -2931,8 +2931,6 @@
 }
 
 /* 深色模式精听中文译文可读性微调，降低长时间精听用眼疲劳 */
-.theme-dark .ciyu-ui .ciyu-sentence-zh,
-.ciyu-ui[data-theme="dark"] .ciyu-sentence-zh,
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-segment-zh {
   color: rgba(235, 235, 245, 0.72);
 }

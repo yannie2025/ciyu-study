@@ -79,6 +79,23 @@ export interface ExamWritingGradeResult {
   errorMessage?: string;
 }
 
+export interface VocabMilestoneData {
+  masteredCount: number;
+  totalCount: number;
+  currentTier: number;
+  nextTier: number;
+  pct: number;
+}
+
+export interface ExamPaperScoreSummary {
+  latestScore: number;
+  bestScore: number;
+  prevScore?: number;
+  deltaFromPrev?: number;
+  attemptCount: number;
+  isNewBest?: boolean;
+}
+
 export interface WeeklyInsightReport {
   weekRangeLabel: string;
   newWordsCount: number;
@@ -86,6 +103,7 @@ export interface WeeklyInsightReport {
   masteryRatePct: number;
   streakDays: number;
   examAttemptsCount: number;
+  milestone?: VocabMilestoneData;
   weakestSection?: {
     label: string;
     wrongCount: number;
@@ -254,6 +272,27 @@ export interface ReviewForecastDay {
 
 export type WordWiseLevel = 'off' | 'vocab' | 'cet6' | 'cet4';
 
+export interface ConfusableWordItem {
+  word: string;
+  pos: string;
+  gloss: string;
+  clue: string;
+}
+
+export interface ConfusableWordGroup {
+  title: string;
+  tip: string;
+  matchedWord: string;
+  items: ConfusableWordItem[];
+}
+
+export interface InlinePeekWordResult {
+  word: string;
+  phonetic?: string;
+  meaningZh: string;
+  inVocabulary?: boolean;
+}
+
 export interface WordEntry {
   id: string;
   term: string;
@@ -302,6 +341,8 @@ export interface WordEntry {
   sentenceBreakdown?: SentenceBreakdownState | null;
   /** 若来自真题划词，标记精确来源（如「2026-06 六级卷一 · 阅读」） */
   examSourceLabel?: string;
+  /** 离线易混词 3 秒辨析卡（四六级/考研高频陷阱词） */
+  confusableGroup?: ConfusableWordGroup | null;
 }
 
 export interface WordEntryEditPatch {
@@ -365,6 +406,10 @@ export interface ResultCardCallbacks {
   onInsertSelectedCountability?: (entry: WordEntry, target: 'note' | 'archive') => void;
   onAnalyzeCountabilityAi?: (entry: WordEntry) => void;
   onOpenTargetNote?: (notePath: string) => void;
+  /** 译文/例句内点任意英文词 0ms 离线微气泡速览 */
+  onPeekWord?: (word: string) => Promise<InlinePeekWordResult | null>;
+  /** 朗读指定单词（供内嵌微气泡调用） */
+  onSpeakWord?: (word: string) => void;
   onOpenSourceNote?: (notePath: string) => void;
   onMarkWordWiseKnown?: (term: string) => void;
 }
@@ -449,6 +494,10 @@ export interface LookupViewProps {
   noteAudit?: NoteAuditSummary | null;
   /** 今日摘要数据（到期复习 / 上次真题 / 到期错题 / 今日完成度环） */
   todayHub?: TodayHubData | null;
+  /** 新用户 30 秒极速开箱卡（仅零词条且未完成开箱时展示） */
+  showOnboarding?: boolean;
+  onboardingExamGoal?: 'cet6' | 'cet4' | 'general';
+  onboardingDailyGoal?: number;
 }
 
 export interface LookupViewCallbacks extends ResultCardCallbacks {
@@ -477,6 +526,8 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
   onHubStartReview?: () => void;
   onHubResumeExam?: (paperId: string, section?: ExamPaperSectionId) => void;
   onHubStartDueMistakes?: () => void;
+  onCompleteOnboarding?: (opts: { examGoal: 'cet6' | 'cet4' | 'general'; dailyGoalWords: number }) => void;
+  onDismissOnboarding?: () => void;
 }
 
 /* ==================== 2. 划词浮窗 ==================== */
@@ -710,6 +761,8 @@ export interface ReviewViewProps {
   dueMistakeCount?: number;
   /** 进行中的未交卷真题标题（完成页顺手接力） */
   resumeExamTitle?: string;
+  /** 稳固词汇里程碑进度（50 -> 100 -> 200 -> 500 -> 1000） */
+  vocabMilestone?: VocabMilestoneData | null;
   /** 是否允许撤销上一张卡片的评分 */
   canUndoLastRating?: boolean;
 }
@@ -1692,6 +1745,8 @@ export interface ExamWorkspaceProps {
   answersExpanded: boolean;
   /** 交卷自动判分状态 */
   graded: boolean;
+  /** 多次刷卷客观题得分记录与较上次提分对比 */
+  scoreHistory?: ExamPaperScoreSummary | null;
   /** 单题型独立核对答案状态（如仅核对选词填空 / 段落匹配 / 仔细阅读，无需整卷交卷） */
   checkedSections?: Array<'banked' | 'matching' | 'careful'>;
   /** 用户作答时顺手标记为「拿不准 / 蒙的」的题号列表（元认知校准） */
@@ -1975,6 +2030,9 @@ export interface ChangelogEntry {
 
 export interface CiyuSidebarProps {
   activeTab: CiyuTabId;
+  isMobile?: boolean;
+  streakDays?: number;
+  streakAtRisk?: boolean;
   appVersion?: string;
   readingLock?: boolean;
   changelog?: ReadonlyArray<ChangelogEntry>;
