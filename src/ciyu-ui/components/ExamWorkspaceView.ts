@@ -101,9 +101,16 @@ export function createExamWorkspaceView(
     }
   }
 
-  // 原卷内嵌听力播放器实时 DOM 引用（支持可拖动进度条 + 0.05ms 原地刷新，杜绝每秒重建整卷 DOM）
+  // 原卷内嵌听力播放器实时 DOM 引用（支持可拖动进度条 + 0.05ms 原地刷新 + 120Hz 视觉丝滑插值动画）
   let embedScrubActive = false;
   let embedScrubCleanup: (() => void) | null = null;
+  let embedGlideRaf: number | null = null;
+  let embedGlideBaseSec = 0;
+  let embedGlideBasePerf = 0;
+  let embedGlideDurSec = 1500;
+  let embedGlideRate = 1;
+  let embedLastPaintedSec = -1;
+  let embedLastPaintedSecInt = -1;
   let embedAudioBarEl: HTMLElement | null = null;
   let embedPlayBtnEl: HTMLButtonElement | null = null;
   let embedBarEl: HTMLElement | null = null;
@@ -113,24 +120,94 @@ export function createExamWorkspaceView(
   let embedDurTimeEl: HTMLElement | null = null;
   let embedDurationSec = 1500;
 
+  function stopEmbedScrubGlide(): void {
+    if (embedGlideRaf !== null) {
+      const win = embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      win?.cancelAnimationFrame?.(embedGlideRaf);
+      embedGlideRaf = null;
+    }
+  }
+
   function cancelEmbedScrub(): void {
+    stopEmbedScrubGlide();
+    embedLastPaintedSec = -1;
+    embedLastPaintedSecInt = -1;
     embedScrubActive = false;
     embedScrubCleanup?.();
     embedScrubCleanup = null;
   }
 
-  function applyEmbedScrubVisual(curSec: number, totSec: number): void {
+  function paintEmbedScrubFrame(curSec: number, totSec: number, syncAria: boolean): void {
     const safeDur = Math.max(1, totSec || 1);
     const clamped = Math.max(0, Math.min(safeDur, curSec || 0));
-    const pct = `${((clamped / safeDur) * 100).toFixed(2)}%`;
+    const pct = `${((clamped / safeDur) * 100).toFixed(3)}%`;
     if (embedFillEl) embedFillEl.style.width = pct;
     if (embedThumbEl) embedThumbEl.style.left = pct;
-    if (embedBarEl) {
-      embedBarEl.setAttribute('aria-valuemax', String(Math.round(safeDur)));
-      embedBarEl.setAttribute('aria-valuenow', String(Math.round(clamped)));
+    embedLastPaintedSec = clamped;
+    const secInt = Math.floor(clamped);
+    if (syncAria || secInt !== embedLastPaintedSecInt) {
+      embedLastPaintedSecInt = secInt;
+      if (embedBarEl) {
+        embedBarEl.setAttribute('aria-valuemax', String(Math.round(safeDur)));
+        embedBarEl.setAttribute('aria-valuenow', String(Math.round(clamped)));
+      }
+      if (embedCurTimeEl) embedCurTimeEl.textContent = formatClock(clamped);
+      if (embedDurTimeEl) embedDurTimeEl.textContent = totSec > 0 ? formatClock(totSec) : '--:--';
     }
-    if (embedCurTimeEl) embedCurTimeEl.textContent = formatClock(clamped);
-    if (embedDurTimeEl) embedDurTimeEl.textContent = totSec > 0 ? formatClock(totSec) : '--:--';
+  }
+
+  function applyEmbedScrubVisual(curSec: number, totSec: number): void {
+    paintEmbedScrubFrame(curSec, totSec, true);
+  }
+
+  function syncEmbedScrubGlide(curSec: number, totSec: number, playing: boolean, rate = 1): void {
+    const safeDur = Math.max(1, totSec || embedDurationSec || 1);
+    const clamped = Math.max(0, Math.min(safeDur, curSec || 0));
+    const safeRate = Math.max(0.25, Math.min(3, rate || 1));
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const continuousForward =
+      embedGlideRaf !== null &&
+      embedLastPaintedSec >= 0 &&
+      embedLastPaintedSec > clamped &&
+      embedLastPaintedSec - clamped < 0.35;
+    embedGlideBaseSec = continuousForward ? Math.min(safeDur, embedLastPaintedSec) : clamped;
+    embedGlideBasePerf = nowPerf;
+    embedGlideDurSec = safeDur;
+    embedGlideRate = safeRate;
+
+    if (!continuousForward) {
+      paintEmbedScrubFrame(clamped, totSec, true);
+    }
+
+    const shouldGlide = Boolean(
+      playing &&
+      !embedScrubActive &&
+      embedBarEl &&
+      embedGlideBaseSec < safeDur
+    );
+    if (!shouldGlide) {
+      stopEmbedScrubGlide();
+      return;
+    }
+    if (embedGlideRaf !== null) return;
+    const win = embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    if (!win?.requestAnimationFrame) return;
+
+    const tick = (frameNow: number) => {
+      embedGlideRaf = null;
+      const liveListening = props.activePaper?.listening;
+      if (!liveListening?.playing || embedScrubActive || !embedBarEl?.isConnected) {
+        return;
+      }
+      const elapsedSec = Math.max(0, (frameNow - embedGlideBasePerf) / 1000) * embedGlideRate;
+      const cappedElapsed = Math.min(elapsedSec, 0.85 * embedGlideRate);
+      const nextSec = Math.max(0, Math.min(embedGlideDurSec, embedGlideBaseSec + cappedElapsed));
+      paintEmbedScrubFrame(nextSec, liveListening.durationSec ?? totSec, false);
+      if (nextSec < embedGlideDurSec) {
+        embedGlideRaf = win.requestAnimationFrame(tick);
+      }
+    };
+    embedGlideRaf = win.requestAnimationFrame(tick);
   }
 
   function patchEmbeddedAudioInPlace(): void {
@@ -147,7 +224,7 @@ export function createExamWorkspaceView(
       embedPlayBtnEl.replaceChildren(createIcon(playing ? 'pause-solid' : 'play-solid', 'md'));
     }
     if (embedBarEl && !embedScrubActive) {
-      applyEmbedScrubVisual(curSec, totSec);
+      syncEmbedScrubGlide(curSec, totSec, playing, listening.playbackRate ?? 1);
     }
   }
 
@@ -923,6 +1000,7 @@ export function createExamWorkspaceView(
     embedCurTimeEl = curTimeSpan;
     embedDurTimeEl = durTimeSpan;
     applyEmbedScrubVisual(curSec, totSec);
+    syncEmbedScrubGlide(curSec, totSec, Boolean(paper.listening.playing), paper.listening.playbackRate ?? 1);
 
     const secFromClientX = (clientX: number): number => {
       const rect = bar.getBoundingClientRect();
@@ -1620,6 +1698,7 @@ export function createExamWorkspaceView(
         if (nextEmpty) {
           activeBankedNo = nextEmpty.number;
           bankedPosFilter = 'all';
+          callbacks.onSelectBankedBlank?.(nextEmpty.number);
         }
         callbacks.onAnswerObjective?.(targetNo, item.key);
       });
@@ -2524,6 +2603,29 @@ export function createExamWorkspaceView(
       activeEl.isContentEditable
     ) {
       return;
+    }
+    const onAudioFocusOrPlaying = Boolean(
+      embedBarEl && (activeEl === embedBarEl || props.activePaper.listening?.playing || props.activeSection === 'listening')
+    );
+    if (onAudioFocusOrPlaying && activeEl.tagName !== 'BUTTON') {
+      if (e.code === 'Space' || e.key === ' ') {
+        e.preventDefault();
+        e.stopPropagation();
+        callbacks.onToggleEmbeddedPlay?.();
+        return;
+      }
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        callbacks.onStepEmbeddedAudio?.(-5);
+        return;
+      }
+      if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        callbacks.onStepEmbeddedAudio?.(5);
+        return;
+      }
     }
     const qHost = activeEl.closest<HTMLElement>('[data-q-no]');
     const curNo = qHost ? Number(qHost.dataset.qNo) : focusedStandaloneQNo;

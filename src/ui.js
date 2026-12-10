@@ -82,6 +82,7 @@ class LookupSession {
     this.wordMeta = null;
     this._suggestSeq = 0;
     this._suggestTimer = null;
+    this._lastAutoSpokenTerm = '';
   }
 
   update() {
@@ -236,6 +237,7 @@ class LookupSession {
     this.suggestionsKind = 'prefix';
     this.suggestionsTotalCount = 0;
     this.resetPinyinSuggestions();
+    this._lastAutoSpokenTerm = '';
     this.scheduleLiveSuggestions(query);
     this.update();
   }
@@ -263,6 +265,7 @@ class LookupSession {
     this.suggestionsKind = 'prefix';
     this.suggestionsTotalCount = 0;
     this.resetPinyinSuggestions();
+    this._lastAutoSpokenTerm = '';
     this.reverseResult = null;
     if (!keepReverseBack && !detailed) {
       this.lastReverseResult = null;
@@ -503,6 +506,19 @@ class LookupSession {
       this.wordMeta = this.plugin.dictionaries?.getWordMetaSync?.(this.entry.term) || null;
     }
     this.update();
+    if (
+      !options.keepMorphemeAssist
+      && !this.sentenceTranslation
+      && this.plugin.settings?.autoSpeakOnLookup
+      && this.entry?.term
+      && /[A-Za-z]/u.test(this.entry.term)
+      && !isSentenceQuery(this.entry.term)
+      && this.entry.term.length <= 48
+      && this._lastAutoSpokenTerm !== this.entry.term
+    ) {
+      this._lastAutoSpokenTerm = this.entry.term;
+      void Promise.resolve(this.plugin.speak?.(this.entry.term)).catch(() => {});
+    }
     void this.checkArchiveMatch(this.entry.term, this.id);
     if (!options.keepMorphemeAssist && isSingleEnglishWord(this.entry.term) && (this.entry.context || this.context || source)) {
       void this.plugin.recordCardEncounter?.(this.entry.term, this.entry.context || this.context, source).catch(() => {});

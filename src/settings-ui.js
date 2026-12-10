@@ -138,6 +138,7 @@ class ModelSettings {
       ipadPenOnlyLock: Boolean(this.plugin.ipadPencil?.penOnlyLock ?? settings.ipadPenOnlyLock),
       speechEngine: settings.speechEngine || 'human',
       speechAccent: settings.speechAccent || 'us',
+      autoSpeakOnLookup: Boolean(settings.autoSpeakOnLookup),
       reviewScheduler: settings.reviewScheduler === 'classic' ? 'classic' : 'fsrs',
       fsrsDesiredRetention: Number(settings.fsrsDesiredRetention) || FSRS_DEFAULT_RETENTION,
       examTargetDate: clean(settings.examTargetDate || '', 20),
@@ -909,6 +910,7 @@ class ModelSettings {
       onTogglePenOnlyLock: launch(enabled => this.plugin.ipadPencil?.setPenOnlyLock(enabled)),
       onSpeechEngineChange: launch(engine => this.save('speechEngine', engine === 'system' ? 'system' : 'human')),
       onSpeechAccentChange: launch(accent => this.save('speechAccent', accent === 'uk' ? 'uk' : 'us')),
+      onAutoSpeakOnLookupChange: launch(enabled => this.save('autoSpeakOnLookup', Boolean(enabled))),
       onReviewSchedulerChange: launch(mode => this.save('reviewScheduler', mode === 'classic' ? 'classic' : 'fsrs', ['review'])),
       onFsrsRetentionChange: launch(val => {
         const clamped = Math.min(0.95, Math.max(0.8, Number(val) || 0.9));

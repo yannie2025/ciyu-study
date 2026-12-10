@@ -86,7 +86,7 @@ const DEFAULT_SETTINGS = {
   model: 'qwen2.5:1.5b', port: 11434, baseUrl: '', archiveFolder: '词屿/每日词汇',
   examImportFolder: '词屿/六级题库/文字版', lastExamNote: '',
   cet6CatalogFolder: '词屿/六级题库/文字版/历年真题', lastCet6Index: '',
-  speechEngine: 'human', speechAccent: 'us',
+  speechEngine: 'human', speechAccent: 'us', autoSpeakOnLookup: false,
   reviewScheduler: 'fsrs',
   fsrsDesiredRetention: 0.9,
   examTargetDate: '',

@@ -243,27 +243,27 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.1.2 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.1.5 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.1.2');
-  assert.equal(pkg.version, '2.1.2');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.1.2');
+  assert.equal(manifest.version, '2.1.5');
+  assert.equal(pkg.version, '2.1.5');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.1.5');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
     '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
     '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8', '2.0.9', '2.0.10',
-    '2.1.0', '2.1.1', '2.1.2',
+    '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4', '2.1.5',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.1.2');
+  assert.equal(parsed[0].version, '2.1.5');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -891,4 +891,73 @@ test('Masterpiece Round 3: offline confusables (40+ groups), Write-in-Place offl
   assert.ok(css.includes('.ciyu-confusable-card'), 'Compiled CSS must include confusable distinction card');
   assert.ok(css.includes('.ciyu-incidental-popover'), 'Compiled CSS must include FSRS incidental review popover');
   assert.ok(css.includes('.ciyu-ww-ruby--incidental'), 'Compiled CSS must include incidental review underline');
+});
+
+test('Daily Ergonomics + 120Hz Smooth Listening Scrubber: 1-4 reorder, Space flow, A/S/R/C, select-all, auto-speak, right-click write-in-place, popover dblclick, banked cloze auto-advance & rAF glide', () => {
+  // 1. ReviewView: 1=easy, 2=good, 3=hard, 4=again + Space reveal-then-good with 220ms guard
+  const reviewSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ReviewView.ts'), 'utf8');
+  const easyIdx = reviewSrc.indexOf("key: 'easy'");
+  const goodIdx = reviewSrc.indexOf("key: 'good'");
+  const hardIdx = reviewSrc.indexOf("key: 'hard'");
+  const againIdx = reviewSrc.indexOf("key: 'again'");
+  assert.ok(easyIdx > 0 && easyIdx < goodIdx && goodIdx < hardIdx && hardIdx < againIdx, 'RATING_CONFIG must be ordered 1:easy, 2:good, 3:hard, 4:again');
+  assert.ok(reviewSrc.includes('RATING_CONFIG[Number(e.key) - 1]') && reviewSrc.includes('Date.now() - revealedAt >= 220'), 'ReviewView must support 1-4 indexing and Spacebar reveal-then-good with 220ms anti-bounce guard');
+
+  // 2. LookupView: first-click auto-select-all & A/S/R/C single-key hotkeys
+  const lookupSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/LookupView.ts'), 'utf8');
+  assert.ok(lookupSrc.includes('autoSelectOnMouseUp') && lookupSrc.includes('input.select()'), 'LookupView search input must auto-select-all on first focus');
+  assert.ok(
+    lookupSrc.includes("k === 'a'") &&
+    lookupSrc.includes("k === 's'") &&
+    lookupSrc.includes("k === 'r'") &&
+    lookupSrc.includes("k === 'c'"),
+    'LookupView must support A/S/R/C single-key result actions'
+  );
+
+  // 3. Optional autoSpeakOnLookup (default false) across core, settings-ui, SettingsView & LookupSession
+  const d0 = runtime.initialData({});
+  assert.equal(d0.settings.autoSpeakOnLookup, false, 'autoSpeakOnLookup must default to false');
+  const settingsViewSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/SettingsView.ts'), 'utf8');
+  assert.ok(settingsViewSrc.includes('查词自动朗读') && settingsViewSrc.includes('onAutoSpeakOnLookupChange'), 'SettingsView must expose autoSpeakOnLookup toggle');
+  const uiSrc = readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
+  assert.ok(uiSrc.includes('autoSpeakOnLookup') && uiSrc.includes('_lastAutoSpokenTerm'), 'LookupSession must auto-speak words once when enabled');
+
+  // 4. Editor right-click Write-in-Place + SelectionPopover dblclick full/mini toggle
+  const mainSrc = readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
+  assert.ok(mainSrc.includes('词屿：原地译文替换'), 'Editor right-click menu must include 词屿：原地译文替换');
+  const popoverSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/SelectionPopover.ts'), 'utf8');
+  assert.ok(popoverSrc.includes("'dblclick'") && popoverSrc.includes('isCurrentlyMini'), 'SelectionPopover must support dblclick toggle between full card and mini-bar');
+
+  // 5. Banked Cloze auto-advance in Cet6StudyController (works in both single & dual pane)
+  const ctrl = new runtime.Cet6StudyController({
+    app: { vault: { adapter: { exists: async () => false } }, workspace: {} },
+    settings: {},
+    data: runtime.initialData({}),
+    refresh: () => {},
+  });
+  ctrl.activePaperId = 'cet6-mock-bc';
+  ctrl.activeBankedNo = 26;
+  ctrl.docCache.set('cet6-mock-bc', {
+    bankedCloze: {
+      questions: [
+        { number: 26, answerKey: 'A' },
+        { number: 27, answerKey: 'B' },
+        { number: 28, answerKey: 'C' },
+      ],
+    },
+  });
+  ctrl.saveExamProgressDebounced = () => {};
+  ctrl.notify = () => {};
+  const examCbs = ctrl.examWorkspaceCallbacks();
+  examCbs.onAnswerObjective(26, 'A');
+  assert.equal(ctrl.activeBankedNo, 27, 'Answering blank 26 must auto-advance activeBankedNo to 27');
+  examCbs.onAnswerObjective(28, 'C');
+  assert.equal(ctrl.activeBankedNo, 27, 'Answering blank 28 when 27 is empty must wrap back to unanswered blank 27');
+
+  // 6. Smooth 120Hz rAF visual progress bar animation in BOTH ListeningIntensiveView & ExamWorkspaceView
+  const listeningSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ListeningIntensiveView.ts'), 'utf8');
+  assert.ok(listeningSrc.includes('syncScrubGlide') && listeningSrc.includes('stopScrubGlide') && listeningSrc.includes('requestAnimationFrame'), 'ListeningIntensiveView must use 120Hz rAF glide for smooth scrubber animation');
+  const examSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ExamWorkspaceView.ts'), 'utf8');
+  assert.ok(examSrc.includes('syncEmbedScrubGlide') && examSrc.includes('stopEmbedScrubGlide') && examSrc.includes('requestAnimationFrame'), 'ExamWorkspaceView must use 120Hz rAF glide for smooth embedded scrubber animation');
+  assert.ok(examSrc.includes('onAudioFocusOrPlaying') && examSrc.includes("callbacks.onToggleEmbeddedPlay?.()"), 'ExamWorkspaceView must support Space/ArrowLeft/ArrowRight keyboard control for embedded listening');
 });

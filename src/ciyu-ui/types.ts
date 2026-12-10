@@ -972,6 +972,8 @@ export interface SettingsViewProps {
   ipadPenOnlyLock?: boolean;
   speechEngine?: SpeechEngineMode;
   speechAccent?: SpeechAccent;
+  /** 查到英文单词或短语时自动朗读一次（长句不触发） */
+  autoSpeakOnLookup?: boolean;
   reviewScheduler?: ReviewSchedulerMode;
   fsrsDesiredRetention?: number;
   examTargetDate?: string;
@@ -1010,6 +1012,7 @@ export interface SettingsViewCallbacks {
   onContextChange?: (enabled: boolean) => void;
   onSpeechEngineChange?: (engine: SpeechEngineMode) => void;
   onSpeechAccentChange?: (accent: SpeechAccent) => void;
+  onAutoSpeakOnLookupChange?: (enabled: boolean) => void;
   onReviewSchedulerChange?: (mode: ReviewSchedulerMode) => void;
   onFsrsRetentionChange?: (retention: number) => void;
   onExamTargetDateChange?: (dateStr: string) => void;

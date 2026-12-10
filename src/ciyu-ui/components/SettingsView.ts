@@ -1564,6 +1564,15 @@ export function createSettingsView(
       )
     );
 
+    const autoSpeakRow = createToggleRow({
+      title: '查词自动朗读',
+      description: '查到英文单词或短语时自动播报一次发音（整句翻译保持静音）',
+      icon: 'volume-2',
+      tone: 'pink',
+      checked: Boolean(props.autoSpeakOnLookup),
+      onChange: (next) => callbacks.onAutoSpeakOnLookupChange?.(next),
+    });
+
     const previewRow = el('div', 'ciyu-apple-row');
     previewRow.append(
       el('span', 'ciyu-toggle-title', '试听效果'),
@@ -1587,7 +1596,7 @@ export function createSettingsView(
     speechPane.appendChild(
       createAppleGroup(
         '英语真人发音',
-        [engineRow, accentRow, previewRow],
+        [engineRow, accentRow, autoSpeakRow, previewRow],
         '单词与短语优先使用有道真人录音并自动本地缓存，整句优先自然语音，离线自动优选系统原生自然音色。'
       )
     );

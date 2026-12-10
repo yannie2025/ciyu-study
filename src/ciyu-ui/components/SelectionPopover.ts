@@ -27,7 +27,7 @@ export function createSelectionPopover(
   shell.setAttribute('aria-modal', 'false');
 
   const header = el('header', 'ciyu-popover-header');
-  header.title = '按住顶栏可拖动浮窗位置';
+  header.title = '按住拖动位置 · 双击切换 2 行随读微浮条';
 
   const pill = el('span', 'ciyu-popover-pill');
   pill.appendChild(createIcon('languages', 'sm'));
@@ -172,6 +172,23 @@ export function createSelectionPopover(
     dragEl.addEventListener('pointermove', onPointerMove);
     dragEl.addEventListener('pointerup', endDrag);
     dragEl.addEventListener('pointercancel', endDrag);
+    dragEl.addEventListener('dblclick', (e) => {
+      if (props.entry.kind === 'sentence') return;
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('button, a, input, textarea, select')) return;
+      const isCurrentlyMini = Boolean(props.miniBarMode) && !expandedOverride;
+      if (isCurrentlyMini) {
+        expandedOverride = true;
+        props = { ...props, miniBarMode: false };
+        render();
+        callbacks.onToggleMiniBarMode?.(false);
+      } else {
+        expandedOverride = false;
+        props = { ...props, miniBarMode: true };
+        render();
+        callbacks.onToggleMiniBarMode?.(true);
+      }
+    });
   }
 
   const onKeyDown = (e: KeyboardEvent) => {

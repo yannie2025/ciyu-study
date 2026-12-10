@@ -17,10 +17,10 @@ const RATING_CONFIG: ReadonlyArray<{
   label: string;
   className: string;
 }> = [
-  { key: 'again', label: '忘记', className: 'ciyu-rate-btn ciyu-rate-btn--again' },
-  { key: 'hard', label: '模糊', className: 'ciyu-rate-btn ciyu-rate-btn--hard' },
-  { key: 'good', label: '记得', className: 'ciyu-rate-btn ciyu-rate-btn--good' },
   { key: 'easy', label: '轻松', className: 'ciyu-rate-btn ciyu-rate-btn--easy' },
+  { key: 'good', label: '记得', className: 'ciyu-rate-btn ciyu-rate-btn--good' },
+  { key: 'hard', label: '模糊', className: 'ciyu-rate-btn ciyu-rate-btn--hard' },
+  { key: 'again', label: '忘记', className: 'ciyu-rate-btn ciyu-rate-btn--again' },
 ];
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -126,10 +126,11 @@ export function createReviewView(
   let spellShakeTimer: number | null = null;
   let copiedSummaryTimer: number | null = null;
   let swipeCommitTimer: number | null = null;
-  // 隐形提取耗时元记忆校准（Benjamin, Bjork & Schwartz 1998）
+  // 隐形提取耗时元记忆校准（Benjamin, Bjork & Schwartz 1998）+ 单手空格流防连按时间戳
   let latencyCardId: string | null = null;
   let cardShownAt = 0;
   let lastLatencySec: number | null = null;
+  let revealedAt = 0;
 
   const isSpellAlpha = (ch: string): boolean => /[A-Za-z]/u.test(ch);
   const advanceSpellNonAlpha = (word: string, pos: number): number => {
@@ -445,6 +446,7 @@ export function createReviewView(
         lastLatencySec = null;
       }
     } else if (justRevealed || (latencyCardId === cardData.id && lastLatencySec === null && cardShownAt > 0)) {
+      if (justRevealed) revealedAt = Date.now();
       const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
       lastLatencySec = cardShownAt > 0 ? Math.max(0.1, (nowMs - cardShownAt) / 1000) : null;
     }
@@ -1144,8 +1146,10 @@ export function createReviewView(
 
       const kbdFoot = el('div', 'ciyu-review-kbd-hint');
       kbdFoot.append(
+        el('kbd', 'ciyu-kbd', 'Space'),
+        el('span', undefined, '记得'),
         el('kbd', 'ciyu-kbd', '1–4'),
-        el('span', undefined, '评分'),
+        el('span', undefined, '轻/记/模/忘'),
         el('kbd', 'ciyu-kbd', 'R'),
         el('span', undefined, '朗读'),
         el('kbd', 'ciyu-kbd', 'E'),
@@ -1221,7 +1225,18 @@ export function createReviewView(
       if (activeEl && activeEl.tagName === 'BUTTON' && root.contains(activeEl)) {
         activeEl.blur();
       }
+      revealedAt = Date.now();
       callbacks.onReveal?.();
+      return;
+    }
+    if (props.revealed && (e.code === 'Space' || e.key === ' ' || e.key === 'Enter')) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      // 220ms 防连按误触保护：揭晓后再按一次 Space/Enter 单手直接评为「记得」
+      if (Date.now() - revealedAt >= 220) {
+        callbacks.onRate?.(props.currentCard.id, 'good');
+      }
       return;
     }
     if (props.revealed && ['1', '2', '3', '4'].includes(e.key)) {

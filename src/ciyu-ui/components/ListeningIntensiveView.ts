@@ -113,6 +113,14 @@ export function createListeningIntensiveView(
   let isScrubbing = false;
   let scrubPreviewRelSec = 0;
   let scrubCleanup: (() => void) | null = null;
+  // 120Hz 视觉丝滑插值动画（仅视觉平滑推进进度条与滑块，消除 HTMLAudio ~250ms timeupdate 顿挫感）
+  let scrubGlideRaf: number | null = null;
+  let scrubGlideBaseRel = 0;
+  let scrubGlideBasePerf = 0;
+  let scrubGlideDur = 1;
+  let scrubGlideRate = 1;
+  let scrubLastPaintedRel = -1;
+  let scrubLastPaintedSecInt = -1;
   let scrollCompactCleanup: (() => void) | null = null;
   let narrowSheetExpanded = false;
   let playerBarEl: HTMLElement | null = null;
@@ -140,7 +148,18 @@ export function createListeningIntensiveView(
   let audioBarResizeObs: ResizeObserver | null = null;
   let lastAudioBarHeight = -1;
 
+  function stopScrubGlide(): void {
+    if (scrubGlideRaf !== null) {
+      const win = playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      win?.cancelAnimationFrame?.(scrubGlideRaf);
+      scrubGlideRaf = null;
+    }
+  }
+
   function cancelActiveScrub(): void {
+    stopScrubGlide();
+    scrubLastPaintedRel = -1;
+    scrubLastPaintedSecInt = -1;
     isScrubbing = false;
     scrubCleanup?.();
     scrubCleanup = null;
@@ -388,20 +407,80 @@ export function createListeningIntensiveView(
     });
   }
 
-  function applyScrubVisual(relSec: number, durSec: number): void {
+  function paintScrubVisualFrame(relSec: number, durSec: number, syncAria: boolean): void {
     const safeDur = Math.max(1, durSec);
     const clamped = Math.max(0, Math.min(safeDur, relSec));
     const pct = (clamped / safeDur) * 100;
-    const pctStr = `${pct.toFixed(2)}%`;
+    const pctStr = `${pct.toFixed(3)}%`;
     if (playerFillEl) playerFillEl.style.width = pctStr;
     if (playerThumbEl) playerThumbEl.style.left = pctStr;
-    if (playerBarEl) {
-      playerBarEl.setAttribute('aria-valuemax', String(Math.round(safeDur)));
-      playerBarEl.setAttribute('aria-valuenow', String(Math.round(clamped)));
-      playerBarEl.setAttribute('aria-valuetext', `${formatTime(clamped)} / ${formatTime(safeDur)}`);
+    scrubLastPaintedRel = clamped;
+    const secInt = Math.floor(clamped);
+    if (syncAria || secInt !== scrubLastPaintedSecInt) {
+      scrubLastPaintedSecInt = secInt;
+      if (playerCurTimeEl) playerCurTimeEl.textContent = formatTime(clamped);
+      if (playerDurTimeEl) playerDurTimeEl.textContent = formatTime(safeDur);
+      if (playerBarEl) {
+        playerBarEl.setAttribute('aria-valuemax', String(Math.round(safeDur)));
+        playerBarEl.setAttribute('aria-valuenow', String(Math.round(clamped)));
+        playerBarEl.setAttribute('aria-valuetext', `${formatTime(clamped)} / ${formatTime(safeDur)}`);
+      }
     }
-    if (playerCurTimeEl) playerCurTimeEl.textContent = formatTime(clamped);
-    if (playerDurTimeEl) playerDurTimeEl.textContent = formatTime(safeDur);
+  }
+
+  function applyScrubVisual(relSec: number, durSec: number): void {
+    paintScrubVisualFrame(relSec, durSec, true);
+  }
+
+  function syncScrubGlide(relSec: number, durSec: number): void {
+    const safeDur = Math.max(1, durSec);
+    const clamped = Math.max(0, Math.min(safeDur, relSec));
+    const rate = Math.max(0.25, Math.min(3, props.playbackRate || 1));
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    // 连续播放中音频 timeupdate 轻微回抖（< 0.35s）时保持单调顺滑推进，避免进度球倒退一像素
+    const continuousForward =
+      scrubGlideRaf !== null &&
+      scrubLastPaintedRel >= 0 &&
+      scrubLastPaintedRel > clamped &&
+      scrubLastPaintedRel - clamped < 0.35;
+    scrubGlideBaseRel = continuousForward ? Math.min(safeDur, scrubLastPaintedRel) : clamped;
+    scrubGlideBasePerf = nowPerf;
+    scrubGlideDur = safeDur;
+    scrubGlideRate = rate;
+
+    if (!continuousForward) {
+      paintScrubVisualFrame(clamped, safeDur, true);
+    }
+
+    const shouldGlide = Boolean(
+      props.playing &&
+      !props.audioStalled &&
+      !isScrubbing &&
+      playerBarEl &&
+      scrubGlideBaseRel < safeDur
+    );
+    if (!shouldGlide) {
+      stopScrubGlide();
+      return;
+    }
+    if (scrubGlideRaf !== null) return;
+    const win = playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    if (!win?.requestAnimationFrame) return;
+
+    const tick = (frameNow: number) => {
+      scrubGlideRaf = null;
+      if (!props.playing || props.audioStalled || isScrubbing || !playerBarEl?.isConnected) {
+        return;
+      }
+      const elapsedSec = Math.max(0, (frameNow - scrubGlideBasePerf) / 1000) * scrubGlideRate;
+      const cappedElapsed = Math.min(elapsedSec, 0.85 * scrubGlideRate);
+      const nextRel = Math.max(0, Math.min(scrubGlideDur, scrubGlideBaseRel + cappedElapsed));
+      paintScrubVisualFrame(nextRel, scrubGlideDur, false);
+      if (nextRel < scrubGlideDur) {
+        scrubGlideRaf = win.requestAnimationFrame(tick);
+      }
+    };
+    scrubGlideRaf = win.requestAnimationFrame(tick);
   }
 
   function captureVisibleSegmentAnchor(scrollHost: HTMLElement | null): {
@@ -472,7 +551,7 @@ export function createListeningIntensiveView(
 
     if (playerBarEl && !isScrubbing) {
       const rel = Math.max(0, Math.min(clip.duration, props.currentTimeSec - clip.startSec));
-      applyScrubVisual(rel, clip.duration);
+      syncScrubGlide(rel, clip.duration);
     }
 
     if (props.fullExamMode) {
@@ -1885,6 +1964,10 @@ export function createListeningIntensiveView(
       if (savedScrollTop >= 0 && scrollHost) {
         scrollHost.scrollTop = savedScrollTop;
       }
+      if (playerBarEl && !isScrubbing) {
+        const fullRel = Math.max(0, Math.min(currentClipDuration, props.currentTimeSec - currentClipStart));
+        syncScrubGlide(fullRel, currentClipDuration);
+      }
       return;
     }
     delete root.dataset.fullExam;
@@ -2126,6 +2209,7 @@ export function createListeningIntensiveView(
       playerDurTimeEl = durTimeSpan;
       applyScrubVisual(relSec, clip.duration);
       attachInteractiveScrubber(bar);
+      syncScrubGlide(relSec, clip.duration);
 
       const modeHint = clip.clipActive
         ? `仅播本段 · 原轨 ${formatTime(clip.startSec)}–${formatTime(clip.endSec)}`

@@ -4221,6 +4221,16 @@ class Cet6StudyController {
         const ans = this.userAnswers(this.activePaperId);
         if (key) ans.set(qNo, key);
         else ans.delete(qNo);
+        if (key && qNo >= 26 && qNo <= 35) {
+          const doc = this.docCache.get(this.activePaperId);
+          const bankedQs = doc?.bankedCloze?.questions || [];
+          const nextBlank =
+            bankedQs.find(q => q.number > qNo && !ans.get(q.number))
+            || bankedQs.find(q => q.number !== qNo && !ans.get(q.number));
+          if (nextBlank) {
+            this.activeBankedNo = nextBlank.number;
+          }
+        }
         this.saveExamProgressDebounced();
         this.notify();
       },

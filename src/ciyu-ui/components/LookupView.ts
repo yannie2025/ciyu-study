@@ -1,5 +1,6 @@
 import { el, svgEl } from '../dom';
 import { createIcon } from '../icons';
+import { showCiyuToast } from '../toast';
 import type {
   LookupSuggestion,
   LookupViewCallbacks,
@@ -91,6 +92,29 @@ export function createLookupView(
   input.maxLength = 1000;
   input.autocomplete = 'off';
   input.spellcheck = false;
+
+  // Safari / Spotlight 地址栏手感：点入已有旧词的搜索框时首击自动全选，直接打字即覆盖，再点一次恢复光标定位
+  let autoSelectOnMouseUp = false;
+  input.addEventListener('focus', () => {
+    if (input.value.trim().length > 0) {
+      autoSelectOnMouseUp = true;
+      try {
+        input.select();
+      } catch {
+        // 忽略个别环境不允许立即 select 的情况
+      }
+    }
+  });
+  input.addEventListener('mouseup', (e: MouseEvent) => {
+    if (!autoSelectOnMouseUp) return;
+    autoSelectOnMouseUp = false;
+    if (input.selectionStart === 0 && input.selectionEnd === input.value.length && input.value.length > 0) {
+      e.preventDefault();
+    }
+  });
+  input.addEventListener('blur', () => {
+    autoSelectOnMouseUp = false;
+  });
 
   const clearBtn = el('button', 'ciyu-icon-btn');
   clearBtn.type = 'button';
@@ -1516,12 +1540,65 @@ export function createLookupView(
       }
       return;
     }
-    if (!inEditable && !e.metaKey && !e.ctrlKey && !e.altKey && e.key === '/') {
+    if (!inEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
       const sidebar = root.closest('.ciyu-sidebar');
-      if (!sidebar || !activeEl || sidebar.contains(activeEl) || activeEl === root.ownerDocument?.body) {
+      const inLookupSelf = Boolean(activeEl && root.contains(activeEl));
+      const inSidebarOrBody = Boolean(
+        !sidebar || !activeEl || sidebar.contains(activeEl) || activeEl === root.ownerDocument?.body
+      );
+      if (e.key === '/' && inSidebarOrBody) {
         e.preventDefault();
         input.focus();
         input.select();
+        return;
+      }
+      // 查词结果单键快操（A 归档今日 · S 加生词本 · R 朗读 · C 复制中文释义）
+      if (props.status === 'success' && props.result && (inLookupSelf || inSidebarOrBody)) {
+        const doc = root.ownerDocument;
+        const overlayOpen = Boolean(
+          doc?.querySelector(
+            '.modal-container, .ciyu-apple-menu, .ciyu-shortcuts-overlay, .ciyu-palette-overlay, .ciyu-selection-host, .ciyu-mindmap-fs-overlay'
+          )
+        );
+        if (overlayOpen) return;
+        // 双栏并存保护：若焦点不在查词视图内且精听/复习视图当前可见，不抢占其 R / C 快捷键
+        if (!inLookupSelf) {
+          const peerView = doc?.querySelector<HTMLElement>('.ciyu-listening-view, .ciyu-review-view');
+          if (peerView && !peerView.hidden) {
+            const pr = peerView.getBoundingClientRect();
+            if (pr.width > 0 && pr.height > 0) return;
+          }
+        }
+        const k = e.key.toLowerCase();
+        if (k === 'a' && callbacks.onSaveToToday) {
+          e.preventDefault();
+          callbacks.onSaveToToday(props.result);
+          return;
+        }
+        if (k === 's' && callbacks.onAddToVocabulary) {
+          e.preventDefault();
+          callbacks.onAddToVocabulary(props.result);
+          return;
+        }
+        if (k === 'r' && callbacks.onSpeak) {
+          e.preventDefault();
+          callbacks.onSpeak(props.result);
+          return;
+        }
+        if (k === 'c') {
+          const gloss = (props.result.senses || [])
+            .map((s) => s.meaningZh)
+            .filter(Boolean)
+            .join('；');
+          if (gloss) {
+            e.preventDefault();
+            const nav = doc?.defaultView?.navigator ?? (typeof navigator !== 'undefined' ? navigator : null);
+            void nav?.clipboard?.writeText?.(gloss).then(
+              () => showCiyuToast('已复制中文译文', { tone: 'success', duration: 1800 }),
+              () => {}
+            );
+          }
+        }
       }
     }
   };

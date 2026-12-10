@@ -194,6 +194,8 @@ module.exports = class CiyuPlugin extends Plugin {
       const context = editorContext(editor);
       menu.addItem(item => item.setTitle('词屿：翻译选中文字').setIcon('languages')
         .onClick(() => this.lookup({ term, context, view })));
+      menu.addItem(item => item.setTitle('词屿：原地译文替换').setIcon('replace')
+        .onClick(() => this.writeInPlaceTranslate(editor).catch(reportError)));
       menu.addItem(item => item.setTitle('词屿：一键加入生词本').setIcon('bookmark')
         .onClick(() => this.quickAddSelection({ term, context, view }).catch(reportError)));
     }));
