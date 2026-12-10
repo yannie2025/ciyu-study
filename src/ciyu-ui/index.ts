@@ -4,8 +4,14 @@
  */
 
 import './styles/tokens.css';
-import './styles/ciyu-ui.css';
-import './styles/cet6.css';
+import './styles/base.css';
+import './styles/views-core.css';
+import './styles/settings-presets.css';
+import './styles/apple-polish.css';
+import './styles/mindmap-onboarding.css';
+import './styles/ergonomics-v2.css';
+import './styles/exam-core.css';
+import './styles/exam-apple-v2.css';
 
 export * from './types';
 export { CIYU_VERSION, CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, parseChangelogMarkdown } from './changelog';

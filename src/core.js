@@ -6,6 +6,24 @@ const FIELD_LABELS = {
   roots: '词根词缀', examples: '双语例句', forms: '词形变化', context: '来源句', note: '个人备注',
 };
 
+// 轻量诊断环形日志缓冲区（替代高风险静默空 catch，最多保留最近 40 条，零运行时污染）
+const CIYU_DIAG_RING = [];
+function ciyuDiagLog(scope, error) {
+  const message = error instanceof Error ? error.message : String(error || 'unknown error');
+  CIYU_DIAG_RING.push({
+    ts: new Date().toISOString(),
+    scope: String(scope || 'general'),
+    message: message.slice(0, 240),
+  });
+  if (CIYU_DIAG_RING.length > 40) CIYU_DIAG_RING.shift();
+  try {
+    if (typeof globalThis !== 'undefined') globalThis.__ciyuDiagnostics = CIYU_DIAG_RING;
+  } catch {}
+}
+function getCiyuDiagnostics() {
+  return [...CIYU_DIAG_RING];
+}
+
 function detectPlatform() {
   const obsidianPlatform = typeof Platform !== 'undefined' && Platform ? Platform : null;
   const nodePlatform = typeof process !== 'undefined' && process && typeof process.platform === 'string'

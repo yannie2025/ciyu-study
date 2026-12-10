@@ -4,175 +4,28 @@ import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
 import { openListeningRingsModal } from './ListeningRingsModal';
+import {
+  extractOptionKeywords,
+  appendDecoratedEnglishText,
+  formatTime,
+  computeListeningWeightedScore,
+  getSectionMeta,
+  RATES,
+  resolveActiveGroup,
+  computeClipWindow,
+  resolveFullExamPhaseText,
+} from './listening/listening-helpers';
+import { renderFullExamWorkspace } from './listening/listening-full-exam';
 import type {
   ExamChoiceQuestion,
   ListeningIntensiveCallbacks,
   ListeningIntensiveProps,
   ListeningNarrowPane,
-  ListeningPlaybackRate,
   ListeningQuestionGroup,
-  ListeningSectionId,
   ListeningTranscriptMode,
   ShadowingGapRatio,
   UIComponentHandle,
 } from '../types';
-
-const OPTION_STOP_WORDS = new Set([
-  'about', 'after', 'again', 'against', 'almost', 'alone', 'along', 'already', 'always', 'among',
-  'another', 'around', 'because', 'before', 'behind', 'being', 'below', 'between', 'both', 'bring',
-  'cannot', 'could', 'doing', 'during', 'either', 'enough', 'every', 'first', 'found', 'further',
-  'going', 'great', 'having', 'hence', 'however', 'inside', 'instead', 'itself', 'large', 'later',
-  'least', 'little', 'making', 'maybe', 'might', 'moreover', 'never', 'nothing', 'often', 'other',
-  'others', 'ought', 'people', 'perhaps', 'place', 'point', 'quite', 'rather', 'really', 'right',
-  'several', 'shall', 'should', 'since', 'small', 'someone', 'something', 'sometimes', 'still',
-  'taking', 'their', 'there', 'these', 'thing', 'things', 'think', 'those', 'though', 'three',
-  'through', 'today', 'together', 'toward', 'under', 'until', 'using', 'usually', 'where', 'whether',
-  'which', 'while', 'within', 'without', 'woman', 'women', 'would', 'years', 'young',
-]);
-
-function extractOptionKeywords(group: ListeningQuestionGroup | undefined): Set<string> {
-  const out = new Set<string>();
-  if (!group) return out;
-  for (const q of group.questions) {
-    for (const opt of q.options) {
-      const words = opt.text.toLowerCase().match(/[a-z]{5,}/g) ?? [];
-      for (const w of words) {
-        if (!OPTION_STOP_WORDS.has(w)) out.add(w);
-      }
-    }
-  }
-  return out;
-}
-
-function appendDecoratedEnglishText(
-  container: HTMLElement,
-  text: string,
-  vocabSet: Set<string>,
-  optionKwSet: Set<string>,
-  highlightOn: boolean,
-  clozeOn: boolean,
-  revealedSet: Set<string>,
-  keyPrefix: string,
-  onToggleReveal: (key: string) => void
-): void {
-  if (!highlightOn && !clozeOn) {
-    container.textContent = text;
-    return;
-  }
-  const tokens = text.split(/([A-Za-z]+(?:['’-][A-Za-z]+)*)/g);
-  let clozeBudget = 3;
-  let tokenIdx = 0;
-
-  for (const tok of tokens) {
-    if (!tok) continue;
-    const isWord = /^[A-Za-z]/.test(tok);
-    if (!isWord) {
-      container.appendChild(document.createTextNode(tok));
-      continue;
-    }
-    const lower = tok.toLowerCase();
-    const stem = lower.replace(/(?:ing|ed|es|s)$/u, '');
-    const inVocab = vocabSet.has(lower) || (stem.length >= 4 && vocabSet.has(stem));
-    const inOption = optionKwSet.has(lower) || (stem.length >= 5 && optionKwSet.has(stem));
-    const isLongContent = lower.length >= 7 && !OPTION_STOP_WORDS.has(lower);
-
-    if (clozeOn && clozeBudget > 0 && (inVocab || inOption || isLongContent)) {
-      clozeBudget -= 1;
-      const key = `${keyPrefix}:${tokenIdx}`;
-      const isRevealed = revealedSet.has(key);
-      const blank = el(
-        'span',
-        isRevealed ? 'ciyu-kw-cloze ciyu-kw-cloze--revealed' : 'ciyu-kw-cloze',
-        tok
-      );
-      blank.title = isRevealed ? '点击重新遮蔽该词' : '点击揭晓该核心实词';
-      blank.addEventListener('click', (e) => {
-        const sel = container.ownerDocument.getSelection();
-        if (sel && !sel.isCollapsed) return;
-        e.stopPropagation();
-        onToggleReveal(key);
-      });
-      container.appendChild(blank);
-      tokenIdx += 1;
-      continue;
-    }
-
-    if (highlightOn && inVocab) {
-      const span = el('span', 'ciyu-kw-vocab', tok);
-      span.title = '生词本已收录词汇';
-      container.appendChild(span);
-    } else if (highlightOn && inOption) {
-      const span = el('span', 'ciyu-kw-option', tok);
-      span.title = '本题组选项高频关键词（Montero Perez 关键词字幕高亮）';
-      container.appendChild(span);
-    } else {
-      container.appendChild(document.createTextNode(tok));
-    }
-    tokenIdx += 1;
-  }
-}
-
-function formatTime(sec: number): string {
-  const safe = Math.max(0, Math.floor(sec || 0));
-  const m = Math.floor(safe / 60);
-  const s = safe % 60;
-  return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
-}
-
-function computeListeningWeightedScore(groups: ReadonlyArray<ListeningQuestionGroup>): {
-  correct: number;
-  total: number;
-  score: number;
-  maxScore: number;
-} {
-  let correct = 0;
-  let total = 0;
-  let score = 0;
-  let maxScore = 0;
-  for (const grp of groups) {
-    for (const q of grp.questions) {
-      const weight = q.number >= 16 ? 14.2 : 7.1;
-      total += 1;
-      maxScore += weight;
-      if (q.selectedKey && q.answerKey && q.selectedKey === q.answerKey) {
-        correct += 1;
-        score += weight;
-      }
-    }
-  }
-  return {
-    correct,
-    total,
-    score: Math.round(score * 10) / 10,
-    maxScore: Math.round(maxScore * 10) / 10,
-  };
-}
-
-const SECTION_META_CET6: ReadonlyArray<{
-  id: ListeningSectionId;
-  title: string;
-  subtitle: string;
-}> = [
-  { id: 'A', title: 'Section A', subtitle: '长对话' },
-  { id: 'B', title: 'Section B', subtitle: '短文理解' },
-  { id: 'C', title: 'Section C', subtitle: '讲座或讲话' },
-];
-
-const SECTION_META_CET4: ReadonlyArray<{
-  id: ListeningSectionId;
-  title: string;
-  subtitle: string;
-}> = [
-  { id: 'A', title: 'Section A', subtitle: '新闻报道' },
-  { id: 'B', title: 'Section B', subtitle: '长对话' },
-  { id: 'C', title: 'Section C', subtitle: '短文理解' },
-];
-
-function getSectionMeta(level?: 'cet6' | 'cet4') {
-  return level === 'cet4' ? SECTION_META_CET4 : SECTION_META_CET6;
-}
-
-const RATES: ReadonlyArray<ListeningPlaybackRate> = [0.75, 0.85, 1, 1.1, 1.25, 1.5];
 
 /**
  * 三、扩展内听力自查与逐段精听（支持按 Section / 题组精确截取音频片段 + 丝滑可拖动进度条 + 选项可划词）
@@ -456,62 +309,6 @@ export function createListeningIntensiveView(
         : undefined;
     callbacks.onLookupSelection?.(text, contextText, rect, audioClip);
   });
-
-  function resolveActiveGroup(p: ListeningIntensiveProps): ListeningQuestionGroup | undefined {
-    const sectionGroups = p.groups.filter((g) => g.section === p.activeSection);
-    return (
-      sectionGroups.find((g) => g.id === p.activeGroupId) ??
-      sectionGroups[0] ??
-      p.groups[0]
-    );
-  }
-
-  function computeClipWindow(p: ListeningIntensiveProps, grp?: ListeningQuestionGroup) {
-    if (p.fullExamMode) {
-      const duration = Math.max(1, p.durationSec || 1);
-      return { hasGroupClip: false, clipActive: false, startSec: 0, endSec: duration, duration };
-    }
-    const grpStart = grp?.startSec;
-    const grpEnd = grp?.endSec;
-    const hasGroupClip =
-      typeof grpStart === 'number' &&
-      typeof grpEnd === 'number' &&
-      grpEnd > grpStart;
-    const clipActive = hasGroupClip && (p.clipMode ?? 'group') === 'group';
-    const startSec = clipActive ? grpStart : 0;
-    const endSec = clipActive ? grpEnd : Math.max(1, p.durationSec || 1);
-    const duration = Math.max(1, endSec - startSec);
-    return { hasGroupClip, clipActive, startSec, endSec, duration };
-  }
-
-  function resolveFullExamPhaseText(p: ListeningIntensiveProps): {
-    label: string;
-    group: ListeningQuestionGroup | null;
-    firstStartSec: number | null;
-  } {
-    const firstGrp = p.groups.find((g) => typeof g.startSec === 'number') ?? null;
-    const firstStartSec = typeof firstGrp?.startSec === 'number' ? firstGrp.startSec : null;
-    const liveGrp =
-      p.groups.find((g) => g.id === p.fullExamActiveGroupId) ?? null;
-    if (p.fullExamFinished) {
-      return { label: '整套听力播放完毕', group: null, firstStartSec };
-    }
-    if (liveGrp) {
-      return {
-        label: `Section ${liveGrp.section} · ${liveGrp.title}（${liveGrp.questionRange}）`,
-        group: liveGrp,
-        firstStartSec,
-      };
-    }
-    if (firstStartSec !== null && p.currentTimeSec < firstStartSec - 1.5) {
-      return {
-        label: `开头试音与读题说明（第 1 题约 ${formatTime(firstStartSec)} 开始）`,
-        group: null,
-        firstStartSec,
-      };
-    }
-    return { label: '整套听力连播中', group: null, firstStartSec };
-  }
 
   function shellSignature(p: ListeningIntensiveProps): string {
     if (p.loadingPaper || p.loadError || p.fullExamMode) return '';
@@ -2051,460 +1848,41 @@ export function createListeningIntensiveView(
       return;
     }
 
-    // 1.5 完整听一遍（考场模考）专属工作台：00:00 整轨连播 + 全部 25 题顺序作答 + 实时题组追踪 + 播完交卷算分
+    // 1.5 完整听一遍（考场模考）专属工作台（已模块化至 listening/listening-full-exam.ts）
     if (props.fullExamMode) {
-      root.dataset.fullExam = 'true';
-      const allExamQuestions = props.groups.flatMap((g) => g.questions);
-      const answeredCount = allExamQuestions.filter((q) => Boolean(q.selectedKey)).length;
-      const fullGraded = Boolean(props.selfCheck?.fullSubmitted);
-      const weighted = computeListeningWeightedScore(props.groups);
-      const examFinished = Boolean(props.fullExamFinished);
-      const clip = computeClipWindow(props);
-      currentClipStart = 0;
-      currentClipDuration = clip.duration;
-      const phase = resolveFullExamPhaseText(props);
-
-      // 顶部吸顶考场 HUD（状态 + 整轨可拖进度条 + 1-25 题卡速览）
-      const hud = el('div', 'ciyu-glass ciyu-audio-bar ciyu-full-exam-hud');
-      hud.setAttribute('role', 'region');
-      hud.setAttribute('aria-label', '完整听一遍考场控制台');
-      hud.dataset.playing = String(Boolean(props.playing));
-      hud.dataset.sheetExpanded = String(narrowSheetExpanded);
-
-      const hudTop = el('div', 'ciyu-full-exam-hud-top');
-      const hudStatusWrap = el('div', 'ciyu-full-exam-status');
-      const liveBadge = el(
-        'span',
-        fullGraded
-          ? 'ciyu-full-exam-badge ciyu-full-exam-badge--graded'
-          : examFinished
-            ? 'ciyu-full-exam-badge ciyu-full-exam-badge--done'
-            : 'ciyu-full-exam-badge'
-      );
-      const dot = el('i', 'ciyu-full-exam-dot');
-      dot.setAttribute('aria-hidden', 'true');
-      liveBadge.append(
-        dot,
-        el(
-          'span',
-          undefined,
-          fullGraded
-            ? `已判分 · 约 ${weighted.score} / ${weighted.maxScore} 分`
-            : examFinished
-              ? '播放完毕 · 请交卷'
-              : '完整模考 · 连播一遍'
-        )
-      );
-      const phaseSpan = el('span', 'ciyu-full-exam-phase', phase.label);
-      fullExamPhaseEl = phaseSpan;
-      hudStatusWrap.append(liveBadge, phaseSpan);
-
-      const hudActions = el('div', 'ciyu-toolbar-actions ciyu-full-exam-actions');
-      if (callbacks.onExitFullListeningExam) {
-        const hudExitBtn = el('button', 'ciyu-apple-audio-pill ciyu-full-exam-hud-exit', '退出模考');
-        hudExitBtn.type = 'button';
-        hudExitBtn.title = '退出完整模考，恢复逐段精听与中英原文对照';
-        hudExitBtn.addEventListener('click', () => callbacks.onExitFullListeningExam?.());
-        hudActions.appendChild(hudExitBtn);
-      }
-      if (allExamQuestions.length > 0) {
-        const sheetToggleBtn = el(
-          'button',
-          'ciyu-apple-audio-pill ciyu-exam-sheet-toggle',
-          `答题卡 ${answeredCount}/${allExamQuestions.length} ${narrowSheetExpanded ? '▴' : '▾'}`
-        );
-        sheetToggleBtn.type = 'button';
-        sheetToggleBtn.setAttribute('aria-expanded', String(narrowSheetExpanded));
-        sheetToggleBtn.addEventListener('click', () => {
-          narrowSheetExpanded = !narrowSheetExpanded;
-          hud.dataset.sheetExpanded = String(narrowSheetExpanded);
-          sheetToggleBtn.setAttribute('aria-expanded', String(narrowSheetExpanded));
-          sheetToggleBtn.textContent = `答题卡 ${answeredCount}/${allExamQuestions.length} ${narrowSheetExpanded ? '▴' : '▾'}`;
-        });
-        hudActions.appendChild(sheetToggleBtn);
-      }
-      if (phase.firstStartSec !== null) {
-        const skipIntroBtn = el('button', 'ciyu-apple-audio-pill', '跳过试音');
-        skipIntroBtn.type = 'button';
-        skipIntroBtn.title = `直接跳转到第 1 题开始处（${formatTime(phase.firstStartSec)}）`;
-        skipIntroBtn.hidden = fullGraded || props.currentTimeSec >= phase.firstStartSec - 2;
-        skipIntroBtn.addEventListener('click', () => {
-          if (phase.firstStartSec !== null) callbacks.onSeek?.(phase.firstStartSec);
-        });
-        fullExamSkipIntroBtnEl = skipIntroBtn;
-        hudActions.appendChild(skipIntroBtn);
-      }
-
-      const locateBtn = el('button', 'ciyu-apple-audio-pill', '定位当前题组');
-      locateBtn.type = 'button';
-      locateBtn.title = '平滑滚动到音频正在播放的题组';
-      locateBtn.hidden = !phase.group;
-      if (phase.group) locateBtn.dataset.targetGroupId = phase.group.id;
-      locateBtn.addEventListener('click', () => {
-        const targetId = locateBtn.dataset.targetGroupId || props.fullExamActiveGroupId;
-        if (!targetId) return;
-        const targetEl = root.querySelector<HTMLElement>(`[data-full-exam-group="${targetId}"]`);
-        targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      renderFullExamWorkspace({
+        root,
+        props,
+        callbacks,
+        scoreCalcWrongs,
+        eliminatedOptions,
+        narrowSheetExpanded,
+        setNarrowSheetExpanded: (v) => {
+          narrowSheetExpanded = v;
+        },
+        setClipWindow: (startSec, durationSec) => {
+          currentClipStart = startSec;
+          currentClipDuration = durationSec;
+        },
+        bindPlayerRefs: (refs) => {
+          playerPlayBtnEl = refs.playBtn;
+          playerBarEl = refs.bar;
+          playerFillEl = refs.fill;
+          playerThumbEl = refs.thumb;
+          playerCurTimeEl = refs.curTime;
+          playerDurTimeEl = refs.durTime;
+        },
+        bindFullExamHudRefs: (refs) => {
+          fullExamPhaseEl = refs.phaseEl;
+          fullExamSkipIntroBtnEl = refs.skipIntroBtnEl;
+          fullExamLocateBtnEl = refs.locateBtnEl;
+        },
+        applyScrubVisual,
+        attachInteractiveScrubber,
+        trackStickyAudioBarHeight,
+        attachCompactOnScroll,
+        openRingsDirect,
       });
-      fullExamLocateBtnEl = locateBtn;
-      hudActions.appendChild(locateBtn);
-
-      if (!fullGraded && callbacks.onSubmitFullSelfCheck) {
-        const submitBtn = el(
-          'button',
-          'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-          `交卷判分 (${answeredCount}/${allExamQuestions.length})`
-        );
-        submitBtn.type = 'button';
-        submitBtn.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
-        hudActions.appendChild(submitBtn);
-      } else if (fullGraded) {
-        const ringsCta = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '三环算分仪');
-        ringsCta.type = 'button';
-        ringsCta.addEventListener('click', () => {
-          scoreCalcWrongs.clear();
-          for (const q of allExamQuestions) {
-            if (!q.selectedKey || q.selectedKey !== q.answerKey) scoreCalcWrongs.add(q.number);
-          }
-          openRingsDirect();
-        });
-        hudActions.appendChild(ringsCta);
-
-        if (callbacks.onStartFullListeningExam) {
-          const againBtn = el('button', 'ciyu-apple-audio-pill', '再来一遍');
-          againBtn.type = 'button';
-          againBtn.addEventListener('click', () =>
-            callbacks.onStartFullListeningExam?.({ resetAnswers: true })
-          );
-          hudActions.appendChild(againBtn);
-        }
-      }
-
-      hudTop.append(hudStatusWrap, hudActions);
-      hud.appendChild(hudTop);
-
-      // 音频控制条（整轨可拖进度条 + 暂停/继续 + ±5s + 倍速）
-      if (props.audioState === 'ready') {
-        const mainRow = el('div', 'ciyu-audio-main');
-        const transport = el('div', 'ciyu-audio-transport');
-
-        const back5 = el('button', 'ciyu-transport-step-btn');
-        back5.type = 'button';
-        back5.title = '后退 5 秒（快捷键 ←）';
-        back5.appendChild(createIcon('rewind-solid', 'md'));
-        back5.addEventListener('click', () => callbacks.onStepSkip?.(-5));
-
-        const playBtn = el('button', 'ciyu-play-btn');
-        playBtn.type = 'button';
-        playBtn.title = props.playing ? '暂停（快捷键 Space）' : '播放（快捷键 Space）';
-        playBtn.setAttribute('aria-pressed', String(props.playing));
-        playBtn.appendChild(createIcon(props.playing ? 'pause-solid' : 'play-solid', 'md'));
-        playBtn.addEventListener('click', () => callbacks.onTogglePlay?.());
-        playerPlayBtnEl = playBtn;
-
-        const fwd5 = el('button', 'ciyu-transport-step-btn');
-        fwd5.type = 'button';
-        fwd5.title = '前进 5 秒（快捷键 →）';
-        fwd5.appendChild(createIcon('fast-forward-solid', 'md'));
-        fwd5.addEventListener('click', () => callbacks.onStepSkip?.(5));
-        transport.append(back5, playBtn, fwd5);
-
-        const scrubWrap = el('div', 'ciyu-scrubber-wrap');
-        const curSec = Math.max(0, Math.min(clip.duration, props.currentTimeSec || 0));
-        const bar = el('div', 'ciyu-scrubber-bar');
-        bar.setAttribute('role', 'slider');
-        bar.setAttribute('aria-label', '整套听力进度条');
-        bar.tabIndex = 0;
-        bar.setAttribute('aria-valuemin', '0');
-
-        const track = el('div', 'ciyu-scrubber-track');
-        const fill = el('div', 'ciyu-scrubber-fill');
-        const thumb = el('div', 'ciyu-scrubber-thumb');
-        track.appendChild(fill);
-        bar.append(track, thumb);
-
-        const curTimeSpan = el('span', undefined, formatTime(curSec));
-        const durTimeSpan = el('span', undefined, formatTime(clip.duration));
-        playerBarEl = bar;
-        playerFillEl = fill;
-        playerThumbEl = thumb;
-        playerCurTimeEl = curTimeSpan;
-        playerDurTimeEl = durTimeSpan;
-        applyScrubVisual(curSec, clip.duration);
-        attachInteractiveScrubber(bar);
-
-        const timeRow = el('div', 'ciyu-time-row');
-        const hintWrap = el('span', 'ciyu-audio-status-hint');
-        const eqBars = el('span', 'ciyu-eq-bars');
-        eqBars.setAttribute('aria-hidden', 'true');
-        eqBars.append(el('i'), el('i'), el('i'));
-        hintWrap.append(
-          eqBars,
-          el(
-            'span',
-            undefined,
-            `${props.playbackRate}× 考场原速 · ${props.audioDownloadStatus === 'saved' ? '离线音频' : '在线音频流'} · 可随时拖动进度条`
-          )
-        );
-        timeRow.append(curTimeSpan, hintWrap, durTimeSpan);
-        scrubWrap.append(bar, timeRow);
-        mainRow.append(transport, scrubWrap);
-        hud.appendChild(mainRow);
-      } else if (props.audioState === 'audio_error') {
-        const errTip = el('div', 'ciyu-banner ciyu-banner--error');
-        errTip.appendChild(
-          el('span', undefined, props.audioErrorDetail || '在线听力音频加载失败，请关闭代理/设为直连或下载离线音频后重试。')
-        );
-        if (callbacks.onRetryLoadAudio) {
-          const rBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '重试加载音频');
-          rBtn.type = 'button';
-          rBtn.addEventListener('click', () => callbacks.onRetryLoadAudio?.());
-          errTip.appendChild(rBtn);
-        }
-        hud.appendChild(errTip);
-      }
-
-      // 1-25 题号微型答题卡导航条
-      if (allExamQuestions.length > 0) {
-        const strip = el('div', 'ciyu-exam-sheet-strip');
-        strip.setAttribute('role', 'navigation');
-        strip.setAttribute('aria-label', `听力 1–${allExamQuestions.length} 题答题进度卡`);
-        for (const grp of props.groups) {
-          const isLiveGrp = Boolean(
-            props.fullExamActiveGroupId && grp.id === props.fullExamActiveGroupId && !examFinished
-          );
-          for (const q of grp.questions) {
-            const isAns = Boolean(q.selectedKey);
-            let cls = 'ciyu-exam-sheet-dot';
-            if (fullGraded) {
-              cls += q.selectedKey === q.answerKey
-                ? ' ciyu-exam-sheet-dot--right'
-                : ' ciyu-exam-sheet-dot--wrong';
-            } else if (isAns) {
-              cls += ' ciyu-exam-sheet-dot--answered';
-            }
-            const dotBtn = el('button', cls, String(q.number));
-            dotBtn.type = 'button';
-            dotBtn.dataset.examDotGroup = grp.id;
-            dotBtn.dataset.live = String(isLiveGrp);
-            dotBtn.title = isAns
-              ? `第 ${q.number} 题（已选 ${q.selectedKey}）`
-              : `第 ${q.number} 题（未作答）`;
-            dotBtn.addEventListener('click', () => {
-              const target = root.querySelector<HTMLElement>(`[data-exam-qno="${q.number}"]`);
-              target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            });
-            strip.appendChild(dotBtn);
-          }
-        }
-        hud.appendChild(strip);
-      }
-
-      root.appendChild(hud);
-      trackStickyAudioBarHeight(hud);
-      attachCompactOnScroll(hud);
-
-      // 播完提醒 / 判分成绩单横幅
-      if (examFinished && !fullGraded) {
-        const doneBar = el('div', 'ciyu-selfcheck-bar ciyu-full-exam-done-bar');
-        const lead = el('div', 'ciyu-banner-main');
-        lead.append(
-          createIcon('check-circle-2', 'sm'),
-          el(
-            'strong',
-            undefined,
-            `整套听力已播完！当前已作答 ${answeredCount} / ${allExamQuestions.length} 题，准备好即可交卷判分。`
-          )
-        );
-        const acts = el('div', 'ciyu-toolbar-actions');
-        if (callbacks.onSubmitFullSelfCheck) {
-          const gradeNow = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '立即交卷判分');
-          gradeNow.type = 'button';
-          gradeNow.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
-          acts.appendChild(gradeNow);
-        }
-        doneBar.append(lead, acts);
-        root.appendChild(doneBar);
-      } else if (fullGraded) {
-        const wrongQs = allExamQuestions.filter((q) => !q.selectedKey || q.selectedKey !== q.answerKey);
-        const unaddedWrongs = wrongQs.filter((q) => !props.mistakeByQuestion[q.number]);
-        const acc = weighted.total > 0 ? Math.round((weighted.correct * 100) / weighted.total) : 0;
-        const scoreBar = el('div', 'ciyu-selfcheck-bar ciyu-selfcheck-bar--graded');
-        const lead = el('div', 'ciyu-banner-main');
-        lead.append(
-          createIcon('check-circle-2', 'sm'),
-          el(
-            'strong',
-            undefined,
-            `整套听力答对 ${weighted.correct}/${weighted.total}（${acc}%）· 折合听力约 ${weighted.score} / ${weighted.maxScore} 分`
-          )
-        );
-        const acts = el('div', 'ciyu-toolbar-actions');
-        if (unaddedWrongs.length > 0 && callbacks.onAddWrongListeningToMistakes) {
-          const addBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
-          addBtn.type = 'button';
-          addBtn.append(createIcon('flag', 'sm'), el('span', undefined, `将 ${unaddedWrongs.length} 道错题入错题本`));
-          addBtn.addEventListener('click', () => callbacks.onAddWrongListeningToMistakes?.(unaddedWrongs));
-          acts.appendChild(addBtn);
-        }
-        if (callbacks.onExitFullListeningExam) {
-          const toIntensive = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '回到逐段精听');
-          toIntensive.type = 'button';
-          toIntensive.addEventListener('click', () => callbacks.onExitFullListeningExam?.());
-          acts.appendChild(toIntensive);
-        }
-        scoreBar.append(lead, acts);
-        root.appendChild(scoreBar);
-      }
-
-      // 顺序呈现全部 Section A / B / C 共 25 题（无剧透纯净考卷）
-      const sheet = el('div', 'ciyu-full-exam-sheet');
-      const secMeta = getSectionMeta(props.examLevel);
-      for (const sec of secMeta) {
-        const secGroups = props.groups.filter((g) => g.section === sec.id);
-        if (secGroups.length === 0) continue;
-        const secWrap = el('section', 'ciyu-full-exam-section');
-        const secTitle = el('div', 'ciyu-full-exam-sec-head');
-        const firstNo = secGroups[0]?.questions[0]?.number;
-        const lastGrp = secGroups[secGroups.length - 1];
-        const lastNo = lastGrp?.questions[lastGrp.questions.length - 1]?.number;
-        secTitle.append(
-          el('h3', 'ciyu-full-exam-sec-title', `${sec.title} · ${sec.subtitle}`),
-          el(
-            'span',
-            'ciyu-apple-subbar-meta',
-            firstNo && lastNo ? `第 ${firstNo}–${lastNo} 题 · 每题 ${sec.id === 'C' ? '14.2' : '7.1'} 分` : ''
-          )
-        );
-        secWrap.appendChild(secTitle);
-
-        for (const grp of secGroups) {
-          const isLive = Boolean(
-            props.fullExamActiveGroupId && grp.id === props.fullExamActiveGroupId && !examFinished
-          );
-          const grpCard = el('article', 'ciyu-surface ciyu-full-exam-group');
-          grpCard.dataset.fullExamGroup = grp.id;
-          grpCard.dataset.liveGroup = String(isLive);
-
-          const grpHead = el('div', 'ciyu-session-head');
-          const grpLeft = el('div', 'ciyu-apple-qhead-left');
-          const grpAnswered = grp.questions.filter((q) => Boolean(q.selectedKey)).length;
-          const timeTag =
-            typeof grp.startSec === 'number' && typeof grp.endSec === 'number'
-              ? `${formatTime(grp.startSec)}–${formatTime(grp.endSec)}`
-              : '';
-          grpLeft.append(
-            el('h4', 'ciyu-session-title', `${grp.title} · ${grp.questionRange}`),
-            el('span', 'ciyu-full-exam-live-pill', '正在播放'),
-            el(
-              'span',
-              'ciyu-apple-subbar-meta',
-              timeTag ? `${timeTag} · ${grpAnswered}/${grp.questions.length}` : `${grpAnswered}/${grp.questions.length}`
-            )
-          );
-
-          const grpRight = el('div', 'ciyu-paper-actions');
-          if (fullGraded && callbacks.onReviewGroupFromFullExam) {
-            const revBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent');
-            revBtn.type = 'button';
-            revBtn.append(createIcon('headphones', 'sm'), el('span', undefined, '精听本段'));
-            revBtn.addEventListener('click', () => callbacks.onReviewGroupFromFullExam?.(grp.id));
-            grpRight.appendChild(revBtn);
-          }
-          grpHead.append(grpLeft, grpRight);
-          grpCard.appendChild(grpHead);
-
-          if (grp.directions) {
-            grpCard.appendChild(el('p', 'ciyu-toggle-desc ciyu-selectable-prose', grp.directions));
-          }
-
-          const qList = el('ol', 'ciyu-question-list');
-          for (const q of grp.questions) {
-            const qItem = el('li', 'ciyu-question-item');
-            qItem.dataset.examQno = String(q.number);
-            qItem.dataset.blockId = q.blockId;
-
-            const stemTop = el('div', 'ciyu-question-head-row');
-            const stemLabel = q.stem ? `${q.number}. ${q.stem}` : `第 ${q.number} 题`;
-            stemTop.appendChild(el('p', 'ciyu-question-stem ciyu-selectable-prose', stemLabel));
-
-            if (fullGraded) {
-              const qTools = el('div', 'ciyu-paper-actions');
-              const isRight = q.selectedKey === q.answerKey;
-              qTools.appendChild(
-                el(
-                  'span',
-                  isRight ? 'ciyu-badge ciyu-badge--ok' : 'ciyu-badge ciyu-badge--error',
-                  isRight
-                    ? `✓ 正确 (${q.answerKey})`
-                    : `✗ 选 ${q.selectedKey ?? '未答'} · 正解 ${q.answerKey}`
-                )
-              );
-              const existingMistake = props.mistakeByQuestion[q.number];
-              if (existingMistake) {
-                const mBtn = el('button', 'ciyu-mistake-chip ciyu-mistake-chip--saved');
-                mBtn.type = 'button';
-                mBtn.append(createIcon('flag', 'sm'), el('span', undefined, '查看错题'));
-                mBtn.addEventListener('click', () => callbacks.onViewMistakeRecord?.(existingMistake));
-                qTools.appendChild(mBtn);
-              } else if (!isRight) {
-                const addMBtn = el('button', 'ciyu-mistake-chip');
-                addMBtn.type = 'button';
-                addMBtn.append(createIcon('plus', 'sm'), el('span', undefined, '加入错题'));
-                addMBtn.addEventListener('click', () => callbacks.onAddMistake?.(q, 'listening'));
-                qTools.appendChild(addMBtn);
-              }
-              stemTop.appendChild(qTools);
-            }
-
-            const optList = el('div', 'ciyu-option-list');
-            for (const opt of q.options) {
-              const chosen = q.selectedKey === opt.key;
-              const elimKey = `${props.paperId}:${q.number}:${opt.key}`;
-              const eliminated = eliminatedOptions.has(elimKey);
-              let optCls = 'ciyu-option-btn ciyu-selectable-prose';
-              if (eliminated && !chosen) optCls += ' ciyu-option-btn--eliminated';
-              if (fullGraded) {
-                if (opt.key === q.answerKey) optCls += ' ciyu-option-btn--correct';
-                else if (chosen && opt.key !== q.answerKey) optCls += ' ciyu-option-btn--wrong';
-              }
-              const optBtn = el('button', optCls);
-              optBtn.type = 'button';
-              optBtn.title = '左键选择 · 右键划掉排除项';
-              optBtn.setAttribute('aria-pressed', String(chosen));
-              optBtn.append(
-                el('span', 'ciyu-option-key', opt.key),
-                el('span', 'ciyu-option-text', opt.text)
-              );
-              optBtn.addEventListener('click', () => {
-                const sel = root.ownerDocument.getSelection();
-                if (sel && !sel.isCollapsed) return;
-                if (eliminatedOptions.has(elimKey)) eliminatedOptions.delete(elimKey);
-                callbacks.onSelectOption?.(q.number, opt.key);
-              });
-              optBtn.addEventListener('contextmenu', (e) => {
-                e.preventDefault();
-                if (eliminatedOptions.has(elimKey)) eliminatedOptions.delete(elimKey);
-                else eliminatedOptions.add(elimKey);
-                optBtn.classList.toggle('ciyu-option-btn--eliminated', eliminatedOptions.has(elimKey) && !chosen);
-              });
-              optList.appendChild(optBtn);
-            }
-
-            qItem.append(stemTop, optList);
-            if (fullGraded && q.explanation) {
-              qItem.appendChild(el('p', 'ciyu-toggle-desc ciyu-selectable-prose', q.explanation));
-            }
-            qList.appendChild(qItem);
-          }
-
-          grpCard.appendChild(qList);
-          secWrap.appendChild(grpCard);
-        }
-        sheet.appendChild(secWrap);
-      }
-
-      root.appendChild(sheet);
       if (savedScrollTop >= 0 && scrollHost) {
         scrollHost.scrollTop = savedScrollTop;
       }

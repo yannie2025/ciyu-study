@@ -38,7 +38,7 @@ function loadPlugin(nativeOpen, platform = process.platform, options = {}) {
   return new Function('require', 'module', 'process', source + `
     return { Plugin: module.exports, CiyuUI, entryFields, localDay, scheduleReview, clozeSentence, cardMemoryMetrics, resolveExamMaxIntervalDays, fsrsForgettingCurve, isSentenceQuery, isChineseLookupQuery, segmentPinyinSyllables, formatPinyinDisplay,
       rankSensesByContext, analyzeSentenceBreakdownOffline, gradeExamWritingOffline, computeWeeklyInsightReport, sanitizeTranslationOutput, isValidTranslationOutput,
-      markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments, normalizeStudyTypography, buildStudyDocx, extractTextFromDocxBytes, extractTextFromDocxBytesAsync, buildPptxFromSlidePngs, extractFromPptxBytes, extractFromPptxBytesAsync, buildPdfFromJpegPages, parseImportedStudyLines, exportStudyDocument, importStudyDocument };
+      markdownEntry, mergeMarkdownWordEntry, parseVocabImportText, extractMarkdownVocabEntries, speechAudioCandidates, ankiTsv, initialData, modelInventory, pullModel, translateWithModel, LookupSession, ModelSettings, IpadPencilController, ciyuDiagLog, getCiyuDiagnostics, localPort, archiveEntries, displayWord, Dictionaries, discoverLocalModels, nativeQuery, examDestination, importExam, downloadExam, examMarkdown, Cet6StudyController, parseTranscriptMarkdownIntoSegments, normalizeStudyTypography, buildStudyDocx, extractTextFromDocxBytes, extractTextFromDocxBytesAsync, buildPptxFromSlidePngs, extractFromPptxBytes, extractFromPptxBytesAsync, buildPdfFromJpegPages, parseImportedStudyLines, exportStudyDocument, importStudyDocument };
   `)(requireMock, module, { platform });
 }
 
@@ -1984,6 +1984,7 @@ test('word mind-map auto-expands offline CET-4/6/KY graph, supports breadcrumb h
   }
 });
 
+
 test('noun countability (cn/un) classifies curated, uncountable, regular nouns, infers context hint, and writes ONLY selected scenarios to notes with dedup merge', async () => {
   const store = await memoryVault();
   const plugin = store.instance();
@@ -2310,6 +2311,7 @@ test('noun countability (cn/un) classifies curated, uncountable, regular nouns, 
   }
 });
 
+
 test('Plans 1–10 engines: context sense ranking, offline sentence breakdown, examiner grading, weekly insight report, and debounced commit', async () => {
   // 1. Plan 4c: Context-aware sense ranking ("本句义")
   const senses = [
@@ -2573,4 +2575,210 @@ test('P0/P1 audit regressions: commit/commitDebounced concurrency, TodayHub ctrl
     globalThis.document = prevDoc;
     globalThis.window = prevWin;
   }
+});
+
+test('iPad Apple Pencil: tap selects single word and drag selects multi-word long sentence even across exam prose', async () => {
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevElement = globalThis.Element;
+  const prevNode = globalThis.Node;
+
+  class MockNode {
+    constructor(nodeType) { this.nodeType = nodeType; }
+  }
+  class MockElement extends MockNode {
+    constructor(tag, className = '') {
+      super(1);
+      this.tagName = String(tag).toUpperCase();
+      this.className = className;
+      this.children = [];
+      this.childNodes = this.children;
+      this.parentElement = null;
+      this.isConnected = true;
+      this.dataset = {};
+      this.style = { setProperty() {}, removeProperty() {} };
+      this._attrs = new Map();
+      this._classes = new Set(String(className).split(/\s+/).filter(Boolean));
+      this._listeners = new Map();
+      this.classList = {
+        add: (...c) => c.forEach(x => this._classes.add(x)),
+        remove: (...c) => c.forEach(x => this._classes.delete(x)),
+        toggle: (x, f) => { const on = f === undefined ? !this._classes.has(x) : Boolean(f); if (on) this._classes.add(x); else this._classes.delete(x); return on; },
+        contains: x => this._classes.has(x),
+      };
+    }
+    appendChild(c) { c.parentElement = this; this.children.push(c); return c; }
+    append(...items) { items.forEach(it => this.appendChild(it)); }
+    replaceChildren(...items) { this.children = []; this.childNodes = this.children; items.forEach(it => this.appendChild(it)); }
+    setAttribute(k, v) { this._attrs.set(k, String(v)); }
+    getAttribute(k) { return this._attrs.get(k) ?? null; }
+    removeAttribute(k) { this._attrs.delete(k); }
+    addEventListener(ev, fn) { if (!this._listeners.has(ev)) this._listeners.set(ev, []); this._listeners.get(ev).push(fn); }
+    removeEventListener() {}
+    remove() { this.isConnected = false; }
+    contains(n) {
+      let cur = n;
+      while (cur) { if (cur === this) return true; cur = cur.parentElement; }
+      return false;
+    }
+    closest(sel) {
+      const parts = sel.split(',').map(s => s.trim()).filter(Boolean);
+      let cur = this;
+      while (cur && cur.nodeType === 1) {
+        for (const p of parts) {
+          if (p.startsWith('.') && cur._classes.has(p.slice(1))) return cur;
+          if (!p.startsWith('.') && !p.startsWith('[') && cur.tagName === p.toUpperCase()) return cur;
+        }
+        cur = cur.parentElement;
+      }
+      return null;
+    }
+    getBoundingClientRect() { return { left: 20, top: 20, right: 320, bottom: 260, width: 300, height: 240 }; }
+  }
+
+  const passageWrap = new MockElement('div', 'ciyu-exam-workspace');
+  const paraEl = new MockElement('p', 'ciyu-selectable-prose');
+  const sentenceText = 'Authentic curiosity drives lifelong learning across boundaries.';
+  const textNode = Object.assign(new MockNode(3), {
+    textContent: sentenceText,
+    parentElement: paraEl,
+  });
+  paraEl.textContent = sentenceText;
+  paraEl.children.push(textNode);
+  passageWrap.appendChild(paraEl);
+
+  const sidebarEl = new MockElement('div', 'ciyu-sidebar');
+  const bodyEl = new MockElement('body');
+  bodyEl.appendChild(passageWrap);
+  bodyEl.appendChild(sidebarEl);
+
+  const docListeners = new Map();
+  const winListeners = new Map();
+  const makeRange = () => {
+    const r = {
+      startContainer: textNode,
+      startOffset: 0,
+      endContainer: textNode,
+      endOffset: 0,
+      commonAncestorContainer: paraEl,
+      setStart(n, o) { this.startContainer = n; this.startOffset = o; },
+      setEnd(n, o) { this.endContainer = n; this.endOffset = o; },
+      comparePoint(_n, o) { return o < this.startOffset ? -1 : o > this.startOffset ? 1 : 0; },
+      toString() { return sentenceText.slice(this.startOffset, this.endOffset); },
+      cloneContents() { return { nodeType: 3, textContent: this.toString() }; },
+      getClientRects() {
+        const x0 = 20 + this.startOffset * 6;
+        const x1 = 20 + Math.max(this.startOffset + 1, this.endOffset) * 6;
+        return [{ left: x0, top: 40, right: x1, bottom: 60, width: x1 - x0, height: 20 }];
+      },
+      getBoundingClientRect() { return this.getClientRects()[0]; },
+    };
+    return r;
+  };
+
+  globalThis.Node = MockNode;
+  globalThis.Element = MockElement;
+  globalThis.document = {
+    body: bodyEl,
+    activeElement: null,
+    createElement: tag => new MockElement(tag),
+    createElementNS: (_ns, tag) => new MockElement(tag),
+    createDocumentFragment: () => new MockElement('fragment'),
+    createTextNode: t => Object.assign(new MockNode(3), { textContent: String(t) }),
+    createRange: makeRange,
+    caretRangeFromPoint(x) {
+      const off = Math.max(0, Math.min(sentenceText.length - 1, Math.round((x - 20) / 6)));
+      const r = makeRange();
+      r.setStart(textNode, off);
+      r.setEnd(textNode, off);
+      return r;
+    },
+    querySelector: sel => (sel === '.ciyu-sidebar' ? sidebarEl : null),
+    querySelectorAll: () => [],
+    addEventListener(ev, fn) { if (!docListeners.has(ev)) docListeners.set(ev, []); docListeners.get(ev).push(fn); },
+    removeEventListener() {},
+  };
+  globalThis.window = {
+    innerWidth: 1180,
+    innerHeight: 820,
+    setTimeout,
+    clearTimeout,
+    getSelection: () => ({ toString: () => '', removeAllRanges() {} }),
+    addEventListener(ev, fn) { if (!winListeners.has(ev)) winListeners.set(ev, []); winListeners.get(ev).push(fn); },
+    removeEventListener() {},
+  };
+
+  const lookups = [];
+  const mockPlugin = {
+    settings: { ipadReadingLock: false, ipadPenOnlyLock: false },
+    dictionaries: { findAnyPack: async () => ({ entry: { translation: 'a. 真实的', pronunciation: "/ɔː'θentɪk/" } }) },
+    lookupFromSelection: async (term, ctx) => { lookups.push({ term, ctx }); },
+    commit: async () => {},
+    refresh: () => {},
+    app: { workspace: {} },
+  };
+
+  try {
+    const pencil = new runtime.IpadPencilController(mockPlugin);
+    pencil.mount();
+
+    const fireDoc = (ev, payload) => {
+      for (const fn of (docListeners.get(ev) || [])) fn(payload);
+    };
+
+    // 1. Apple Pencil Tap on "curiosity" (even with readingLock === false inside exam prose!)
+    // "curiosity" starts at index 10 -> x = 20 + 13*6 = 98
+    let downPrevented = false;
+    fireDoc('pointerdown', {
+      pointerType: 'pen', clientX: 98, clientY: 50, target: paraEl,
+      cancelable: true, preventDefault() { downPrevented = true; },
+    });
+    assert.equal(downPrevented, true, 'Apple Pencil pointerdown on readable prose must preventDefault to block Scribble/scroll');
+    assert.equal(bodyEl.classList.contains('ciyu-pen-dragging'), true);
+    fireDoc('pointerup', { pointerType: 'pen', clientX: 99, clientY: 50, target: paraEl });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(bodyEl.classList.contains('ciyu-pen-dragging'), false);
+    assert.equal(lookups.length, 1);
+    assert.equal(lookups[0].term, 'curiosity', 'Pen tap must select single word "curiosity"');
+
+    // 2. Apple Pencil Drag from "curiosity" (idx 10 -> x=86) to "learning" (idx 36 -> x=240)
+    fireDoc('pointerdown', {
+      pointerType: 'pen', clientX: 86, clientY: 50, target: paraEl,
+      cancelable: true, preventDefault() {},
+    });
+    let movePrevented = false;
+    fireDoc('pointermove', {
+      pointerType: 'pen', clientX: 160, clientY: 55, target: paraEl,
+      cancelable: true, preventDefault() { movePrevented = true; },
+    });
+    assert.equal(movePrevented, true, 'Apple Pencil drag must preventDefault to block vertical scroll hijack');
+    fireDoc('pointerup', { pointerType: 'pen', clientX: 240, clientY: 52, target: paraEl });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(lookups.length, 2);
+    assert.equal(
+      lookups[1].term,
+      'curiosity drives lifelong learning',
+      'Pen drag must snap full word boundaries and select the complete long sentence span'
+    );
+    assert.ok(pencil.rangeBarEl, 'Pen drag must display floating range action bar alongside highlight');
+
+    pencil.destroy();
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.Element = prevElement;
+    globalThis.Node = prevNode;
+  }
+});
+
+test('ciyuDiagLog captures errors into a bounded 40-entry diagnostic ring buffer', () => {
+  for (let i = 0; i < 45; i += 1) {
+    runtime.ciyuDiagLog(`test:scope-${i}`, new Error(`boom-${i}`));
+  }
+  const entries = runtime.getCiyuDiagnostics();
+  assert.equal(entries.length, 40, 'Diagnostic ring buffer must cap at 40 entries');
+  assert.equal(entries[0].scope, 'test:scope-5');
+  assert.equal(entries[entries.length - 1].scope, 'test:scope-44');
+  assert.equal(entries[entries.length - 1].message, 'boom-44');
+  assert.ok(entries[0].ts && typeof entries[0].ts === 'string');
 });

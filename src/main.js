@@ -167,8 +167,8 @@ module.exports = class CiyuPlugin extends Plugin {
     this.app.workspace.onLayoutReady?.(() => {
       if (this.lifecycle.signal.aborted) return;
       const primary = WORD_PACKS.find(pack => pack.id === this.settings.dictionaryPacks[0]);
-      if (primary) void this.dictionaries.load(primary.id).catch(() => {});
-      void this.cet6Controller.syncVaultFiles().catch(() => {});
+      if (primary) void this.dictionaries.load(primary.id).catch(err => ciyuDiagLog('init:dictLoad', err));
+      void this.cet6Controller.syncVaultFiles().catch(err => ciyuDiagLog('init:cet6Sync', err));
     });
     this.noteUndo = [];
     this.modelCache = new Map();
@@ -179,8 +179,8 @@ module.exports = class CiyuPlugin extends Plugin {
     this._transCacheSaveTimer = null;
     this._stubbornReviewIds = null;
     this.recentQueries = [];
-    void this.loadPersistentTranslationCache().catch(() => {});
-    void this.cet6Controller?.loadExamProgress?.().catch(() => {});
+    void this.loadPersistentTranslationCache().catch(err => ciyuDiagLog('init:transCacheLoad', err));
+    void this.cet6Controller?.loadExamProgress?.().catch(err => ciyuDiagLog('init:examProgressLoad', err));
     this.speechAudioCache = new Map();
     this.speechSeq = 0;
     this.speechAudio = null;
@@ -204,7 +204,7 @@ module.exports = class CiyuPlugin extends Plugin {
       this.registerEvent(this.app.vault.on(event, file => {
         if (file.path.startsWith(this.settings.archiveFolder + '/') || file.path.startsWith(STUDY_NOTES + '/')) this.refresh(['archive']);
         if (file.path.startsWith('词屿/') || (this.settings.cet6CatalogFolder && file.path.startsWith(this.settings.cet6CatalogFolder))) {
-          void this.cet6Controller?.syncVaultFiles().catch(() => {});
+          void this.cet6Controller?.syncVaultFiles().catch(err => ciyuDiagLog('vault:cet6Sync', err));
         }
       }));
     }
@@ -413,7 +413,7 @@ module.exports = class CiyuPlugin extends Plugin {
         this.suggestWarmTimer = null;
         if (this.lifecycle?.signal.aborted) return;
         const warm = () => {
-          if (!this.lifecycle?.signal.aborted) void this.dictionaries?.ensureSuggestIndex?.().catch(() => {});
+          if (!this.lifecycle?.signal.aborted) void this.dictionaries?.ensureSuggestIndex?.().catch(err => ciyuDiagLog('idle:suggestWarm', err));
         };
         if (typeof window.requestIdleCallback === 'function') {
           window.requestIdleCallback(warm, { timeout: 3000 });
@@ -441,9 +441,9 @@ module.exports = class CiyuPlugin extends Plugin {
       globalThis.clearTimeout(this._transCacheSaveTimer);
       this._transCacheSaveTimer = null;
     }
-    void this.flushPendingSave().catch(() => {});
-    void this.flushTranslationCache().catch(() => {});
-    void this.cet6Controller?.flushExamProgress?.().catch(() => {});
+    void this.flushPendingSave().catch(err => ciyuDiagLog('unload:flushSave', err));
+    void this.flushTranslationCache().catch(err => ciyuDiagLog('unload:flushTransCache', err));
+    void this.cet6Controller?.flushExamProgress?.().catch(err => ciyuDiagLog('unload:flushExamProgress', err));
     this.lifecycle?.abort();
     this.removeReadingButton();
     this.hideDesktopAltHoverPeek();
@@ -483,7 +483,7 @@ module.exports = class CiyuPlugin extends Plugin {
       // 并发保护：若写盘期间又有新 commitDebounced 到达，保留并重放到最新 draft，绝不冲掉新修改
       const arrivedWhileSaving = (this._pendingDebouncedChanges || []).slice(queuedCount);
       for (const fn of arrivedWhileSaving) {
-        try { fn(draft); } catch {}
+        try { fn(draft); } catch (err) { ciyuDiagLog('commit:replayDebounced', err); }
       }
       this._pendingDebouncedChanges = arrivedWhileSaving;
       this._debouncedSaveDirty = arrivedWhileSaving.length > 0;
@@ -573,7 +573,7 @@ module.exports = class CiyuPlugin extends Plugin {
     if (this._transCacheSaveTimer) globalThis.clearTimeout(this._transCacheSaveTimer);
     this._transCacheSaveTimer = globalThis.setTimeout(() => {
       this._transCacheSaveTimer = null;
-      void this.flushTranslationCache().catch(() => {});
+      void this.flushTranslationCache().catch(err => ciyuDiagLog('transCache:flush', err));
     }, 900);
   }
 

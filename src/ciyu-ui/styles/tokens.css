@@ -7,16 +7,20 @@
    ========================================================================== */
 
 .ciyu-ui {
-  /* ---------- 字体系统（本地系统字体，零外部请求） ---------- */
+  /* ---------- 字体系统（跨平台本地系统字体：macOS/iPadOS SF Pro + Windows 11 Segoe UI Variable + Linux Noto） ---------- */
   --ciyu-font-sans: var(
     --font-interface,
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Text",
+    "Segoe UI Variable Text",
+    "Segoe UI",
     "PingFang SC",
     "Hiragino Sans GB",
-    "Noto Sans SC",
+    "Microsoft YaHei UI",
     "Microsoft YaHei",
+    "Noto Sans CJK SC",
+    "Noto Sans SC",
     sans-serif
   );
   --ciyu-font-reading: var(
@@ -24,15 +28,20 @@
     -apple-system,
     BlinkMacSystemFont,
     "SF Pro Text",
+    "Segoe UI Variable Text",
+    "Segoe UI",
     "PingFang SC",
     "Hiragino Sans GB",
+    "Microsoft YaHei UI",
     "Microsoft YaHei",
+    "Noto Sans CJK SC",
     sans-serif
   );
   --ciyu-font-mono: var(
     --font-monospace,
     "SF Mono",
     SFMono-Regular,
+    "Cascadia Mono",
     Menlo,
     Monaco,
     Consolas,

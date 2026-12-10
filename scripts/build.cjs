@@ -3,6 +3,7 @@ const { join, extname } = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { gzipSync } = require('node:zlib');
 const { buildSync, transformSync } = require('esbuild');
+const { optimizeMinifiedCss } = require('./optimize-css.cjs');
 
 const project = join(__dirname, '..');
 const output = process.argv[2] || join(project, 'dist', 'ciyu-study');
@@ -27,7 +28,9 @@ mkdirSync(output, { recursive: true });
 const rawJs = "'use strict';\n" + bundled('.js') + '\n' + code;
 const minJs = transformSync(rawJs, { loader: 'js', minify: true, legalComments: 'none', target: ['chrome116', 'safari16.4'] }).code;
 const rawCss = bundled('.css') + '\n' + readFileSync(join(project, 'styles.css'), 'utf8');
-const minCss = transformSync(rawCss, { loader: 'css', minify: true, legalComments: 'none', target: ['chrome116', 'safari16.4'] }).code;
+const minCss = optimizeMinifiedCss(
+  transformSync(rawCss, { loader: 'css', minify: true, legalComments: 'none', target: ['chrome116', 'safari16.4'] }).code
+);
 writeFileSync(join(output, 'main.js'), minJs);
 writeFileSync(join(output, 'styles.css'), minCss);
 for (const file of ['manifest.json', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(project, file), join(output, file));

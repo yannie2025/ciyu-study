@@ -50,9 +50,9 @@
   margin: 0 auto;
 }
 
-.ciyu-ui.ciyu-ui.ciyu-ui[hidden], .ciyu-ui.ciyu-ui.ciyu-ui [hidden] { display: none; }
+.ciyu-ui.ciyu-ui[hidden], .ciyu-ui.ciyu-ui [hidden] { display: none; }
 
-.ciyu-ui.ciyu-ui.ciyu-ui.ciyu-selection-host {
+.ciyu-ui.ciyu-ui.ciyu-selection-host {
   position: fixed;
   z-index: 9998;
   container-type: normal;
@@ -61,7 +61,7 @@
 
 /* 划词浮动双动胶囊按钮（左：翻译选中内容 ｜ 右：+ 生词 一键入库） */
 /* 必须覆盖 .ciyu-ui 的 container-type: inline-size，否则固定定位自适应宽度的胶囊会塌陷为 0px！ */
-.ciyu-ui.ciyu-ui.ciyu-ui.ciyu-selection-button {
+.ciyu-ui.ciyu-ui.ciyu-selection-button {
   position: fixed;
   z-index: 9999;
   container-type: normal;
@@ -85,7 +85,7 @@
   background: var(--ciyu-reading-bg-solid, #2c2c2e);
 }
 
-.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-selection-pill-action {
+.ciyu-ui.ciyu-ui .ciyu-selection-pill-action {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -105,17 +105,17 @@
   transition: background 120ms ease, color 120ms ease;
 }
 
-.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-selection-pill-action:hover {
+.ciyu-ui.ciyu-ui .ciyu-selection-pill-action:hover {
   background: var(--ciyu-accent-soft);
 }
 
-.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-selection-pill-action--add {
+.ciyu-ui.ciyu-ui .ciyu-selection-pill-action--add {
   border-left: 1px solid var(--ciyu-border-subtle);
   color: var(--ciyu-text-primary);
   padding: 0 10px;
 }
 
-.ciyu-ui.ciyu-ui.ciyu-ui .ciyu-selection-pill-action--add:hover {
+.ciyu-ui.ciyu-ui .ciyu-selection-pill-action--add:hover {
   color: var(--ciyu-accent-text);
   background: var(--ciyu-accent-soft);
 }

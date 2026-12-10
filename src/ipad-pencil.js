@@ -6,7 +6,58 @@
 // 4. 右侧边栏常驻固定 + 触控/笔尖拖宽把手同步
 // ============================================================================
 
-function caretFromPoint(doc, clientX, clientY) {
+const READABLE_SCOPE_SELECTOR = [
+  '.markdown-preview-view',
+  '.markdown-reading-view',
+  '.cm-content',
+  '.ciyu-selectable-prose',
+  '.ciyu-paper-section',
+  '.ciyu-bc-passage',
+  '.ciyu-paper-prose',
+  '.ciyu-question-stem',
+  '.ciyu-segment-en',
+  '.ciyu-option-text',
+  '.ciyu-transcript-line',
+].join(', ');
+
+const RANGE_GROUP_SELECTOR = [
+  '.markdown-preview-view',
+  '.markdown-reading-view',
+  '.cm-content',
+  '.ciyu-exam-workspace',
+  '.ciyu-wide-study-body',
+  '.ciyu-sidebar-body',
+].join(', ');
+
+function resolveTextCaret(node, offset) {
+  if (!node) return null;
+  if (node.nodeType === 3) {
+    if (!String(node.textContent || '').trim()) return null;
+    const len = String(node.textContent || '').length;
+    return { node, offset: Math.max(0, Math.min(len, offset || 0)) };
+  }
+  if (node.nodeType === 1) {
+    const children = node.childNodes || [];
+    const idx = Math.max(0, Math.min(children.length - 1, (offset || 0) >= children.length ? children.length - 1 : (offset || 0)));
+    const probes = [children[idx], children[idx - 1], children[idx + 1]];
+    for (const candidate of probes) {
+      if (!candidate) continue;
+      if (candidate.nodeType === 3 && String(candidate.textContent || '').trim()) {
+        return { node: candidate, offset: 0 };
+      }
+      if (candidate.nodeType === 1 && typeof node.ownerDocument?.createTreeWalker === 'function') {
+        const walker = node.ownerDocument.createTreeWalker(candidate, NodeFilter.SHOW_TEXT);
+        const firstText = walker.nextNode();
+        if (firstText && String(firstText.textContent || '').trim()) {
+          return { node: firstText, offset: 0 };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function caretAtExactPoint(doc, clientX, clientY) {
   if (!doc) return null;
   let node = null;
   let offset = 0;
@@ -23,18 +74,35 @@ function caretFromPoint(doc, clientX, clientY) {
       offset = pos.offset;
     }
   }
-  // 严格只接受文本节点（nodeType === 3），绝不把空白边距/整页容器当成选区端点
-  if (!node || node.nodeType !== 3 || !String(node.textContent || '').trim()) return null;
-  return { node, offset };
+  return resolveTextCaret(node, offset);
+}
+
+function caretFromPoint(doc, clientX, clientY) {
+  const direct = caretAtExactPoint(doc, clientX, clientY);
+  if (direct) return direct;
+  // 笔尖划过行间空隙或词边微距时，做 ±5px 十字微探针，杜绝跨行拖选长句中途断选
+  const probes = [
+    [clientX, clientY - 4],
+    [clientX, clientY + 4],
+    [clientX - 5, clientY],
+    [clientX + 5, clientY],
+  ];
+  for (const [px, py] of probes) {
+    const hit = caretAtExactPoint(doc, px, py);
+    if (hit) return hit;
+  }
+  return null;
 }
 
 function buildExpandedWordRange(doc, startCaret, endCaret) {
   if (!doc || !startCaret?.node || !endCaret?.node) return null;
   if (startCaret.node.nodeType !== 3 || endCaret.node.nodeType !== 3) return null;
   try {
-    // 确保起止点在同一阅读视图容器内，且不会跨出正文框选整页
-    const startScope = startCaret.node.parentElement?.closest?.('.markdown-preview-view, .markdown-reading-view, .cm-content, .ciyu-segment-en, .ciyu-option-text');
-    const endScope = endCaret.node.parentElement?.closest?.('.markdown-preview-view, .markdown-reading-view, .cm-content, .ciyu-segment-en, .ciyu-option-text');
+    // 确保起止点在同一阅读/真题容器内，既支持跨段拖选长句，又绝不跨出正文框选整页
+    const startScope = startCaret.node.parentElement?.closest?.(RANGE_GROUP_SELECTOR)
+      || startCaret.node.parentElement?.closest?.(READABLE_SCOPE_SELECTOR);
+    const endScope = endCaret.node.parentElement?.closest?.(RANGE_GROUP_SELECTOR)
+      || endCaret.node.parentElement?.closest?.(READABLE_SCOPE_SELECTOR);
     if (!startScope || startScope !== endScope) return null;
 
     const cmp = doc.createRange();
@@ -231,9 +299,9 @@ function wordAndSentenceAtPoint(doc, clientX, clientY) {
     const rects = typeof r.getClientRects === 'function' ? [...r.getClientRects()] : [];
     const fallbackRect = r.getBoundingClientRect();
     const candidates = rects.length ? rects : (fallbackRect ? [fallbackRect] : []);
-    // 严格校验点击/悬停坐标确实落在该单词可视框内（仅保留 ±4px 自然边缘容差），防止点空白处误吸附到附近单词
-    const padX = 4;
-    const padY = 4;
+    // 严格校验点击/悬停坐标确实落在该单词可视框内（笔尖自然边缘容差 ±7px），防止点空白处误吸附到附近单词
+    const padX = 7;
+    const padY = 6;
     for (const box of candidates) {
       if (!box || box.width <= 0 || box.height <= 0) continue;
       if (
@@ -293,9 +361,12 @@ class IpadPencilController {
     this.selectionTimer = null;
     this.tapStart = null;
     this.penTouchingReadable = false;
+    this.penTempLockedCm = null;
     this.swipeStartCaret = null;
     this.swipeActive = false;
     this.swipeRange = null;
+    this.pendingMoveRaf = null;
+    this.pendingMovePoint = null;
     this.lastLiveWord = '';
     this.liveLookupTimer = null;
     this.globalTouchStart = null;
@@ -318,17 +389,25 @@ class IpadPencilController {
     };
 
     // 1. Apple Pencil Pro/2 悬停实时单词高亮 + 300ms 速览微卡
-    // 2. 普通手写笔（无悬停）& 手指：单点高亮查词 + 横划整句选译 + 长按 380ms 速览微卡 + 双击编辑
-    on(document, 'pointermove', e => this.handlePointerMove(e), { passive: true });
-    on(document, 'pointerdown', e => this.handlePointerDown(e), true);
+    // 2. iPad 手写笔专属：轻点选中单个单词 + 任意方向拖动跨行框选长句子（不弹键盘、不触发误滚屏）
+    // 3. 普通手指：竖向自然滚屏 + 精读锁下轻点查词/横划选句 + 双击切编辑
+    on(document, 'pointermove', e => this.handlePointerMove(e), { capture: true, passive: false });
+    on(document, 'pointerdown', e => this.handlePointerDown(e), { capture: true, passive: false });
     on(document, 'pointerup', e => this.handlePointerUp(e), true);
     on(document, 'pointercancel', () => this.handlePointerCancel(), true);
-    // 全局屏蔽 Obsidian 移动端「右滑调出左侧目录」手势（不影响左上角按钮手动开关，也不影响已打开左侧抽屉时左滑关闭）
+    // 全局屏蔽 Obsidian 移动端「右滑调出左侧目录」手势 + iPadOS Apple Pencil (touchType === 'stylus') 拖选长句防原生滚屏劫持
     if (detectPlatform().isMobile) {
       on(window, 'touchstart', e => {
         const t = e.touches?.[0];
         if (!t) return;
         const target = e.target;
+        // Apple Pencil 原生触控层识别：在正文/真题可读区内落笔即刻锁定防滚屏，保证跨行拖选长句不被 WebKit 劫持成竖滚
+        if (t.touchType === 'stylus' && this.isInsideReadableArea(target, { allowOptionText: true })) {
+          this.penTouchingReadable = true;
+          this.setPenDraggingClass(true);
+          this.globalTouchStart = null;
+          return;
+        }
         if (target instanceof Element && target.closest('.workspace-drawer.mod-left')) {
           this.globalTouchStart = null;
           return;
@@ -337,15 +416,14 @@ class IpadPencilController {
       }, { capture: true, passive: true });
 
       on(window, 'touchmove', e => {
-        if (this.swipeActive || this.penTouchingReadable) {
+        const t = e.touches?.[0];
+        if (this.swipeActive || this.penTouchingReadable || this.adjustingHandle || (t && t.touchType === 'stylus' && this.isInsideReadableArea(e.target, { allowOptionText: true }))) {
           e.stopImmediatePropagation();
           e.stopPropagation();
           if (e.cancelable) e.preventDefault();
           return;
         }
-        if (!this.globalTouchStart) return;
-        const t = e.touches?.[0];
-        if (!t) return;
+        if (!this.globalTouchStart || !t) return;
         const dx = t.clientX - this.globalTouchStart.x;
         const dy = Math.abs(t.clientY - this.globalTouchStart.y);
         // 只要出现向右横向滑动趋势，立即在 window 捕获层截断，彻底阻止 Obsidian 拉出左侧目录
@@ -362,28 +440,34 @@ class IpadPencilController {
           e.stopPropagation();
         }
         this.globalTouchStart = null;
+        if (!this.tapStart && !this.adjustingHandle) {
+          this.setPenDraggingClass(false);
+        }
       }, { capture: true, passive: true });
 
       on(window, 'touchcancel', () => {
         this.globalTouchStart = null;
+        if (!this.tapStart && !this.adjustingHandle) {
+          this.setPenDraggingClass(false);
+        }
       }, { capture: true, passive: true });
     } else {
-      // 桌面/非移动端仅在主动选句时拦截 touchmove
+      // 桌面/非移动端仅在主动选句或手写笔落笔时拦截 touchmove
       on(document, 'touchmove', e => {
-        if (this.swipeActive || this.penTouchingReadable) {
+        if (this.swipeActive || this.penTouchingReadable || this.adjustingHandle) {
           e.stopPropagation();
           if (e.cancelable) e.preventDefault();
         }
       }, { capture: true, passive: false });
     }
-    // 精读态下从 DOM 事件层彻底拦截 Apple 原生框选与长按系统菜单，交由词屿自绘多行荧光高亮接管
+    // 精读态或手写笔划选下从 DOM 事件层彻底拦截 Apple 原生框选与长按系统菜单，交由词屿自绘多行荧光高亮接管
     on(document, 'selectstart', e => {
-      if (this.readingLock && !this.penOnlyLock && this.isInsideReadableArea(e.target)) {
+      if ((this.penTouchingReadable || this.swipeActive || (this.readingLock && !this.penOnlyLock)) && this.isInsideReadableArea(e.target)) {
         e.preventDefault();
       }
     }, true);
     on(document, 'contextmenu', e => {
-      if (this.readingLock && !this.penOnlyLock && this.isInsideReadableArea(e.target)) {
+      if ((this.penTouchingReadable || (this.readingLock && !this.penOnlyLock)) && this.isInsideReadableArea(e.target)) {
         e.preventDefault();
       }
     }, true);
@@ -416,6 +500,17 @@ class IpadPencilController {
       this.hideRangeBar();
     }, { capture: true, passive: true });
 
+    // iPadOS 横竖屏旋转或分栏拖宽时，立即清理旧坐标悬浮高亮与操作条，杜绝浮层漂移错位
+    const handleViewportShift = () => {
+      if (this.destroyed) return;
+      this.hideWordHighlight();
+      this.hidePeek();
+      this.hideRangeBar();
+      this.setPenDraggingClass(false);
+    };
+    on(window, 'resize', handleViewportShift, { passive: true });
+    on(window, 'orientationchange', handleViewportShift, { passive: true });
+
     // 新切换笔记时自动保持精读态，避免打开新笔记又退回弹键盘模式
     try {
       const ref = this.plugin.app?.workspace?.on?.('active-leaf-change', () => {
@@ -437,6 +532,11 @@ class IpadPencilController {
     this.destroyed = true;
     this.clearHoverTimer();
     this.clearLongPressTimer();
+    if (this.pendingMoveRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.pendingMoveRaf);
+      this.pendingMoveRaf = null;
+    }
+    this.pendingMovePoint = null;
     if (this.liveLookupTimer) {
       clearTimeout(this.liveLookupTimer);
       this.liveLookupTimer = null;
@@ -454,8 +554,26 @@ class IpadPencilController {
     }
     this._bound = [];
     this.restoreEditorsInputMode();
+    this.setPenDraggingClass(false);
     if (typeof document !== 'undefined') {
       document.body?.classList.remove('ciyu-reading-lock-active');
+    }
+  }
+
+  setPenDraggingClass(active) {
+    if (typeof document === 'undefined') return;
+    document.body?.classList?.toggle('ciyu-pen-dragging', Boolean(active));
+  }
+
+  isSidebarVisiblyOpen() {
+    if (typeof document === 'undefined' || this.isCompactDrawerViewport()) return false;
+    try {
+      const sb = document.querySelector('.ciyu-sidebar');
+      if (!sb || !sb.isConnected) return false;
+      const rect = sb.getBoundingClientRect?.();
+      return Boolean(rect && rect.width >= 200 && rect.height >= 200);
+    } catch {
+      return false;
     }
   }
 
@@ -583,14 +701,18 @@ class IpadPencilController {
     } catch {}
   }
 
-  isInsideReadableArea(target) {
-    if (!target || !(target instanceof Element)) return false;
-    if (target.closest('.ciyu-pencil-peek, .ciyu-range-action-bar, .ciyu-ipad-dock-bar')) return false;
-    return Boolean(
-      target.closest(
-        '.markdown-preview-view, .markdown-reading-view, .cm-content, .ciyu-segment-en, .ciyu-option-text'
-      )
-    );
+  isInsideReadableArea(target, { allowOptionText = false } = {}) {
+    const el = target?.nodeType === 3 ? target.parentElement : target;
+    if (!el || !(el instanceof Element)) return false;
+    if (el.closest('.ciyu-pencil-peek, .ciyu-range-action-bar, .ciyu-ipad-dock-bar, .ciyu-apple-menu, .ciyu-modal-dialog, .ciyu-audio-bar')) {
+      return false;
+    }
+    // 允许选项正文文本在拖动时选句，但不劫持其他普通交互按钮/输入框/链接/滑块
+    if (el.closest('input, textarea, select, a, [role="slider"]')) return false;
+    if (el.closest('button, [role="button"]')) {
+      if (!(allowOptionText && el.closest('.ciyu-option-text'))) return false;
+    }
+    return Boolean(el.closest(READABLE_SCOPE_SELECTOR));
   }
 
   clearHoverTimer() {
@@ -968,6 +1090,7 @@ class IpadPencilController {
   handlePointerMove(e) {
     // 0. 正在拖动精细框选起止微调手柄：逐词实时扩展/收缩选区
     if (this.adjustingHandle && this.activeRangeStartCaret && this.activeRangeEndCaret) {
+      if (e.cancelable) e.preventDefault();
       const caret = caretFromPoint(document, e.clientX, e.clientY);
       if (caret) {
         if (this.adjustingHandle === 'start') this.activeRangeStartCaret = caret;
@@ -981,21 +1104,30 @@ class IpadPencilController {
       return;
     }
 
-    // 1. 普通笔 / 手指按下移动：区分「竖向滚屏」与「横向划选一句话」
+    // 1. Apple Pencil / 鼠标 / 手指按下移动：
+    //    - 手写笔（pen）：任意方向拖动 >= 6px 立即进入跨行长句荧光框选，彻底防误滚屏
+    //    - 普通手指（touch）：纯竖向滑动让给原生滚屏，横向起手进入选句
     if (this.tapStart) {
       const dx = Math.abs(e.clientX - this.tapStart.x);
       const dy = Math.abs(e.clientY - this.tapStart.y);
-      if (this.longPressTimer && Math.hypot(dx, dy) > 10) {
+      const isPen = this.tapStart.pointerType === 'pen';
+      const isPenOrMouse = isPen || this.tapStart.pointerType === 'mouse';
+      if (this.longPressTimer && Math.hypot(dx, dy) > 8) {
         this.clearLongPressTimer();
       }
-      if (this.readingLock && this.shouldBlockPointer(this.tapStart.pointerType) && this.swipeStartCaret) {
-        if (!this.swipeActive) {
-          const isPenOrMouse = this.tapStart.pointerType === 'pen' || this.tapStart.pointerType === 'mouse';
+      const canDragSelect = isPen || (this.readingLock && this.shouldBlockPointer(this.tapStart.pointerType));
+      if (canDragSelect) {
+        // 如果落笔点恰好在行首留白，在移动命中首个文本节点时懒锁定起点，保证顺手拖出整句
+        if (!this.swipeStartCaret && Math.hypot(dx, dy) > 3) {
+          this.swipeStartCaret = caretFromPoint(document, e.clientX, e.clientY);
+        }
+        if (!this.swipeActive && this.swipeStartCaret) {
           if (isPenOrMouse) {
-            // 鼠标与手写笔按下拖动任意方向（含跨行斜向拖选整句）超过 6px 即刻进入多行荧光框选
-            if (Math.hypot(dx, dy) > 6) {
+            if (Math.hypot(dx, dy) >= 6) {
               this.swipeActive = true;
               this.clearLongPressTimer();
+              this.hidePeek();
+              this.setPenDraggingClass(true);
             }
           } else if (dy > 16 && dy >= dx * 1.15) {
             // 手指纯竖向滑动：交还给原生纵滚，绝不干扰
@@ -1006,35 +1138,37 @@ class IpadPencilController {
             this.clearLongPressTimer();
           }
         }
-        if (this.swipeActive) {
-          const endCaret = caretFromPoint(document, e.clientX, e.clientY);
-          const range = endCaret ? buildExpandedWordRange(document, this.swipeStartCaret, endCaret) : null;
-          if (range) {
+        if (this.swipeActive && this.swipeStartCaret) {
+          if (e.cancelable) e.preventDefault();
+          const cx = e.clientX;
+          const cy = e.clientY;
+          const updateDragHighlight = () => {
+            this.pendingMoveRaf = null;
+            if (!this.swipeActive || !this.swipeStartCaret) return;
+            const endCaret = caretFromPoint(document, cx, cy);
+            const range = endCaret ? buildExpandedWordRange(document, this.swipeStartCaret, endCaret) : null;
+            if (!range) return;
             this.swipeRange = range;
-            // 用词屿自绘荧光高亮浮层彻底替代 Apple 原生蓝柄框选与系统黑条菜单
             try { window.getSelection()?.removeAllRanges?.(); } catch {}
             this.showRangeHighlight(range);
-
-            // 若已扫过多个词（正在框选长句），立刻取消单字防抖查词，避免误把首词当单字查
-            const liveText = range.toString().replace(/\s+/gu, ' ').trim();
-            if (/\s/u.test(liveText)) {
-              if (this.liveLookupTimer) {
-                clearTimeout(this.liveLookupTimer);
-                this.liveLookupTimer = null;
-              }
-              this.lastLiveWord = '';
-            } else if (liveText && liveText !== this.lastLiveWord && /^[A-Za-z][A-Za-z'-]{1,36}$/u.test(liveText)) {
-              this.lastLiveWord = liveText;
-              if (this.liveLookupTimer) clearTimeout(this.liveLookupTimer);
-              const containerEl = range.commonAncestorContainer?.nodeType === 3
-                ? range.commonAncestorContainer.parentElement
-                : range.commonAncestorContainer;
-              const para = (containerEl?.textContent || liveText).replace(/\s+/gu, ' ').trim().slice(0, 260);
-              this.liveLookupTimer = setTimeout(() => {
-                this.liveLookupTimer = null;
-                void this.plugin.lookupFromSelection?.(liveText, para);
-              }, 220);
+          };
+          if (typeof requestAnimationFrame === 'function') {
+            this.pendingMovePoint = { x: cx, y: cy };
+            if (!this.pendingMoveRaf) {
+              this.pendingMoveRaf = requestAnimationFrame(() => {
+                const pt = this.pendingMovePoint;
+                this.pendingMoveRaf = null;
+                if (!pt || !this.swipeActive || !this.swipeStartCaret) return;
+                const endCaret = caretFromPoint(document, pt.x, pt.y);
+                const range = endCaret ? buildExpandedWordRange(document, this.swipeStartCaret, endCaret) : null;
+                if (!range) return;
+                this.swipeRange = range;
+                try { window.getSelection()?.removeAllRanges?.(); } catch {}
+                this.showRangeHighlight(range);
+              });
             }
+          } else {
+            updateDragHighlight();
           }
           return;
         }
@@ -1129,9 +1263,25 @@ class IpadPencilController {
     const actions = document.createElement('div');
     actions.className = 'ciyu-pencil-peek-actions';
 
+    const archiveBtn = document.createElement('button');
+    archiveBtn.type = 'button';
+    archiveBtn.className = 'ciyu-mini-btn ciyu-mini-btn--accent';
+    archiveBtn.textContent = '归档今日';
+    archiveBtn.addEventListener('click', async e => {
+      e.stopPropagation();
+      try {
+        await this.plugin.saveToToday?.(
+          entryFields({ term: hit.word, translation: meaning, pronunciation: phonetic, context: hit.sentence })
+        );
+        new Notice(`已归档今日：${hit.word}`, 2200);
+      } catch {}
+      this.hidePeek();
+      this.hideWordHighlight();
+    });
+
     const lookupBtn = document.createElement('button');
     lookupBtn.type = 'button';
-    lookupBtn.className = 'ciyu-mini-btn ciyu-mini-btn--accent';
+    lookupBtn.className = 'ciyu-mini-btn';
     lookupBtn.textContent = '详查';
     lookupBtn.addEventListener('click', e => {
       e.stopPropagation();
@@ -1169,7 +1319,7 @@ class IpadPencilController {
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
     saveBtn.className = 'ciyu-mini-btn';
-    saveBtn.textContent = '收生词';
+    saveBtn.textContent = '生词本';
     saveBtn.addEventListener('click', async e => {
       e.stopPropagation();
       try {
@@ -1183,7 +1333,7 @@ class IpadPencilController {
       this.hideWordHighlight();
     });
 
-    actions.append(lookupBtn, sentenceBtn, speakBtn, saveBtn);
+    actions.append(archiveBtn, lookupBtn, sentenceBtn, speakBtn, saveBtn);
     card.append(head, body, actions);
     document.body.appendChild(card);
 
@@ -1324,7 +1474,7 @@ class IpadPencilController {
       this.liveLookupTimer = null;
     }
     this.longPressTriggered = false;
-    const targetEl = e.target instanceof Element ? e.target : null;
+    const targetEl = e.target instanceof Element ? e.target : (e.target?.nodeType === 3 ? e.target.parentElement : null);
     if (targetEl && targetEl.closest('.ciyu-range-action-bar, .ciyu-range-handle')) {
       return;
     }
@@ -1340,18 +1490,28 @@ class IpadPencilController {
     if (targetEl && targetEl.closest('.ciyu-sidebar, .workspace-drawer.mod-right')) {
       this.hideWordHighlight();
     }
-    if (!this.readingLock) return;
-    if (!this.isInsideReadableArea(e.target)) return;
 
-    const cmEl = e.target instanceof Element ? e.target.closest('.cm-content') : null;
-    if (!this.shouldBlockPointer(e.pointerType)) {
+    const isPen = e.pointerType === 'pen';
+    // Apple Pencil 在笔记或真题可读区始终生效（即使已解开精读锁方便手指打字，笔尖依然可点词单选 + 拖动选长句）
+    if (!isPen && !this.readingLock) return;
+    if (!this.isInsideReadableArea(e.target, { allowOptionText: isPen })) return;
+
+    const cmEl = targetEl ? targetEl.closest('.cm-content') : null;
+    if (!isPen && !this.shouldBlockPointer(e.pointerType)) {
       // 「仅锁笔尖」模式下，手指点击直接放行编辑并允许弹键盘
       if (cmEl) cmEl.removeAttribute('inputmode');
       return;
     }
 
-    // 在 WebKit 聚焦前同步设置 inputmode="none"，从根源杜绝虚拟键盘闪烁弹出
-    if (cmEl) cmEl.setAttribute('inputmode', 'none');
+    // 在 WebKit 聚焦前同步设置 inputmode="none"，从根源杜绝 Apple Pencil 触发软键盘闪烁或 Scribble 误编辑
+    if (cmEl) {
+      if (!this.readingLock) this.penTempLockedCm = cmEl;
+      cmEl.setAttribute('inputmode', 'none');
+    }
+    const tappedOptionButton = Boolean(targetEl && targetEl.closest('button, [role="button"]'));
+    if (isPen && !tappedOptionButton && e.cancelable) {
+      e.preventDefault();
+    }
     const cx = e.clientX;
     const cy = e.clientY;
     this.tapStart = {
@@ -1360,21 +1520,25 @@ class IpadPencilController {
       time: Date.now(),
       target: e.target,
       pointerType: e.pointerType,
+      tappedOptionButton,
     };
-    this.penTouchingReadable = e.pointerType === 'pen';
+    this.penTouchingReadable = isPen;
+    if (isPen) this.setPenDraggingClass(true);
     this.swipeActive = false;
     this.swipeRange = null;
     this.swipeStartCaret = caretFromPoint(document, cx, cy);
     this.clearHighlightHold();
     // 普通手写笔（无悬停）& 纯手指：按住单词 380ms 自动高亮并浮出同款离线速览微卡
-    this.longPressTimer = setTimeout(() => {
-      this.longPressTimer = null;
-      if (!this.tapStart) return;
-      this.longPressTriggered = true;
-      this.blurVirtualKeyboard();
-      void this.showPeekAt(cx, cy);
-    }, 380);
-    if (e.target instanceof Element && e.target.closest('.cm-content, .markdown-source-view')) {
+    if (!tappedOptionButton) {
+      this.longPressTimer = setTimeout(() => {
+        this.longPressTimer = null;
+        if (!this.tapStart || this.swipeActive) return;
+        this.longPressTriggered = true;
+        this.blurVirtualKeyboard();
+        void this.showPeekAt(cx, cy);
+      }, 380);
+    }
+    if (targetEl && targetEl.closest('.cm-content, .markdown-source-view')) {
       this.blurVirtualKeyboard();
     }
   }
@@ -1386,7 +1550,7 @@ class IpadPencilController {
     }
     this.lastLiveWord = '';
     const sweptText = extractRangeTextWithBreaks(sweptRange);
-    if (sweptText && sweptText.length <= 20000 && /[A-Za-z]/u.test(sweptText)) {
+    if (sweptText && sweptText.length <= 20000 && /[A-Za-z\u4e00-\u9fff]/u.test(sweptText)) {
       const containerEl = sweptRange.commonAncestorContainer?.nodeType === 3
         ? sweptRange.commonAncestorContainer.parentElement
         : sweptRange.commonAncestorContainer;
@@ -1396,6 +1560,8 @@ class IpadPencilController {
       this.blurVirtualKeyboard();
       const bounds = this.showRangeHighlight(sweptRange, { showHandles: true });
       this.hideDock();
+      // iPad 分栏常驻侧栏时，手写笔拖完长句松手立刻在侧栏开始翻译，同时保留荧光高亮、起止微调手柄与操作条
+      const autoTranslateSplit = pointerType === 'pen' && this.isSidebarVisiblyOpen();
       if (immediateLookup) {
         this.hideRangeBar();
         if (this.isCompactDrawerViewport()) {
@@ -1405,9 +1571,11 @@ class IpadPencilController {
         }
         void this.plugin.lookupFromSelection?.(sweptText, para);
       } else {
-        // 拖选/微调手柄松手后：保留高亮与起止圆点，紧贴选区弹出极简纯白玻璃确认胶囊，不浪费 AI 请求
         this.clearHighlightHold();
         this.showRangeActionBar(sweptText, para, bounds);
+        if (autoTranslateSplit) {
+          void this.plugin.lookupFromSelection?.(sweptText, para);
+        }
       }
     } else {
       this.hideRangeBar();
@@ -1415,17 +1583,30 @@ class IpadPencilController {
     }
   }
 
+  restorePenTempCm() {
+    if (this.penTempLockedCm && !this.readingLock) {
+      try { this.penTempLockedCm.removeAttribute('inputmode'); } catch {}
+    }
+    this.penTempLockedCm = null;
+  }
+
   handlePointerCancel() {
     this.clearLongPressTimer();
+    if (this.pendingMoveRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.pendingMoveRaf);
+      this.pendingMoveRaf = null;
+    }
     const wasSwiping = this.swipeActive;
     const sweptRange = this.swipeRange;
     const pointerType = this.tapStart?.pointerType || 'touch';
     this.penTouchingReadable = false;
+    this.setPenDraggingClass(false);
+    this.restorePenTempCm();
     this.swipeActive = false;
     this.swipeStartCaret = null;
     this.swipeRange = null;
     this.tapStart = null;
-    // 即使系统触发了 pointercancel，若已经框选出有效句子仍自动落定翻译与 3.5 秒保留
+    // 即使系统触发了 pointercancel，若已经框选出有效句子仍自动落定高亮与翻译条
     if (wasSwiping && sweptRange) {
       this.commitSweptRange(sweptRange, pointerType);
     }
@@ -1433,24 +1614,54 @@ class IpadPencilController {
 
   handlePointerUp(e) {
     this.clearLongPressTimer();
+    if (this.pendingMoveRaf && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.pendingMoveRaf);
+      this.pendingMoveRaf = null;
+    }
     if (this.adjustingHandle) {
-      const adjusted = this.swipeRange;
+      let adjusted = this.swipeRange;
+      if (this.activeRangeStartCaret && this.activeRangeEndCaret) {
+        const finalCaret = caretFromPoint(document, e.clientX, e.clientY);
+        if (finalCaret) {
+          if (this.adjustingHandle === 'start') this.activeRangeStartCaret = finalCaret;
+          else this.activeRangeEndCaret = finalCaret;
+          const next = buildExpandedWordRange(document, this.activeRangeStartCaret, this.activeRangeEndCaret);
+          if (next) adjusted = next;
+        }
+      }
       this.adjustingHandle = null;
       this.penTouchingReadable = false;
+      this.setPenDraggingClass(false);
       this.swipeRange = null;
       if (adjusted) this.commitSweptRange(adjusted, e.pointerType);
       return;
     }
     const wasSwiping = this.swipeActive;
-    const sweptRange = this.swipeRange;
+    let sweptRange = this.swipeRange;
+    // 笔尖疾速划句松手时同步补算落点，避免 rAF 尚未执行导致截尾或丢选区
+    if (wasSwiping && this.swipeStartCaret) {
+      const endPt = Number.isFinite(e.clientX) && Number.isFinite(e.clientY)
+        ? { x: e.clientX, y: e.clientY }
+        : this.pendingMovePoint;
+      if (endPt) {
+        const endCaret = caretFromPoint(document, endPt.x, endPt.y);
+        const finalRange = endCaret ? buildExpandedWordRange(document, this.swipeStartCaret, endCaret) : null;
+        if (finalRange) sweptRange = finalRange;
+      }
+    }
+    this.pendingMovePoint = null;
     this.penTouchingReadable = false;
+    this.setPenDraggingClass(false);
+    this.restorePenTempCm();
     this.swipeActive = false;
     this.swipeStartCaret = null;
     this.swipeRange = null;
 
-    if (!this.readingLock || !this.tapStart) return;
+    if (!this.tapStart) return;
     const start = this.tapStart;
     this.tapStart = null;
+    const isPen = start.pointerType === 'pen';
+    if (!isPen && !this.readingLock) return;
 
     if (wasSwiping && sweptRange) {
       this.commitSweptRange(sweptRange, start.pointerType);
@@ -1461,16 +1672,18 @@ class IpadPencilController {
       this.longPressTriggered = false;
       return;
     }
-    if (!this.shouldBlockPointer(start.pointerType)) return;
+    if (!isPen && !this.shouldBlockPointer(start.pointerType)) return;
+    if (start.tappedOptionButton) return;
 
     const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
     const elapsed = Date.now() - start.time;
-    if (moved < 10 && elapsed < 360) {
+    if (moved < 10 && elapsed < 420) {
       const now = Date.now();
       const prev = this.lastTap;
-      // 双击笔记正文：瞬间解锁进入编辑模式并弹出键盘（听力原文与题目选项不触发解锁切源码）
+      // 双击笔记正文解锁编辑仅对「手指」生效，绝不因 Apple Pencil 连续点查两个相邻单词误切编辑弹键盘
       const tappedEditableNote = Boolean(
-        start.target instanceof Element
+        !isPen
+        && start.target instanceof Element
         && start.target.closest('.cm-content, .markdown-preview-view, .markdown-reading-view')
         && !start.target.closest('.ciyu-segment-en, .ciyu-option-text, .ciyu-ui')
       );
@@ -1489,13 +1702,34 @@ class IpadPencilController {
       }
 
       this.lastTap = { x: e.clientX, y: e.clientY, time: now };
+      if (isPen) {
+        // Apple Pencil 轻点单个单词：清除残留原生选区，立即高亮单字并弹出速览卡（iPad 分栏下同步直查侧栏）
+        try { window.getSelection()?.removeAllRanges?.(); } catch {}
+        const hit = wordAndSentenceAtPoint(document, e.clientX, e.clientY);
+        if (hit) {
+          this.blurVirtualKeyboard();
+          this.hideDock();
+          this.lastHoverWord = '';
+          this.activeRangeStartCaret = { node: hit.node, offset: hit.wordStart };
+          this.activeRangeEndCaret = { node: hit.node, offset: hit.wordEnd };
+          void this.showPeekAt(e.clientX, e.clientY);
+          if (this.isSidebarVisiblyOpen()) {
+            void this.plugin.lookupFromSelection?.(hit.word, hit.sentence);
+          }
+        } else {
+          this.hideWordHighlight();
+          this.hidePeek();
+        }
+        return;
+      }
+
       const sel = window.getSelection()?.toString()?.trim() || '';
       if (!sel) {
         const hit = wordAndSentenceAtPoint(document, e.clientX, e.clientY);
         if (hit) {
           this.blurVirtualKeyboard();
           this.hideDock();
-          // 普通手写笔（无悬停）& 纯手指：轻点单词直接 0ms 浮出同款离线速览微卡（音标+释义+详查/朗读/收生词）
+          // 普通手指：轻点单词直接 0ms 浮出离线速览微卡（音标+释义+归档今日/详查/朗读/生词本）
           this.lastHoverWord = '';
           void this.showPeekAt(e.clientX, e.clientY);
         } else {

@@ -516,7 +516,7 @@ class Cet6StudyController {
     if (this._examProgressSaveTimer) globalThis.clearTimeout(this._examProgressSaveTimer);
     this._examProgressSaveTimer = globalThis.setTimeout(() => {
       this._examProgressSaveTimer = null;
-      void this.flushExamProgress().catch(() => {});
+      void this.flushExamProgress().catch(err => ciyuDiagLog('examProgress:debouncedFlush', err));
     }, 500);
   }
 
@@ -555,7 +555,7 @@ class Cet6StudyController {
   }
 
   destroy() {
-    void this.flushExamProgress().catch(() => {});
+    void this.flushExamProgress().catch(err => ciyuDiagLog('examProgress:destroyFlush', err));
     this.stopAudio();
     this.stopAudioSlice();
     for (const url of this.audioBlobUrls.values()) {
@@ -584,7 +584,7 @@ class Cet6StudyController {
         }
       }
       if (mistakeFixed && typeof this.plugin.persist === 'function') {
-        try { await this.plugin.persist(); } catch {}
+        try { await this.plugin.persist(); } catch (err) { ciyuDiagLog('cet6Sync:persistMistakeFix', err); }
       }
     }
     this.recomputeOverallStatus();
@@ -1007,7 +1007,7 @@ class Cet6StudyController {
       };
       for (const level of ['cet6', 'cet4']) {
         let map = null;
-        try { map = await this.loadBundledTranscripts(level); } catch {}
+        try { map = await this.loadBundledTranscripts(level); } catch (err) { ciyuDiagLog(`examCorpus:loadTranscripts:${level}`, err); }
         if (!map || typeof map !== 'object') continue;
         for (const [paperId, md] of Object.entries(map)) {
           if (typeof md !== 'string' || !md.trim()) continue;

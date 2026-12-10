@@ -128,7 +128,7 @@ export function createSettingsView(
   let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'hotkeys';
   let narrowFilter: AppleSettingsCategory | 'all' = initialProps.requestedCategory ?? 'all';
   let aboutChangelogExpanded = false;
-  let allThemesExpanded = false;
+  let advancedAppearanceExpanded = false;
   let fullChangelogEntries: ReadonlyArray<{ version: string; date: string; title: string; highlights: ReadonlyArray<string> }> | null = null;
   let loadingFullChangelog = false;
   let recordingCommandId: string | null = null;
@@ -300,8 +300,11 @@ export function createSettingsView(
       if (sideNav) sideNav.hidden = false;
       searchBadge.hidden = true;
       searchEmptyState.hidden = true;
-      detail.querySelectorAll<HTMLElement>('.ciyu-apple-pane, .ciyu-apple-group, .ciyu-apple-row').forEach((node) => {
+      detail.querySelectorAll<HTMLElement>('.ciyu-apple-pane, .ciyu-apple-group, .ciyu-apple-row, .ciyu-apple-disclosure').forEach((node) => {
         node.hidden = false;
+        if (node instanceof HTMLDetailsElement && node.classList.contains('ciyu-apple-disclosure')) {
+          node.open = node.dataset.defaultOpen === 'true';
+        }
       });
       return;
     }
@@ -346,6 +349,25 @@ export function createSettingsView(
           grp.hidden = !grpHasHit;
         }
         if (grpHasHit) paneHasHit = true;
+      });
+      pane.querySelectorAll<HTMLDetailsElement>('.ciyu-apple-disclosure').forEach((disc) => {
+        const innerGroups = Array.from(disc.querySelectorAll<HTMLElement>('.ciyu-apple-group'));
+        const summaryText = (disc.querySelector('.ciyu-apple-disclosure-summary')?.textContent || '').toLowerCase();
+        const anyInnerVisible = innerGroups.some((g) => !g.hidden);
+        if (anyInnerVisible || summaryText.includes(q)) {
+          disc.hidden = false;
+          disc.open = true;
+          if (!anyInnerVisible) {
+            innerGroups.forEach((g) => {
+              g.hidden = false;
+              g.querySelectorAll<HTMLElement>('.ciyu-apple-row').forEach((r) => { r.hidden = false; });
+            });
+            matchRows += 1;
+          }
+          paneHasHit = true;
+        } else {
+          disc.hidden = true;
+        }
       });
       pane.hidden = !paneHasHit;
     });
@@ -1023,14 +1045,10 @@ export function createSettingsView(
     const otherThemes = CIYU_COLOR_THEMES.filter(
       (p) => p.id !== 'system' && p.id !== 'apple-light' && p.id !== 'apple-dark'
     );
-    const CORE_THEME_COUNT = 5; // 加上首位 Apple 黑白玻璃 = 精选 6 套默认呈现，折叠其余终端/复古主题
-    const activeIsExtra = otherThemes
-      .slice(CORE_THEME_COUNT)
-      .some((p) => p.id === activeThemeId);
-    const showAllThemes = allThemesExpanded || activeIsExtra;
-    const visibleThemes = showAllThemes ? otherThemes : otherThemes.slice(0, CORE_THEME_COUNT);
+    const coreThemes = otherThemes.filter((p) => (p.uiStyle ?? 'apple') === 'apple');
+    const experimentalThemes = otherThemes.filter((p) => (p.uiStyle ?? 'apple') !== 'apple');
 
-    for (const preset of visibleThemes) {
+    const createThemeSwatchButton = (preset: (typeof CIYU_COLOR_THEMES)[number]): HTMLButtonElement => {
       const isSelected = activeThemeId === preset.id;
       const swatchBtn = el(
         'button',
@@ -1084,25 +1102,13 @@ export function createSettingsView(
 
       swatchBtn.append(winPreview, meta);
       swatchBtn.addEventListener('click', () => callbacks.onSelectColorTheme?.(preset.id));
-      themeGrid.appendChild(swatchBtn);
+      return swatchBtn;
+    };
+
+    for (const preset of coreThemes) {
+      themeGrid.appendChild(createThemeSwatchButton(preset));
     }
     paletteRow.appendChild(themeGrid);
-
-    if (otherThemes.length > CORE_THEME_COUNT && !activeIsExtra) {
-      const moreThemesBtn = el(
-        'button',
-        'ciyu-mini-btn ciyu-theme-expand-btn',
-        showAllThemes
-          ? '收起其余主题'
-          : `展开全部 ${otherThemes.length + 1} 套主题（含终端与护眼预设）`
-      );
-      moreThemesBtn.type = 'button';
-      moreThemesBtn.addEventListener('click', () => {
-        allThemesExpanded = !allThemesExpanded;
-        render();
-      });
-      paletteRow.appendChild(moreThemesBtn);
-    }
 
     const themeRows: HTMLElement[] = [paletteRow];
     const activePreset = CIYU_COLOR_THEMES.find((t) => t.id === activeThemeId);
@@ -1279,7 +1285,7 @@ export function createSettingsView(
       createAppleGroup(
         '主题配色',
         themeRows,
-        '除系统黑白默认外，内置 Catppuccin、Nord、Rosé Pine、Everforest、Solarized 等 MIT 开源色板，并支持 4 色自定义实时预览。'
+        '默认呈现 Apple 液态玻璃、跟随 Obsidian 原生主题与 4 色自由调色；极简、纸墨与终端风格已收纳至下方「高级外观与实验选项」。'
       )
     );
 
@@ -1411,7 +1417,7 @@ export function createSettingsView(
 
     appearancePane.appendChild(
       createAppleGroup(
-        'LIQUID GLASS 材质与无障碍',
+        'Liquid Glass 材质',
         [
           createToggleRow({
             title: 'Liquid Glass 清透材质',
@@ -1422,6 +1428,69 @@ export function createSettingsView(
             onChange: (next) => callbacks.onToggleLiquidGlass?.(next),
           }),
           opacityRow,
+        ]
+      )
+    );
+
+    // 高级外观与实验选项（默认折叠，仅在用户选中非 Apple 实验皮肤或开启无障碍覆写时自动展开）
+    const activeIsExperimentalSkin = experimentalThemes.some((p) => p.id === activeThemeId);
+    const hasCustomOpticalOverride =
+      Boolean(props.preferences.reducedTransparency) ||
+      Boolean(props.preferences.reducedMotion) ||
+      (glassActive && !props.preferences.edgeRefraction);
+    const shouldOpenAdvanced =
+      advancedAppearanceExpanded || activeIsExperimentalSkin || hasCustomOpticalOverride;
+
+    const advDetails = el('details', 'ciyu-apple-disclosure');
+    advDetails.open = shouldOpenAdvanced;
+    advDetails.dataset.defaultOpen = String(shouldOpenAdvanced);
+
+    const advSummary = el('summary', 'ciyu-surface ciyu-apple-disclosure-summary');
+    const advLead = el('div', 'ciyu-apple-row-lead');
+    advLead.append(
+      createSquircleIcon('sliders', 'gray'),
+      (() => {
+        const t = el('div', 'ciyu-toggle-text');
+        t.append(
+          el('span', 'ciyu-toggle-title', '高级外观与实验选项'),
+          el(
+            'span',
+            'ciyu-toggle-desc',
+            activeIsExperimentalSkin && activePreset
+              ? `当前实验皮肤：${activePreset.name} · 含光学折射、刷新率与无障碍`
+              : `收录 ${experimentalThemes.length} 套实验皮肤（极简 / 纸墨 / 终端 / 工作台）、边缘微折射与无障碍`
+          )
+        );
+        return t;
+      })()
+    );
+    const advChevron = el('span', 'ciyu-apple-disclosure-chevron');
+    advChevron.setAttribute('aria-hidden', 'true');
+    advChevron.appendChild(createIcon('chevron-down', 'sm'));
+    advSummary.append(advLead, advChevron);
+
+    const advBody = el('div', 'ciyu-apple-disclosure-body');
+
+    if (experimentalThemes.length > 0) {
+      const expPaletteRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+      const expGrid = el('div', 'ciyu-theme-grid ciyu-apple-theme-grid');
+      for (const preset of experimentalThemes) {
+        expGrid.appendChild(createThemeSwatchButton(preset));
+      }
+      expPaletteRow.appendChild(expGrid);
+      advBody.appendChild(
+        createAppleGroup(
+          '实验性界面皮肤',
+          [expPaletteRow],
+          'Geist 极简、Oyaishi 纸墨、Windows Terminal / PowerShell 与 GitHub Primer 风格；随时可一键切回 Apple 默认玻璃。'
+        )
+      );
+    }
+
+    advBody.appendChild(
+      createAppleGroup(
+        '光学微调、刷新率与无障碍',
+        [
           proMotionRow,
           createToggleRow({
             title: '边缘微折射效果',
@@ -1451,6 +1520,15 @@ export function createSettingsView(
         ]
       )
     );
+
+    advDetails.addEventListener('toggle', () => {
+      if (detail.dataset.searching !== 'true') {
+        advancedAppearanceExpanded = advDetails.open;
+        advDetails.dataset.defaultOpen = String(advDetails.open);
+      }
+    });
+    advDetails.append(advSummary, advBody);
+    appearancePane.appendChild(advDetails);
 
     // ==================== 分类 B：朗读与发音 ====================
     const speechPane = el('div', 'ciyu-apple-pane');

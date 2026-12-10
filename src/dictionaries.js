@@ -36,7 +36,9 @@ async function gunzipBytesToUtf8(bin) {
       if (typeof zlib?.gunzipSync === 'function') {
         return zlib.gunzipSync(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)).toString('utf8');
       }
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog('dict:gunzipNode', err);
+    }
   }
   if (typeof DecompressionStream === 'function' && typeof Response === 'function' && typeof Blob === 'function') {
     const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -53,7 +55,9 @@ async function gzipUtf8ToArrayBuffer(text) {
         const compressed = zlib.gzipSync(Buffer.from(text, 'utf8'), { level: 9 });
         return compressed.buffer.slice(compressed.byteOffset, compressed.byteOffset + compressed.byteLength);
       }
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog('dict:gzipNode', err);
+    }
   }
   if (typeof CompressionStream === 'function' && typeof Response === 'function' && typeof Blob === 'function') {
     const stream = new Blob([new TextEncoder().encode(text)]).stream().pipeThrough(new CompressionStream('gzip'));
@@ -569,12 +573,16 @@ class Dictionaries {
           if (bin && bin.byteLength > 0) {
             return JSON.parse(await gunzipBytesToUtf8(bin));
           }
-        } catch {}
+        } catch (err) {
+          ciyuDiagLog('dict:wordMetaGz', err);
+        }
       }
       if (typeof adapter.read === 'function') {
         try {
           return JSON.parse(await adapter.read(jsonPath));
-        } catch {}
+        } catch (err) {
+          ciyuDiagLog('dict:wordMetaJson', err);
+        }
       }
       return null;
     };
@@ -586,7 +594,8 @@ class Dictionaries {
         }
         return null;
       })
-      .catch(() => {
+      .catch(err => {
+        ciyuDiagLog('dict:wordMetaLoad', err);
         this._wordMetaPromise = null;
         return null;
       });
@@ -617,7 +626,9 @@ class Dictionaries {
           ? dictionaryKey(rec[2]['0'])
           : this.formAliases(packId, entries).get(key);
         if (base && data[base]) return decodeWordMetaRecord(data[base]);
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog(`dict:wordMetaInflection:${packId}`, err);
+      }
     }
     return null;
   }
@@ -745,7 +756,8 @@ class Dictionaries {
     if (this.loaded.has(id)) {
       try {
         return await this.loaded.get(id);
-      } catch {
+      } catch (err) {
+        ciyuDiagLog(`dict:loadLocalCached:${id}`, err);
         return null;
       }
     }
@@ -763,7 +775,9 @@ class Dictionaries {
             return parsed;
           }
         }
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog(`dict:loadLocalGz:${id}`, err);
+      }
     }
     try {
       const text = await adapter.read(jsonPath);
@@ -772,7 +786,9 @@ class Dictionaries {
         this.loaded.set(id, Promise.resolve(parsed));
         return parsed;
       }
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog(`dict:loadLocalJson:${id}`, err);
+    }
     return null;
   }
 
@@ -797,12 +813,16 @@ class Dictionaries {
             const text = await gunzipBytesToUtf8(bin);
             return JSON.parse(text);
           }
-        } catch {}
+        } catch (err) {
+          ciyuDiagLog(`dict:readLocalGz:${id}`, err);
+        }
       }
       try {
         const text = await adapter.read(jsonPath);
         return JSON.parse(text);
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog(`dict:readLocalJson:${id}`, err);
+      }
 
       // 自定义导入词库仅存在本地，绝不尝试从 GitHub 下载
       if (String(id).startsWith('custom-')) {
@@ -1573,12 +1593,16 @@ class Dictionaries {
             const text = await gunzipBytesToUtf8(bin);
             return JSON.parse(text);
           }
-        } catch {}
+        } catch (err) {
+          ciyuDiagLog('dict:pinyinMapGz', err);
+        }
       }
       try {
         const text = await adapter.read(jsonPath);
         return JSON.parse(text);
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog('dict:pinyinMapJson', err);
+      }
       return null;
     };
     this._pinyinMapPromise = loadRaw().then(data => {
@@ -1831,12 +1855,16 @@ class Dictionaries {
             const text = await gunzipBytesToUtf8(bin);
             return JSON.parse(text);
           }
-        } catch {}
+        } catch (err) {
+          ciyuDiagLog('dict:wordNetCoreGz', err);
+        }
       }
       try {
         const text = await adapter.read(jsonPath);
         return JSON.parse(text);
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog('dict:wordNetCoreJson', err);
+      }
       return null;
     };
     this._wordNetCorePromise = loadRaw().then(data => {

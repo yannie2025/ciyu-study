@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.0.2';
+export const CIYU_VERSION = '2.0.3';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.3',
+    date: '2026-12-10',
+    title: 'iPad Apple Pencil 点词划句、全站 CSS 与核心架构模块化瘦身、设置中心 Apple 折叠收纳 ✏️⚡',
+    highlights: [
+      '【iPad Apple Pencil 点词 & 拖选长句】手写笔轻点自动选中单个单词并直出速览卡（含「归档今日」与分屏自动联动查词，不误触弹键盘），拖动跨词/跨行划选整句并自动对齐词边界，同时覆盖普通笔记与四六级真题正文，手指滚屏保持 100% 原生；支持旋转/分屏自动清理浮层',
+      '【CSS 模块化瘦身 & 架构拆分】两份巨石样式表拆分为 9 份独立模块并接入构建期样式优化器，清零 822 处三重提权 hack；同步拆分 3,000+ 行真题工作台与精听工作台，工程结构大幅瘦身',
+      '【Apple 设置中心去繁就简】「外观与配色」首屏聚焦 Apple 玻璃 / Obsidian 原生 / 4 色自定义与玻璃透明度，将 11 套实验皮肤及微折射、刷新率、无障碍收纳进原生折叠分组（顶部搜索命中自动展开）',
+      '【跨平台打磨与可观测性加固】补齐 Windows 11/10（Segoe UI Variable / ClearType）与 Linux 字体及细窄滚动条适配；核心存盘、缓存与词典加载接入 40 条轻量诊断日志环（__ciyuDiagnostics），告别静默失败',
+    ],
+  },
   {
     version: '2.0.2',
     date: '2026-12-10',
