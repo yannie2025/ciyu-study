@@ -279,12 +279,27 @@ export function createResultCard(
         });
       }
 
-      if (callbacks.onSaveToToday || callbacks.onAddToVocabulary) {
+      if (callbacks.onQuickCollect || callbacks.onSaveToToday || callbacks.onAddToVocabulary) {
         menuItems.push({ type: 'separator' });
+        if (callbacks.onQuickCollect) {
+          const collectedBoth = Boolean(entry.inVocabulary) && archivedToday;
+          menuItems.push({
+            label: collectedBoth ? '已双收（生词本 + 今日归档）' : '一键双收（生词本 + 归档今日）',
+            subtitle: '同时加入间隔复习生词本并写入今日归档',
+            icon: collectedBoth ? 'bookmark-check' : 'sparkles',
+            checked: collectedBoth,
+            onSelect: () => {
+              optimisticVocabId = entry.id;
+              optimisticArchivedId = entry.id;
+              render();
+              callbacks.onQuickCollect?.(entry);
+            },
+          });
+        }
         if (callbacks.onAddToVocabulary) {
           menuItems.push({
-            label: entry.inVocabulary ? '已在生词本中' : '仅加入生词本',
-            subtitle: '单独加入间隔复习牌组（不写入今日归档）',
+            label: entry.inVocabulary ? '已在生词本中' : '加入生词本',
+            subtitle: '单独加入间隔复习牌组',
             icon: entry.inVocabulary ? 'bookmark-check' : 'bookmark',
             checked: Boolean(entry.inVocabulary),
             onSelect: () => {
@@ -296,8 +311,8 @@ export function createResultCard(
         }
         if (callbacks.onSaveToToday) {
           menuItems.push({
-            label: archivedToday ? '更新今日归档词块' : '仅归档到今日',
-            subtitle: '单独写入今日归档 Markdown 笔记',
+            label: archivedToday ? '更新今日归档词块' : '归档到今日',
+            subtitle: '写入今日归档 Markdown 笔记',
             icon: archivedToday ? 'calendar-check' : 'calendar-plus',
             checked: archivedToday,
             onSelect: () => {
@@ -1216,12 +1231,12 @@ export function createResultCard(
     }
     root.appendChild(reading);
 
-    // 2. 极简苹果底部操作条：方案 2 主按钮合一为「收词」（同步生词本 + 今日归档），副按钮「写入笔记」
+    // 2. 极简苹果底部常驻吸底操作条：显式「归档今日」主按钮 + 「生词本」+「写入笔记」
     const actionBar = el(
       'footer',
       props.compact
         ? 'ciyu-apple-result-footer ciyu-apple-result-footer--compact'
-        : 'ciyu-apple-result-footer'
+        : 'ciyu-apple-result-footer ciyu-apple-result-footer--sticky'
     );
     actionBar.setAttribute('role', 'toolbar');
 
@@ -1246,46 +1261,63 @@ export function createResultCard(
     const actionRow = el('div', 'ciyu-action-row ciyu-apple-action-row');
 
     const inVocabVisual = Boolean(entry.inVocabulary || optimisticVocabId === entry.id);
-    const isCollectedAll = inVocabVisual && archivedToday && !hasPendingUpdates;
-    const justCollectedPop = !isFreshEntry && (isCollectedAll || inVocabVisual) && (!prevInVocabulary || !prevArchivedToday);
+    const archivedDone = archivedToday && !hasPendingUpdates;
+    const justArchivedPop = !isFreshEntry && archivedDone && !prevArchivedToday;
+    const justVocabPop = !isFreshEntry && inVocabVisual && !prevInVocabulary;
     prevInVocabulary = inVocabVisual;
-    prevArchivedToday = archivedToday && !hasPendingUpdates;
+    prevArchivedToday = archivedDone;
 
-    const collectLabel = hasPendingUpdates
-      ? `更新 +${selectedAddonCount}`
-      : isCollectedAll
-      ? '已收词'
+    const archiveLabel = hasPendingUpdates
+      ? `更新归档 +${selectedAddonCount}`
+      : archivedDone
+      ? '已归档'
       : selectedAddonCount > 0
-      ? `收词 +${selectedAddonCount}`
-      : '收词';
-    const collectBtn = el(
+      ? `归档今日 +${selectedAddonCount}`
+      : '归档今日';
+    const archiveBtn = el(
       'button',
-      isCollectedAll
-        ? justCollectedPop
+      archivedDone
+        ? justArchivedPop
           ? 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved ciyu-motion-confirm-pop'
           : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--saved'
         : 'ciyu-btn ciyu-btn--primary ciyu-action-btn ciyu-action-btn--primary'
     );
-    collectBtn.type = 'button';
-    collectBtn.disabled = isCollectedAll;
-    collectBtn.setAttribute('aria-pressed', String(isCollectedAll));
-    collectBtn.title = isCollectedAll
-      ? '已收入生词本并归档到今日（勾选词根或可数性模块可一键更新）'
-      : '一键收词：同步加入生词本并写入今日归档（单独操作可在右上角 ••• 选择）';
-    collectBtn.append(
-      createIcon(isCollectedAll ? 'bookmark-check' : 'bookmark', 'sm'),
-      el('span', undefined, collectLabel)
+    archiveBtn.type = 'button';
+    archiveBtn.disabled = archivedDone;
+    archiveBtn.setAttribute('aria-pressed', String(archivedDone));
+    archiveBtn.title = archivedDone
+      ? '已写入今日归档（勾选词根或可数性模块后可点击更新）'
+      : '将当前词条写入今日归档 Markdown 笔记';
+    archiveBtn.append(
+      createIcon(archivedDone ? 'calendar-check' : 'calendar-plus', 'sm'),
+      el('span', undefined, archiveLabel)
     );
-    collectBtn.addEventListener('click', () => {
-      optimisticVocabId = entry.id;
+    archiveBtn.addEventListener('click', () => {
       optimisticArchivedId = entry.id;
       render();
-      if (callbacks.onQuickCollect) {
-        callbacks.onQuickCollect(entry);
-      } else {
-        if (!entry.inVocabulary) callbacks.onAddToVocabulary?.(entry);
-        callbacks.onSaveToToday?.(entry);
-      }
+      callbacks.onSaveToToday?.(entry);
+    });
+
+    const vocabBtn = el(
+      'button',
+      inVocabVisual
+        ? justVocabPop
+          ? 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary ciyu-action-btn--saved ciyu-motion-confirm-pop'
+          : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary ciyu-action-btn--saved'
+        : 'ciyu-btn ciyu-btn--glass ciyu-action-btn ciyu-action-btn--secondary'
+    );
+    vocabBtn.type = 'button';
+    vocabBtn.disabled = inVocabVisual;
+    vocabBtn.setAttribute('aria-pressed', String(inVocabVisual));
+    vocabBtn.title = inVocabVisual ? '已在生词本中' : '加入生词本（参与间隔复习）';
+    vocabBtn.append(
+      createIcon(inVocabVisual ? 'bookmark-check' : 'bookmark', 'sm'),
+      el('span', undefined, inVocabVisual ? '已入本' : '生词本')
+    );
+    vocabBtn.addEventListener('click', () => {
+      optimisticVocabId = entry.id;
+      render();
+      callbacks.onAddToVocabulary?.(entry);
     });
 
     const insertBtn = el('button', 'ciyu-apple-text-btn');
@@ -1296,7 +1328,7 @@ export function createResultCard(
       callbacks.onInsertToNote?.(entry, targetNotePath)
     );
 
-    actionRow.append(collectBtn, insertBtn);
+    actionRow.append(archiveBtn, vocabBtn, insertBtn);
     actionBar.append(targetRow, actionRow);
     root.appendChild(actionBar);
   }

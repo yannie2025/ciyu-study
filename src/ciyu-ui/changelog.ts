@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.0.0';
+export const CIYU_VERSION = '2.0.1';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.0.1',
+    date: '2026-12-10',
+    title: '查词卡外层回归「归档今日」常驻吸底主按钮 📌',
+    highlights: [
+      '查词结果卡底栏恢复显式「归档今日」蓝色主按钮 + 「生词本」次按钮 + 「写入笔记」，右上角 ••• 保留「一键双收（生词本 + 归档今日）」快捷操作',
+      '查词底栏升级为悬浮底栏正上方常驻吸底（宽屏与专注模式自动贴底），展开「词根词网」长面板也无需下滑即可一键归档今日',
+    ],
+  },
   {
     version: '2.0.0',
     date: '2026-12-09',
