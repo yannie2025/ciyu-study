@@ -1,5 +1,6 @@
 import { applyCssProps, el, runAsync } from '../../dom';
 import { createIcon } from '../../icons';
+import { playTactileTick, setTactileSoundEnabled } from '../../tactile';
 import { attachLiquidLens } from '../LiquidSegmented';
 import type { SettingsViewCallbacks, SettingsViewProps } from '../../types';
 import {
@@ -625,6 +626,18 @@ export function buildVaultPane(
         tone: 'gray',
         checked: Boolean(props.hideExamTab),
         onChange: (next) => callbacks.onHideExamTabChange?.(next),
+      }),
+      createToggleRow({
+        title: '轻触感微音效',
+        description: '翻卡、评分、归档与复习通关时播放极轻的 WebAudio 触感提示音',
+        icon: 'volume-2',
+        tone: 'blue',
+        checked: props.tactileSoundEnabled !== false,
+        onChange: (next) => {
+          setTactileSoundEnabled(next);
+          if (next) playTactileTick('archive');
+          callbacks.onTactileSoundChange?.(next);
+        },
       })
     );
 

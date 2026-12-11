@@ -10,6 +10,7 @@ import {
   isImeComposing,
 } from '../keyboard';
 import { buildRetentionTrendCard } from './RetentionTrendCard';
+import { playTactileTick } from '../tactile';
 import type {
   ReviewForecastDay,
   ReviewMode,
@@ -256,6 +257,9 @@ export function createReviewView(
     if (props.status === 'completed') {
       persistentTopbar.hidden = true;
       persistentProgressTrack.hidden = true;
+      if (lastCardId !== null) {
+        playTactileTick('complete');
+      }
       lastCardId = null;
       lastRevealed = false;
       const card = el('div', 'ciyu-surface ciyu-state-card ciyu-review-celebrate');
@@ -286,6 +290,37 @@ export function createReviewView(
           `今日清空 ${summary.totalReviewed} 词 · 稳固掌握 ${masteredCount} 词（${masteryPct}%），间隔重复曲线已同步更新。`
         )
       );
+
+      // Things 3 级克制认知回报卡（3 项真实记忆收益，零廉价游戏化）
+      const estStabilityGain = Math.max(
+        1,
+        Math.round(summary.easyCount * 6 + summary.goodCount * 3.5 + summary.hardCount * 1.2)
+      );
+      const stubbornCount = summary.againCount + summary.hardCount;
+      const payoffStrip = el('div', 'ciyu-closure-payoff');
+      const payoffItems: Array<{ value: string; label: string }> = [
+        {
+          value: `+${estStabilityGain} 天`,
+          label: '预计总记忆稳固度',
+        },
+        {
+          value: stubbornCount > 0 ? `${stubbornCount} 词` : '零失误',
+          label: stubbornCount > 0 ? '今日重点攻坚' : '全组一次通关',
+        },
+        {
+          value: (props.streakDays ?? 0) > 0 ? `${props.streakDays} 天` : `${summary.totalReviewed} 词`,
+          label: (props.streakDays ?? 0) > 0 ? '连续心流保持' : '本轮清空词数',
+        },
+      ];
+      for (const pItem of payoffItems) {
+        const cell = el('div', 'ciyu-closure-payoff-cell');
+        cell.append(
+          el('span', 'ciyu-closure-payoff-val', pItem.value),
+          el('span', 'ciyu-closure-payoff-lbl', pItem.label)
+        );
+        payoffStrip.appendChild(cell);
+      }
+      card.appendChild(payoffStrip);
 
       const milestonePills: string[] = [];
       if ((props.streakDays ?? 0) > 0) milestonePills.push(`连续打卡 ${props.streakDays} 天`);
@@ -516,6 +551,7 @@ export function createReviewView(
         if (target?.closest('button, a, input, textarea, select')) return;
         const sel = root.ownerDocument?.getSelection?.();
         if (sel && !sel.isCollapsed) return;
+        playTactileTick('flip');
         callbacks.onReveal?.();
       });
     }
@@ -620,7 +656,10 @@ export function createReviewView(
           if (swipeCommitTimer !== null) window.clearTimeout(swipeCommitTimer);
           swipeCommitTimer = window.setTimeout(() => {
             swipeCommitTimer = null;
-            if (root.isConnected) callbacks.onRate?.(cardData.id, rating);
+            if (root.isConnected) {
+              playTactileTick(rating === 'good' ? 'rate-good' : 'rate-hard');
+              callbacks.onRate?.(cardData.id, rating);
+            }
           }, 135);
           return;
         }
@@ -1001,7 +1040,10 @@ export function createReviewView(
         el('span', undefined, '揭晓释义'),
         el('kbd', 'ciyu-kbd', 'Space')
       );
-      revealBtn.addEventListener('click', () => callbacks.onReveal?.());
+      revealBtn.addEventListener('click', () => {
+        playTactileTick('flip');
+        callbacks.onReveal?.();
+      });
       revealWrap.appendChild(revealBtn);
       flashcard.appendChild(revealWrap);
     } else {
@@ -1076,16 +1118,41 @@ export function createReviewView(
         answer.appendChild(cnBox);
       }
 
-      if ((props.mode === 'word' || props.mode === 'listen' || props.mode === 'spell') && cardData.sourceSentence) {
-        const srcBox = el('div', 'ciyu-source-box');
-        srcBox.appendChild(el('span', 'ciyu-section-label', '原句语境'));
-        const quote = el('p', 'ciyu-source-quote');
-        appendHighlightedText(quote, cardData.sourceSentence, cardData.word);
-        srcBox.appendChild(quote);
-        answer.appendChild(srcBox);
-      }
-
-      if (cardData.sourceNotePath) {
+      if ((props.mode === 'word' || props.mode === 'listen' || props.mode === 'spell') && (cardData.sourceSentence || cardData.sourceNotePath)) {
+        const rawLabel = cardData.sourceNotePath
+          ? (cardData.sourceNoteTitle ?? cardData.sourceNotePath)
+              .split('/')
+              .pop()
+              ?.replace(/\.md$/iu, '') || cardData.sourceNotePath
+          : '';
+        const dupWithAudio =
+          Boolean(cardData.audioClip?.paperTitle) &&
+          rawLabel.trim() === cardData.audioClip!.paperTitle!.trim();
+        const heroEnc = el('section', 'ciyu-hero-encounter ciyu-hero-encounter--review');
+        const encHead = el('div', 'ciyu-hero-encounter-head');
+        const encLabel = el('span', 'ciyu-hero-encounter-label');
+        encLabel.append(
+          createIcon('book-open', 'sm'),
+          el('span', undefined, rawLabel && !dupWithAudio ? `曾在「${rawLabel}」遇见` : '原句语境')
+        );
+        encHead.appendChild(encLabel);
+        if (cardData.sourceNotePath && callbacks.onOpenSourceNote) {
+          const noteBtn = el('button', 'ciyu-hero-encounter-jump', '打开原笔记 ↗');
+          noteBtn.type = 'button';
+          noteBtn.title = `打开来源笔记：${cardData.sourceNotePath}`;
+          noteBtn.addEventListener('click', () =>
+            callbacks.onOpenSourceNote?.(cardData.sourceNotePath!)
+          );
+          encHead.appendChild(noteBtn);
+        }
+        heroEnc.appendChild(encHead);
+        if (cardData.sourceSentence) {
+          const quote = el('p', 'ciyu-hero-encounter-quote');
+          appendHighlightedText(quote, cardData.sourceSentence, cardData.word);
+          heroEnc.appendChild(quote);
+        }
+        answer.appendChild(heroEnc);
+      } else if (cardData.sourceNotePath) {
         const rawLabel = (cardData.sourceNoteTitle ?? cardData.sourceNotePath)
           .split('/')
           .pop()
@@ -1155,7 +1222,10 @@ export function createReviewView(
         dot.setAttribute('aria-hidden', 'true');
         top.append(dot, el('span', 'ciyu-rate-label', cfg.label), el('kbd', 'ciyu-kbd', String(idx + 1)));
         btn.append(top, el('span', 'ciyu-rate-hint', cardData.intervals[cfg.key]));
-        btn.addEventListener('click', () => callbacks.onRate?.(cardData.id, cfg.key));
+        btn.addEventListener('click', () => {
+          playTactileTick(cfg.key === 'easy' || cfg.key === 'good' ? 'rate-good' : 'rate-hard');
+          callbacks.onRate?.(cardData.id, cfg.key);
+        });
         ratingBar.appendChild(btn);
       });
 
@@ -1239,6 +1309,7 @@ export function createReviewView(
         activeEl.blur();
       }
       revealedAt = Date.now();
+      playTactileTick('flip');
       callbacks.onReveal?.();
       return;
     }
@@ -1248,6 +1319,7 @@ export function createReviewView(
       e.stopImmediatePropagation();
       // 220ms 防连按误触保护：揭晓后再按一次 Space/Enter 单手直接评为「记得」
       if (Date.now() - revealedAt >= 220) {
+        playTactileTick('rate-good');
         callbacks.onRate?.(props.currentCard.id, 'good');
       }
       return;
@@ -1258,6 +1330,7 @@ export function createReviewView(
         e.preventDefault();
         e.stopPropagation();
         e.stopImmediatePropagation();
+        playTactileTick(cfg.key === 'easy' || cfg.key === 'good' ? 'rate-good' : 'rate-hard');
         callbacks.onRate?.(props.currentCard.id, cfg.key);
       }
     }

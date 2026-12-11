@@ -341,6 +341,7 @@ export interface WordEntry {
     lastSource?: string;
     reviewReps?: number;
     lapses?: number;
+    lastReviewedDaysAgo?: number;
   } | null;
   /** 预测试盲猜磨砂遮罩（Laufer & Hulstijn 2001 / Kornell & Bjork 2009） */
   pretestBlurGloss?: boolean;
@@ -996,6 +997,8 @@ export interface SettingsViewProps {
   autoSpeakOnLookup?: boolean;
   /** 极简词典模式：隐藏底部栏「题库」入口，仅保留 4 个核心词典/复习页签 */
   hideExamTab?: boolean;
+  /** 轻触感微音效：翻卡、评分与归档时播放极轻的 WebAudio 触感提示音 */
+  tactileSoundEnabled?: boolean;
   /** 诊断环形缓冲区当前条数 */
   diagLogCount?: number;
   reviewScheduler?: ReviewSchedulerMode;
@@ -1038,6 +1041,7 @@ export interface SettingsViewCallbacks {
   onSpeechAccentChange?: (accent: SpeechAccent) => void;
   onAutoSpeakOnLookupChange?: (enabled: boolean) => void;
   onHideExamTabChange?: (hidden: boolean) => void;
+  onTactileSoundChange?: (enabled: boolean) => void;
   onCopyDiagLog?: () => void;
   onReviewSchedulerChange?: (mode: ReviewSchedulerMode) => void;
   onFsrsRetentionChange?: (retention: number) => void;
@@ -2061,6 +2065,7 @@ export interface CiyuSidebarProps {
   activeTab: CiyuTabId;
   isMobile?: boolean;
   hideExamTab?: boolean;
+  tactileSoundEnabled?: boolean;
   streakDays?: number;
   streakAtRisk?: boolean;
   appVersion?: string;

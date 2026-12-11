@@ -140,6 +140,7 @@ class ModelSettings {
       speechAccent: settings.speechAccent || 'us',
       autoSpeakOnLookup: Boolean(settings.autoSpeakOnLookup),
       hideExamTab: Boolean(settings.hideExamTab),
+      tactileSoundEnabled: settings.tactileSoundEnabled !== false,
       diagLogCount: typeof getCiyuDiagnostics === 'function' ? getCiyuDiagnostics().length : 0,
       reviewScheduler: settings.reviewScheduler === 'classic' ? 'classic' : 'fsrs',
       fsrsDesiredRetention: Number(settings.fsrsDesiredRetention) || FSRS_DEFAULT_RETENTION,
@@ -914,6 +915,7 @@ class ModelSettings {
       onSpeechAccentChange: launch(accent => this.save('speechAccent', accent === 'uk' ? 'uk' : 'us')),
       onAutoSpeakOnLookupChange: launch(enabled => this.save('autoSpeakOnLookup', Boolean(enabled))),
       onHideExamTabChange: launch(hidden => this.save('hideExamTab', Boolean(hidden), ['lookup'])),
+      onTactileSoundChange: launch(enabled => this.save('tactileSoundEnabled', Boolean(enabled), ['lookup', 'review'])),
       onCopyDiagLog: launch(async () => {
         const list = typeof getCiyuDiagnostics === 'function' ? getCiyuDiagnostics() : [];
         const text = list.length

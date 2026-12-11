@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.2.0';
+export const CIYU_VERSION = '2.2.1';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.1',
+    date: '2026-12-11',
+    title: '三轮 Apple 极简美学与心流护城河大升级 🏝️✨',
+    highlights: [
+      '【去盒化呼吸排版 & 严格 5 档字号 / 4 档圆角】全站收束 102 处碎片小数像素字号，查词卡与复习卡词性、元信息与里程碑彻底去胶囊化改为中点排版，桌面端次级工具栏改为悬停渐进显露（iPad 触屏保持常显）',
+      '【iOS 26 紧凑液态玻璃胶囊分段】查词卡「释义 / 搭配例句 / 词根词网」告别满行硬框，升级为左对齐 999px 紧凑胶囊 + 物理弹簧滑动液态玻璃透镜与去圆框计数',
+      '【Things 3 今日呼吸态 & Readwise 原句护城河】查词空态重构为单焦点「今日待巩固 / 今日已清零」呼吸态；将 Obsidian 真实笔记与真题原句遭遇升为查词卡与复习卡一等公民（支持一键回跳原笔记），并显示「上次复习于 X 天前」',
+      '【复习通关克制仪式卡 & WebAudio 轻触感微音效】通关页新增记忆稳固度增量、重点攻坚与心流连胜 3 项真实认知回报；新增零依赖 WebAudio 极轻微触感音效引擎（覆盖点击、键盘 Space/1–4/A/S 与 iPad 滑评，设置页支持一键开关与试听）',
+    ],
+  },
   {
     version: '2.2.0',
     date: '2026-12-11',

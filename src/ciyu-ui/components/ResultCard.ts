@@ -1,6 +1,8 @@
 import { appendHighlightedText, applyCssProps, el } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { speechButton, updateSpeechButton } from './LookupTools';
+import { playTactileTick } from '../tactile';
 import { createIcon } from '../icons';
 import {
   buildCountabilityBadge,
@@ -38,6 +40,7 @@ export function createResultCard(
   let pretestRevealedEntryId: string | null = null;
   let collectedKeywordSet = new Set<string>();
   let liveSpeakBtn: HTMLButtonElement | null = null;
+  let resultTabLensHandle: LiquidLensHandle | null = null;
 
   function fnv1aStr(input: string): string {
     let h = 2166136261;
@@ -373,6 +376,8 @@ export function createResultCard(
   });
 
   function render(): void {
+    resultTabLensHandle?.destroy?.();
+    resultTabLensHandle = null;
     root.replaceChildren();
     const { entry, targetNotePath, isSpeaking } = props;
 
@@ -592,6 +597,7 @@ export function createResultCard(
             onSelect: () => {
               optimisticVocabId = entry.id;
               render();
+              playTactileTick('archive');
               callbacks.onAddToVocabulary?.(entry);
             },
           });
@@ -646,6 +652,7 @@ export function createResultCard(
       vocabIconBtn.setAttribute('aria-label', '已在生词本中');
       vocabIconBtn.title = '已在生词本中（参与 FSRS 间隔复习）';
       vocabIconBtn.replaceChildren(createIcon('bookmark-check', 'sm'));
+      playTactileTick('archive');
       callbacks.onAddToVocabulary?.(entry);
     });
 
@@ -688,6 +695,7 @@ export function createResultCard(
       headArchiveBtn.setAttribute('aria-pressed', 'true');
       headArchiveBtn.title = '已写入今日归档（勾选词根或可数性模块后可点击更新）';
       headArchiveBtn.replaceChildren(createIcon('calendar-check', 'sm'), el('span', undefined, '已归档'));
+      playTactileTick('archive');
       callbacks.onSaveToToday?.(entry);
     });
 
@@ -726,10 +734,16 @@ export function createResultCard(
     // 「熟词遭遇战」跨场景个人记忆回响（曾收入生词本或跨笔记重复遇见时的温和锚点）
     if (!isSentenceCard && !bilingualRows && entry.memoryEcho) {
       const echo = entry.memoryEcho;
-      const echoParts: string[] = [`第 ${echo.encounterCount} 次遇见它`];
+      const echoParts: string[] = [`第 ${echo.encounterCount} 次遇见`];
+      if (typeof echo.lastReviewedDaysAgo === 'number') {
+        echoParts.push(
+          echo.lastReviewedDaysAgo === 0 ? '今日刚复习过' : `上次复习于 ${echo.lastReviewedDaysAgo} 天前`
+        );
+      } else if (echo.reviewReps && echo.reviewReps > 0) {
+        echoParts.push(`已复习 ${echo.reviewReps} 次`);
+      }
       if (echo.lastSource) echoParts.push(`曾见于 ${echo.lastSource}`);
       if (echo.lapses && echo.lapses > 0) echoParts.push(`曾遗忘 ${echo.lapses} 次`);
-      else if (echo.reviewReps && echo.reviewReps > 0) echoParts.push(`已复习 ${echo.reviewReps} 次`);
       const echoBar = el('div', 'ciyu-memory-echo-bar');
       echoBar.append(createIcon('sparkles', 'sm'), el('span', undefined, echoParts.join(' · ')));
       reading.appendChild(echoBar);
@@ -969,6 +983,45 @@ export function createResultCard(
         reading.appendChild(pretestWrap);
       } else {
         reading.appendChild(senseList);
+      }
+
+      // Round 2 护城河：将「你的真实笔记 / 真题原句遭遇」升为一等公民，紧贴释义下方呈现并支持一键回跳原笔记
+      if (!isSentenceCard && !bilingualRows) {
+        const encWithSentence = (entry.encounters ?? []).find((e) => Boolean(e.sentence && e.sentence.trim()));
+        const heroSentence = (entry.sourceSentence || encWithSentence?.sentence || '').trim();
+        const heroSourcePath = entry.sourceNotePath || encWithSentence?.source || (entry.encounters?.[0]?.source ?? '');
+        const heroSourceTitle =
+          entry.examSourceLabel ||
+          encWithSentence?.noteTitle ||
+          (heroSourcePath ? heroSourcePath.split('/').pop()?.replace(/\.md$/iu, '') || heroSourcePath : '');
+        if (heroSentence) {
+          const heroEnc = el('section', 'ciyu-hero-encounter');
+          const encHead = el('div', 'ciyu-hero-encounter-head');
+          const encLabel = el('span', 'ciyu-hero-encounter-label');
+          const totalEnc = (entry.encounters?.length ?? 0) + (entry.sourceSentence ? 1 : 0);
+          encLabel.append(
+            createIcon('book-open', 'sm'),
+            el(
+              'span',
+              undefined,
+              heroSourceTitle
+                ? `曾在「${heroSourceTitle}」遇见${totalEnc > 1 ? ` · 共 ${totalEnc} 处` : ''}`
+                : '你的真实语境原句'
+            )
+          );
+          encHead.appendChild(encLabel);
+          if (heroSourcePath && callbacks.onOpenSourceNote) {
+            const jumpNoteBtn = el('button', 'ciyu-hero-encounter-jump', '打开原笔记 ↗');
+            jumpNoteBtn.type = 'button';
+            jumpNoteBtn.title = `跳转到 ${heroSourcePath}`;
+            jumpNoteBtn.addEventListener('click', () => callbacks.onOpenSourceNote?.(heroSourcePath));
+            encHead.appendChild(jumpNoteBtn);
+          }
+          const quoteEl = el('p', 'ciyu-hero-encounter-quote');
+          appendPeekableText(quoteEl, heroSentence, entry.term);
+          heroEnc.append(encHead, quoteEl);
+          reading.appendChild(heroEnc);
+        }
       }
 
       // Highlight #4：高频易混词 3 秒辨析卡（100% 离线，四六级/考研精准避坑）
@@ -1587,18 +1640,25 @@ export function createResultCard(
         if (tab.count !== undefined) {
           btn.appendChild(el('span', 'ciyu-result-tab-count', String(tab.count)));
         }
-        btn.addEventListener('click', () => {
-          activeDetailTab = tab.id;
-          callbacks.onToggleDetails?.(tab.id !== 'senses');
-          // 方案 3：切标签页零整卡重绘，直接切换子面板显隐
-          syncTabPanels();
-        });
         tabButtons.push({ id: tab.id, btn });
         tabBar.appendChild(btn);
       }
 
       syncTabPanels();
       reading.appendChild(tabBar);
+      resultTabLensHandle = attachLiquidLens({
+        container: tabBar,
+        buttons: tabButtons.map((t) => t.btn),
+        activeIndex: Math.max(0, tabButtons.findIndex((t) => t.id === activeDetailTab)),
+        cacheKey: 'ciyu-result-tabbar',
+        onSelect: (idx) => {
+          const target = tabButtons[idx];
+          if (!target) return;
+          activeDetailTab = target.id;
+          callbacks.onToggleDetails?.(target.id !== 'senses');
+          syncTabPanels();
+        },
+      });
       if (hasExamplesPane) reading.appendChild(examplesPane);
       if (hasRootsPane) reading.appendChild(rootsPane);
     }
@@ -1714,6 +1774,8 @@ export function createResultCard(
       }
       closeInlinePeek();
       closeCountabilityPopover();
+      resultTabLensHandle?.destroy?.();
+      resultTabLensHandle = null;
       root.remove();
     },
   };

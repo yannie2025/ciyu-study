@@ -136,7 +136,7 @@
 }
 
 .ciyu-ui .ciyu-apple-paper-title {
-  font-size: 17.5px;
+  font-size: 18px;
   font-weight: 700;
   letter-spacing: -0.022em;
   color: var(--ciyu-text-primary);
@@ -153,7 +153,7 @@
   background: color-mix(in srgb, var(--ciyu-accent) 11%, transparent);
   color: var(--ciyu-accent-text, var(--ciyu-accent));
   box-shadow: none;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   transition: background 140ms ease, transform 140ms ease;
 }
@@ -498,7 +498,7 @@
 }
 
 .ciyu-ui .ciyu-paper-audio-meta {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -587,7 +587,7 @@
   background: var(--ciyu-reading-subtle);
   color: var(--ciyu-text-secondary);
   box-shadow: none;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 560;
   white-space: nowrap;
   cursor: pointer;
@@ -734,7 +734,7 @@
 }
 
 .ciyu-ui .ciyu-apple-paper-row-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-tertiary);
   white-space: nowrap;
   overflow: hidden;
@@ -1049,7 +1049,7 @@
 }
 
 .ciyu-ui .ciyu-cause-diag-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ciyu-text-secondary);
   margin-right: 2px;
@@ -1070,7 +1070,7 @@
   border: 1px solid rgba(118, 118, 128, 0.18);
   background: rgba(118, 118, 128, 0.06);
   color: var(--ciyu-text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
@@ -1448,7 +1448,7 @@
 }
 
 .ciyu-ui .ciyu-rm-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: #8e8e93;
   white-space: nowrap;
   overflow: hidden;
@@ -2140,7 +2140,7 @@
   border: none;
   background: transparent;
   color: var(--ciyu-text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 550;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
@@ -2400,7 +2400,7 @@
 
 .ciyu-ui .ciyu-bc-cue-reason {
   margin: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.48;
   color: var(--ciyu-text-secondary);
 }
@@ -2604,7 +2604,7 @@
   border: 0.5px solid var(--ciyu-border-subtle);
   background: var(--ciyu-reading-subtle);
   color: var(--ciyu-text-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -2637,7 +2637,7 @@
   border: 0.5px solid var(--ciyu-border-subtle);
   background: transparent;
   color: var(--ciyu-text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: color 130ms ease, border-color 130ms ease;
 }
@@ -2737,7 +2737,7 @@
   border: none;
   background: transparent;
   color: var(--ciyu-text-secondary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 550;
   white-space: nowrap;
   cursor: pointer;
@@ -2955,7 +2955,7 @@
 .ciyu-ui .ciyu-pc-trans-en {
   margin: 0;
   font-family: var(--ciyu-font-reading);
-  font-size: 12.6px;
+  font-size: 12px;
   line-height: 1.56;
   color: var(--ciyu-text-secondary);
   padding-bottom: 5px;
@@ -3005,7 +3005,7 @@
 
 .ciyu-ui .ciyu-bc-slot-key {
   font-family: var(--ciyu-font-mono);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--ciyu-accent-text);
   margin-right: 1px;
@@ -3159,7 +3159,7 @@
   border-radius: 999px;
   background: color-mix(in srgb, var(--ciyu-accent, #007aff) 12%, transparent);
   color: var(--ciyu-accent-text, var(--ciyu-accent, #007aff));
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -3465,7 +3465,7 @@
 }
 
 .ciyu-ui .ciyu-blind-peek-idx {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ciyu-text-secondary);
 }
@@ -3507,7 +3507,7 @@
 
 .ciyu-ui .ciyu-blind-mask-tip {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
 }
 
@@ -3555,7 +3555,7 @@
 }
 
 .ciyu-ui .ciyu-retest-due-hero-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
   line-height: 1.45;
 }

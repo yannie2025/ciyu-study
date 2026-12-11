@@ -114,6 +114,7 @@ const DEFAULT_SETTINGS = {
   dailyGoalWords: 10,
   showStatusBarReminder: true,
   hideExamTab: false,
+  tactileSoundEnabled: true,
   onboardingDone: false,
   useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,
 };
@@ -226,6 +227,7 @@ function initialData(raw) {
   if (typeof settings.autoWideExam !== 'boolean') settings.autoWideExam = false;
   if (typeof settings.miniPeekBar !== 'boolean') settings.miniPeekBar = true;
   if (typeof settings.hideExamTab !== 'boolean') settings.hideExamTab = false;
+  if (typeof settings.tactileSoundEnabled !== 'boolean') settings.tactileSoundEnabled = true;
   return {
     version: 1,
     settings,

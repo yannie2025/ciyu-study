@@ -29,6 +29,19 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   if (!container || !Array.isArray(buttons) || buttons.length === 0) {
     return { setActive: () => {}, destroy: () => {} };
   }
+  if (typeof container.insertBefore !== 'function' || typeof container.getBoundingClientRect !== 'function') {
+    const cleanups = buttons.map((btn, idx) => {
+      const onClick = () => onSelect(idx);
+      btn.addEventListener('click', onClick);
+      return () => btn.removeEventListener('click', onClick);
+    });
+    return {
+      setActive: () => {},
+      destroy: () => {
+        for (const fn of cleanups) fn();
+      },
+    };
+  }
 
   let currentActive = Math.max(0, Math.min(buttons.length - 1, activeIndex));
   const prevIdx = prevLensIndexMap.get(cacheKey);
@@ -48,8 +61,13 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     );
     const items = buttons.map((btn) => {
       const clone = el('div', 'ciyu-seg-refract-free-item');
-      for (const child of Array.from(btn.childNodes)) {
-        clone.appendChild(child.cloneNode(true));
+      const rawChildren = Array.from(btn.childNodes ?? btn.children ?? []);
+      if (rawChildren.length > 0 && rawChildren.every((c) => typeof c.cloneNode === 'function')) {
+        for (const child of rawChildren) {
+          clone.appendChild(child.cloneNode(true));
+        }
+      } else {
+        clone.textContent = btn.textContent ?? '';
       }
       stage.appendChild(clone);
       return clone;
@@ -523,8 +541,13 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
         const btn = buttons[i];
         if (!btn) return;
         clone.replaceChildren();
-        for (const child of Array.from(btn.childNodes)) {
-          clone.appendChild(child.cloneNode(true));
+        const rawChildren = Array.from(btn.childNodes ?? btn.children ?? []);
+        if (rawChildren.length > 0 && rawChildren.every((c) => typeof c.cloneNode === 'function')) {
+          for (const child of rawChildren) {
+            clone.appendChild(child.cloneNode(true));
+          }
+        } else {
+          clone.textContent = btn.textContent ?? '';
         }
       });
     }

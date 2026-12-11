@@ -235,7 +235,7 @@
 
 .ciyu-ui .ciyu-settings-search-count {
   flex-shrink: 0;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ciyu-accent-text, var(--ciyu-accent, #007aff));
   padding: 2px 7px;
@@ -624,7 +624,7 @@
   align-items: center;
   gap: 8px;
   margin-top: 2px;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.4;
   color: var(--ciyu-text-tertiary);
 }
@@ -816,7 +816,7 @@
   box-shadow: none;
   background: transparent;
   font-family: var(--ciyu-font-sans);
-  font-size: 16.5px;
+  font-size: 16px;
   font-weight: 700;
   letter-spacing: -0.015em;
   color: var(--ciyu-text-primary);
@@ -831,7 +831,7 @@
 }
 
 .ciyu-ui .ciyu-wotd-phonetic {
-  font-size: 11.5px;
+  font-size: 12px;
   font-family: var(--ciyu-font-mono);
   color: var(--ciyu-text-tertiary);
   overflow: hidden;
@@ -1105,7 +1105,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-alt-peek-ipa {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-tertiary);
 }
 
@@ -1137,7 +1137,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   border: 0.5px solid var(--ciyu-border-outer);
   background: var(--ciyu-glass-pill-bg);
   color: var(--ciyu-text-primary);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 500;
   box-shadow: none;
   cursor: pointer;
@@ -1158,7 +1158,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 @container ciyu-root (max-width: 345px) {
   .ciyu-ui .ciyu-review-mode-seg .ciyu-apple-seg-btn {
     padding: 4px 8px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 }
 
@@ -1591,7 +1591,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-palette-item-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -1615,7 +1615,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   border-radius: 9px;
   background: color-mix(in srgb, var(--ciyu-accent) 9%, transparent);
   color: var(--ciyu-accent-text);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 540;
   line-height: 1.4;
 }
@@ -1643,7 +1643,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-vocab-list--compact .ciyu-vocab-meaning {
-  font-size: 12.6px;
+  font-size: 12px;
   line-height: 1.42;
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -1801,46 +1801,54 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   color: var(--ciyu-text-tertiary);
 }
 
-/* Apple HIG UISegmentedControl 规范分段轨道（浅灰凹槽 + 0.5px 内描边 + 立体白胶囊滑块 + 等宽计数徽章） */
+/* iOS 26 紧凑液态玻璃胶囊分段控件（左对齐包裹内容 + 全圆角 999px + 物理弹簧滑动透镜 + 去圆框计数） */
 .ciyu-ui.ciyu-ui .ciyu-result-tabbar {
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  position: relative;
+  display: inline-flex;
   align-items: center;
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
   gap: 2px;
-  margin-top: 12px;
+  margin-top: 14px;
   padding: 3px;
-  border-radius: 10px;
-  background: rgba(118, 118, 128, 0.12);
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  border-radius: 999px;
+  background: rgba(118, 118, 128, 0.085);
+  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
 }
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-result-tabbar {
-  background: rgba(118, 118, 128, 0.24);
+  background: rgba(255, 255, 255, 0.085);
   box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
+.ciyu-ui.ciyu-ui .ciyu-result-tabbar > .ciyu-liquid-lens {
+  border-radius: 999px;
+}
+
 .ciyu-ui.ciyu-ui .ciyu-result-tab-btn {
+  position: relative;
+  z-index: 2;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
   min-width: 0;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px;
+  height: 28px;
+  min-height: 28px;
+  padding: 0 14px;
   border: 0;
-  border-radius: 7.5px;
+  border-radius: 999px;
   background: transparent;
   box-shadow: none;
   color: var(--ciyu-text-secondary);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 500;
-  letter-spacing: -0.004em;
+  letter-spacing: -0.005em;
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;
-  transition: background-color 140ms ease, color 140ms ease, box-shadow 140ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: color 160ms ease, transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-result-tab-label {
@@ -1852,14 +1860,14 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 5px;
-  border-radius: 999px;
-  background: rgba(118, 118, 128, 0.14);
-  color: var(--ciyu-text-secondary);
-  font-size: var(--ciyu-fs-caption, 11px);
-  font-weight: 600;
+  min-width: auto;
+  height: auto;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ciyu-text-tertiary);
+  font-size: 12px;
+  font-weight: 550;
   font-variant-numeric: tabular-nums;
   line-height: 1;
   flex-shrink: 0;
@@ -1867,30 +1875,37 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui.ciyu-ui .ciyu-result-tab-btn:hover:not(.ciyu-result-tab-btn--active) {
   color: var(--ciyu-text);
-  background: rgba(118, 118, 128, 0.07);
+  background: transparent;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-result-tab-btn:active {
-  transform: scale(0.985);
+  transform: scale(0.97);
 }
 
-.ciyu-ui.ciyu-ui .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
+/* 有液态玻璃透镜承载白玉胶囊时，按钮本体保持透明避免双层重影 */
+.ciyu-ui.ciyu-ui .ciyu-result-tabbar.ciyu-liquid-seg-host .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
+  background: transparent;
+  box-shadow: none;
+  color: var(--ciyu-text-primary);
+  font-weight: 600;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-result-tabbar:not(.ciyu-liquid-seg-host) .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
   background: #ffffff;
   color: #1d1d1f;
   font-weight: 600;
   box-shadow:
-    0 1px 3px rgba(0, 0, 0, 0.10),
-    0 0.5px 1px rgba(0, 0, 0, 0.06),
+    0 1px 3px rgba(0, 0, 0, 0.09),
     0 0 0 0.5px rgba(0, 0, 0, 0.04);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-result-tab-btn.ciyu-result-tab-btn--active .ciyu-result-tab-count {
-  background: color-mix(in srgb, var(--ciyu-accent, #007aff) 12%, transparent);
+  background: transparent;
   color: var(--ciyu-accent, #007aff);
 }
 
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
-  background: rgba(255, 255, 255, 0.18);
+:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-result-tabbar:not(.ciyu-liquid-seg-host) .ciyu-result-tab-btn.ciyu-result-tab-btn--active {
+  background: rgba(255, 255, 255, 0.16);
   color: #f5f5f7;
   box-shadow:
     0 1px 3px rgba(0, 0, 0, 0.34),
@@ -1898,21 +1913,21 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-result-tab-count {
-  background: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.72);
+  background: transparent;
+  color: rgba(235, 235, 245, 0.56);
 }
 
 @container ciyu-root (max-width: 340px) {
   .ciyu-ui.ciyu-ui .ciyu-result-tab-btn {
-    padding: 0 4px;
-    gap: 3px;
-    font-size: 11.5px;
+    padding: 0 11px;
+    gap: 4px;
+    font-size: 12px;
   }
 
   .ciyu-ui.ciyu-ui .ciyu-result-tab-count {
-    min-width: 15px;
-    height: 15px;
-    padding: 0 4px;
+    min-width: auto;
+    height: auto;
+    padding: 0;
   }
 }
 
@@ -2012,7 +2027,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-breakdown-trunk-zh,
 .ciyu-ui .ciyu-breakdown-clause-note {
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.45;
   color: var(--ciyu-text-secondary);
   margin-top: 2px;
@@ -2039,7 +2054,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   border: 1px solid color-mix(in srgb, var(--ciyu-accent) 28%, transparent);
   background: color-mix(in srgb, var(--ciyu-accent) 8%, transparent);
   color: var(--ciyu-text);
-  font-size: 11.5px;
+  font-size: 12px;
   cursor: pointer;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
@@ -2063,7 +2078,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   margin: 0;
   padding-top: 6px;
   border-top: 1px solid var(--ciyu-border-glass);
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--ciyu-text-secondary);
 }
@@ -2165,7 +2180,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-hub-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
   margin-top: 1px;
 }
@@ -2207,7 +2222,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   align-items: center;
   padding: 1px 7px;
   border-radius: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 550;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
@@ -2395,7 +2410,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-examiner-wc {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -2454,7 +2469,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-examiner-score-max {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.78;
 }
 
@@ -2547,7 +2562,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-weekly-report-range {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
@@ -2595,7 +2610,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-weekly-weak-tip {
   margin: 3px 0 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.48;
   color: var(--ciyu-text-secondary);
 }
@@ -2626,7 +2641,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   padding: 4px 9px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--ciyu-text) 5%, transparent);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text);
 }
 
@@ -2795,7 +2810,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   border: 1px solid color-mix(in srgb, var(--ciyu-accent) 26%, transparent);
   background: color-mix(in srgb, var(--ciyu-accent) 11%, transparent);
   color: var(--ciyu-accent);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   white-space: nowrap;
   cursor: pointer;
@@ -2859,7 +2874,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-milestone-bar-sub {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
 }
 
@@ -2907,7 +2922,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   align-items: center;
   padding: 3px 9px;
   border-radius: 999px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   background: color-mix(in srgb, var(--ciyu-text) 6%, transparent);
   color: var(--ciyu-text-secondary);
@@ -3240,7 +3255,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-confusable-pos {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-accent);
   font-weight: 600;
 }
@@ -3250,7 +3265,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-confusable-clue {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
   font-style: italic;
 }
@@ -3297,7 +3312,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-incidental-badge {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   padding: 2px 7px;
   border-radius: 999px;
@@ -3346,4 +3361,453 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 .ciyu-ui :is(.ciyu-paper-prose, .ciyu-bc-para, .ciyu-directions-box, .ciyu-segment-en) {
   text-align: justify;
   text-align-last: left;
+}
+
+/* ==========================================================================
+   Round 1 · 极简去噪与呼吸感（Apple Dictionary + Things 3 + Linear）
+   1. 严格 5 档字号（12 / 14 / 15.5 / 20 / 28）与 4 档圆角（6 / 12 / 18 / 999）
+   2. 查词卡 & 复习卡「去盒化」排版：砍掉装饰性胶囊与重边框，改用内联排版与中点分隔
+   3. 渐进式显露：桌面端次级动作默认退居幕后，悬停/聚焦轻柔浮现；触屏端保持常显
+   ========================================================================== */
+
+/* 1. 统一主卡片与控件圆角秩序 */
+.ciyu-ui :is(.ciyu-surface, .ciyu-flashcard, .ciyu-today-hub, .ciyu-wotd-card, .ciyu-onboarding-card, .ciyu-heatmap-card) {
+  border-radius: var(--ciyu-radius-md, 18px);
+}
+
+/* 2. 查词结果卡（Apple Dictionary 瑞士平面编辑级排版 + 慷慨呼吸留白） */
+.ciyu-ui.ciyu-ui .ciyu-result-reading--apple-paper {
+  padding: 10px 4px 14px;
+  gap: 18px;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword {
+  font-size: var(--ciyu-text-xl, 28px);
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.14;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword--sentence {
+  font-size: var(--ciyu-text-md, 15.5px);
+  font-weight: 500;
+  line-height: 1.65;
+}
+
+/* 音标 / 词性 / 考纲 / 星级：完全去胶囊化，改为纯排版内联元信息行 */
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-phonetic-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  margin-top: -8px;
+  font-size: var(--ciyu-text-xs, 12px);
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-phonetic {
+  font-size: var(--ciyu-text-xs, 12px);
+  color: var(--ciyu-text-secondary);
+  padding: 1px 3px;
+  border-radius: var(--ciyu-radius-xs, 6px);
+}
+
+.ciyu-ui .ciyu-word-meta-strip--inline {
+  font-size: var(--ciyu-text-xs, 12px);
+  color: var(--ciyu-text-tertiary);
+  gap: 6px;
+}
+
+.ciyu-ui .ciyu-phonetic-row > .ciyu-word-meta-strip--inline::before {
+  content: '·';
+  margin-right: 2px;
+  opacity: 0.45;
+}
+
+/* 去盒化词性标（查词卡、复习卡、生词本、归档统一为克制编辑排版，告别灰胶囊） */
+.ciyu-ui.ciyu-ui :is(.ciyu-pos-tag, .ciyu-sense-pos) {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  margin-right: 4px;
+  font-family: var(--ciyu-font-mono);
+  font-size: var(--ciyu-text-xs, 12px);
+  font-weight: 600;
+  font-style: italic;
+  color: var(--ciyu-text-tertiary);
+  letter-spacing: 0.01em;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-sense-list {
+  margin-top: 16px;
+  gap: 10px;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-sense-item {
+  font-size: var(--ciyu-text-md, 15.5px);
+  line-height: 1.7;
+  color: var(--ciyu-text-primary);
+}
+
+/* 语境来源 / 熟词回响 / 易混词：去重框、去高饱和底色，改为发丝边或极轻纸面注释 */
+.ciyu-ui.ciyu-ui .ciyu-exam-source-pill,
+.ciyu-ui.ciyu-ui .ciyu-memory-echo-bar {
+  background: transparent;
+  border: none;
+  border-left: 2px solid color-mix(in srgb, var(--ciyu-accent) 36%, transparent);
+  border-radius: 0;
+  padding: 2px 0 2px 10px;
+  box-shadow: none;
+  font-size: var(--ciyu-text-xs, 12px);
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-confusable-card {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--ciyu-radius-sm, 12px);
+  background: color-mix(in srgb, var(--ciyu-text) 2.5%, transparent);
+  border: 0.5px solid var(--ciyu-border-subtle);
+}
+
+/* 3. 复习卡（Things 3 + Apple Books 静谧专注排版） */
+.ciyu-ui .ciyu-flashcard {
+  padding: 24px 24px 22px;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-flashcard-word {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.032em;
+  line-height: 1.14;
+}
+
+/* 复习顶栏与卡片元信息：彻底消灭多胶囊堆叠，改用纯文字 + 极淡中点分隔 + 语义字色 */
+.ciyu-ui .ciyu-review-meta-row {
+  gap: 8px 12px;
+  padding-bottom: 4px;
+}
+
+.ciyu-ui .ciyu-review-meta-group {
+  gap: 6px;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-review-pill {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: var(--ciyu-text-xs, 12px);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui .ciyu-review-pill + .ciyu-review-pill::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--ciyu-text-tertiary);
+  opacity: 0.42;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-review-pill--ok {
+  background: transparent;
+  border: none;
+  color: var(--ciyu-success, #248a3d);
+}
+
+.ciyu-ui.ciyu-ui .ciyu-review-pill--warn,
+.ciyu-ui.ciyu-ui .ciyu-review-pill--relearn {
+  background: transparent;
+  border: none;
+  color: var(--ciyu-warning, #c96a00);
+}
+
+.ciyu-ui.ciyu-ui .ciyu-review-pill--sleep {
+  background: transparent;
+  border: none;
+  color: #5856d6;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-review-pill--accent {
+  background: transparent;
+  border: none;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+}
+
+:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-review-pill--sleep {
+  color: #a5b4fc;
+}
+
+/* 4. 渐进式显露（仅在精确指针桌面端生效；iPad / 触屏保持 100% 常显零阻碍） */
+@media (hover: hover) and (pointer: fine) {
+  /* 查词卡：主动作「归档今日」常亮，次级图标安静退隐，悬停或聚焦整卡时丝滑浮现 */
+  .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools > :is(.ciyu-icon-btn, .ciyu-speech-btn):not([aria-pressed="true"]):not(.ciyu-icon-btn--active):not(.ciyu-icon-btn--accent) {
+    opacity: 0.42;
+    transition: opacity 180ms ease, background-color 140ms ease, color 140ms ease, transform 120ms ease;
+  }
+
+  .ciyu-ui .ciyu-result-reading--apple-paper:is(:hover, :focus-within) .ciyu-card-tools > :is(.ciyu-icon-btn, .ciyu-speech-btn) {
+    opacity: 1;
+  }
+
+  /* 复习卡右上角撤销 / 编辑图标：静默退隐，悬停卡片或聚焦时浮现 */
+  .ciyu-ui .ciyu-flashcard .ciyu-review-quick-btn {
+    opacity: 0.34;
+    transition: opacity 180ms ease, background-color 140ms ease, color 140ms ease;
+  }
+
+  .ciyu-ui .ciyu-flashcard:is(:hover, :focus-within) .ciyu-review-quick-btn {
+    opacity: 1;
+  }
+
+  /* 生词本与每日归档行内次级工具栏：默认轻隐保持页面干净，悬停/聚焦/菜单钉住时满显 */
+  .ciyu-ui .ciyu-vocab-item .ciyu-card-tools,
+  .ciyu-ui .ciyu-archive-block .ciyu-archive-block-actions {
+    opacity: 0.38;
+    transition: opacity 180ms ease;
+  }
+
+  .ciyu-ui .ciyu-vocab-item:is(:hover, :focus-within, .ciyu-actions-pinned) .ciyu-card-tools,
+  .ciyu-ui .ciyu-archive-block:is(:hover, :focus-within) .ciyu-archive-block-actions {
+    opacity: 1;
+  }
+}
+
+/* 窄栏适配保持优雅不折行拥挤 */
+@container ciyu-root (max-width: 340px) {
+  .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword {
+    font-size: 22px;
+  }
+
+  .ciyu-ui .ciyu-flashcard {
+    padding: 18px 16px 16px;
+  }
+
+  .ciyu-ui.ciyu-ui .ciyu-flashcard-word {
+    font-size: 24px;
+  }
+}
+
+/* ==========================================================================
+   Round 2 · 心流与护城河（Things 3 今日呼吸态 + Readwise 一等公民原句 + 克制通关仪式）
+   ========================================================================== */
+
+/* 1. Things 3 式「今日呼吸态」看板 */
+.ciyu-ui .ciyu-today-hub--breathing {
+  padding: 16px 18px;
+  gap: 12px;
+}
+
+.ciyu-ui .ciyu-today-hub--breathing .ciyu-today-hub-head {
+  align-items: center;
+  gap: 12px;
+}
+
+.ciyu-ui .ciyu-hub-eta-inline {
+  font-size: 12px;
+  font-weight: 450;
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui.ciyu-ui .ciyu-hub-flow-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 30px;
+  min-height: 30px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ciyu-accent, #007aff);
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(0, 122, 255, 0.24);
+  transition: transform 140ms var(--ciyu-ease-spring), background-color 140ms ease;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-hub-flow-cta:hover {
+  background: var(--ciyu-accent-hover, #0066d6);
+}
+
+.ciyu-ui.ciyu-ui .ciyu-hub-flow-cta:active {
+  transform: scale(0.96);
+}
+
+.ciyu-ui .ciyu-today-hub--cleared {
+  background: color-mix(in srgb, var(--ciyu-success, #34c759) 4%, var(--ciyu-reading-bg-solid));
+}
+
+/* 2. Readwise 式「真实笔记 / 真题原句遭遇」一等公民 */
+.ciyu-ui .ciyu-hero-encounter {
+  margin-top: 16px;
+  padding: 10px 0 10px 13px;
+  border-left: 2px solid color-mix(in srgb, var(--ciyu-accent, #007aff) 42%, transparent);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ciyu-ui .ciyu-hero-encounter--review {
+  margin-top: 14px;
+  text-align: left;
+}
+
+.ciyu-ui .ciyu-hero-encounter-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-hero-encounter-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui .ciyu-hero-encounter-label .ciyu-icon {
+  width: 13px;
+  height: 13px;
+  opacity: 0.78;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-hero-encounter-jump {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background-color 140ms ease, opacity 140ms ease;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-hero-encounter-jump:hover {
+  background: color-mix(in srgb, var(--ciyu-accent) 10%, transparent);
+}
+
+.ciyu-ui .ciyu-hero-encounter-quote {
+  margin: 0;
+  font-family: var(--ciyu-font-reading);
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--ciyu-text-secondary);
+}
+
+/* 3. 复习通关「Things 3 克制仪式卡」 */
+@keyframes ciyu-ring-draw {
+  from {
+    opacity: 0;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.ciyu-ui .ciyu-review-celebrate .ciyu-completion-ring {
+  animation: ciyu-ring-draw 520ms var(--ciyu-ease-spring) both;
+}
+
+.ciyu-ui.ciyu-reduced-motion .ciyu-review-celebrate .ciyu-completion-ring {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui .ciyu-review-celebrate .ciyu-completion-ring {
+    animation: none;
+  }
+}
+
+.ciyu-ui .ciyu-closure-payoff {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+  padding: 12px 6px;
+  border-top: 0.5px solid var(--ciyu-border-subtle);
+  border-bottom: 0.5px solid var(--ciyu-border-subtle);
+}
+
+.ciyu-ui .ciyu-closure-payoff-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.ciyu-ui .ciyu-closure-payoff-val {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--ciyu-text-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-closure-payoff-lbl {
+  font-size: 12px;
+  color: var(--ciyu-text-tertiary);
+}
+
+/* 通关页里程碑去胶囊化，改为发丝中点排版 */
+.ciyu-ui.ciyu-ui .ciyu-review-milestone-pill {
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-review-milestone-pill + .ciyu-review-milestone-pill::before {
+  content: '·';
+  margin-right: 6px;
+  color: var(--ciyu-text-tertiary);
+  opacity: 0.45;
+}
+
+/* ==========================================================================
+   Round 3 · 跨视图视觉收拢（全站统一纸面节律、发丝分隔与次级标签秩序）
+   ========================================================================== */
+.ciyu-ui .ciyu-section-label {
+  font-size: var(--ciyu-text-xs, 12px);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: var(--ciyu-text-tertiary);
+}
+
+.ciyu-ui :is(.ciyu-vocab-item, .ciyu-archive-block, .ciyu-note-audit-pill, .ciyu-wotd-card) {
+  border-radius: var(--ciyu-radius-md, 18px);
+}
+
+.ciyu-ui :is(.ciyu-vocab-item, .ciyu-archive-block) {
+  border-color: var(--ciyu-border-subtle);
+}
+
+/* 通关页 4 格统计去厚重灰底，改为克制发丝分隔数字栏 */
+.ciyu-ui .ciyu-review-celebrate .ciyu-review-stats {
+  gap: 6px;
+}
+
+.ciyu-ui .ciyu-review-celebrate .ciyu-stat-box {
+  background: transparent;
+  border: 0.5px solid var(--ciyu-border-subtle);
+  border-radius: var(--ciyu-radius-sm, 12px);
+  box-shadow: none;
 }

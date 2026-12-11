@@ -9,6 +9,7 @@ import {
   isImeComposing,
 } from '../keyboard';
 import { attachAdaptiveProMotion } from '../promotion';
+import { setTactileSoundEnabled } from '../tactile';
 import type {
   CiyuSidebarCallbacks,
   CiyuSidebarProps,
@@ -39,6 +40,7 @@ export function createCiyuSidebar(
   callbacks: CiyuSidebarCallbacks
 ): UIComponentHandle<CiyuSidebarProps> {
   let props: CiyuSidebarProps = { ...initialProps };
+  setTactileSoundEnabled(props.tactileSoundEnabled !== false);
 
   const root = el('aside', 'ciyu-ui ciyu-sidebar ciyu-sidebar-shell');
   // 阻断右侧栏内触摸事件向外冒泡到 Obsidian 工作区，防止在词屿内滑动时误触发 Obsidian 本地右滑手势
@@ -1254,6 +1256,7 @@ export function createCiyuSidebar(
       activeScrollKey = nextScrollKey;
     }
 
+    setTactileSoundEnabled(props.tactileSoundEnabled !== false);
     if (
       !previous ||
       previous.activeTab !== props.activeTab ||

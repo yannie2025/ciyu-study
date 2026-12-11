@@ -48,26 +48,26 @@
     monospace
   );
 
-  /* ---------- 字号层级 ---------- */
-  --ciyu-text-xs: 11px;
-  --ciyu-text-sm: 12px;
-  --ciyu-text-base: 13.5px;
-  --ciyu-text-md: 15px;
-  --ciyu-text-lg: 19px;
-  --ciyu-text-xl: 22px;
+  /* ---------- 严格 5 档编辑级字号阶梯（12 / 14 / 15.5 / 20 / 28） ---------- */
+  --ciyu-text-xs: 12px;
+  --ciyu-text-sm: 14px;
+  --ciyu-text-base: 14px;
+  --ciyu-text-md: 15.5px;
+  --ciyu-text-lg: 20px;
+  --ciyu-text-xl: 28px;
 
-  /* ---------- 间距与圆角（Liquid Glass 圆润控件） ---------- */
+  /* ---------- 间距与严格 4 档圆角阶梯（6 / 12 / 18 / 999） ---------- */
   --ciyu-space-1: 4px;
   --ciyu-space-2: 8px;
   --ciyu-space-3: 12px;
   --ciyu-space-4: 16px;
   --ciyu-space-5: 20px;
 
-  --ciyu-radius-xs: 10px;
-  --ciyu-radius-sm: 13px;
-  --ciyu-radius-md: 17px;
-  --ciyu-radius-lg: 22px;
-  --ciyu-radius-xl: 26px;
+  --ciyu-radius-xs: 6px;
+  --ciyu-radius-sm: 12px;
+  --ciyu-radius-md: 18px;
+  --ciyu-radius-lg: 18px;
+  --ciyu-radius-xl: 22px;
   --ciyu-radius-pill: 999px;
 
   /* ---------- 统一 7 档语义层级阶梯（单一事实源，严格递增、零碰撞） ---------- */

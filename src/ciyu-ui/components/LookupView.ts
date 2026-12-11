@@ -1,5 +1,6 @@
 import { el, svgEl } from '../dom';
 import { createIcon } from '../icons';
+import { playTactileTick } from '../tactile';
 import {
   hasBlockingOverlay,
   isEditableTarget,
@@ -1043,13 +1044,19 @@ export function createLookupView(
           hub.todayCollectedCount > 0 ||
           hub.todayReviewedCount > 0;
         if (hasHubAction) {
-          const hubCard = el('section', 'ciyu-surface ciyu-today-hub');
+          const pct = Math.max(0, Math.min(100, hub.ringPct));
+          const isCleared = hub.dueVocabCount === 0 && (pct >= 100 || hub.todayReviewedCount > 0);
+          const hubCard = el(
+            'section',
+            isCleared
+              ? 'ciyu-surface ciyu-today-hub ciyu-today-hub--breathing ciyu-today-hub--cleared'
+              : 'ciyu-surface ciyu-today-hub ciyu-today-hub--breathing'
+          );
           const hubHead = el('div', 'ciyu-today-hub-head');
 
           // 迷你 Apple 健身环
           const r = 14;
           const circ = 2 * Math.PI * r;
-          const pct = Math.max(0, Math.min(100, hub.ringPct));
           const ringWrap = el(
             'div',
             pct >= 100 ? 'ciyu-hub-ring-wrap ciyu-hub-ring-wrap--done' : 'ciyu-hub-ring-wrap'
@@ -1078,51 +1085,56 @@ export function createLookupView(
           ringWrap.append(svg, el('span', 'ciyu-hub-ring-pct', pct >= 100 ? '✓' : `${pct}%`));
 
           const headText = el('div', 'ciyu-hub-head-text');
+          const primaryHeadline = hub.dueVocabCount > 0
+            ? `今日待巩固 ${hub.dueVocabCount} 词`
+            : isCleared
+            ? '今日已清零'
+            : '今日心流';
           const titleRow = el('div', 'ciyu-hub-title-row');
-          titleRow.appendChild(
-            el('div', 'ciyu-hub-title', pct >= 100 ? '今日已达标' : '今日摘要')
-          );
-          if (hub.examDaysLeft && hub.examDaysLeft > 0) {
-            titleRow.appendChild(
-              el('span', 'ciyu-hub-exam-pill', `距考期 ${hub.examDaysLeft} 天`)
-            );
+          titleRow.appendChild(el('div', 'ciyu-hub-title', primaryHeadline));
+          if (hub.dueVocabCount > 0 && hub.dueVocabEtaMin > 0) {
+            titleRow.appendChild(el('span', 'ciyu-hub-eta-inline', `· 约 ${hub.dueVocabEtaMin} 分钟`));
           }
-          const subText = hub.streakAtRisk
-            ? `今日还未打卡 · 刷 1 词保住 ${hub.streakDays} 天连胜`
-            : `今日收词 ${hub.todayCollectedCount} · 复习 ${hub.todayReviewedCount}（目标 ${hub.dailyGoalWords}）${hub.streakDays > 0 ? ` · 连续 ${hub.streakDays} 天` : ''}`;
+
+          const metaParts: string[] = [];
+          if (hub.streakAtRisk) {
+            metaParts.push(`刷 1 词保住 ${hub.streakDays} 天连胜`);
+          } else {
+            metaParts.push(`收词 ${hub.todayCollectedCount} · 复习 ${hub.todayReviewedCount}/${hub.dailyGoalWords}`);
+            if (hub.streakDays > 0) metaParts.push(`连续 ${hub.streakDays} 天`);
+          }
+          if (hub.examDaysLeft && hub.examDaysLeft > 0) {
+            metaParts.push(`距考期 ${hub.examDaysLeft} 天`);
+          }
           headText.append(
             titleRow,
             el(
               'div',
               hub.streakAtRisk ? 'ciyu-hub-sub ciyu-hub-sub--nudge' : 'ciyu-hub-sub',
-              subText
+              metaParts.join(' · ')
             )
           );
           hubHead.append(ringWrap, headText);
+
+          // Things 3 零决策主入口：有待复习词时右侧单颗极简启动胶囊，一键直入心流
+          if (hub.dueVocabCount > 0 && callbacks.onHubStartReview) {
+            const startBtn = el('button', 'ciyu-hub-flow-cta');
+            startBtn.type = 'button';
+            startBtn.title = `开始今日到期复习（${hub.dueVocabCount} 词 · 约 ${hub.dueVocabEtaMin} 分钟）`;
+            startBtn.append(el('span', undefined, '开始复习'));
+            startBtn.addEventListener('click', () => callbacks.onHubStartReview?.());
+            hubHead.appendChild(startBtn);
+          }
           hubCard.appendChild(hubHead);
 
           const rows = el('div', 'ciyu-today-hub-rows');
-          if (hub.dueVocabCount > 0 && callbacks.onHubStartReview) {
-            const row = el('button', 'ciyu-hub-row ciyu-hub-row--review');
-            row.type = 'button';
-            row.append(
-              el('span', 'ciyu-hub-dot ciyu-hub-dot--orange'),
-              el('span', 'ciyu-hub-row-label', `今日到期复习 · ${hub.dueVocabCount} 词`),
-              el('span', 'ciyu-hub-row-meta', `约 ${hub.dueVocabEtaMin} 分钟`),
-              el('span', 'ciyu-apple-chevron', '›')
-            );
-            row.addEventListener('click', () => callbacks.onHubStartReview?.());
-            rows.appendChild(row);
-          }
-
           if (hub.resumeExam && callbacks.onHubResumeExam) {
             const ex = hub.resumeExam;
             const row = el('button', 'ciyu-hub-row ciyu-hub-row--exam');
             row.type = 'button';
             row.append(
-              el('span', 'ciyu-hub-dot ciyu-hub-dot--blue'),
               el('span', 'ciyu-hub-row-label', `继续真题 · ${ex.paperTitle}`),
-              el('span', 'ciyu-hub-row-meta', `已做 ${ex.answeredCount}/${ex.totalCount}`),
+              el('span', 'ciyu-hub-row-meta', `${ex.answeredCount}/${ex.totalCount}`),
               el('span', 'ciyu-apple-chevron', '›')
             );
             row.addEventListener('click', () =>
@@ -1135,7 +1147,6 @@ export function createLookupView(
             const row = el('button', 'ciyu-hub-row ciyu-hub-row--mistake');
             row.type = 'button';
             row.append(
-              el('span', 'ciyu-hub-dot ciyu-hub-dot--purple'),
               el('span', 'ciyu-hub-row-label', `到期错题重测 · ${hub.dueMistakeCount} 题`),
               el('span', 'ciyu-hub-row-meta', '优先清错'),
               el('span', 'ciyu-apple-chevron', '›')
@@ -1571,11 +1582,13 @@ export function createLookupView(
         const k = e.key.toLowerCase();
         if (k === 'a' && callbacks.onSaveToToday) {
           e.preventDefault();
+          playTactileTick('archive');
           callbacks.onSaveToToday(props.result);
           return;
         }
         if (k === 's' && callbacks.onAddToVocabulary) {
           e.preventDefault();
+          playTactileTick('archive');
           callbacks.onAddToVocabulary(props.result);
           return;
         }

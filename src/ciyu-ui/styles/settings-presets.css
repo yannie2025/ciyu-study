@@ -21,7 +21,7 @@
   gap: 5px;
   padding: 2.5px 9px;
   border-radius: var(--ciyu-radius-pill);
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 550;
 }
 
@@ -84,7 +84,7 @@
 }
 
 .ciyu-ui .ciyu-model-desc {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
 }
 
@@ -103,7 +103,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
 }
 
@@ -147,7 +147,7 @@
 }
 
 .ciyu-ui .ciyu-toggle-desc {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--ciyu-text-secondary);
 }
 
@@ -557,7 +557,7 @@
 .ciyu-ui .ciyu-apple-group-header {
   margin: 0;
   padding: 0 12px 6px;
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--ciyu-text-secondary);
@@ -583,7 +583,7 @@
 .ciyu-ui .ciyu-apple-group-footer {
   margin: 0;
   padding: 6px 12px 0;
-  font-size: 11.5px;
+  font-size: 12px;
   line-height: 1.5;
   color: var(--ciyu-text-tertiary);
 }
@@ -1534,7 +1534,7 @@
   }
 
   .ciyu-ui .ciyu-headword {
-    font-size: 17.5px;
+    font-size: 18px;
   }
 
   /* 320px 极窄栏保持紧凑单行 4 列评分，避免 2×2 过高遮挡上方生词卡片 */
@@ -1549,7 +1549,7 @@
   }
 
   .ciyu-ui .ciyu-rate-label {
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   .ciyu-ui .ciyu-rate-hint {
@@ -2094,7 +2094,7 @@
 }
 
 .ciyu-ui .ciyu-study-tool-label {
-  font-size: 11.5px;
+  font-size: 12px;
   font-weight: 600;
   color: var(--ciyu-text-secondary);
   white-space: nowrap;
@@ -2125,7 +2125,7 @@
 }
 
 .ciyu-ui .ciyu-study-stepper-val {
-  font-size: 11.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--ciyu-text-primary);
   padding: 0 3px;
@@ -2167,7 +2167,7 @@
   .ciyu-ui.ciyu-ui .ciyu-apple-split-pill {
     height: 30px;
     min-height: 30px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
 
   /* 放宽按钮与图标触控热区，手指与 Apple Pencil 点按零误触 */
@@ -2390,7 +2390,7 @@
 }
 
 .ciyu-ui .ciyu-pencil-peek-ph {
-  font-size: 11.5px;
+  font-size: 12px;
   opacity: 0.68;
   font-family: var(--ciyu-font-mono);
 }

@@ -1207,17 +1207,24 @@ class LookupSession {
         );
         const rawLastSrc = matchedCard?.encounters?.[matchedCard.encounters.length - 1]?.source || matchedCard?.source || '';
         const cleanLastSrc = rawLastSrc ? String(rawLastSrc).split('/').pop().replace(/\.md$/iu, '') : '';
+        const rawLastReview = matchedCard?.lastReviewedAt || matchedCard?.fsrs?.lastReview || '';
+        const lastReviewTs = rawLastReview ? Date.parse(String(rawLastReview)) : NaN;
+        const lastReviewedDaysAgo = Number.isFinite(lastReviewTs)
+          ? Math.max(0, Math.floor((Date.now() - lastReviewTs) / 86400000))
+          : undefined;
         const memoryEcho = matchedCard
           ? {
               encounterCount: Math.max(2, encCount),
               lastSource: cleanLastSrc || undefined,
               reviewReps: Number(matchedCard.fsrs?.reps ?? matchedCard.reviews ?? 0),
               lapses: Number(matchedCard.fsrs?.lapses ?? 0),
+              lastReviewedDaysAgo,
             }
           : null;
-        return displayWord(this.entry, this.id, this.source, {
+        return displayWord(this.entry, this.id, this.source || matchedCard?.source || '', {
           lookupProvider: this.resultProvider,
           ...(String(this.resultProvider || '').includes('整句翻译') ? { kind: 'sentence' } : {}),
+          ...(!this.entry?.context && matchedCard?.context ? { sourceSentence: matchedCard.context } : {}),
           inVocabulary: Boolean(matchedCard),
           savedToday: (this.saved?.id === this.id && this.saved?.date === localDay()
             && this.saved?.folder === this.plugin.settings.archiveFolder)
@@ -3164,6 +3171,7 @@ class StudyView extends ItemView {
     return {
       activeTab: this.tab,
       hideExamTab,
+      tactileSoundEnabled: this.plugin.settings.tactileSoundEnabled !== false,
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
       readingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? this.plugin.settings.ipadReadingLock),
       isMobile: Boolean(detectPlatform().isMobile),
