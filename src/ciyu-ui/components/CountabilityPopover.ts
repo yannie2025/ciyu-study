@@ -1,5 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
   NounCountabilityState,
   ResultCardCallbacks,
@@ -396,15 +397,14 @@ export function createCountabilityPopover(
     if (e.target === backdrop) onClose();
   });
 
+  const targetDoc = resolveTargetDocument();
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation?.();
+      consumeEscapeEvent(e);
       onClose();
     }
   };
-  document.addEventListener('keydown', onKeyDown, true);
+  targetDoc.addEventListener('keydown', onKeyDown, true);
 
   function render(): void {
     card.replaceChildren();
@@ -665,7 +665,7 @@ export function createCountabilityPopover(
   }
 
   render();
-  document.body?.appendChild(backdrop);
+  targetDoc.body?.appendChild(backdrop);
 
   return {
     update(nextEntry, nextCallbacks) {
@@ -678,7 +678,7 @@ export function createCountabilityPopover(
       render();
     },
     destroy() {
-      document.removeEventListener('keydown', onKeyDown, true);
+      targetDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
     },
   };

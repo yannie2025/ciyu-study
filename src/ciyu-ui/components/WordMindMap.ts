@@ -1,5 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
   ResultCardCallbacks,
   WordEntry,
@@ -651,13 +652,14 @@ export function createWordMindMapFullscreenOverlay(
   const shell = el('div', 'ciyu-og-fs-shell');
   backdrop.appendChild(shell);
 
+  const targetDoc = resolveTargetDocument();
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      e.preventDefault();
+      consumeEscapeEvent(e);
       onClose();
     }
   };
-  document.addEventListener('keydown', onKeyDown, true);
+  targetDoc.addEventListener('keydown', onKeyDown, true);
 
   function resetCamera(): void {
     camScale = 1;
@@ -1525,7 +1527,7 @@ export function createWordMindMapFullscreenOverlay(
   }
 
   render();
-  document.body?.appendChild(backdrop);
+  targetDoc.body?.appendChild(backdrop);
 
   return {
     update(nextEntry, nextState, nextCallbacks) {
@@ -1541,7 +1543,7 @@ export function createWordMindMapFullscreenOverlay(
       render();
     },
     destroy() {
-      document.removeEventListener('keydown', onKeyDown, true);
+      targetDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
     },
   };

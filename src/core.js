@@ -18,7 +18,7 @@ function ciyuDiagLog(scope, error) {
   if (CIYU_DIAG_RING.length > 40) CIYU_DIAG_RING.shift();
   try {
     if (typeof globalThis !== 'undefined') globalThis.__ciyuDiagnostics = CIYU_DIAG_RING;
-  } catch {}
+  } catch { /* ignore readonly globalThis */ }
 }
 function getCiyuDiagnostics() {
   return [...CIYU_DIAG_RING];
@@ -60,7 +60,7 @@ function createUuid() {
       const { randomUUID: nodeUuid } = require('crypto');
       if (typeof nodeUuid === 'function') return nodeUuid();
     }
-  } catch {}
+  } catch { /* browser/mobile fallback without node crypto */ }
   return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, ch => {
     const r = (Math.random() * 16) | 0;
     const v = ch === 'x' ? r : (r & 0x3) | 0x8;
@@ -113,6 +113,7 @@ const DEFAULT_SETTINGS = {
   archiveAutoAddVocab: true,
   dailyGoalWords: 10,
   showStatusBarReminder: true,
+  hideExamTab: false,
   onboardingDone: false,
   useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,
 };
@@ -224,6 +225,7 @@ function initialData(raw) {
   if (typeof settings.pretestBlurVocabGloss !== 'boolean') settings.pretestBlurVocabGloss = false;
   if (typeof settings.autoWideExam !== 'boolean') settings.autoWideExam = false;
   if (typeof settings.miniPeekBar !== 'boolean') settings.miniPeekBar = true;
+  if (typeof settings.hideExamTab !== 'boolean') settings.hideExamTab = false;
   return {
     version: 1,
     settings,
@@ -233,6 +235,216 @@ function initialData(raw) {
       ? { ...data.questionTranslations }
       : {},
   };
+}
+
+function computeDataQuickSig(raw) {
+  if (!raw || typeof raw !== 'object') return 'empty';
+  let h = 0x811c9dc5;
+  const feed = s => {
+    const str = String(s ?? '');
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    h ^= 0x1f;
+    h = Math.imul(h, 0x01000193);
+  };
+  const cards = Array.isArray(raw.cards) ? raw.cards : [];
+  const mistakes = Array.isArray(raw.mistakes) ? raw.mistakes : [];
+  feed(cards.length);
+  for (const c of cards) {
+    feed(c?.id || '');
+    feed(c?.term || '');
+    feed(c?.updatedAt || c?.lastReviewedAt || c?.createdAt || '');
+    feed(c?.dueDate || '');
+    feed(c?.repetitions ?? c?.fsrs?.reps ?? 0);
+    feed(c?.note || '');
+  }
+  feed(mistakes.length);
+  for (const m of mistakes) {
+    feed(m?.id || '');
+    feed(m?.updatedAt || m?.createdAt || '');
+    feed(m?.wrongCount ?? 0);
+    feed(m?.mastered ? 1 : 0);
+  }
+  const qt = raw.questionTranslations && typeof raw.questionTranslations === 'object' ? raw.questionTranslations : {};
+  const qtKeys = Object.keys(qt).sort();
+  feed(qtKeys.length);
+  for (const k of qtKeys) feed(k);
+  const st = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
+  const stKeys = Object.keys(st).sort();
+  feed(stKeys.length);
+  for (const k of stKeys) {
+    const v = st[k];
+    feed(k);
+    feed(v && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
+  }
+  return `${cards.length}:${mistakes.length}:${qtKeys.length}:${(h >>> 0).toString(36)}`;
+}
+
+function cardProgressRank(card) {
+  if (!card || typeof card !== 'object') return { ts: 0, reps: 0 };
+  const ts = Math.max(
+    Date.parse(card.updatedAt || '') || 0,
+    Date.parse(card.lastReviewedAt || '') || 0,
+    Date.parse(card.createdAt || '') || 0
+  );
+  const reps = Math.max(Number(card.repetitions) || 0, Number(card.fsrs?.reps) || 0, Number(card.reviewCount) || 0);
+  return { ts, reps };
+}
+
+function mergeTwoCards(localCard, diskCard) {
+  const lr = cardProgressRank(localCard);
+  const dr = cardProgressRank(diskCard);
+  const winner = (dr.ts > lr.ts || (dr.ts === lr.ts && dr.reps > lr.reps)) ? diskCard : localCard;
+  const loser = winner === diskCard ? localCard : diskCard;
+  const merged = structuredClone(winner);
+  if (!merged.note && loser.note) merged.note = loser.note;
+  if (!merged.audioClip && loser.audioClip) merged.audioClip = structuredClone(loser.audioClip);
+  if (!merged.context && loser.context) merged.context = loser.context;
+  const encA = Array.isArray(winner.encounters) ? winner.encounters : [];
+  const encB = Array.isArray(loser.encounters) ? loser.encounters : [];
+  if (encA.length || encB.length) {
+    const seen = new Set();
+    const out = [];
+    for (const e of [...encA, ...encB]) {
+      const k = typeof e === 'string' ? e : `${e?.sentence || ''}|${e?.source || ''}`;
+      if (!k || seen.has(k)) continue;
+      seen.add(k);
+      out.push(structuredClone(e));
+      if (out.length >= 12) break;
+    }
+    merged.encounters = out;
+  }
+  return merged;
+}
+
+/**
+ * 方案 2：Mac + iPad 多端 iCloud data.json 三方字段级智能冲突合并
+ * - 保留两端各自新增的生词与错题
+ * - 尊重单端明确删除（基线存在、一端删除、对端未改）
+ * - 同一词条双端均修改时，按更新时间戳/复习次数取新并无损合并笔记、例句遭遇与原声片段
+ * - 设置项逐字段对比基线，保留两端各自改过的不同开关
+ */
+function mergePersistedData(baseData, localDraft, diskData) {
+  const base = initialData(baseData || {});
+  const local = initialData(localDraft || {});
+  const disk = initialData(diskData || {});
+
+  // 1. Settings 3-way merge
+  const mergedSettings = { ...disk.settings };
+  const allSettingKeys = new Set([
+    ...Object.keys(base.settings || {}),
+    ...Object.keys(local.settings || {}),
+    ...Object.keys(disk.settings || {}),
+  ]);
+  for (const key of allSettingKeys) {
+    const baseStr = JSON.stringify(base.settings?.[key]);
+    const localStr = JSON.stringify(local.settings?.[key]);
+    const diskStr = JSON.stringify(disk.settings?.[key]);
+    if (localStr !== baseStr) {
+      mergedSettings[key] = structuredClone(local.settings[key]);
+    } else if (diskStr !== baseStr) {
+      mergedSettings[key] = structuredClone(disk.settings[key]);
+    }
+  }
+
+  // 2. Cards 3-way merge by id (with duplicate term/translation dedup for concurrent adds)
+  const baseCards = new Map(base.cards.map(c => [c.id, c]));
+  const localCards = new Map(local.cards.map(c => [c.id, c]));
+  const diskCards = new Map(disk.cards.map(c => [c.id, c]));
+  const mergedCardList = [];
+  const seenCardIds = new Set();
+  const seenDupKeys = new Map();
+
+  const pushMergedCard = card => {
+    if (!card || !card.id || seenCardIds.has(card.id)) return;
+    const dk = duplicateKey(card);
+    if (seenDupKeys.has(dk)) {
+      const idx = seenDupKeys.get(dk);
+      mergedCardList[idx] = mergeTwoCards(mergedCardList[idx], card);
+      seenCardIds.add(card.id);
+      return;
+    }
+    seenDupKeys.set(dk, mergedCardList.length);
+    seenCardIds.add(card.id);
+    mergedCardList.push(structuredClone(card));
+  };
+
+  for (const lc of local.cards) {
+    const dc = diskCards.get(lc.id);
+    const bc = baseCards.get(lc.id);
+    if (dc) {
+      const lChanged = !bc || JSON.stringify(lc) !== JSON.stringify(bc);
+      const dChanged = !bc || JSON.stringify(dc) !== JSON.stringify(bc);
+      if (lChanged && dChanged) pushMergedCard(mergeTwoCards(lc, dc));
+      else if (dChanged) pushMergedCard(dc);
+      else pushMergedCard(lc);
+    } else if (bc) {
+      // Existed in base, removed on disk: keep only if modified locally
+      if (JSON.stringify(lc) !== JSON.stringify(bc)) pushMergedCard(lc);
+    } else {
+      pushMergedCard(lc);
+    }
+  }
+  for (const dc of disk.cards) {
+    if (seenCardIds.has(dc.id) || localCards.has(dc.id)) continue;
+    const bc = baseCards.get(dc.id);
+    if (bc) {
+      // Existed in base, deleted locally: honor deletion unless modified on disk
+      if (JSON.stringify(dc) !== JSON.stringify(bc)) pushMergedCard(dc);
+    } else {
+      // Newly added on other device
+      pushMergedCard(dc);
+    }
+  }
+
+  // 3. Mistakes 3-way merge by id
+  const baseMistakes = new Map(base.mistakes.map(m => [m.id, m]));
+  const localMistakes = new Map(local.mistakes.map(m => [m.id, m]));
+  const diskMistakes = new Map(disk.mistakes.map(m => [m.id, m]));
+  const mergedMistakes = [];
+  const seenMistakeIds = new Set();
+
+  for (const lm of local.mistakes) {
+    const dm = diskMistakes.get(lm.id);
+    const bm = baseMistakes.get(lm.id);
+    if (dm) {
+      const lTs = Date.parse(lm.updatedAt || lm.createdAt || '') || 0;
+      const dTs = Date.parse(dm.updatedAt || dm.createdAt || '') || 0;
+      const picked = dTs > lTs ? dm : lm;
+      mergedMistakes.push({
+        ...structuredClone(picked),
+        wrongCount: Math.max(Number(lm.wrongCount) || 0, Number(dm.wrongCount) || 0),
+      });
+      seenMistakeIds.add(lm.id);
+    } else if (!bm || JSON.stringify(lm) !== JSON.stringify(bm)) {
+      mergedMistakes.push(structuredClone(lm));
+      seenMistakeIds.add(lm.id);
+    }
+  }
+  for (const dm of disk.mistakes) {
+    if (seenMistakeIds.has(dm.id) || localMistakes.has(dm.id)) continue;
+    const bm = baseMistakes.get(dm.id);
+    if (!bm || JSON.stringify(dm) !== JSON.stringify(bm)) {
+      mergedMistakes.push(structuredClone(dm));
+      seenMistakeIds.add(dm.id);
+    }
+  }
+
+  // 4. Question translations union
+  const mergedQt = {
+    ...(disk.questionTranslations || {}),
+    ...(local.questionTranslations || {}),
+  };
+
+  return initialData({
+    version: 1,
+    settings: mergedSettings,
+    cards: mergedCardList,
+    mistakes: mergedMistakes,
+    questionTranslations: mergedQt,
+  });
 }
 
 function duplicateKey(card) {
@@ -896,7 +1108,8 @@ function parseCustomDictionaryText(rawText) {
         }
       }
       if (count > 0) return { entries, count, format };
-    } catch {
+    } catch (err) {
+      ciyuDiagLog('core:parseCustomDictJson', err);
       // Fallback to text parsers below
     }
   }
@@ -971,7 +1184,7 @@ function clozeSentence(card, options = {}) {
   pushCandidate(card?.context, '初遇原句', true);
   // 跨笔记多语境遇词轨迹（Adelman et al. 2006 语境多样性效应）：优先轮换用户在 Vault 多篇真实笔记里遇见的原句
   for (const enc of normalizeCardEncounters(card?.encounters)) {
-    const noteTitle = enc.source ? enc.source.split('/').pop().replace(/\.md$/iu, '') : '';
+    const noteTitle = enc.source ? (enc.source.split('/').pop() || '').replace(/\.md$/iu, '') : '';
     pushCandidate(enc.sentence, noteTitle ? `笔记 · ${noteTitle}` : '库内新语境', false);
   }
   for (const line of (card?.examples || [])) {
@@ -1033,7 +1246,7 @@ function wordBlockId(term) {
     .slice(0, 42);
   if (base) return `ciyu-${base}`;
   let hash = 0;
-  for (const ch of String(term || '')) hash = ((hash << 5) - hash + ch.codePointAt(0)) | 0;
+  for (const ch of String(term || '')) hash = ((hash << 5) - hash + (ch.codePointAt(0) ?? 0)) | 0;
   return `ciyu-w${Math.abs(hash).toString(36)}`;
 }
 
@@ -1565,6 +1778,10 @@ function splitPhysicalRecords(rawText) {
   return rows;
 }
 
+/**
+ * @param {unknown} rawBack
+ * @returns {Record<string, any> & { meaningZh: string }}
+ */
 function parseAnkiBackDetails(rawBack) {
   const rawLines = String(rawBack || '')
     .replace(/<br\s*\/?>/giu, '\n')
@@ -1572,6 +1789,7 @@ function parseAnkiBackDetails(rawBack) {
     .map(l => l.trim())
     .filter(Boolean);
   const labelToField = Object.fromEntries(Object.entries(FIELD_LABELS).map(([k, v]) => [v, k]));
+  /** @type {Record<string, any>} */
   const extra = {};
   const meaningLines = [];
 
@@ -1751,7 +1969,13 @@ function extractMarkdownVocabEntries(content, filePath = '') {
         !NON_VOCAB_HEADING_RE.test(term) &&
         !term.includes('·')
       ) {
-        current = { term, meaningZh: '', details: {}, hasMeta: false };
+        current = {
+          term,
+          meaningZh: '',
+          details: /** @type {Record<string, any>} */ ({}),
+          hasMeta: false,
+          lastListField: '',
+        };
         rawCandidates.push(current);
       } else {
         current = null;
@@ -1951,6 +2175,10 @@ const BREAKDOWN_STOPWORDS = new Set([
   'the','and','that','this','with','from','have','were','been','will','would','could','should','about','there','their','which','while','where','when','what','they','them','these','those','into','over','after','before','under','between','through','during','without','within','against','because','although','though','since','until','unless','however','therefore','moreover','furthermore','people','other','more','most','some','many','much','very','also','just','only','even','still','than','then','such','both','each','every','does','doing','done','make','made','take','took','give','gave','find','found','come','came','know','knew','think','thought','become','became','being','having','using','often','always','never','sometimes','around','about','above','below','across','along','among','around','behind','beside','beyond','toward','towards','whether','rather','quite','really','actually','simply','already','almost','enough','either','neither','whose','whom','itself','himself','herself','themselves','ourselves','yourself',
 ]);
 
+/**
+ * @param {string} sentence
+ * @param {((word: string) => any) | null} [lookupWordSyncFn]
+ */
 function analyzeSentenceBreakdownOffline(sentence, lookupWordSyncFn = null) {
   const text = clean(sentence, 1200);
   if (!text) {
@@ -2072,8 +2300,8 @@ function gradeExamWritingOffline({ kind = 'writing', draftText = '', referenceTe
   if (/\bi\s+/u.test(text)) {
     issues.push({ original: '小写孤立 i', fix: '改为大写 I', reason: '第一人称主格代词必须大写' });
   }
-  if (/\b(very good|very bad|very important|a lot of|more and more)\b/iu.test(text)) {
-    const m = text.match(/\b(very good|very bad|very important|a lot of|more and more)\b/iu);
+  const weakPhraseMatch = text.match(/\b(very good|very bad|very important|a lot of|more and more)\b/iu);
+  if (weakPhraseMatch) {
     const map = {
       'very good': 'remarkable / beneficial / compelling',
       'very bad': 'detrimental / adverse / counterproductive',
@@ -2081,9 +2309,9 @@ function gradeExamWritingOffline({ kind = 'writing', draftText = '', referenceTe
       'a lot of': 'a host of / a multitude of / abundant',
       'more and more': 'an increasing number of / increasingly',
     };
-    const key = m[1].toLowerCase();
+    const key = weakPhraseMatch[1].toLowerCase();
     upgrades.push({
-      original: m[1],
+      original: weakPhraseMatch[1],
       upgraded: map[key] || '更正式的学术表达',
       note: '替换口语化高频词，立刻提升词汇档位',
     });
@@ -2184,6 +2412,70 @@ function computeVocabMilestone(cards = []) {
     currentTier,
     nextTier,
     pct,
+  };
+}
+
+function computeRetentionTrend30d(cards, windowDays = 14) {
+  const safeDays = Math.max(7, Math.min(30, Number(windowDays) || 14));
+  const list = Array.isArray(cards) ? cards : [];
+  const todayMid = new Date();
+  todayMid.setHours(12, 0, 0, 0);
+
+  const buckets = new Map();
+  const points = [];
+  for (let i = safeDays - 1; i >= 0; i--) {
+    const d = new Date(todayMid.getTime() - i * 86_400_000);
+    const iso = localDay(d);
+    const pt = {
+      date: iso,
+      label: `${d.getMonth() + 1}/${d.getDate()}`,
+      reviewed: 0,
+      passed: 0,
+      retentionPct: /** @type {number | null} */ (null),
+    };
+    buckets.set(iso, pt);
+    points.push(pt);
+  }
+
+  let totalReviews = 0;
+  let totalPassed = 0;
+  let currentMastered = 0;
+  for (const card of list) {
+    const interval = Number(card?.intervalDays || 0);
+    const stability = Number(card?.fsrs?.stability || 0);
+    if (interval >= 7 || stability >= 7 || Number(card?.repetitions || 0) >= 3) {
+      currentMastered++;
+    }
+    for (const r of (card?.reviews || [])) {
+      const at = Number(r?.at || 0);
+      if (!at) continue;
+      const iso = localDay(new Date(at));
+      const pt = buckets.get(iso);
+      if (!pt) continue;
+      pt.reviewed++;
+      totalReviews++;
+      if (r.grade === 'good' || r.grade === 'easy') {
+        pt.passed++;
+        totalPassed++;
+      }
+    }
+  }
+
+  let activeDaysCount = 0;
+  for (const pt of points) {
+    if (pt.reviewed > 0) {
+      activeDaysCount++;
+      pt.retentionPct = Math.round((pt.passed / pt.reviewed) * 100);
+    }
+  }
+
+  return {
+    windowDays: safeDays,
+    points,
+    avgRetentionPct: totalReviews > 0 ? Math.round((totalPassed / totalReviews) * 100) : 0,
+    activeDaysCount,
+    totalReviews,
+    currentMastered,
   };
 }
 
@@ -2308,6 +2600,7 @@ function computeWeeklyInsightReport(data) {
     streakDays,
     examAttemptsCount,
     milestone: computeVocabMilestone(cards),
+    trend30d: computeRetentionTrend30d(cards, 14),
     weakestSection,
     stubbornWords: stubbornCandidates,
   };

@@ -1,5 +1,12 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import {
+  consumeEscapeEvent,
+  hasBlockingOverlay,
+  isEditableTarget,
+  isFocusInScope,
+  isImeComposing,
+} from '../keyboard';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
@@ -765,24 +772,17 @@ export function createMistakeBookView(
   }
 
   const onRetestKeydown = (e: KeyboardEvent) => {
-    if (!retestActive || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!retestActive || isImeComposing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (!root.isConnected || root.hidden) return;
     const rect = root.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
-    if (
-      activeEl &&
-      (activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.tagName === 'SELECT' ||
-        activeEl.isContentEditable)
-    ) {
-      return;
-    }
+    const doc = root.ownerDocument;
+    if (hasBlockingOverlay(doc)) return;
+    const activeEl = doc?.activeElement as HTMLElement | null;
+    if (isEditableTarget(activeEl)) return;
+    if (!isFocusInScope(root, activeEl, { allowBodyFallback: true, allowPeerCiyu: true })) return;
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      e.stopImmediatePropagation();
+      consumeEscapeEvent(e);
       retestActive = false;
       retestPickedKey = null;
       render();

@@ -3,6 +3,13 @@ import { parseCountabilityLine } from './CountabilityPopover';
 import { speechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createIcon } from '../icons';
+import {
+  hasBlockingOverlay,
+  isEditableTarget,
+  isFocusInScope,
+  isImeComposing,
+} from '../keyboard';
+import { buildRetentionTrendCard } from './RetentionTrendCard';
 import type {
   ReviewForecastDay,
   ReviewMode,
@@ -339,6 +346,10 @@ export function createReviewView(
         card.appendChild(msBox);
       }
 
+      if (props.trend30d && props.trend30d.totalReviews > 0) {
+        card.appendChild(buildRetentionTrendCard(props.trend30d, true));
+      }
+
       if (distTotal > 0) {
         const distBar = el('div', 'ciyu-rating-dist-bar');
         for (const item of items) {
@@ -495,6 +506,10 @@ export function createReviewView(
       .filter(Boolean)
       .join(' ');
     const flashcard = el('article', flashcardCls);
+    flashcard.setAttribute(
+      'aria-label',
+      props.revealed ? `复习卡片：${cardData.word}，已揭晓释义` : `复习卡片：${cardData.word}，按空格或点击揭晓释义`
+    );
     if (!props.revealed && props.mode !== 'spell') {
       flashcard.addEventListener('click', (e) => {
         const target = e.target as HTMLElement | null;
@@ -1165,26 +1180,24 @@ export function createReviewView(
 
   // 键盘快捷复习：Space/Enter 揭晓释义，1–4 快速评分，R 重听发音，E 原地编辑，Z/⌘Z 撤销上次评分
   const onReviewKeydown = (e: KeyboardEvent) => {
-    if (e.altKey) return;
+    if (isImeComposing(e) || e.altKey) return;
     if (!root.isConnected || root.hidden) return;
     const rect = root.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
-    if (
-      activeEl &&
-      (activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.tagName === 'SELECT' ||
-        activeEl.isContentEditable)
-    ) {
-      return;
-    }
+    const doc = root.ownerDocument;
+    if (hasBlockingOverlay(doc)) return;
+    const activeEl = doc?.activeElement as HTMLElement | null;
+    if (isEditableTarget(activeEl)) return;
+    const inReviewSelf = Boolean(activeEl && root.contains(activeEl));
+    if (!isFocusInScope(root, activeEl, { allowBodyFallback: true, allowPeerCiyu: true })) return;
     if (
       (e.key === 'z' || e.key === 'Z') &&
       !e.shiftKey &&
       props.canUndoLastRating &&
       callbacks.onUndoLastRating
     ) {
+      // ⌘Z / Ctrl+Z 仅当焦点确实在复习视图内才拦截，避免劫持左侧 Obsidian 笔记/PDF 的撤销
+      if ((e.metaKey || e.ctrlKey) && !inReviewSelf) return;
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();

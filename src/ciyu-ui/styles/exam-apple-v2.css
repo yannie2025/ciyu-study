@@ -984,7 +984,7 @@
   border-radius: 999px;
   border: 1px solid rgba(118, 118, 128, 0.16);
   background: rgba(118, 118, 128, 0.06);
-  color: var(--ciyu-text-muted);
+  color: var(--ciyu-text-secondary);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
@@ -1051,7 +1051,7 @@
 .ciyu-ui .ciyu-cause-diag-label {
   font-size: 11.5px;
   font-weight: 600;
-  color: var(--ciyu-text-muted);
+  color: var(--ciyu-text-secondary);
   margin-right: 2px;
 }
 
@@ -1094,7 +1094,7 @@
   border-radius: 999px;
   border: 1px solid rgba(118, 118, 128, 0.16);
   background: transparent;
-  color: var(--ciyu-text-muted);
+  color: var(--ciyu-text-secondary);
   font-size: 11px;
   cursor: pointer;
 }
@@ -1110,7 +1110,7 @@
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
-  color: var(--ciyu-text-muted);
+  color: var(--ciyu-text-secondary);
   background: rgba(118, 118, 128, 0.09);
 }
 
@@ -1701,7 +1701,7 @@
 }
 
 .ciyu-ui .ciyu-rm-dot.is-green {
-  background: var(--ciyu-ok, #30d158);
+  background: var(--ciyu-success, #30d158);
   box-shadow: 0 0 10px rgba(48, 209, 88, 0.68);
 }
 
@@ -3393,7 +3393,7 @@
 }
 
 .ciyu-ui .ciyu-pc-foot-stat--warn {
-  color: var(--ciyu-warn, #ff9f0a);
+  color: var(--ciyu-warning, #ff9f0a);
   font-weight: 600;
 }
 
@@ -3652,7 +3652,7 @@
 .ciyu-ui .ciyu-bank-empty-search {
   padding: 20px 14px;
   text-align: center;
-  font-size: var(--ciyu-fs-meta);
+  font-size: var(--ciyu-text-sm);
   color: var(--ciyu-text-secondary);
   border-radius: var(--ciyu-radius-lg);
 }

@@ -1,5 +1,6 @@
 import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
+import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
   ExamModalCallbacks,
@@ -46,8 +47,7 @@ export function createExamDownloadImportModal(
   const onDocumentKeyDown = (e: KeyboardEvent) => {
     if (!props.open) return;
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
+      consumeEscapeEvent(e);
       closeModal();
       return;
     }
@@ -60,19 +60,29 @@ export function createExamDownloadImportModal(
       if (focusables.length === 0) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (!dialog.contains(document.activeElement)) {
+      const curDoc = resolveTargetDocument(backdrop);
+      if (!dialog.contains(curDoc.activeElement)) {
         e.preventDefault();
         first.focus();
-      } else if (e.shiftKey && document.activeElement === first) {
+      } else if (e.shiftKey && curDoc.activeElement === first) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && curDoc.activeElement === last) {
         e.preventDefault();
         first.focus();
       }
     }
   };
-  document.addEventListener('keydown', onDocumentKeyDown, true);
+  let boundDoc = resolveTargetDocument(backdrop);
+  const syncDocListener = () => {
+    const nextDoc = resolveTargetDocument(backdrop);
+    if (nextDoc !== boundDoc) {
+      boundDoc.removeEventListener('keydown', onDocumentKeyDown, true);
+      boundDoc = nextDoc;
+      boundDoc.addEventListener('keydown', onDocumentKeyDown, true);
+    }
+  };
+  boundDoc.addEventListener('keydown', onDocumentKeyDown, true);
 
   function createDestinationField(): HTMLElement {
     const wrap = el('div', 'ciyu-field');
@@ -609,13 +619,14 @@ export function createExamDownloadImportModal(
   return {
     element: backdrop,
     update(nextProps) {
+      syncDocListener();
       props = nextProps;
       render();
     },
     destroy() {
       tabLensHandle?.destroy?.();
       tabLensHandle = null;
-      document.removeEventListener('keydown', onDocumentKeyDown, true);
+      boundDoc.removeEventListener('keydown', onDocumentKeyDown, true);
       backdrop.remove();
     },
   };

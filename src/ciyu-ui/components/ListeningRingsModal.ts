@@ -1,5 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { showCiyuToast } from '../toast';
 import {
   computeListeningScoreSummary,
@@ -240,13 +241,18 @@ function drawChronometerRings(
  * - 外圈 120 刻度精密表盘 + 3 道 OLED 锥形自发光同心环（Section C / A / B）
  * - 60fps 错峰扫圆、数字顺滑递增、25 根按官方权重区分高低的交互声谱柱（支持点击直接标错并实时重扫三环）
  */
+let activeRingsModalClose: (() => void) | null = null;
+
 export function openListeningRingsModal(options: ListeningRingsModalOptions): () => void {
   let level: ListeningExamLevel = options.initialLevel ?? 'cet6';
   const wrongSet = options.wrongSet;
   const uncertainSet = options.uncertainSet ?? new Set<number>();
+  const targetDoc = resolveTargetDocument();
 
-  // 防止重复叠开多个三环弹层
-  document.querySelectorAll('.ciyu-rings-modal-backdrop').forEach((n) => n.remove());
+  // 防止重复叠开多个三环弹层：先通过旧实例的 closeModal 完整注销 keydown 与 rAF，零泄漏
+  activeRingsModalClose?.();
+  activeRingsModalClose = null;
+  targetDoc.querySelectorAll('.ciyu-rings-modal-backdrop').forEach((n) => n.remove());
 
   const backdrop = el('div', 'ciyu-ui ciyu-rings-modal-backdrop');
   backdrop.setAttribute('role', 'dialog');
@@ -331,7 +337,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   foot.append(barRow, metaRow);
 
   card.append(topBar, split, foot);
-  document.body.appendChild(backdrop);
+  targetDoc.body.appendChild(backdrop);
 
   // 动画状态
   let rafId = 0;
@@ -574,11 +580,12 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   function closeModal(): void {
     if (closed) return;
     closed = true;
+    if (activeRingsModalClose === closeModal) activeRingsModalClose = null;
     if (rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    document.removeEventListener('keydown', onKeyDown, true);
+    targetDoc.removeEventListener('keydown', onKeyDown, true);
     backdrop.classList.remove('is-open');
     backdrop.classList.add('is-closing');
     window.setTimeout(() => {
@@ -586,15 +593,15 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
     }, 220);
     options.onClose?.();
   }
+  activeRingsModalClose = closeModal;
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
+      consumeEscapeEvent(e);
       closeModal();
     }
   };
-  document.addEventListener('keydown', onKeyDown, true);
+  targetDoc.addEventListener('keydown', onKeyDown, true);
 
   backdrop.addEventListener('mousedown', (e) => {
     if (e.target === backdrop) closeModal();

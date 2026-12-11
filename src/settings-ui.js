@@ -139,6 +139,8 @@ class ModelSettings {
       speechEngine: settings.speechEngine || 'human',
       speechAccent: settings.speechAccent || 'us',
       autoSpeakOnLookup: Boolean(settings.autoSpeakOnLookup),
+      hideExamTab: Boolean(settings.hideExamTab),
+      diagLogCount: typeof getCiyuDiagnostics === 'function' ? getCiyuDiagnostics().length : 0,
       reviewScheduler: settings.reviewScheduler === 'classic' ? 'classic' : 'fsrs',
       fsrsDesiredRetention: Number(settings.fsrsDesiredRetention) || FSRS_DEFAULT_RETENTION,
       examTargetDate: clean(settings.examTargetDate || '', 20),
@@ -911,6 +913,20 @@ class ModelSettings {
       onSpeechEngineChange: launch(engine => this.save('speechEngine', engine === 'system' ? 'system' : 'human')),
       onSpeechAccentChange: launch(accent => this.save('speechAccent', accent === 'uk' ? 'uk' : 'us')),
       onAutoSpeakOnLookupChange: launch(enabled => this.save('autoSpeakOnLookup', Boolean(enabled))),
+      onHideExamTabChange: launch(hidden => this.save('hideExamTab', Boolean(hidden), ['lookup'])),
+      onCopyDiagLog: launch(async () => {
+        const list = typeof getCiyuDiagnostics === 'function' ? getCiyuDiagnostics() : [];
+        const text = list.length
+          ? list.map(item => `[${item.ts}] (${item.scope}) ${item.message}`).join('\n')
+          : '词屿诊断日志为空（近期运行零异常）。';
+        const nav = typeof navigator !== 'undefined' ? navigator : null;
+        if (nav?.clipboard?.writeText) {
+          await nav.clipboard.writeText(text);
+          new Notice(list.length ? `已复制最近 ${list.length} 条诊断日志。` : '近期运行零异常，已复制状态摘要。', 2600);
+        } else {
+          new Notice(`当前共有 ${list.length} 条诊断记录。`, 2600);
+        }
+      }),
       onReviewSchedulerChange: launch(mode => this.save('reviewScheduler', mode === 'classic' ? 'classic' : 'fsrs', ['review'])),
       onFsrsRetentionChange: launch(val => {
         const clamped = Math.min(0.95, Math.max(0.8, Number(val) || 0.9));
@@ -1211,9 +1227,18 @@ class OllamaInstallModal extends CiyuModal {
       '-o', tmpZip,
       'https://ollama.com/download/Ollama-darwin.zip',
     ]);
+    this.closed = false;
     this.activeChild = child;
 
-    const progressTimer = setInterval(() => {
+    const clearProgress = () => {
+      if (this.progressTimer) {
+        clearInterval(this.progressTimer);
+        this.progressTimer = null;
+      }
+    };
+    clearProgress();
+    this.progressTimer = setInterval(() => {
+      if (this.closed) { clearProgress(); return; }
       try {
         if (fs.existsSync(tmpZip)) {
           const mb = (fs.statSync(tmpZip).size / (1024 * 1024)).toFixed(1);
@@ -1222,9 +1247,23 @@ class OllamaInstallModal extends CiyuModal {
       } catch {}
     }, 600);
 
-    child.on('close', code => {
-      clearInterval(progressTimer);
+    child.on('error', err => {
+      clearProgress();
       this.activeChild = null;
+      this.installing = false;
+      if (this.closed) return;
+      autoBtn.disabled = false;
+      autoBtn.setText('重试自动安装');
+      statusEl.setText(`自动下载启动失败：${err?.message || '未知错误'}`);
+    });
+
+    child.on('close', code => {
+      clearProgress();
+      this.activeChild = null;
+      if (this.closed) {
+        this.installing = false;
+        return;
+      }
       if (code !== 0) {
         this.installing = false;
         autoBtn.disabled = false;
@@ -1239,6 +1278,10 @@ class OllamaInstallModal extends CiyuModal {
 
       execFile('/usr/bin/ditto', ['-xk', tmpZip, tmpDir], err => {
         try { fs.rmSync(tmpZip, { force: true }); } catch {}
+        if (this.closed) {
+          this.installing = false;
+          return;
+        }
         if (err) {
           this.installing = false;
           autoBtn.disabled = false;
@@ -1269,7 +1312,9 @@ class OllamaInstallModal extends CiyuModal {
         statusEl.setText('安装完成！正在启动 Ollama 并自动连接词屿…');
         execFile('/usr/bin/open', ['-a', targetApp], () => {});
         const poll = async attempt => {
+          if (this.closed) { this.installing = false; return; }
           await this.modelUi.check();
+          if (this.closed) { this.installing = false; return; }
           if (this.modelUi.connectionStatus === 'connected') {
             this.installing = false;
             new Notice('Ollama 已自动装好并连接成功！', 4000);
@@ -1277,7 +1322,7 @@ class OllamaInstallModal extends CiyuModal {
             return;
           }
           if (attempt < 6) {
-            setTimeout(() => void poll(attempt + 1), 2000);
+            this.pollTimer = setTimeout(() => void poll(attempt + 1), 2000);
           } else {
             this.installing = false;
             autoBtn.disabled = false;
@@ -1285,12 +1330,21 @@ class OllamaInstallModal extends CiyuModal {
             statusEl.setText('Ollama 已启动，若系统弹出安全提示请点「打开」，随后点右侧「立即检测连接」。');
           }
         };
-        setTimeout(() => void poll(1), 2200);
+        this.pollTimer = setTimeout(() => void poll(1), 2200);
       });
     });
   }
 
   onClose() {
+    this.closed = true;
+    if (this.progressTimer) {
+      clearInterval(this.progressTimer);
+      this.progressTimer = null;
+    }
+    if (this.pollTimer) {
+      clearTimeout(this.pollTimer);
+      this.pollTimer = null;
+    }
     if (this.activeChild) {
       try { this.activeChild.kill(); } catch {}
       this.activeChild = null;

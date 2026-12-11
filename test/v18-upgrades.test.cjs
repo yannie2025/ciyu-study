@@ -243,27 +243,28 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.1.5 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.1.10 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.1.5');
-  assert.equal(pkg.version, '2.1.5');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.1.5');
+  assert.equal(manifest.version, '2.1.10');
+  assert.equal(pkg.version, '2.1.10');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.1.10');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
     '1.9.0', '1.9.1', '1.9.2', '1.9.3', '1.9.4', '1.9.5', '1.9.6', '1.9.7', '1.9.8', '1.9.9', '1.9.10',
     '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8', '2.0.9', '2.0.10',
     '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4', '2.1.5',
+    '2.1.6', '2.1.7', '2.1.8', '2.1.9', '2.1.10',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.1.5');
+  assert.equal(parsed[0].version, '2.1.10');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -282,6 +283,41 @@ test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zer
   assert.ok(css.includes('Segoe UI Variable Text'), 'Windows 11 ClearType font stack must be present');
   assert.ok(css.includes('.mod-windows .ciyu-ui'), 'Windows/Linux ClearType & scrollbar polish must be present');
   assert.ok(css.includes('.ciyu-apple-disclosure'), 'Apple Settings disclosure panel styles must be present');
+
+  // Surgery A guard: zero undefined var(--ciyu-*) tokens & strictly unique ascending --ciyu-z-* ladder
+  const tokensCss = readFileSync(path.join(__dirname, '../src/ciyu-ui/styles/tokens.css'), 'utf8');
+  const zDefs = [...tokensCss.matchAll(/(--ciyu-z-[a-z-]+)\s*:\s*(\d+)/g)];
+  const zSeen = new Map();
+  for (const [, name, val] of zDefs) {
+    assert.ok(!zSeen.has(name), `tokens.css must not duplicate ${name}`);
+    zSeen.set(name, Number(val));
+  }
+  assert.ok(
+    zSeen.get('--ciyu-z-sticky') < zSeen.get('--ciyu-z-dock') &&
+    zSeen.get('--ciyu-z-dock') < zSeen.get('--ciyu-z-popover') &&
+    zSeen.get('--ciyu-z-popover') < zSeen.get('--ciyu-z-modal') &&
+    zSeen.get('--ciyu-z-modal') < zSeen.get('--ciyu-z-menu') &&
+    zSeen.get('--ciyu-z-menu') < zSeen.get('--ciyu-z-modal-top') &&
+    zSeen.get('--ciyu-z-modal-top') < zSeen.get('--ciyu-z-toast'),
+    'tokens.css --ciyu-z-* ladder must be strictly ascending without collisions'
+  );
+  const definedVars = new Set();
+  for (const m of css.matchAll(/(--ciyu-[a-z0-9-]+)\s*:/g)) definedVars.add(m[1]);
+  const srcRoot = path.join(__dirname, '../src');
+  const collectSrc = dir => {
+    for (const ent of require('node:fs').readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, ent.name);
+      if (ent.isDirectory()) collectSrc(p);
+      else if (/\.(ts|js|css)$/.test(ent.name)) {
+        const txt = readFileSync(p, 'utf8');
+        for (const m of txt.matchAll(/(--ciyu-[a-z0-9-]+)\s*[:'"]/g)) definedVars.add(m[1]);
+      }
+    }
+  };
+  collectSrc(srcRoot);
+  const undefVars = [...new Set([...css.matchAll(/var\(\s*(--ciyu-[a-z0-9-]+)\s*(?:,|\))/g)].map(m => m[1]))]
+    .filter(v => !definedVars.has(v));
+  assert.deepEqual(undefVars, [], `zero undefined var(--ciyu-*) tokens allowed in compiled CSS`);
 });
 
 test('psychology engines: Flow Queue Shaping, Cross-Note Encounters Cloze, and Word Wise knownSet skip', () => {
@@ -805,7 +841,7 @@ test('Final 4-Cut polish: zero regex lookbehinds across src/, onboarding & vocab
     '.ciyu-ui .ciyu-x{color:red;padding:8px}.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{color:blue}';
   assert.equal(
     optimizeMinifiedCss(shadowSample),
-    '.ciyu-ui .ciyu-x{padding:8px}.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{color:blue}'
+    '.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{padding:8px;color:blue}'
   );
   const compiledCss = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
   assert.equal(compiledCss.includes('.ciyu-action-btn'), false, 'Dead .ciyu-action-btn must be removed');
@@ -917,8 +953,8 @@ test('Daily Ergonomics + 120Hz Smooth Listening Scrubber: 1-4 reorder, Space flo
   // 3. Optional autoSpeakOnLookup (default false) across core, settings-ui, SettingsView & LookupSession
   const d0 = runtime.initialData({});
   assert.equal(d0.settings.autoSpeakOnLookup, false, 'autoSpeakOnLookup must default to false');
-  const settingsViewSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/SettingsView.ts'), 'utf8');
-  assert.ok(settingsViewSrc.includes('查词自动朗读') && settingsViewSrc.includes('onAutoSpeakOnLookupChange'), 'SettingsView must expose autoSpeakOnLookup toggle');
+  const settingsSpeechSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/settings/settings-appearance-speech.ts'), 'utf8');
+  assert.ok(settingsSpeechSrc.includes('查词自动朗读') && settingsSpeechSrc.includes('onAutoSpeakOnLookupChange'), 'SettingsView speech pane must expose autoSpeakOnLookup toggle');
   const uiSrc = readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
   assert.ok(uiSrc.includes('autoSpeakOnLookup') && uiSrc.includes('_lastAutoSpokenTerm'), 'LookupSession must auto-speak words once when enabled');
 

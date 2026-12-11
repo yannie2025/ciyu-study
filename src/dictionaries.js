@@ -93,6 +93,7 @@ const WORD_PREFIX_RULES = [
   ['co', 'co-（前缀：共同、一起）'],
 ];
 
+/** @type {Array<[string, string, (s: string) => string[]]>} */
 const WORD_SUFFIX_RULES = [
   ['osity', '-osity（名词后缀，表性质、状态）', s => [s + 'ous', s + 'ose', s]],
   ['bility', '-bility（名词后缀，表能力、可能性）', s => [s + 'ble', s]],
@@ -507,6 +508,7 @@ function dictEntryTierPenalty(rawTranslation, inExamPack) {
   return isStandardPos ? 0 : 0.25;
 }
 
+/** @type {Array<[number, string]>} */
 const WORD_META_EXAM_BITS = [
   [512, '牛津3000'],
   [1, '中考'],
@@ -690,7 +692,7 @@ class Dictionaries {
     const gzPath = `${root}/dictionaries/${id}.json.gz`;
     const jsonPath = `${root}/dictionaries/${id}.json`;
     if (typeof adapter.mkdir === 'function') {
-      try { await adapter.mkdir(`${root}/dictionaries`); } catch {}
+      try { await adapter.mkdir(`${root}/dictionaries`); } catch { /* ignore existing dir */ }
     }
     let savedGz = false;
     if (typeof adapter.writeBinary === 'function') {
@@ -737,8 +739,8 @@ class Dictionaries {
     const root = pluginDirectory(this.plugin);
     const adapter = this.plugin.app?.vault?.adapter;
     if (typeof adapter?.remove === 'function') {
-      try { await adapter.remove(`${root}/dictionaries/${id}.json.gz`); } catch {}
-      try { await adapter.remove(`${root}/dictionaries/${id}.json`); } catch {}
+      try { await adapter.remove(`${root}/dictionaries/${id}.json.gz`); } catch { /* ignore missing file */ }
+      try { await adapter.remove(`${root}/dictionaries/${id}.json`); } catch { /* ignore missing file */ }
     }
     this.loaded.delete(id);
     this.aliases.delete(id);
@@ -872,6 +874,7 @@ class Dictionaries {
             }
           } catch (err) {
             lastErr = err;
+            ciyuDiagLog(`dict:downloadMirror:${id}`, err);
           }
         }
         if (!text) {
@@ -894,7 +897,7 @@ class Dictionaries {
           if (!savedGz && typeof adapter.write === 'function') {
             await adapter.write(jsonPath, text);
           }
-        } catch {}
+        } catch (err) { ciyuDiagLog(`dict:saveDownloaded:${id}`, err); }
         progressNotice?.hide?.();
         if (typeof Notice === 'function') {
           new Notice(`已下载并启用离线词库「${packLabel}」（${Object.keys(parsed).length.toLocaleString('zh-CN')} 词）`, 3500);
@@ -938,8 +941,9 @@ class Dictionaries {
         const entries = await this.load(id);
         if (Object.hasOwn(entries, key)) return this.lookupResult(pack, entries[key], term, context);
         packs.push({ pack, entries });
-      } catch {
+      } catch (err) {
         // A missing pack should not disable the other dictionaries.
+        ciyuDiagLog(`dict:find:${id}`, err);
       }
     }
     for (const { pack, entries } of packs) {
@@ -980,7 +984,7 @@ class Dictionaries {
         if (!entries || typeof entries !== 'object') continue;
         if (Object.hasOwn(entries, key)) return this.lookupResult(pack, entries[key], term, context);
         fallbackPacks.push({ pack, entries });
-      } catch {}
+      } catch (err) { ciyuDiagLog(`dict:findAnyPack:${pack.id}`, err); }
     }
     for (const { pack, entries } of fallbackPacks) {
       const base = /^[a-z'-]+$/u.test(key) && this.formAliases(pack.id, entries).get(key);
@@ -1012,7 +1016,7 @@ class Dictionaries {
       try {
         const entries = await this.loadLocalOnly(pack.id);
         if (entries && typeof entries === 'object') loadedPacks.push({ id: pack.id, entries });
-      } catch {}
+      } catch (err) { ciyuDiagLog(`dict:loadLocalPacks:${pack.id}`, err); }
     }
     if (!loadedPacks.length) return { roots: [], derivatives: [] };
 
@@ -1158,7 +1162,9 @@ class Dictionaries {
             for (const w of Object.keys(entries)) examWords.add(w);
           }
         }
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog(`dict:suggestIndex:${id}`, err);
+      }
     }
 
     for (const { entries } of loadedEntries) {
@@ -1198,7 +1204,7 @@ class Dictionaries {
    * 离线模糊拼写纠错 + 前缀联想（「猜你可能想搜」）
    * @param {string} term
    * @param {{ mode?: 'live' | 'correction', limit?: number }} options
-   * @returns {Promise<{ kind: 'prefix' | 'correction', items: Array<{ word: string, phonetic?: string, meaningZh?: string, matchKind: 'exact' | 'prefix' | 'correction' }> }>}
+   * @returns {Promise<{ kind: 'prefix' | 'correction', bestDist?: number, items: Array<{ word: string, phonetic?: string, meaningZh?: string, matchKind: 'exact' | 'prefix' | 'correction' }> }>}
    */
   async suggest(term, options = {}) {
     const mode = options.mode || 'correction';
@@ -1216,6 +1222,7 @@ class Dictionaries {
 
     // 1. 实时输入模式：先做二分前缀联想（毫秒级）
     if (mode === 'live' && !key.includes(' ')) {
+      /** @type {Array<{ item: any, matchKind: 'exact' | 'prefix', score: number }>} */
       const prefixHits = [];
       let lo = 0;
       let hi = index.items.length;
@@ -1617,7 +1624,8 @@ class Dictionaries {
         charToPinyin,
         overrides: data.p && typeof data.p === 'object' ? data.p : {},
       };
-    }).catch(() => {
+    }).catch(err => {
+      ciyuDiagLog('dict:pinyinMapLoad', err);
       this._pinyinMapPromise = null;
       return null;
     });
@@ -1869,7 +1877,8 @@ class Dictionaries {
     };
     this._wordNetCorePromise = loadRaw().then(data => {
       return data && typeof data === 'object' ? data : null;
-    }).catch(() => {
+    }).catch(err => {
+      ciyuDiagLog('dict:wordNetCoreLoad', err);
       this._wordNetCorePromise = null;
       return null;
     });
@@ -1880,6 +1889,8 @@ class Dictionaries {
    * 离线构建四象限发散词网（近义辨析 / 反义对照 / 同源词族 / 形近·联想）：
    * Tier 1: 内置四六级+考研高频近反义词网（wordnet-core.json.gz，0ms 秒弹）
    * Tier 2: 未收录词自动走 ECDICT 中文反查近义 + 构词否定反义 + 词族 + 形近易混词
+   * @param {string} term
+   * @param {any} [entry]
    */
   async buildWordMindMap(term, entry = null) {
     const key = dictionaryKey(term);
@@ -2034,7 +2045,10 @@ class Dictionaries {
 
     // 3. 同源词族 (fam): 复用离线 ECDICT 构词分析 + 条目已有派生词
     let famCount = 0;
-    const family = await this.analyzeWordFamily(key).catch(() => ({ roots: [], derivatives: [] }));
+    const family = await this.analyzeWordFamily(key).catch(err => {
+      ciyuDiagLog(`dict:mindMapWordFamily:${key}`, err);
+      return { roots: [], derivatives: [] };
+    });
     const famRawList = [
       ...(Array.isArray(entry?.derivatives) ? entry.derivatives : []),
       ...(family?.derivatives || []),
@@ -2087,7 +2101,9 @@ class Dictionaries {
             assocCount++;
           }
         }
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog(`dict:mindMapConfusables:${key}`, err);
+      }
     }
 
     // 补充高频搭配或外围近义延伸
@@ -2590,9 +2606,7 @@ const CURATED_NOUN_COUNTABILITY = {
     ['un', '风格品味、格调（泛指）', 'in style / sense of style', 'She has a natural sense of style.'],
     ['cn', '某一种具体样式、文体', 'learning styles / architectural styles', 'Everyone develops their own writing style.'],
   ]],
-  change_placeholder: null,
 };
-delete CURATED_NOUN_COUNTABILITY.change_placeholder;
 
 // 经典四六级 / 考研高频「纯不可数名词 (un)」避坑词库：[中文核心义, 量词/易错避坑提示, 地道例句]
 const CURATED_UNCOUNTABLE_NOUNS = {
@@ -2884,7 +2898,9 @@ async function analyzeNounCountabilityOffline(store, entry, sourceSentence = '')
         break;
       }
     }
-  } catch {}
+  } catch (err) {
+    ciyuDiagLog(`dict:countabilityPacks:${key}`, err);
+  }
 
   const rawTrans = Array.isArray(dictRaw) ? String(dictRaw[1] || '') : '';
   const rawExchange = Array.isArray(dictRaw) && dictRaw[2] && typeof dictRaw[2] === 'object' ? dictRaw[2] : null;

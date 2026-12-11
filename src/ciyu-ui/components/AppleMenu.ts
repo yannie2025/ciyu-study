@@ -185,7 +185,9 @@ export function toggleAppleMenu(
   };
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
+      e.preventDefault();
       e.stopPropagation();
+      e.stopImmediatePropagation();
       closeActiveAppleMenu();
       anchor.focus();
     }

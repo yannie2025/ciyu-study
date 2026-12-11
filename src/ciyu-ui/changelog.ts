@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.1.5';
+export const CIYU_VERSION = '2.1.10';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,57 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.1.10',
+    date: '2026-12-11',
+    title: '全站按键治理中心与多窗口生命周期收口 ⌨️🛡️',
+    highlights: [
+      '【统一键盘治理中心】新建 keyboard.ts 统一拦截 IME 组词态、可编辑区域与全站 16 类弹层，根治复习页劫持外部笔记/PDF ⌘Z 与空格、精听/伴侣栏抢占划词浮窗 R/A/I/P、错题重测 Esc 穿透以及宿主 ⌘K 劫持',
+      '【macOS Option 死键修复 & 多层 Esc 逐层消费】划词浮窗 Alt/Option+A/S/I/R/P 改按物理键码解析（修复 macOS 产出 å/ß/Dead/®/π 失效）；全部弹层、菜单与微气泡统一消费 Esc，严格保证按一次仅关最顶层',
+      '【双屏 Popout 适配与生命周期防泄漏】7 个 Modal/Popover 全部升级为目标窗口 ownerDocument 挂载；修复三环算分仪重复打开监听/rAF 泄漏、真人朗读真 LRU 缓存与超时定时器清理及 Ollama 自动安装弹窗关窗收尾',
+      '【真实 DOM E2E 扩充至 13 条】全量自动化测试增至 95 项全绿，覆盖跨模块按键冲突、macOS 物理键码、多层 Esc 与 Popout 隔离',
+    ],
+  },
+  {
+    version: '2.1.9',
+    date: '2026-12-11',
+    title: 'CSS 设计系统大排雷与三视口真机像素精修 🎨📐',
+    highlights: [
+      '【修复 52 处隐形失效 CSS 变量】逐行清查并修复全部未定义 var(--ciyu-*) 引用（含 14 天趋势卡透明底/丢边框、宽屏顶栏毛玻璃与弹窗阴影失效）及 tokens.css 重复碰撞的 z-index 阶梯，并写入自动化 0 回归测试守卫',
+      '【三视口真机巡检 & 6 项实测精修】在 Mac 1440×900、305px 极窄侧栏与 iPad 820×1180 浅深双色逐页实测，修净窄栏「归档 +1」右溢、查词三标签截断、归档底部留白被压、侧栏精听双「← 题库」返回键与索引搜索框裁切',
+      '【窄栏 28 天热力图升级 7×4 周历方格】370px 以下自动转为 7 列 × 4 周日历网格（单格 32×32px 舒适点按），同步提亮深色副文对比度与优化构建期 CSS 压缩',
+    ],
+  },
+  {
+    version: '2.1.8',
+    date: '2026-12-11',
+    title: '全量核心引擎类型防线与严格空值升级 🔒🧪',
+    highlights: [
+      '【全 17 个核心 JS 接入静态类型检查】新增 tsconfig.core.json 与完整全局契约，在编译期揪出并修掉 5 个真实运行时隐患（含 paperPathFor 缺失、pdfText 漏 await 与 Toast 参数名不一致），全程 0 处 @ts-ignore',
+      '【核心三引擎开启 strictNullChecks】为 core.js、model.js、dictionaries.js 单独启用严格空值检查，清零 17 处潜在空指针与边界异常',
+      '【静默异常透明化】排查并升级 40+ 处真实 I/O、网络、解析与音频 catch 块接入 ciyuDiagLog 诊断环形缓冲，问题随时可追溯',
+    ],
+  },
+  {
+    version: '2.1.7',
+    date: '2026-12-11',
+    title: '冷启动瘦身 114 KB 与五大核心模块架构拆解 ⚡🧩',
+    highlights: [
+      '【114 KB 静态时间轴外置懒加载】将四六级句轴与题干时间戳剥离为 35.1 KB 离线 cet-timings.json.gz，仅首次进入题库/精听时 Web Streams 解压注入，冷启动主包 main.js 降至 1.51 MiB',
+      '【五大巨型模块系统拆解】SettingsView、ListeningIntensiveView、ExamWorkspaceView、PaperCompanionView 全面拆分为职责清晰的子模块，并从 cet6-catalog.js 独立抽离 31 个音频方法至 cet6-audio.js',
+      '【精听高刷热路径提速】升级 FNV-1a 零分配签名比对，消除高频播放刷新时的多余对象分配与整块重绘',
+    ],
+  },
+  {
+    version: '2.1.6',
+    date: '2026-12-11',
+    title: '多端 iCloud 三路防丢合并与 14 天记忆保持率趋势卡 ☁️📈',
+    highlights: [
+      '【Mac + iPad iCloud 三路冲突合并】写入 data.json 前自动对比本地快照与磁盘最新状态，按条目级时间戳与熟练度双向合并生词卡、错题与设置，彻底杜绝双设备同步互相覆盖',
+      '【14 天记忆保持率趋势卡】复习完成页新增纯 SVG RetentionTrendCard，直观展示近 14 天每日复习量柱状图与记忆保持率折线趋势',
+      '【纯查词 4 标签极简模式 & 一键诊断】设置页新增「隐藏题库入口（极简 4 标签）」开关（同步联动底部栏、Alt+5 与 ⌘K 命令面板）及「一键复制诊断日志」按钮',
+    ],
+  },
   {
     version: '2.1.5',
     date: '2026-12-10',

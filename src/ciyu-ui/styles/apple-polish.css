@@ -493,7 +493,7 @@
 }
 
 .ciyu-ui .ciyu-rate-btn--good .ciyu-rate-dot {
-  background: var(--ciyu-ok, #30d158);
+  background: var(--ciyu-success, #30d158);
 }
 .ciyu-ui.ciyu-ui .ciyu-rate-btn--good:hover {
   background: rgba(48, 209, 88, 0.1);
@@ -586,7 +586,7 @@
 }
 
 .ciyu-ui.ciyu-ui .ciyu-search-capsule:focus-within {
-  background: var(--ciyu-surface-solid, #ffffff);
+  background: var(--ciyu-reading-bg-solid, #ffffff);
   border-color: rgba(0, 122, 255, 0.42);
   box-shadow:
     0 0 0 3px rgba(0, 122, 255, 0.14),
@@ -2019,10 +2019,6 @@
   background: color-mix(in srgb, var(--ciyu-accent) 10%, transparent);
 }
 
-.ciyu-ui.ciyu-ui .ciyu-apple-text-btn--saved {
-  color: var(--ciyu-text-tertiary);
-  opacity: 0.85;
-}
 
 .ciyu-ui.ciyu-ui .ciyu-apple-text-btn--danger {
   color: var(--ciyu-danger, #ff3b30);
@@ -2549,7 +2545,7 @@
 .ciyu-ui.ciyu-ui .ciyu-suggest-item:hover,
 .ciyu-ui.ciyu-ui .ciyu-suggest-item--active {
   background: var(--ciyu-accent-soft);
-  border-color: var(--ciyu-border-accent, rgba(0, 122, 255, 0.22));
+  border-color: var(--ciyu-accent-border, rgba(0, 122, 255, 0.22));
 }
 
 .ciyu-ui .ciyu-suggest-item:active {
@@ -2744,7 +2740,7 @@
   gap: 6px;
   padding: 6px 8px;
   border-radius: var(--ciyu-radius-md);
-  background: var(--ciyu-surface-subtle, rgba(120, 120, 128, 0.08));
+  background: var(--ciyu-reading-subtle, rgba(120, 120, 128, 0.08));
   border: 0.5px solid var(--ciyu-border-subtle);
 }
 
@@ -2774,7 +2770,7 @@
   padding: 2px 9px;
   border-radius: var(--ciyu-radius-pill);
   border: 0.5px solid var(--ciyu-border-subtle);
-  background: var(--ciyu-surface-elevated, var(--ciyu-surface));
+  background: var(--ciyu-glass-bg-elevated, var(--ciyu-reading-bg-solid));
   color: var(--ciyu-text-secondary);
   box-shadow: none;
   font-size: 12px;

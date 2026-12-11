@@ -1,5 +1,6 @@
 import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
+import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
   EntryEditorFieldValues,
   EntryEditorModalCallbacks,
@@ -42,12 +43,20 @@ export function createEntryEditorModal(
   const onKeyDown = (e: KeyboardEvent) => {
     if (!props.open) return;
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
+      consumeEscapeEvent(e);
       closeModal();
     }
   };
-  document.addEventListener('keydown', onKeyDown, true);
+  let boundDoc = resolveTargetDocument(backdrop);
+  const syncDocListener = () => {
+    const nextDoc = resolveTargetDocument(backdrop);
+    if (nextDoc !== boundDoc) {
+      boundDoc.removeEventListener('keydown', onKeyDown, true);
+      boundDoc = nextDoc;
+      boundDoc.addEventListener('keydown', onKeyDown, true);
+    }
+  };
+  boundDoc.addEventListener('keydown', onKeyDown, true);
 
   function makeField<K extends keyof EntryEditorFieldValues>(
     key: K,
@@ -281,6 +290,7 @@ export function createEntryEditorModal(
   return {
     element: backdrop,
     update(nextProps) {
+      syncDocListener();
       const reopening = !props.open && nextProps.open;
       props = nextProps;
       if (reopening) {
@@ -290,7 +300,7 @@ export function createEntryEditorModal(
       render();
     },
     destroy() {
-      document.removeEventListener('keydown', onKeyDown, true);
+      boundDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
     },
   };

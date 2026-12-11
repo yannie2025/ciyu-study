@@ -96,6 +96,23 @@ export interface ExamPaperScoreSummary {
   isNewBest?: boolean;
 }
 
+export interface RetentionTrendPoint {
+  date: string;
+  label: string;
+  reviewed: number;
+  passed: number;
+  retentionPct: number | null;
+}
+
+export interface RetentionTrendSummary {
+  windowDays: number;
+  points: RetentionTrendPoint[];
+  avgRetentionPct: number;
+  activeDaysCount: number;
+  totalReviews: number;
+  currentMastered: number;
+}
+
 export interface WeeklyInsightReport {
   weekRangeLabel: string;
   newWordsCount: number;
@@ -104,6 +121,7 @@ export interface WeeklyInsightReport {
   streakDays: number;
   examAttemptsCount: number;
   milestone?: VocabMilestoneData;
+  trend30d?: RetentionTrendSummary | null;
   weakestSection?: {
     label: string;
     wrongCount: number;
@@ -763,6 +781,8 @@ export interface ReviewViewProps {
   resumeExamTitle?: string;
   /** 稳固词汇里程碑进度（50 -> 100 -> 200 -> 500 -> 1000） */
   vocabMilestone?: VocabMilestoneData | null;
+  /** 近 14/30 天记忆保持率走势（方案 6） */
+  trend30d?: RetentionTrendSummary | null;
   /** 是否允许撤销上一张卡片的评分 */
   canUndoLastRating?: boolean;
 }
@@ -974,6 +994,10 @@ export interface SettingsViewProps {
   speechAccent?: SpeechAccent;
   /** 查到英文单词或短语时自动朗读一次（长句不触发） */
   autoSpeakOnLookup?: boolean;
+  /** 极简词典模式：隐藏底部栏「题库」入口，仅保留 4 个核心词典/复习页签 */
+  hideExamTab?: boolean;
+  /** 诊断环形缓冲区当前条数 */
+  diagLogCount?: number;
   reviewScheduler?: ReviewSchedulerMode;
   fsrsDesiredRetention?: number;
   examTargetDate?: string;
@@ -1013,6 +1037,8 @@ export interface SettingsViewCallbacks {
   onSpeechEngineChange?: (engine: SpeechEngineMode) => void;
   onSpeechAccentChange?: (accent: SpeechAccent) => void;
   onAutoSpeakOnLookupChange?: (enabled: boolean) => void;
+  onHideExamTabChange?: (hidden: boolean) => void;
+  onCopyDiagLog?: () => void;
   onReviewSchedulerChange?: (mode: ReviewSchedulerMode) => void;
   onFsrsRetentionChange?: (retention: number) => void;
   onExamTargetDateChange?: (dateStr: string) => void;
@@ -2034,6 +2060,7 @@ export interface ChangelogEntry {
 export interface CiyuSidebarProps {
   activeTab: CiyuTabId;
   isMobile?: boolean;
+  hideExamTab?: boolean;
   streakDays?: number;
   streakAtRisk?: boolean;
   appVersion?: string;

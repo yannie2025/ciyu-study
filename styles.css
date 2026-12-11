@@ -27,7 +27,7 @@
 
 .ciyu-ui .ciyu-wide-study-header {
   position: relative;
-  z-index: 40;
+  z-index: var(--ciyu-z-dock);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -36,8 +36,8 @@
   padding: 11px 18px;
   border-bottom: 1px solid var(--ciyu-border-subtle);
   background: var(--ciyu-glass-bg);
-  backdrop-filter: blur(var(--ciyu-blur-md)) saturate(var(--ciyu-saturate));
-  -webkit-backdrop-filter: blur(var(--ciyu-blur-md)) saturate(var(--ciyu-saturate));
+  backdrop-filter: blur(var(--ciyu-glass-blur)) saturate(var(--ciyu-glass-saturate));
+  -webkit-backdrop-filter: blur(var(--ciyu-glass-blur)) saturate(var(--ciyu-glass-saturate));
 }
 
 .ciyu-ui .ciyu-wide-study-body {
@@ -54,7 +54,7 @@
 
 .ciyu-ui.ciyu-ui.ciyu-selection-host {
   position: fixed;
-  z-index: 9998;
+  z-index: var(--ciyu-z-modal);
   container-type: normal;
   max-height: min(560px, calc(100vh - 16px));
 }
@@ -63,7 +63,7 @@
 /* 必须覆盖 .ciyu-ui 的 container-type: inline-size，否则固定定位自适应宽度的胶囊会塌陷为 0px！ */
 .ciyu-ui.ciyu-ui.ciyu-selection-button {
   position: fixed;
-  z-index: 9999;
+  z-index: calc(var(--ciyu-z-modal) + 1);
   container-type: normal;
   display: inline-flex;
   align-items: stretch;
@@ -123,7 +123,7 @@
 .ciyu-ui.ciyu-selection-button:hover {
   transform: translateY(-1px);
   border-color: var(--ciyu-accent-border);
-  box-shadow: var(--ciyu-specular-top), var(--ciyu-shadow-lg);
+  box-shadow: var(--ciyu-specular-top), var(--ciyu-elev-2);
 }
 
 .ciyu-ui.ciyu-selection-button:active {
@@ -135,7 +135,7 @@
   border-radius: 18px;
   background: var(--ciyu-canvas-bg);
   border: 1px solid var(--ciyu-border-outer);
-  box-shadow: var(--ciyu-shadow-lg);
+  box-shadow: var(--ciyu-elev-3);
   padding: 18px 20px;
   color: var(--ciyu-text-primary);
   font-family: var(--ciyu-font-sans);

@@ -28,6 +28,12 @@ function statusRegion(parent) {
 }
 
 class CiyuModal extends Modal {
+  constructor(app) {
+    super(app);
+    /** @type {(() => void) | null} */
+    this.cleanup = null;
+  }
+
   onOpen() {
     this.modalEl.addClass('ciyu-ui', 'ciyu-modal');
   }
@@ -38,7 +44,7 @@ class CiyuModal extends Modal {
   }
 
   heading(label) {
-    this.setTitle(label);
+    /** @type {any} */ (this).setTitle(label);
   }
 }
 
@@ -48,15 +54,20 @@ class EntryModal {
     this.entry = entry;
     this.onSave = onSave;
     this.plugin = plugin;
+    /** @type {(() => void) | null} */
+    this.cleanup = null;
+    this.handle = null;
   }
 
+  /** @returns {import('./ciyu-ui/types').EntryEditorFieldValues} */
   valuesFromEntry(raw = {}) {
+    /** @type {Record<string, string>} */
     const out = {};
     for (const field of Object.keys(FIELD_LABELS)) {
       const val = raw?.[field];
       out[field] = (Array.isArray(val) ? val.join('\n') : val) || '';
     }
-    return out;
+    return /** @type {import('./ciyu-ui/types').EntryEditorFieldValues} */ (/** @type {unknown} */ (out));
   }
 
   open() {

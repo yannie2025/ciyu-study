@@ -210,7 +210,7 @@
 .ciyu-ui.ciyu-modal-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 80;
+  z-index: var(--ciyu-z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1616,6 +1616,17 @@
   gap: 8px;
 }
 
+.ciyu-ui .ciyu-index-filter-bar .ciyu-search-capsule {
+  flex: 1 1 224px;
+  min-width: 224px;
+  max-width: 320px;
+}
+
+/* 侧栏专注做题/精听模式顶栏已显示统一「← 题库」返回键，隐藏内层重复返回按钮 */
+.ciyu-ui[data-exam-focus="true"] .ciyu-apple-listening-hero .ciyu-nav-back-btn {
+  display: none;
+}
+
 .ciyu-ui .ciyu-paper-jumper-wrap {
   position: sticky;
   top: 0;
@@ -2659,11 +2670,6 @@
   border-color: var(--ciyu-accent-border);
 }
 
-.ciyu-ui .ciyu-pack-icon--ok {
-  background: var(--ciyu-success-soft);
-  color: var(--ciyu-success);
-  border-color: rgba(52, 199, 89, 0.28);
-}
 
 .ciyu-ui .ciyu-inset-group {
   padding: 12px 13px;

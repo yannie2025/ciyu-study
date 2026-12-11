@@ -158,7 +158,11 @@ function extractAudioClipFromElement(el) {
 
 module.exports = class CiyuPlugin extends Plugin {
   async onload() {
-    this.data = initialData(await this.loadData());
+    const initialRaw = await this.loadData();
+    this.data = initialData(initialRaw);
+    this._lastLoadedDiskSig = computeDataQuickSig(initialRaw);
+    this._lastWrittenDiskSig = this._lastLoadedDiskSig;
+    this._lastBaseData = structuredClone(this.data);
     this.pending = Promise.resolve();
     this.lifecycle = new AbortController();
     this.modelUi = new ModelSettings(this);
@@ -172,6 +176,8 @@ module.exports = class CiyuPlugin extends Plugin {
       void this.cet6Controller.syncVaultFiles().catch(err => ciyuDiagLog('init:cet6Sync', err));
     });
     this.noteUndo = [];
+    /** @type {Set<EntryModal>} */
+    this.entryModals = new Set();
     this.modelCache = new Map();
     this.sentenceLineCache = new Map();
     this._debouncedSaveTimer = null;
@@ -332,8 +338,8 @@ module.exports = class CiyuPlugin extends Plugin {
     this.addCommand({
       id: 'write-in-place-translate',
       name: '原地译文替换选中文本（中译英 / 英译中）',
-      editorCallback: (editor, view) => {
-        void this.writeInPlaceTranslate(editor, view).catch(reportError);
+      editorCallback: (editor) => {
+        void this.writeInPlaceTranslate(editor).catch(reportError);
       },
     });
     this.addCommand({
@@ -510,6 +516,29 @@ module.exports = class CiyuPlugin extends Plugin {
   get settings() { return this.data.settings; }
   get cards() { return this.data.cards; }
 
+  async _saveWithConflictMerge(draft) {
+    let finalToSave = draft;
+    if (typeof this.loadData === 'function' && this._lastBaseData) {
+      let diskRaw = null;
+      try {
+        diskRaw = await this.loadData();
+      } catch (err) {
+        ciyuDiagLog('sync:loadBeforeSave', err);
+      }
+      if (diskRaw && typeof diskRaw === 'object' && Number(diskRaw.version || 1) <= 1) {
+        const diskSig = computeDataQuickSig(diskRaw);
+        if (diskSig !== this._lastWrittenDiskSig && diskSig !== this._lastLoadedDiskSig) {
+          finalToSave = mergePersistedData(this._lastBaseData, draft, initialData(diskRaw));
+          ciyuDiagLog('sync:mergedExternalData', `cards=${finalToSave.cards.length}, mistakes=${finalToSave.mistakes.length}`);
+        }
+      }
+    }
+    await this.saveData(finalToSave);
+    this._lastWrittenDiskSig = computeDataQuickSig(finalToSave);
+    this._lastBaseData = structuredClone(finalToSave);
+    return finalToSave;
+  }
+
   commit(change, panels = ['vocabulary', 'review', 'lookup']) {
     const operation = this.pending.then(async () => {
       if (this._debouncedSaveTimer) {
@@ -519,15 +548,15 @@ module.exports = class CiyuPlugin extends Plugin {
       const queuedCount = this._pendingDebouncedChanges?.length || 0;
       const draft = structuredClone(this.data);
       const result = change(draft);
-      await this.saveData(draft);
-      // 并发保护：若写盘期间又有新 commitDebounced 到达，保留并重放到最新 draft，绝不冲掉新修改
+      const saved = await this._saveWithConflictMerge(draft);
+      // 并发保护：若写盘期间又有新 commitDebounced 到达，保留并重放到最新 saved，绝不冲掉新修改
       const arrivedWhileSaving = (this._pendingDebouncedChanges || []).slice(queuedCount);
       for (const fn of arrivedWhileSaving) {
-        try { fn(draft); } catch (err) { ciyuDiagLog('commit:replayDebounced', err); }
+        try { fn(saved); } catch (err) { ciyuDiagLog('commit:replayDebounced', err); }
       }
       this._pendingDebouncedChanges = arrivedWhileSaving;
       this._debouncedSaveDirty = arrivedWhileSaving.length > 0;
-      this.data = draft;
+      this.data = saved;
       this.refresh(panels);
       return result;
     });
@@ -550,7 +579,7 @@ module.exports = class CiyuPlugin extends Plugin {
     }
     this._debouncedSaveTimer = globalThis.setTimeout(() => {
       this._debouncedSaveTimer = null;
-      void this.flushPendingSave().catch(err => console.error('[ciyu-study] debounced save failed:', err));
+      void this.flushPendingSave().catch(err => ciyuDiagLog('commitDebounced:flush', err));
     }, Math.max(80, delayMs));
     return result;
   }
@@ -566,10 +595,15 @@ module.exports = class CiyuPlugin extends Plugin {
       const batch = (this._pendingDebouncedChanges || []).splice(0);
       const snapshot = structuredClone(this.data);
       try {
-        await this.saveData(snapshot);
+        const saved = await this._saveWithConflictMerge(snapshot);
+        if (saved !== snapshot) {
+          this.data = saved;
+          this.refresh(['vocabulary', 'review', 'exams']);
+        }
       } catch (err) {
         this._pendingDebouncedChanges = [...batch, ...(this._pendingDebouncedChanges || [])];
         this._debouncedSaveDirty = this._pendingDebouncedChanges.length > 0;
+        ciyuDiagLog('flushPendingSave:save', err);
         throw err;
       }
     });
@@ -599,7 +633,8 @@ module.exports = class CiyuPlugin extends Plugin {
           const cachedTrans = item.v?.translation || '';
           if (cachedTerm && cachedTrans && typeof isValidTranslationOutput === 'function') {
             const zhToEn = typeof isChineseSourceText === 'function' ? isChineseSourceText(cachedTerm) : false;
-            if (!isValidTranslationOutput(cachedTerm, cachedTrans, zhToEn)) continue;
+            const checkValidTranslation = /** @type {(term: string, translation: string, zhToEn?: boolean) => boolean} */ (/** @type {unknown} */ (isValidTranslationOutput));
+            if (!checkValidTranslation(cachedTerm, cachedTrans, zhToEn)) continue;
           }
           this.modelCache.set(item.k, item.v);
         }
@@ -810,7 +845,7 @@ module.exports = class CiyuPlugin extends Plugin {
     const streakText = hub.streakDays > 0 ? ` · 连续第 ${hub.streakDays} 天打卡` : '';
     const msg = `今日学习环已闭合（${todayDone}/${hub.dailyGoalWords}）${streakText}！`;
     if (typeof document !== 'undefined' && typeof CiyuUI?.showCiyuToast === 'function') {
-      CiyuUI.showCiyuToast(msg, { tone: 'success', durationMs: 3600 });
+      CiyuUI.showCiyuToast(msg, { tone: 'success', duration: 3600 });
     } else {
       new Notice(msg, 3600);
     }
@@ -955,7 +990,7 @@ module.exports = class CiyuPlugin extends Plugin {
         const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
         if (blob) bytes = new Uint8Array(await blob.arrayBuffer());
       }
-    } catch {}
+    } catch (err) { ciyuDiagLog('ocr:canvasToPng', err); }
 
     if (!bytes && imgEl.src) {
       const res = await fetch(imgEl.src);
@@ -1004,8 +1039,9 @@ module.exports = class CiyuPlugin extends Plugin {
     this.removeReadingButton();
     const button = document.body.createDiv({
       cls: 'ciyu-ui ciyu-selection-button',
-      attr: { role: 'group', 'aria-label': '词屿划词快捷栏' },
     });
+    button.setAttribute('role', 'group');
+    button.setAttribute('aria-label', '词屿划词快捷栏');
     const lookupBtn = button.createEl('button', {
       cls: 'ciyu-selection-pill-action',
       attr: { type: 'button', title: '打开词屿释义浮窗（按住 ⌥/Alt 划词可直出）' },
@@ -1225,6 +1261,7 @@ module.exports = class CiyuPlugin extends Plugin {
     if (!(this.app.vault.getAbstractFileByPath(file.path) === file)) {
       throw new Error('目标笔记已移动或删除，请重新选择。');
     }
+    const mergeEntry = /** @type {(content: string, entry: any, sourceLink?: string, defaultHeading?: number, options?: any) => { matched: boolean, changed?: boolean, content?: string, blockStart?: number, blockEnd?: number, replacementBlock?: string }} */ (/** @type {unknown} */ (mergeMarkdownWordEntry));
     const body = '\n\n' + markdownEntry(entry) + '\n';
     const openViews = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view);
     if (target.editor && target.view?.file === file && target.view.getMode() === 'source'
@@ -1234,7 +1271,7 @@ module.exports = class CiyuPlugin extends Plugin {
       if (!snapshotMatches && !target.pinned) {
         throw new Error('原笔记内容已变化。请重新选择插入笔记以使用当前光标位置。');
       }
-      const merged = mergeMarkdownWordEntry(currentVal, entry, '', 3);
+      const merged = mergeEntry(currentVal, entry, '', 3);
       if (merged.matched) {
         if (!merged.changed) {
           target.snapshot = currentVal;
@@ -1276,7 +1313,7 @@ module.exports = class CiyuPlugin extends Plugin {
     const openEditor = openViews.find(view => view.file === file && view.getMode() === 'source')?.editor;
     if (openEditor) {
       const before = openEditor.getValue();
-      const merged = mergeMarkdownWordEntry(before, entry, '', 3);
+      const merged = mergeEntry(before, entry, '', 3);
       if (merged.matched) {
         if (!merged.changed) return 'unchanged';
         openEditor.replaceRange(
@@ -1295,7 +1332,7 @@ module.exports = class CiyuPlugin extends Plugin {
       const change = { file };
       let status = 'inserted';
       await this.app.vault.process(file, current => {
-        const merged = mergeMarkdownWordEntry(current, entry, '', 3);
+        const merged = mergeEntry(current, entry, '', 3);
         if (merged.matched) {
           if (!merged.changed) {
             status = 'unchanged';
@@ -1669,7 +1706,9 @@ module.exports = class CiyuPlugin extends Plugin {
     const sourceFile = source ? this.app.vault.getAbstractFileByPath(source) : null;
     const link = sourceFile instanceof TFile && sourceFile.path !== path
       ? this.app.fileManager.generateMarkdownLink(sourceFile, path) : '';
-    const makeBody = blockIndex => '\n' + markdownEntry(entry, link, 2, { archiveBlock: true, blockIndex });
+    const renderMarkdownEntry = /** @type {(entry: any, sourceLink?: string, heading?: number, options?: any) => string} */ (/** @type {unknown} */ (markdownEntry));
+    const mergeEntry = /** @type {(content: string, entry: any, sourceLink?: string, defaultHeading?: number, options?: any) => { matched: boolean, changed?: boolean, content?: string, blockStart?: number, blockEnd?: number, replacementBlock?: string }} */ (/** @type {unknown} */ (mergeMarkdownWordEntry));
+    const makeBody = blockIndex => '\n' + renderMarkdownEntry(entry, link, 2, { archiveBlock: true, blockIndex });
     await this.ensureFolder(folder);
     let file = this.app.vault.getAbstractFileByPath(path);
     if (!file) {
@@ -1689,7 +1728,7 @@ module.exports = class CiyuPlugin extends Plugin {
     const change = { file };
     if (editor) {
       const before = editor.getValue();
-      const merged = mergeMarkdownWordEntry(before, entry, link, 2, { archiveBlock: true });
+      const merged = mergeEntry(before, entry, link, 2, { archiveBlock: true });
       if (merged.matched) {
         if (merged.changed) {
           change.before = before;
@@ -1711,7 +1750,7 @@ module.exports = class CiyuPlugin extends Plugin {
     } else {
       let changed = true;
       await this.app.vault.process(file, text => {
-        const merged = mergeMarkdownWordEntry(text, entry, link, 2, { archiveBlock: true });
+        const merged = mergeEntry(text, entry, link, 2, { archiveBlock: true });
         if (merged.matched) {
           if (!merged.changed) {
             changed = false;
@@ -1824,12 +1863,13 @@ module.exports = class CiyuPlugin extends Plugin {
       : clean(patch.derivatives || '', 1200).split(/[；;\n\r]+/u).map(v => v.trim()).filter(Boolean);
     const updatePayload = { term, roots, derivatives };
     const options = { archiveBlock: true, replaceFields: ['roots', 'derivatives'] };
+    const mergeEntry = /** @type {(content: string, entry: any, sourceLink?: string, defaultHeading?: number, options?: any) => { matched: boolean, changed?: boolean, content?: string, blockStart?: number, blockEnd?: number, replacementBlock?: string }} */ (/** @type {unknown} */ (mergeMarkdownWordEntry));
     const editor = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
       .find(view => view.file === file && view.getMode() === 'source')?.editor;
     const change = { file };
     if (editor) {
       const before = editor.getValue();
-      const merged = mergeMarkdownWordEntry(before, updatePayload, '', 2, options);
+      const merged = mergeEntry(before, updatePayload, '', 2, options);
       if (!merged.matched) throw new Error(`归档笔记中未找到「${term}」词块。`);
       if (merged.changed) {
         change.before = before;
@@ -1845,7 +1885,7 @@ module.exports = class CiyuPlugin extends Plugin {
       let matched = false;
       let changed = false;
       await this.app.vault.process(file, text => {
-        const merged = mergeMarkdownWordEntry(text, updatePayload, '', 2, options);
+        const merged = mergeEntry(text, updatePayload, '', 2, options);
         if (!merged.matched) return text;
         matched = true;
         if (!merged.changed) return text;
@@ -1881,9 +1921,10 @@ module.exports = class CiyuPlugin extends Plugin {
     const editor = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
       .find(view => view.file === file && view.getMode() === 'source')?.editor;
     const change = { file };
+    const removeArchiveBlock = /** @type {(content: string, term: string, blockId?: string) => { removed: boolean, content: string }} */ (/** @type {unknown} */ (removeMarkdownArchiveBlock));
     if (editor) {
       const before = editor.getValue();
-      const res = removeMarkdownArchiveBlock(before, term, blockId);
+      const res = removeArchiveBlock(before, term, blockId);
       if (!res.removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
       change.before = before;
       editor.setValue(res.content);
@@ -1891,7 +1932,7 @@ module.exports = class CiyuPlugin extends Plugin {
     } else {
       let removed = false;
       await this.app.vault.process(file, text => {
-        const res = removeMarkdownArchiveBlock(text, term, blockId);
+        const res = removeArchiveBlock(text, term, blockId);
         if (!res.removed) return text;
         removed = true;
         change.before = text;
@@ -2040,10 +2081,12 @@ module.exports = class CiyuPlugin extends Plugin {
     notice = new Notice(frag, 9000);
   }
 
+  /** @returns {TFile[]} */
   archiveFiles() {
     const folder = this.app.vault.getAbstractFileByPath(this.settings.archiveFolder);
     if (!(folder instanceof TFolder)) return [];
-    return folder.children.filter(file => file instanceof TFile && /^\d{4}-\d{2}-\d{2}\.md$/.test(file.name))
+    return folder.children
+      .filter(/** @returns {file is TFile} */ file => file instanceof TFile && /^\d{4}-\d{2}-\d{2}\.md$/.test(file.name))
       .sort((a, b) => b.basename.localeCompare(a.basename));
   }
 
@@ -2114,14 +2157,22 @@ module.exports = class CiyuPlugin extends Plugin {
     const cacheKey = `${accent}:${term.toLowerCase()}`;
     this.speechAudioCache ??= new Map();
     let objectUrl = this.speechAudioCache.get(cacheKey) || '';
+    if (objectUrl) {
+      // 真 LRU：命中缓存时将键刷新至 Map 尾部，避免高频词被误淘汰
+      this.speechAudioCache.delete(cacheKey);
+      this.speechAudioCache.set(cacheKey, objectUrl);
+    }
 
     if (!objectUrl) {
       for (const candidate of candidates) {
         if (this.speechSeq !== seq || this.lifecycle?.signal.aborted) return;
+        let timeoutId = null;
         try {
           const response = await Promise.race([
             requestUrl({ url: candidate.url, method: 'GET', throw: false }),
-            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), 4500)),
+            new Promise((_, reject) => {
+              timeoutId = setTimeout(() => reject(new Error('timeout')), 4500);
+            }),
           ]);
           if (this.speechSeq !== seq || this.lifecycle?.signal.aborted) return;
           const headers = response?.headers || {};
@@ -2133,15 +2184,22 @@ module.exports = class CiyuPlugin extends Plugin {
             const blob = new Blob([buf], { type: contentType.includes('audio') ? contentType : 'audio/mpeg' });
             objectUrl = URL.createObjectURL(blob);
             if (this.speechAudioCache.size >= 120) {
-              const oldestKey = this.speechAudioCache.keys().next().value;
-              const oldestUrl = this.speechAudioCache.get(oldestKey);
-              this.speechAudioCache.delete(oldestKey);
-              try { URL.revokeObjectURL(oldestUrl); } catch {}
+              const activeSrc = this.speechAudio?.src || '';
+              for (const [oldKey, oldUrl] of this.speechAudioCache.entries()) {
+                if (oldUrl && oldUrl === activeSrc) continue;
+                this.speechAudioCache.delete(oldKey);
+                try { URL.revokeObjectURL(oldUrl); } catch { /* ignore revokeObjectURL error */ }
+                break;
+              }
             }
             this.speechAudioCache.set(cacheKey, objectUrl);
             break;
           }
-        } catch {}
+        } catch (err) {
+          ciyuDiagLog('speech:fetchHumanAudio', err);
+        } finally {
+          if (timeoutId !== null) clearTimeout(timeoutId);
+        }
       }
     }
 
@@ -2298,6 +2356,7 @@ module.exports = class CiyuPlugin extends Plugin {
     try {
       const rubies = document.querySelectorAll('.ciyu-ww-ruby[data-ciyu-word]');
       for (const ruby of rubies) {
+        if (!(ruby instanceof HTMLElement)) continue;
         if (String(ruby.dataset?.ciyuWord || '').toLowerCase() === low) {
           const text = document.createTextNode(ruby.dataset.ciyuWord || low);
           ruby.parentNode?.replaceChild(text, ruby);
@@ -2548,7 +2607,7 @@ module.exports = class CiyuPlugin extends Plugin {
           if (typeof CiyuUI !== 'undefined' && typeof CiyuUI.showCiyuToast === 'function') {
             CiyuUI.showCiyuToast(
               `偶遇复习完成：「${latest.term}」${delayLabel ? ` · 下次 ${delayLabel}` : ''}`,
-              { tone: 'ok', duration: 2600 }
+              { tone: 'success', duration: 2600 }
             );
           } else {
             new Notice(`偶遇复习完成：「${latest.term}」`);
@@ -2602,7 +2661,14 @@ module.exports = class CiyuPlugin extends Plugin {
       if (pop.contains(ev.target) || anchorEl.contains(ev.target)) return;
       this.closeIncidentalReviewPopover();
     };
-    const onKey = ev => { if (ev.key === 'Escape') this.closeIncidentalReviewPopover(); };
+    const onKey = ev => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        ev.stopPropagation();
+        ev.stopImmediatePropagation();
+        this.closeIncidentalReviewPopover();
+      }
+    };
     const onScroll = () => {
       if (Date.now() - openedAt < 180) return;
       this.closeIncidentalReviewPopover();
@@ -2676,7 +2742,7 @@ module.exports = class CiyuPlugin extends Plugin {
     }
     editor.replaceRange(replacement, from, to);
     if (typeof CiyuUI !== 'undefined' && typeof CiyuUI.showCiyuToast === 'function') {
-      CiyuUI.showCiyuToast('已原地替换为译文（⌘Z 可一键撤销）', { tone: 'ok', duration: 2400 });
+      CiyuUI.showCiyuToast('已原地替换为译文（⌘Z 可一键撤销）', { tone: 'success', duration: 2400 });
     } else {
       new Notice('已原地替换为译文（⌘Z 可一键撤销）');
     }
@@ -2792,8 +2858,11 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     });
     this.registerDomEvent(document, 'keydown', event => {
-      if (event.key === 'Escape' && this._altPeekCard) this.hideDesktopAltHoverPeek();
-    });
+      if (event.key === 'Escape' && this._altPeekCard) {
+        CiyuUI.consumeEscapeEvent(event);
+        this.hideDesktopAltHoverPeek();
+      }
+    }, { capture: true });
     this.registerDomEvent(document, 'scroll', () => {
       if (this._altPeekCard) this.hideDesktopAltHoverPeek();
     }, { capture: true, passive: true });
@@ -2803,8 +2872,9 @@ module.exports = class CiyuPlugin extends Plugin {
     this._altPeekCard?.remove();
     const card = document.body.createDiv({
       cls: 'ciyu-ui ciyu-alt-peek-card',
-      attr: { role: 'dialog', 'aria-label': `快速预览 ${entry.term}` },
     });
+    card.setAttribute('role', 'dialog');
+    card.setAttribute('aria-label', `快速预览 ${entry.term}`);
     const top = card.createDiv({ cls: 'ciyu-alt-peek-head' });
     top.createSpan({ cls: 'ciyu-alt-peek-word', text: entry.term });
     if (entry.pronunciation) {

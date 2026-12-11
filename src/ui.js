@@ -61,11 +61,13 @@ class LookupSession {
     this.isStreaming = false;
     this.sentenceBreakdown = null;
     this.breakdownRequest = null;
+    /** @type {import('./ciyu-ui/types').LookupStatus} */
     this.status = 'empty';
     this.expanded = true;
     this.lastActivityDay = localDay();
     this.runningActions = new Set();
     this.suggestions = [];
+    /** @type {'prefix' | 'correction' | 'reverse' | 'pinyin'} */
     this.suggestionsKind = 'prefix';
     this.suggestionsTotalCount = 0;
     this.suggestionsPinyinZh = '';
@@ -83,6 +85,8 @@ class LookupSession {
     this._suggestSeq = 0;
     this._suggestTimer = null;
     this._lastAutoSpokenTerm = '';
+    /** @type {(() => void) | null} */
+    this.onUpdate = null;
   }
 
   update() {
@@ -202,7 +206,9 @@ class LookupSession {
         this.suggestionsKind = enRes?.kind || 'prefix';
         this.suggestionsTotalCount = 0;
         this.update();
-      } catch {}
+      } catch (err) {
+        ciyuDiagLog('lookup:suggest', err);
+      }
     }, isZh ? 60 : 75);
   }
 
@@ -396,8 +402,10 @@ class LookupSession {
         let entry = cache?.get(key);
         if (entry?.translation && typeof sanitizeTranslationOutput === 'function') {
           const zhToEnCache = typeof isChineseSourceText === 'function' && isChineseSourceText(term);
-          const cleanedCached = sanitizeTranslationOutput(term, entry.translation, zhToEnCache);
-          if (typeof isValidTranslationOutput === 'function' && !isValidTranslationOutput(term, cleanedCached, zhToEnCache)) {
+          const sanitizeTrans = /** @type {(term: string, translation: string, zhToEn?: boolean) => string} */ (/** @type {unknown} */ (sanitizeTranslationOutput));
+          const checkValidTrans = /** @type {(term: string, translation: string, zhToEn?: boolean) => boolean} */ (/** @type {unknown} */ (isValidTranslationOutput));
+          const cleanedCached = sanitizeTrans(term, entry.translation, zhToEnCache);
+          if (typeof isValidTranslationOutput === 'function' && !checkValidTrans(term, cleanedCached, zhToEnCache)) {
             cache?.delete(key);
             entry = null;
           } else if (cleanedCached !== entry.translation) {
@@ -427,7 +435,8 @@ class LookupSession {
                 this.update();
               }
               : null;
-            entry = await translateWithModel(settings, term, context, request.signal, detailed, sentenceOnly, onPartial);
+            const callTranslateModel = /** @type {(settings: any, term: string, context?: string, signal?: AbortSignal, detailed?: boolean, sentence?: boolean, onPartial?: ((partialZh: string) => void) | null) => Promise<any>} */ (/** @type {unknown} */ (translateWithModel));
+            entry = await callTranslateModel(settings, term, context, request.signal, detailed, sentenceOnly, onPartial);
           } catch (modelErr) {
             if (
               !request.signal.aborted
@@ -437,7 +446,8 @@ class LookupSession {
               && typeof freeKeylessTranslateEnToZh === 'function'
             ) {
               try {
-                entry = await freeKeylessTranslateEnToZh(term, context);
+                const callKeylessTranslate = /** @type {(term: string, context?: string) => Promise<any>} */ (/** @type {unknown} */ (freeKeylessTranslateEnToZh));
+                entry = await callKeylessTranslate(term, context);
                 usedKeylessFallback = true;
               } catch {
                 throw modelErr;
@@ -547,7 +557,9 @@ class LookupSession {
         this.wordMeta = meta || null;
         this.update();
       }
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog('lookup:wordFamily', err);
+    }
   }
 
   async loadNounCountability(entry, entryId) {
@@ -559,7 +571,9 @@ class LookupSession {
       if (this.id !== entryId || this.plugin.lifecycle?.signal?.aborted) return;
       this.nounCountability = info || null;
       this.update();
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog('lookup:countability', err);
+    }
   }
 
   async analyzeCountabilityAi(displayed) {
@@ -639,7 +653,9 @@ class LookupSession {
         nodes: graph.nodes,
       };
       this.update();
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog('lookup:mindMap', err);
+    }
   }
 
   async divergeMindMapAi(entry) {
@@ -854,7 +870,8 @@ class LookupSession {
     };
 
     try {
-      const data = await fetchWordMorphemesWithModel(settings, term, req.signal);
+      const fetchMorphemes = /** @type {(settings: any, term: string, signal?: AbortSignal) => Promise<any>} */ (/** @type {unknown} */ (fetchWordMorphemesWithModel));
+      const data = await fetchMorphemes(settings, term, req.signal);
       if (this.id !== entryId || req.signal.aborted || this.plugin.lifecycle?.signal.aborted) return;
       const merged = {
         roots: data.roots.length > 0 ? data.roots : offline.roots,
@@ -936,7 +953,9 @@ class LookupSession {
           }
         : null;
       this.update();
-    } catch {}
+    } catch (err) {
+      ciyuDiagLog('lookup:wordMeta', err);
+    }
   }
 
   inspectReverseWord(word) {
@@ -1078,6 +1097,7 @@ class LookupSession {
     void this.search(prev, false, false, false, false, false, true);
   }
 
+  /** @returns {import('./ciyu-ui/types').LookupViewProps} */
   props() {
     const key = this.entry ? duplicateKey(this.entry) : '';
     const vocabCardByNorm = (this.reverseResult || this.wordMindMap || this.entry)
@@ -1228,7 +1248,7 @@ class LookupSession {
       showOnboarding: !this.plugin.settings.onboardingDone
         && (this.plugin.cards?.length || 0) === 0
         && (this.plugin.recentQueries?.length || 0) === 0,
-      onboardingExamGoal: this.plugin.cet6Controller?.examLevel === 'cet4' ? 'cet4' : 'cet6',
+      onboardingExamGoal: /** @type {'cet6' | 'cet4' | 'general'} */ (this.plugin.cet6Controller?.examLevel === 'cet4' ? 'cet4' : 'cet6'),
       onboardingDailyGoal: Math.max(5, Math.min(100, Number(this.plugin.settings.dailyGoalWords) || 10)),
     };
   }
@@ -1279,7 +1299,8 @@ class LookupSession {
     this.sentenceBreakdown = { status: 'loading', source: 'ai', clauses: [], keyWords: [] };
     this.update();
     try {
-      const res = await analyzeSentenceBreakdownWithModel(settings, sentence, req.signal);
+      const analyzeBreakdown = /** @type {(settings: any, sentence: string, signal?: AbortSignal) => Promise<any>} */ (/** @type {unknown} */ (analyzeSentenceBreakdownWithModel));
+      const res = await analyzeBreakdown(settings, sentence, req.signal);
       if (req.signal.aborted || this.plugin.lifecycle.signal.aborted || clean(this.entry?.term || '', 1200) !== sentence) return;
       res.keyWords = (res.keyWords || []).map(kw => ({
         ...kw,
@@ -1335,7 +1356,8 @@ class LookupSession {
     this.ocrBusy = true;
     this.update();
     try {
-      const res = await recognizeImageBytes(this.plugin, bytes);
+      const runRecognizeImage = /** @type {(plugin: any, bytes: Uint8Array) => Promise<{ lines: string[], text: string, words: string[] }>} */ (/** @type {unknown} */ (recognizeImageBytes));
+      const res = await runRecognizeImage(this.plugin, bytes);
       const text = (res?.text || '').trim();
       const words = Array.isArray(res?.words) ? res.words : [];
       if (!text && words.length === 0) {
@@ -1986,32 +2008,29 @@ class SelectionPopup {
     const signal = this.listening.signal;
     this.document.addEventListener('keydown', event => {
       if (!this.host?.isConnected) return;
-      // 有更上层弹窗/菜单时交由上层先响应 Esc
-      const hasUpperOverlay = Boolean(
-        this.document.querySelector('.modal-container, .ciyu-apple-menu, .ciyu-cn-popover, .ciyu-inline-peek-bubble, .ciyu-incidental-popover')
+      if (CiyuUI.isImeComposing(event)) return;
+      // 有更上层弹窗/菜单/命令面板/微气泡时交由上层先响应 Esc 与快捷键
+      const hasUpperOverlay = CiyuUI.hasBlockingOverlay(
+        this.document,
+        this.host,
+        CiyuUI.CIYU_UPPER_POPOVER_OVERLAY_SELECTOR
       );
       if (event.key === 'Escape') {
         if (hasUpperOverlay) return;
-        event.preventDefault();
-        event.stopImmediatePropagation();
+        CiyuUI.consumeEscapeEvent(event);
         this.plugin.closeSelection();
         return;
       }
-      if (hasUpperOverlay || event.metaKey || event.ctrlKey) return;
+      if (hasUpperOverlay || event.metaKey || event.ctrlKey || event.shiftKey) return;
       if (this.session.status !== 'success' || !this.session.entry) return;
       const activeEl = this.document.activeElement;
-      const inEditable = Boolean(
-        activeEl && (
-          activeEl.tagName === 'INPUT' ||
-          activeEl.tagName === 'TEXTAREA' ||
-          activeEl.tagName === 'SELECT' ||
-          activeEl.isContentEditable
-        )
-      );
-      // 编辑器聚焦时仅通过 Alt+键 触发快捷操作，非编辑态/浮窗内直接支持单键 A/S/I/R/P
-      const allowBareKey = !inEditable || this.host.contains(activeEl) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl?.tagName || '');
+      const inEditable = CiyuUI.isEditableTarget(activeEl);
+      // 编辑器聚焦时仅通过 Alt/Option+键 触发快捷操作（兼容 macOS Option 死键），非编辑态/浮窗内直接支持单键 A/S/I/R/P
+      const allowBareKey =
+        !inEditable ||
+        (this.host.contains(activeEl) && !['INPUT', 'TEXTAREA', 'SELECT'].includes(activeEl?.tagName || ''));
       if (!allowBareKey && !event.altKey) return;
-      const k = event.key.toLowerCase();
+      const k = CiyuUI.resolveShortcutLetter(event);
       const displayed = this.session.props().result;
       if (!displayed) return;
       const cbs = this.session.callbacks(() => {
@@ -2020,22 +2039,27 @@ class SelectionPopup {
       });
       if (k === 'a') {
         event.preventDefault();
+        event.stopPropagation();
         event.stopImmediatePropagation();
         cbs.onSaveToToday?.(displayed);
       } else if (k === 's') {
         event.preventDefault();
+        event.stopPropagation();
         event.stopImmediatePropagation();
         cbs.onAddToVocabulary?.(displayed);
       } else if (k === 'i') {
         event.preventDefault();
+        event.stopPropagation();
         event.stopImmediatePropagation();
         cbs.onInsertToNote?.(displayed);
       } else if (k === 'r') {
         event.preventDefault();
+        event.stopPropagation();
         event.stopImmediatePropagation();
         cbs.onSpeak?.(displayed);
       } else if (k === 'p') {
         event.preventDefault();
+        event.stopPropagation();
         event.stopImmediatePropagation();
         void this.pinToSidebar();
       }
@@ -2233,8 +2257,10 @@ class SelectionPopup {
       this.host.addClass('ciyu-selection-host');
       this.document.body.appendChild(this.host);
       this.observeHostSize();
+    } else if (success) {
+      /** @type {ReturnType<typeof CiyuUI.createSelectionPopover>} */ (this.handle).update(cardProps);
     } else {
-      this.handle.update(success ? cardProps : props);
+      /** @type {ReturnType<typeof CiyuUI.createLookupView>} */ (this.handle).update(props);
     }
     CiyuUI.applyGlassPreferences(this.host, {
       ...appearance(this.plugin.settings),
@@ -2275,6 +2301,7 @@ class VocabImportController {
     this.plugin = plugin;
     this.handle = null;
     this.extractedByPath = new Map();
+    /** @type {import('./ciyu-ui/types').VocabQuickImportModalProps} */
     this.state = {
       open: false,
       activeTab: 'paste_list',
@@ -2321,6 +2348,7 @@ class VocabImportController {
       let meaningZh = clean(raw.meaningZh || '', 1000);
       let forms = raw.forms || [];
       let providerLabel = '';
+      /** @type {'dict' | 'parsed' | 'missing' | 'duplicate'} */
       let matchStatus = meaningZh ? 'parsed' : 'missing';
 
       if (!meaningZh || !phonetic) {
@@ -2397,6 +2425,7 @@ class VocabImportController {
       );
       this.extractedByPath.set(file.path, freshEntries);
 
+      /** @type {'archive' | 'study' | 'note'} */
       const category = file.path.startsWith(this.plugin.settings.archiveFolder + '/')
         ? 'archive'
         : file.path.startsWith(STUDY_NOTES + '/')
@@ -2417,6 +2446,7 @@ class VocabImportController {
     this.state.noteSources = sources;
   }
 
+  /** @param {import('./ciyu-ui/types').VocabImportTab} [tab] */
   async openModal(tab = 'paste_list') {
     this.state = {
       ...this.state,
@@ -2756,11 +2786,13 @@ class StudyView extends ItemView {
   constructor(leaf, plugin) {
     super(leaf);
     this.plugin = plugin;
+    /** @type {import('./ciyu-ui/types').CiyuTabId} */
     this.tab = 'lookup';
     this.lookupSession = new LookupSession(plugin);
     this.lookupSession.onUpdate = () => this.refresh();
     this.groups = [];
     this.vocabularyQuery = '';
+    /** @type {import('./ciyu-ui/types').ReviewMode} */
     this.reviewMode = 'word';
     this.ratings = [];
     this.relearnQueue = [];
@@ -3010,7 +3042,7 @@ class StudyView extends ItemView {
     const hub = typeof this.plugin.computeTodayHub === 'function' ? this.plugin.computeTodayHub() : null;
 
     return {
-      status: card ? 'active' : totalReviewed ? 'completed' : 'empty',
+      status: /** @type {import('./ciyu-ui/types').ReviewSessionStatus} */ (card ? 'active' : totalReviewed ? 'completed' : 'empty'),
       mode: this.reviewMode, revealed: this.revealed,
       currentIndex: totalReviewed, totalCount: totalCountAll,
       sprintSize,
@@ -3052,16 +3084,17 @@ class StudyView extends ItemView {
           stabilityDays: metrics.stability,
           isRelearn,
           overnightConsolidated: metrics.overnightConsolidated,
-          intervals: Object.fromEntries(['again', 'hard', 'good', 'easy'].map(grade => [
-            grade,
-            grade === 'again'
-              ? '本轮回炉'
-              : reviewDelay(now, scheduleReview(card, grade, now, scheduleOpts).due),
-          ])),
+          intervals: {
+            again: '本轮回炉',
+            hard: reviewDelay(now, scheduleReview(card, 'hard', now, scheduleOpts).due),
+            good: reviewDelay(now, scheduleReview(card, 'good', now, scheduleOpts).due),
+            easy: reviewDelay(now, scheduleReview(card, 'easy', now, scheduleOpts).due),
+          },
         };
       })() : null,
       isSpeaking: this.plugin.spokenTerm === card?.term && Boolean(this.plugin.spokenTerm),
       isPlayingAudioClip,
+      trend30d: typeof computeRetentionTrend30d === 'function' ? computeRetentionTrend30d(this.plugin.cards, 14) : null,
       canUndoLastRating: Boolean(this.lastReviewUndo),
     };
   }
@@ -3124,8 +3157,13 @@ class StudyView extends ItemView {
     const hubForSidebar = typeof this.plugin.computeTodayHub === 'function'
       ? this.plugin.computeTodayHub()
       : null;
+    const hideExamTab = Boolean(this.plugin.settings.hideExamTab);
+    if (hideExamTab && this.tab === 'exams') {
+      this.tab = 'lookup';
+    }
     return {
       activeTab: this.tab,
+      hideExamTab,
       appVersion: this.plugin.manifest?.version || CiyuUI.CIYU_VERSION,
       readingLock: Boolean(this.plugin.ipadPencil?.readingLock ?? this.plugin.settings.ipadReadingLock),
       isMobile: Boolean(detectPlatform().isMobile),
@@ -3400,14 +3438,15 @@ class StudyView extends ItemView {
             }).catch(() => {});
           }
           this.refresh();
-          this.handle.element
-            .querySelector('[data-tab-panel="review"] .ciyu-review-mode-seg .ciyu-apple-seg-btn[aria-selected="true"], [data-tab-panel="review"] .ciyu-mode-btn[aria-pressed="true"]')
-            ?.focus();
+          const modeBtn = this.handle.element
+            .querySelector('[data-tab-panel="review"] .ciyu-review-mode-seg .ciyu-apple-seg-btn[aria-selected="true"], [data-tab-panel="review"] .ciyu-mode-btn[aria-pressed="true"]');
+          if (modeBtn instanceof HTMLElement) modeBtn.focus();
         },
         onReveal: () => {
           this.revealed = true;
           this.refresh();
-          this.handle.element.querySelector('[data-tab-panel="review"] [role="toolbar"] button')?.focus();
+          const revealBtn = this.handle.element.querySelector('[data-tab-panel="review"] [role="toolbar"] button');
+          if (revealBtn instanceof HTMLElement) revealBtn.focus();
         },
         onRate: (id, grade) => safeUi(async () => {
           const card = this.reviewCard;
@@ -3446,7 +3485,8 @@ class StudyView extends ItemView {
             }
             this.refresh();
             this.plugin.maybeCelebrateDailyGoal?.();
-            this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-flashcard .ciyu-btn--primary, [data-tab-panel="review"] .ciyu-state-card button')?.focus();
+            const nextBtn = this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-flashcard .ciyu-btn--primary, [data-tab-panel="review"] .ciyu-state-card button');
+            if (nextBtn instanceof HTMLElement) nextBtn.focus();
           } finally {
             this.ratingPending = false;
           }

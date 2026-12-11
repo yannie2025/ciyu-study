@@ -8,10 +8,10 @@ const project = path.join(__dirname, '..');
 const distDir = path.join(project, 'dist', 'ciyu-study');
 
 function loadCetContext() {
-  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js'];
+  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js', 'cet6-audio.js'];
   const combined = srcFiles
     .map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8'))
-    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, EXAM_SHARED_LISTENING_SOURCE, sharedListeningSourceId, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, formatCet6PaperFromDoc, hydrateBundledOfficialDoc, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_QUESTION_TIMINGS, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, EXAM_VERIFIED_READING_ANSWERS, verifiedReadingAnswerFor, EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, EXAM_VERIFIED_MATCHING_OVERRIDES, EXAM_VERIFIED_CAREFUL_OVERRIDES, EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, stripBankedDirectionsLeak, replaceBankedBlanksMonotonic, repairMatchingSection, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
+    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, EXAM_SHARED_LISTENING_SOURCE, sharedListeningSourceId, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, formatCet6PaperFromDoc, hydrateBundledOfficialDoc, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_SENTENCE_TIMINGS, CET6_QUESTION_TIMINGS, ensureCetTimingsLoaded, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, EXAM_VERIFIED_READING_ANSWERS, verifiedReadingAnswerFor, EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, EXAM_VERIFIED_MATCHING_OVERRIDES, EXAM_VERIFIED_CAREFUL_OVERRIDES, EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, stripBankedDirectionsLeak, replaceBankedBlanksMonotonic, repairMatchingSection, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
   const mod = { exports: {} };
   const ctx = vm.createContext({
     module: mod,
@@ -42,6 +42,9 @@ function loadCetContext() {
     requestUrl: async () => ({ status: 200, text: '' }),
   });
   vm.runInContext(combined, ctx);
+  const timingsRaw = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet-timings.json'), 'utf8'));
+  Object.assign(mod.exports.CET6_SENTENCE_TIMINGS, timingsRaw.sentenceTimings || {});
+  Object.assign(mod.exports.CET6_QUESTION_TIMINGS, timingsRaw.questionTimings || {});
   return mod.exports;
 }
 
@@ -1002,4 +1005,55 @@ test('All 29 bundled official papers (14 CET-6 + 15 CET-4) pass full structural,
     }
   }
   assert.equal(totalBundled, 29);
+});
+
+test('Externalized cet-timings.json.gz lazy-loads cleanly and is stripped from main.js cold-start bundle', async () => {
+  const gzPath = path.join(distDir, 'transcripts', 'cet-timings.json.gz');
+  assert.ok(fs.existsSync(gzPath), 'dist/ciyu-study/transcripts/cet-timings.json.gz should exist');
+  const gz = fs.readFileSync(gzPath);
+  const text = await new Response(
+    new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
+  ).text();
+  const payload = JSON.parse(text);
+  assert.equal(Object.keys(payload.sentenceTimings || {}).length, 41, 'cet-timings.json.gz should contain 41 sentence timing sets');
+  assert.equal(Object.keys(payload.questionTimings || {}).length, 41, 'cet-timings.json.gz should contain 41 question timing sets');
+
+  // Verify cold-start bundle main.js no longer embeds the 114 KB static timing array
+  const mainJs = fs.readFileSync(path.join(distDir, 'main.js'), 'utf8');
+  assert.ok(!mainJs.includes('[135610,139430]'), 'main.js must not inline raw CET6_SENTENCE_TIMINGS arrays');
+
+  // Verify ensureCetTimingsLoaded hydrates empty maps lazily from dist/ciyu-study/transcripts/cet-timings.json.gz
+  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js'];
+  const combined = srcFiles.map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8')).join('\n')
+    + '\nmodule.exports = { CET6_SENTENCE_TIMINGS, CET6_QUESTION_TIMINGS, ensureCetTimingsLoaded };';
+  const mod = { exports: {} };
+  const ctx = vm.createContext({
+    module: mod,
+    exports: mod.exports,
+    require,
+    console,
+    URL,
+    Buffer,
+    Blob,
+    Response,
+    DecompressionStream,
+    TextEncoder,
+    TextDecoder,
+    pluginDirectory: p => p.manifest.dir,
+  });
+  vm.runInContext(combined, ctx);
+  assert.equal(Object.keys(mod.exports.CET6_SENTENCE_TIMINGS).length, 0, 'Fresh cold-start timings map must start empty');
+  const loaded = await mod.exports.ensureCetTimingsLoaded({
+    manifest: { id: 'ciyu-study', dir: distDir },
+    app: {
+      vault: {
+        adapter: {
+          readBinary: async p => fs.readFileSync(p),
+        },
+      },
+    },
+  });
+  assert.equal(loaded, true);
+  assert.equal(Object.keys(mod.exports.CET6_SENTENCE_TIMINGS).length, 41);
+  assert.equal(Object.keys(mod.exports.CET6_QUESTION_TIMINGS).length, 41);
 });

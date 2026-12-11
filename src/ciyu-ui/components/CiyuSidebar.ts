@@ -2,6 +2,12 @@ import { CIYU_VERSION } from '../changelog';
 import { el, applyCssProps } from '../dom';
 import { applyGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
+import {
+  consumeEscapeEvent,
+  hasBlockingOverlay,
+  isEditableTarget,
+  isImeComposing,
+} from '../keyboard';
 import { attachAdaptiveProMotion } from '../promotion';
 import type {
   CiyuSidebarCallbacks,
@@ -123,6 +129,7 @@ export function createCiyuSidebar(
   });
 
   const header = el('header', 'ciyu-sidebar-header');
+  root.tabIndex = -1;
   const brandRow = el('div', 'ciyu-brand-row');
 
   const NAV_TITLES: Record<string, string> = {
@@ -363,36 +370,40 @@ export function createCiyuSidebar(
         keywords: 'archive heatmap 归档 日记 热力图',
         run: () => callbacks.onTabChange?.('archive'),
       },
-      {
-        id: 'go-exams-banked',
-        label: '打开四六级真题 · 选词填空',
-        subtitle: '跳到题库原卷并定位选词填空（支持 A–O 键盘流）',
-        shortcut: '⌥5',
-        keywords: 'cet6 cet4 exam banked 题库 真题 选词填空 阅读',
-        run: () => {
-          callbacks.onTabChange?.('exams');
-          callbacks.onExamSubViewChange?.('paper');
-          callbacks.examWorkspace?.onJumpSection?.('banked');
-        },
-      },
-      {
-        id: 'go-exams-listening',
-        label: '进入三模精听对照',
-        subtitle: '真题音频逐句精听与中英原文对照',
-        keywords: 'listening audio 精听 听力',
-        run: () => {
-          callbacks.onTabChange?.('exams');
-          callbacks.onExamSubViewChange?.('listening');
-        },
-      },
-      ...(callbacks.lookup.onCaptureImageOcr
+      ...(!props.hideExamTab
+        ? [
+            {
+              id: 'go-exams-banked',
+              label: '打开四六级真题 · 选词填空',
+              subtitle: '跳到题库原卷并定位选词填空（支持 A–O 键盘流）',
+              shortcut: '⌥5',
+              keywords: 'cet6 cet4 exam banked 题库 真题 选词填空 阅读',
+              run: () => {
+                callbacks.onTabChange?.('exams');
+                callbacks.onExamSubViewChange?.('paper');
+                callbacks.examWorkspace?.onJumpSection?.('banked');
+              },
+            },
+            {
+              id: 'go-exams-listening',
+              label: '进入三模精听对照',
+              subtitle: '真题音频逐句精听与中英原文对照',
+              keywords: 'listening audio 精听 听力',
+              run: () => {
+                callbacks.onTabChange?.('exams');
+                callbacks.onExamSubViewChange?.('listening');
+              },
+            },
+          ]
+        : []),
+      ...(callbacks.lookup?.onCaptureImageOcr
         ? [
             {
               id: 'ocr',
               label: '截图识词（OCR）',
               subtitle: '截取屏幕任意英文区域自动识别查词',
               keywords: 'ocr capture 截图 识词 图片',
-              run: () => callbacks.lookup.onCaptureImageOcr?.(),
+              run: () => callbacks.lookup?.onCaptureImageOcr?.(),
             },
           ]
         : []),
@@ -697,6 +708,7 @@ export function createCiyuSidebar(
     {
       activeTab: props.activeTab,
       dueTodayCount: props.dueTodayCount,
+      hideExamTab: Boolean(props.hideExamTab),
     },
     {
       onTabChange: callbacks.onTabChange,
@@ -1083,41 +1095,38 @@ export function createCiyuSidebar(
   ];
 
   const onSidebarKeydown = (e: KeyboardEvent) => {
+    if (isImeComposing(e)) return;
     if (paletteOverlay && e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+      consumeEscapeEvent(e);
       closeCommandPalette();
       return;
     }
     if (shortcutsOverlay && e.key === 'Escape') {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+      consumeEscapeEvent(e);
       closeShortcutsCheatsheet();
       return;
     }
     if (!root.isConnected) return;
-    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
-    const insideSidebar = Boolean(
-      activeEl && (root.contains(activeEl) || activeEl === root.ownerDocument?.body)
+    const doc = root.ownerDocument;
+    const activeEl = doc?.activeElement as HTMLElement | null;
+    const strictlyInSidebar = Boolean(activeEl && root.contains(activeEl));
+    const insideSidebarOrBody = Boolean(
+      strictlyInSidebar || !activeEl || activeEl === doc?.body
     );
-    if (!insideSidebar) return;
 
-    // ⌘K / Ctrl+K 打开全站微命令面板（即使焦点在输入框也可迅速呼出）
+    // ⌘K / Ctrl+K 打开全站微命令面板：仅当焦点明确在词屿侧栏内才接管，绝不劫持 Obsidian 宿主 ⌘K
     if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
+      if (!strictlyInSidebar) return;
+      if (hasBlockingOverlay(doc)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       openCommandPalette();
       return;
     }
 
-    const inEditable = Boolean(
-      activeEl &&
-      (activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.tagName === 'SELECT' ||
-        activeEl.isContentEditable)
-    );
-    if (inEditable) return;
+    if (!insideSidebarOrBody) return;
+    if (hasBlockingOverlay(doc)) return;
+    if (isEditableTarget(activeEl)) return;
 
     if (e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
       let digit = -1;
@@ -1128,6 +1137,7 @@ export function createCiyuSidebar(
       }
       if (digit >= 1 && digit <= 5) {
         const targetTab = STUDY_TAB_ORDER[digit - 1];
+        if (targetTab === 'exams' && props.hideExamTab) return;
         if (targetTab) {
           e.preventDefault();
           callbacks.onTabChange?.(targetTab);
@@ -1199,6 +1209,7 @@ export function createCiyuSidebar(
     backFromSettingsBtn.hidden = !inSettings;
     backFromExamFocusBtn.hidden = !examFocusMode;
     header.dataset.pushed = String(inSettings || examFocusMode);
+    root.dataset.examFocus = String(examFocusMode);
     // 桌面端默认把「精读锁」收进 ••• 菜单减轻顶栏噪声；移动端/iPadOS 或已开启精读锁时顶栏直显
     const isMobileNow = Boolean(props.isMobile ?? props.settings.isMobile);
     readingLockBtn.hidden = inSettings || (!isMobileNow && !lockOn);
@@ -1243,9 +1254,18 @@ export function createCiyuSidebar(
       activeScrollKey = nextScrollKey;
     }
 
-    if (!previous || previous.activeTab !== props.activeTab || previous.dueTodayCount !== props.dueTodayCount) {
+    if (
+      !previous ||
+      previous.activeTab !== props.activeTab ||
+      previous.dueTodayCount !== props.dueTodayCount ||
+      Boolean(previous.hideExamTab) !== Boolean(props.hideExamTab)
+    ) {
       const navFocused = navHandle.element.contains(root.ownerDocument.activeElement);
-      navHandle.update({ activeTab: props.activeTab, dueTodayCount: props.dueTodayCount });
+      navHandle.update({
+        activeTab: props.activeTab,
+        dueTodayCount: props.dueTodayCount,
+        hideExamTab: Boolean(props.hideExamTab),
+      });
       if (navFocused) navHandle.element.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
       const visiblePanelId = inSettings ? 'settings' : props.activeTab;
       for (const tabId of Object.keys(panelMap) as Array<keyof typeof panelMap>) {

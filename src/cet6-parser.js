@@ -889,7 +889,29 @@ function parseCet6PaperStructured(paper, html) {
     const s = total % 60;
     return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
   };
+  /**
+   * @type {Array<{
+   *   id: string,
+   *   section: string,
+   *   _explicitSection?: boolean,
+   *   sectionLabel: string,
+   *   title: string,
+   *   questionRange: string,
+   *   startSec?: number,
+   *   endSec?: number,
+   *   speechStartSec?: number,
+   *   speechEndSec?: number,
+   *   questionsAudioStartSec?: number,
+   *   timeRangeLabel?: string,
+   *   directions?: string,
+   *   timestampLevel: string,
+   *   hasTimestamps: boolean,
+   *   segments: any[],
+   *   questions: any[],
+   * }>}
+   */
   const listeningGroups = [];
+  /** @type {(typeof listeningGroups)[number] | null} */
   let currentGroup = null;
   for (const child of listening.children) {
     if (child.matches('h3.grp')) {
@@ -901,7 +923,9 @@ function parseCet6PaperStructured(paper, html) {
       const endSec = hasClipRange ? parsedEnd : undefined;
       const timeRangeLabel = hasClipRange ? `${formatClipClock(parsedStart)}–${formatClipClock(parsedEnd)}` : undefined;
       const heading = child.cloneNode(true);
-      heading.querySelectorAll('button').forEach(btn => btn.remove());
+      if (heading instanceof Element) {
+        heading.querySelectorAll('button').forEach(btn => btn.remove());
+      }
       const rawName = cet6PlainText(heading);
       const secMatch = rawName.match(/^Section ([ABC])\b/u);
       const explicitSec = secMatch?.[1] || '';
@@ -1034,7 +1058,9 @@ function parseCet6PaperStructured(paper, html) {
     });
   } else {
     matchingParagraphs = [...matching.querySelectorAll('.para')].map(para => {
-      const letter = para.querySelector('.pkey')?.textContent.trim() || para.dataset.key || '';
+      const letter = para.querySelector('.pkey')?.textContent.trim()
+        || (para instanceof HTMLElement ? para.dataset.key : para.getAttribute('data-key'))
+        || '';
       const text = cet6PlainText(para).slice(letter.length).trim();
       if (!/^[A-Z]$/.test(letter) || !text) throw new Error('来源有段落编号缺失。');
       return { letter, text };
@@ -1043,7 +1069,7 @@ function parseCet6PaperStructured(paper, html) {
     matchingQuestions = [...matching.querySelectorAll('.mstmt')].map(node => {
       const n = record(node, 36, 45, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
       const head = node.querySelector('.qhead')?.cloneNode(true);
-      head?.querySelector('.qno')?.remove();
+      if (head instanceof Element) head.querySelector('.qno')?.remove();
       const statement = cet6PlainText(head);
       if (!statement) throw new Error('来源缺少匹配题干。');
       return {
@@ -1111,6 +1137,7 @@ function parseCet6PaperStructured(paper, html) {
   const writingRef = writing.querySelector('pre.rubrictxt')?.textContent.trim() || fallbackRef?.writing || undefined;
   const translationRef = translation.querySelector('pre.rubrictxt')?.textContent.trim() || fallbackRef?.translation || undefined;
 
+  /** @type {Array<[number, number, string]>} */
   const answerRanges = [
     [1, 25, '听力'],
     [26, 35, '选词填空'],
@@ -1119,7 +1146,7 @@ function parseCet6PaperStructured(paper, html) {
   ];
   const answerSummaryRows = answerRanges.map(([start, end, sectionLabel]) => {
     const items = [];
-    for (let i = start; i <= end; i++) items.push(`${i}.${answers.get(i)}`);
+    for (let i = Number(start); i <= Number(end); i++) items.push(`${i}.${answers.get(i)}`);
     return {
       sectionLabel,
       rangeLabel: `${start}–${end}`,
@@ -1243,6 +1270,7 @@ function hydrateBundledOfficialDoc(paper, raw) {
   }
   doc.answers = answersMap;
   doc.explanations = explanationsMap;
+  /** @type {Array<[number, number, string]>} */
   const answerRanges = [
     [1, 25, '听力'],
     [26, 35, '选词填空'],
@@ -1251,7 +1279,7 @@ function hydrateBundledOfficialDoc(paper, raw) {
   ];
   doc.answerSummaryRows = answerRanges.map(([start, end, sectionLabel]) => {
     const items = [];
-    for (let i = start; i <= end; i++) items.push(`${i}.${answersMap.get(i) || ''}`);
+    for (let i = Number(start); i <= Number(end); i++) items.push(`${i}.${answersMap.get(i) || ''}`);
     return { sectionLabel, rangeLabel: `${start}–${end}`, answersText: items.join('  ') };
   });
   return doc;
@@ -1345,11 +1373,12 @@ function formatCet6PaperFromDoc(paper, doc) {
     '## 参考答案'
   );
 
+  /** @type {Array<[number, number, string]>} */
   const ranges = [[1, 25, '听力'], [26, 35, '选词填空'], [36, 45, '段落匹配'], [46, 55, '仔细阅读']];
   for (const [start, end, label] of ranges) {
     const lines = ['| 题号 | 答案 |', '| --- | --- |'];
-    for (let n = start; n <= end; n += 5) {
-      const rowEnd = Math.min(n + 4, end);
+    for (let n = Number(start); n <= Number(end); n += 5) {
+      const rowEnd = Math.min(n + 4, Number(end));
       const row = [];
       for (let current = n; current <= rowEnd; current++) row.push(`${current}. ${doc.answers.get(current)}`);
       lines.push(`| ${n}–${rowEnd} | ${row.join(' · ')} |`);

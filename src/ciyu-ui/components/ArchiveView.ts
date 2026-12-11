@@ -1,6 +1,7 @@
 import { applyCssProps, el, runAsync } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { createIcon } from '../icons';
+import { buildRetentionTrendCard } from './RetentionTrendCard';
 import {
   applyStudyTypographyVars,
   buildDocExchangePanel,
@@ -405,6 +406,10 @@ export function createArchiveView(
       );
       msBox.append(msHead, msTrack, msSub);
       repCard.appendChild(msBox);
+    }
+
+    if (report.trend30d && (report.trend30d.totalReviews > 0 || report.trend30d.currentMastered > 0)) {
+      repCard.appendChild(buildRetentionTrendCard(report.trend30d, false));
     }
 
     if (report.weakestSection) {
@@ -1142,7 +1147,7 @@ export function createArchiveView(
       .join(';');
     const rep = p.weeklyReport;
     const repSig = rep
-      ? `${rep.newWordsCount}|${rep.reviewedCount}|${rep.masteryRatePct}|${rep.streakDays}|${rep.milestone?.masteredCount ?? 0}|${rep.milestone?.nextTier ?? 0}|${rep.weakestSection?.wrongCount ?? 0}|${rep.stubbornWords.map((s) => s.id).join(',')}`
+      ? `${rep.newWordsCount}|${rep.reviewedCount}|${rep.masteryRatePct}|${rep.streakDays}|${rep.milestone?.masteredCount ?? 0}|${rep.milestone?.nextTier ?? 0}|${rep.trend30d?.totalReviews ?? 0}|${rep.weakestSection?.wrongCount ?? 0}|${rep.stubbornWords.map((s) => s.id).join(',')}`
       : '';
     const retSig = p.returnTarget ? `${p.returnTarget.path}|${p.returnTarget.jumpedEntryId ?? ''}` : '';
     const typoSig = p.typography

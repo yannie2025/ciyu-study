@@ -1,5 +1,10 @@
 import { applyCssProps, el } from '../dom';
 import { createIcon } from '../icons';
+import {
+  CIYU_UPPER_POPOVER_OVERLAY_SELECTOR,
+  consumeEscapeEvent,
+  hasBlockingOverlay,
+} from '../keyboard';
 import type {
   SelectionPopoverCallbacks,
   SelectionPopoverProps,
@@ -193,6 +198,10 @@ export function createSelectionPopover(
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape' && props.visible) {
+      if (hasBlockingOverlay(shell.ownerDocument, shell, CIYU_UPPER_POPOVER_OVERLAY_SELECTOR)) {
+        return;
+      }
+      consumeEscapeEvent(e);
       callbacks.onClose?.();
     }
   };

@@ -13,7 +13,7 @@ function manageStudyNotes(root, plugin) {
     notes: uniqueFiles.map(file => ({
       path: file.path,
       basename: file.basename,
-      group: studySet.has(file.path) ? 'study' : 'archive',
+      group: /** @type {'study' | 'archive'} */ (studySet.has(file.path) ? 'study' : 'archive'),
       subtitle: file.path,
     })),
   });

@@ -24,7 +24,7 @@
   --ciyu-z-modal: 10040;
   --ciyu-z-toast: 10080;
   /* 底部悬浮 Dock 统一安全留白（全站可滚动面板共用单一真源） */
-  --ciyu-dock-clearance: 118px;
+  --ciyu-dock-clearance: 128px;
   box-sizing: border-box;
   font-family: var(--ciyu-font-sans);
   font-size: var(--ciyu-text-base);

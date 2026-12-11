@@ -1,5 +1,11 @@
 import { el, svgEl } from '../dom';
 import { createIcon } from '../icons';
+import {
+  hasBlockingOverlay,
+  isEditableTarget,
+  isImeComposing as isKeyboardImeComposing,
+  isVisiblePeerPresent,
+} from '../keyboard';
 import { showCiyuToast } from '../toast';
 import type {
   LookupSuggestion,
@@ -1522,17 +1528,14 @@ export function createLookupView(
   }
 
   const onLookupGlobalKeydown = (e: KeyboardEvent) => {
+    if (isImeComposing || isKeyboardImeComposing(e)) return;
     if (!root.isConnected || root.hidden) return;
     const rect = root.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
-    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
-    const inEditable = Boolean(
-      activeEl &&
-      (activeEl.tagName === 'INPUT' ||
-        activeEl.tagName === 'TEXTAREA' ||
-        activeEl.tagName === 'SELECT' ||
-        activeEl.isContentEditable)
-    );
+    const doc = root.ownerDocument;
+    if (hasBlockingOverlay(doc)) return;
+    const activeEl = doc?.activeElement as HTMLElement | null;
+    const inEditable = isEditableTarget(activeEl);
     if (e.altKey && !e.metaKey && !e.ctrlKey && e.key === 'ArrowLeft') {
       if (props.status === 'success' && props.lookupBackWord && callbacks.onReturnToPreviousWord) {
         e.preventDefault();
@@ -1544,7 +1547,7 @@ export function createLookupView(
       const sidebar = root.closest('.ciyu-sidebar');
       const inLookupSelf = Boolean(activeEl && root.contains(activeEl));
       const inSidebarOrBody = Boolean(
-        !sidebar || !activeEl || sidebar.contains(activeEl) || activeEl === root.ownerDocument?.body
+        !sidebar || !activeEl || sidebar.contains(activeEl) || activeEl === doc?.body
       );
       if (e.key === '/' && inSidebarOrBody) {
         e.preventDefault();
@@ -1554,20 +1557,16 @@ export function createLookupView(
       }
       // 查词结果单键快操（A 归档今日 · S 加生词本 · R 朗读 · C 复制中文释义）
       if (props.status === 'success' && props.result && (inLookupSelf || inSidebarOrBody)) {
-        const doc = root.ownerDocument;
-        const overlayOpen = Boolean(
-          doc?.querySelector(
-            '.modal-container, .ciyu-apple-menu, .ciyu-shortcuts-overlay, .ciyu-palette-overlay, .ciyu-selection-host, .ciyu-mindmap-fs-overlay'
+        // 双栏并存保护：若焦点不在查词视图内且精听/复习/原卷/伴侣/错题视图当前可见，不抢占其单键快操
+        if (
+          !inLookupSelf &&
+          isVisiblePeerPresent(
+            doc,
+            root,
+            '.ciyu-listening-view, .ciyu-review-view, .ciyu-paper-companion, .ciyu-exam-workspace, .ciyu-mistake-view'
           )
-        );
-        if (overlayOpen) return;
-        // 双栏并存保护：若焦点不在查词视图内且精听/复习视图当前可见，不抢占其 R / C 快捷键
-        if (!inLookupSelf) {
-          const peerView = doc?.querySelector<HTMLElement>('.ciyu-listening-view, .ciyu-review-view');
-          if (peerView && !peerView.hidden) {
-            const pr = peerView.getBoundingClientRect();
-            if (pr.width > 0 && pr.height > 0) return;
-          }
+        ) {
+          return;
         }
         const k = e.key.toLowerCase();
         if (k === 'a' && callbacks.onSaveToToday) {

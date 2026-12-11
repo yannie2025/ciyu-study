@@ -1,5 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
   UIComponentHandle,
@@ -45,12 +46,20 @@ export function createVocabularyQuickImportModal(
   const onKeyDown = (e: KeyboardEvent) => {
     if (!props.open) return;
     if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
+      consumeEscapeEvent(e);
       closeModal();
     }
   };
-  document.addEventListener('keydown', onKeyDown, true);
+  let boundDoc = resolveTargetDocument(backdrop);
+  const syncDocListener = () => {
+    const nextDoc = resolveTargetDocument(backdrop);
+    if (nextDoc !== boundDoc) {
+      boundDoc.removeEventListener('keydown', onKeyDown, true);
+      boundDoc = nextDoc;
+      boundDoc.addEventListener('keydown', onKeyDown, true);
+    }
+  };
+  boundDoc.addEventListener('keydown', onKeyDown, true);
 
   function renderCandidatePreview(container: HTMLElement): void {
     if (props.candidates.length === 0) return;
@@ -524,13 +533,14 @@ export function createVocabularyQuickImportModal(
   return {
     element: backdrop,
     update(nextProps) {
+      syncDocListener();
       props = nextProps;
       render();
     },
     destroy() {
       tabLensHandle?.destroy?.();
       tabLensHandle = null;
-      document.removeEventListener('keydown', onKeyDown, true);
+      boundDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
     },
   };

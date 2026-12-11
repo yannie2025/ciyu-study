@@ -1,11 +1,11 @@
 {
   "name": "ciyu-study",
-  "version": "2.1.5",
+  "version": "2.1.10",
   "private": true,
   "scripts": {
     "build": "node scripts/build.cjs",
     "test": "node scripts/build.cjs && node --test",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.core.json --noEmit && tsc -p tsconfig.core-strict.json --noEmit",
     "preview:build": "node scripts/build-preview.cjs",
     "preview": "node scripts/serve-preview.cjs"
   },

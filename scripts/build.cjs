@@ -7,7 +7,7 @@ const { optimizeMinifiedCss } = require('./optimize-css.cjs');
 
 const project = join(__dirname, '..');
 const output = process.argv[2] || join(project, 'dist', 'ciyu-study');
-const runtime = ['core.js', 'confusables.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'doc-exchange.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-parser.js', 'cet6-alignment.js', 'ipad-pencil.js', 'ui.js', 'settings-ui.js'];
+const runtime = ['core.js', 'confusables.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'doc-exchange.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-audio.js', 'cet6-parser.js', 'cet6-alignment.js', 'ipad-pencil.js', 'ui.js', 'settings-ui.js'];
 const code = runtime.map(file =>
   '// src/' + file + '\n' + readFileSync(join(project, 'src', file), 'utf8'),
 ).join('\n');
@@ -55,7 +55,7 @@ for (const extra of ['pinyin-map', 'wordnet-core', 'word-meta']) {
 const transcriptSrcDir = join(project, 'transcripts');
 const transcriptOutDir = join(output, 'transcripts');
 rmSync(transcriptOutDir, { recursive: true, force: true });
-for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans', 'cet6-official-papers', 'cet4-official-papers']) {
+for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans', 'cet6-official-papers', 'cet4-official-papers', 'cet-timings']) {
   const srcPath = join(transcriptSrcDir, `${name}.json`);
   try {
     const raw = readFileSync(srcPath);

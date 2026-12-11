@@ -674,7 +674,9 @@ function renderA4PdfJpegPages(records, options = {}) {
   const subtitle = options.subtitle || `${localDay()} · 共 ${records.length} 条 · ${preset.label}`;
 
   const pages = [];
+  /** @type {HTMLCanvasElement | null} */
   let canvas = null;
+  /** @type {CanvasRenderingContext2D | null} */
   let ctx = null;
   let y = 0;
 
@@ -1214,7 +1216,8 @@ async function importStudyDocument(plugin, { scope = 'vocabulary', fileName = ''
         for (const img of ppt.images.slice(0, 12)) {
           try {
             const lines = await ocrImageBytes(plugin, img.data);
-            if (lines?.length) ocrChunks.push(lines.join('\n'));
+            if (Array.isArray(lines) && lines.length) ocrChunks.push(lines.join('\n'));
+            else if (typeof lines === 'string' && lines.trim()) ocrChunks.push(lines);
           } catch {}
         }
         if (ocrChunks.length) extractedText = ocrChunks.join('\n');
@@ -1222,7 +1225,8 @@ async function importStudyDocument(plugin, { scope = 'vocabulary', fileName = ''
     }
   } else if (lower.endsWith('.pdf')) {
     try {
-      extractedText = pdfText(rawBytes);
+      const rawPdfText = await pdfText(rawBytes);
+      extractedText = typeof rawPdfText === 'string' ? rawPdfText : '';
     } catch {
       extractedText = '';
     }

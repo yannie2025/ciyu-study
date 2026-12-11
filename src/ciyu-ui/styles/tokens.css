@@ -70,9 +70,9 @@
   --ciyu-radius-xl: 26px;
   --ciyu-radius-pill: 999px;
 
-  /* ---------- 统一 7 档语义层级阶梯（彻底终结野生 z-index 互相遮盖） ---------- */
+  /* ---------- 统一 7 档语义层级阶梯（单一事实源，严格递增、零碰撞） ---------- */
   --ciyu-z-sticky: 24;
-  --ciyu-z-dock: 32;
+  --ciyu-z-dock: 40;
   --ciyu-z-popover: 1200;
   --ciyu-z-modal: 9998;
   --ciyu-z-menu: 10020;
@@ -114,6 +114,7 @@
   --ciyu-warning-soft: rgba(255, 149, 0, 0.14);
   --ciyu-danger: #d70015;
   --ciyu-danger-soft: rgba(255, 59, 48, 0.12);
+  --ciyu-danger-border: rgba(255, 59, 48, 0.38);
 
   /* ---------- 文本对比度（Apple Label / Secondary / Tertiary） ---------- */
   --ciyu-text-primary: var(--text-normal, #1c1c1e);
@@ -125,6 +126,7 @@
   --ciyu-reading-bg: rgba(255, 255, 255, 0.78);
   --ciyu-reading-bg-solid: var(--background-primary, #ffffff);
   --ciyu-reading-subtle: rgba(118, 118, 128, 0.06);
+  --ciyu-surface-hover: rgba(118, 118, 128, 0.12);
   --ciyu-input-bg: rgba(255, 255, 255, 0.72);
 
   /* ---------- iOS 27 Liquid Glass 材质层（高通透光学水晶玻璃） ---------- */
@@ -166,14 +168,6 @@
   /* 焦点环 */
   --ciyu-focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.92), 0 0 0 4px rgba(0, 122, 255, 0.42);
 
-  /* 语义化 z-index 层级阶梯（替代散落魔术数字） */
-  --ciyu-z-sticky: 10;
-  --ciyu-z-dock: 40;
-  --ciyu-z-popover: 1000;
-  --ciyu-z-modal: 10020;
-  --ciyu-z-modal-top: 10040;
-  --ciyu-z-toast: 10080;
-
   /* 边缘折射滤镜开关（由 glass.ts 注入 SVG filter 后启用） */
   --ciyu-refraction-opacity: 1;
 }
@@ -200,11 +194,12 @@
   --ciyu-warning-soft: rgba(255, 159, 10, 0.18);
   --ciyu-danger: #ff453a;
   --ciyu-danger-soft: rgba(255, 69, 58, 0.18);
+  --ciyu-danger-border: rgba(255, 69, 58, 0.44);
 
   --ciyu-text-primary: var(--text-normal, #f5f5f7);
   --ciyu-text: var(--ciyu-text-primary);
   --ciyu-text-secondary: var(--text-muted, #aeaeb2);
-  --ciyu-text-tertiary: var(--text-faint, #8e8e93);
+  --ciyu-text-tertiary: var(--text-faint, #9e9ea6);
   --ciyu-hairline: var(--ciyu-border-subtle);
 
   /* Apple Dark Mode 三阶材质海拔：#111215 画布 → #1a1c20 一级卡片 → #23262c 二级嵌槽 → #2b2f37 悬浮浮层 */
@@ -212,6 +207,7 @@
   --ciyu-reading-bg: rgba(26, 28, 32, 0.96);
   --ciyu-reading-bg-solid: var(--background-primary, #1a1c20);
   --ciyu-reading-subtle: #23262c;
+  --ciyu-surface-hover: rgba(255, 255, 255, 0.1);
   --ciyu-input-bg: #23262c;
 
   --ciyu-glass-bg: rgba(34, 37, 43, 0.84);

@@ -1,24 +1,34 @@
-import { el, applyCssProps, readVaultStorage, writeVaultStorage } from '../dom';
+import { el, applyCssProps, readVaultStorage } from '../dom';
 import { createIcon } from '../icons';
-import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
-import { buildExamWritingGraderCard } from './ExamWritingGrader';
-import { attachLiquidLens } from './LiquidSegmented';
-import { openListeningRingsModal } from './ListeningRingsModal';
 import {
-  formatClock,
-  TOC_ITEMS,
-  type BankedPosFilter,
-  stripBankedDirectionsBoilerplate,
-  splitBankedSentences,
-  inferBankedPosFallback,
-  analyzeBlankCueLocal,
-} from './exam/exam-helpers';
+  hasBlockingOverlay,
+  isEditableTarget,
+  isImeComposing,
+} from '../keyboard';
+import { openListeningRingsModal } from './ListeningRingsModal';
+import { formatClock } from './exam/exam-helpers';
 import {
   buildMistakeActionControl,
   buildChoiceQuestionItem,
   type MistakeActionParams,
 } from './exam/exam-choice-card';
 import { renderExamIndexView } from './exam/exam-index-view';
+import {
+  renderPaperHeaderAndToc,
+  type PendingGradeConfirm,
+} from './exam/exam-paper-header';
+import {
+  buildBankedClozeSection,
+  type BankedClozeState,
+} from './exam/exam-banked-cloze';
+import {
+  buildWritingSection,
+  buildMatchingSection,
+  buildCarefulReadingSection,
+  buildTranslationSection,
+  buildAnswersSection,
+  type ReadingWritingContext,
+} from './exam/exam-reading-writing';
 import type {
   ExamChoiceQuestion,
   ExamPaperSectionId,
@@ -48,22 +58,23 @@ export function createExamWorkspaceView(
   let closeRingsModal: (() => void) | null = null;
   const eliminatedOptions = new Set<string>();
   // 选词填空（Banked Cloze）交互工作台状态
-  let bankedStudyMode = false;
-  let bankedBankSide: 'left' | 'right' =
-    readVaultStorage('ciyu-bc-bank-side') === 'left' ? 'left' : 'right';
-  let activeBankedNo: number | null = null;
-  let bankedPosFilter: BankedPosFilter = 'all';
-  let peekedBankWordKey: string | null = null;
-  const eliminatedBankWords = new Set<string>();
-  let bankedCollectOpen = false;
-  const bankedCollectSelected = new Set<string>();
-  let bankedMistakesExpanded: boolean | null = null;
+  const bankedState: BankedClozeState = {
+    bankedStudyMode: false,
+    bankedBankSide: readVaultStorage('ciyu-bc-bank-side') === 'left' ? 'left' : 'right',
+    activeBankedNo: null,
+    bankedPosFilter: 'all',
+    peekedBankWordKey: null,
+    eliminatedBankWords: new Set<string>(),
+    bankedCollectOpen: false,
+    bankedCollectSelected: new Set<string>(),
+    bankedMistakesExpanded: null,
+  };
   let lastActivePaperId: string | null = initialProps.activePaper?.paperId ?? null;
 
   // 防误清空（二次轻触确认）& 漏题判分确认条 & 匹配/仔细阅读单栏键盘流状态
   let armedResetKey: string | null = null;
   let armedResetTimer: number | null = null;
-  let pendingGradeConfirm: { scope: 'all' | 'banked' | 'matching' | 'careful'; missingCount: number; firstMissingNo: number | null } | null = null;
+  let pendingGradeConfirm: PendingGradeConfirm | null = null;
   let focusedStandaloneQNo: number | null = null;
 
   function armResetConfirm(key: string): void {
@@ -141,8 +152,8 @@ export function createExamWorkspaceView(
     const safeDur = Math.max(1, totSec || 1);
     const clamped = Math.max(0, Math.min(safeDur, curSec || 0));
     const pct = `${((clamped / safeDur) * 100).toFixed(3)}%`;
-    if (embedFillEl) embedFillEl.style.width = pct;
-    if (embedThumbEl) embedThumbEl.style.left = pct;
+    if (embedFillEl) applyCssProps(embedFillEl, { width: pct });
+    if (embedThumbEl) applyCssProps(embedThumbEl, { left: pct });
     embedLastPaintedSec = clamped;
     const secInt = Math.floor(clamped);
     if (syncAria || secInt !== embedLastPaintedSecInt) {
@@ -420,437 +431,8 @@ export function createExamWorkspaceView(
     renderExamIndexView({ root, host, props, callbacks, searchCapsule, searchInput });
   }
 
-  function renderPaper(): void {
-    const paper = props.activePaper;
-    if (!paper) {
-      renderIndex();
-      return;
-    }
-
-    const allObjQuestions = [
-      ...paper.listening.groups.flatMap((g) => g.questions),
-      ...paper.bankedCloze.questions,
-      ...paper.matching.questions,
-      ...paper.carefulReading.passages.flatMap((p) => p.questions),
-    ];
-    const answered = allObjQuestions.filter((q) => Boolean(q.selectedKey));
-    const wrongAnswered = answered.filter((q) => q.selectedKey !== q.answerKey);
-    const uncertainSet = new Set(props.uncertainQuestions ?? []);
-    const highConfWrong = wrongAnswered.filter((q) => !uncertainSet.has(q.number));
-    const luckyGuesses = answered.filter((q) => q.selectedKey === q.answerKey && uncertainSet.has(q.number));
-
-    // 1. 苹果原生无框原卷单行顶栏（左返回+标题，右进度+判分+「•••」UIMenu）
-    const header = el('header', 'ciyu-apple-paper-head');
-    const left = el('div', 'ciyu-apple-subbar-left');
-    const backIdx = el('button', 'ciyu-nav-back-btn');
-    backIdx.type = 'button';
-    backIdx.append(createIcon('arrow-left', 'sm'), el('span', undefined, '选卷'));
-    backIdx.addEventListener('click', () => {
-      if (callbacks.onBackToBank) callbacks.onBackToBank();
-      else callbacks.onChangeMode?.('index');
-    });
-    left.append(backIdx, el('strong', 'ciyu-apple-paper-head-title', paper.title));
-
-    const right = el('div', 'ciyu-apple-subbar-right');
-    right.appendChild(
-      el('span', 'ciyu-apple-subbar-meta', `${answered.length}/${allObjQuestions.length}`)
-    );
-
-    const openPaperRings = () => {
-      const listeningWrongs = new Set<number>();
-      for (const g of paper.listening.groups) {
-        for (const q of g.questions) {
-          if (q.selectedKey && q.answerKey && q.selectedKey !== q.answerKey) {
-            listeningWrongs.add(q.number);
-          }
-        }
-      }
-      const listeningUncertain = new Set<number>(
-        (props.uncertainQuestions ?? []).filter((n) => n >= 1 && n <= 25)
-      );
-      const examLevel =
-        paper.paperId.toLowerCase().includes('cet4') || paper.title.includes('四级')
-          ? 'cet4'
-          : 'cet6';
-      closeRingsModal?.();
-      closeRingsModal = openListeningRingsModal({
-        paperTitle: paper.title,
-        initialLevel: examLevel,
-        wrongSet: listeningWrongs,
-        uncertainSet: listeningUncertain,
-        onClose: () => {
-          closeRingsModal = null;
-        },
-      });
-    };
-
-    const ringsPaperBtn = el('button', 'ciyu-apple-circle-btn');
-    ringsPaperBtn.type = 'button';
-    ringsPaperBtn.title = '调出 Apple 三环精密听力算分仪';
-    ringsPaperBtn.appendChild(createIcon('activity-rings', 'sm'));
-    ringsPaperBtn.addEventListener('click', () => openPaperRings());
-    right.appendChild(ringsPaperBtn);
-
-    if (callbacks.onOpenInWideWorkspace) {
-      const wideBtn = el(
-        'button',
-        'ciyu-apple-wide-pill',
-        props.isWideOpen ? '回侧栏' : '宽屏做题'
-      );
-      wideBtn.type = 'button';
-      wideBtn.title = props.isWideOpen
-        ? '收起主区宽屏，返回右侧栏'
-        : '在 Obsidian 主阅读区以双栏宽屏打开本卷（选词填空支持左右对照填词）';
-      wideBtn.addEventListener('click', () =>
-        callbacks.onOpenInWideWorkspace?.(paper.paperId, props.activeSection)
-      );
-      right.appendChild(wideBtn);
-    }
-
-    const submitBtn = el(
-      'button',
-      props.graded ? 'ciyu-apple-wide-pill' : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-      props.graded ? '重判' : '交卷判分'
-    );
-    submitBtn.type = 'button';
-    submitBtn.addEventListener('click', () => {
-      const missingQs = allObjQuestions.filter((q) => !q.selectedKey);
-      if (!props.graded && missingQs.length > 0) {
-        pendingGradeConfirm = {
-          scope: 'all',
-          missingCount: missingQs.length,
-          firstMissingNo: missingQs[0]?.number ?? null,
-        };
-        render();
-        return;
-      }
-      pendingGradeConfirm = null;
-      callbacks.onSubmitGrading?.();
-    });
-    right.appendChild(submitBtn);
-
-    const paperMoreBtn = el('button', 'ciyu-apple-circle-btn');
-    paperMoreBtn.type = 'button';
-    paperMoreBtn.title = '精听 · 错题本 · Markdown 笔记';
-    paperMoreBtn.setAttribute('aria-haspopup', 'menu');
-    paperMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
-    paperMoreBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const menuItems: AppleMenuItem[] = [
-        {
-          label: '逐段听力精听',
-          subtitle: '进入双栏听力自查与中英原文对照',
-          icon: 'headphones',
-          onSelect: () => callbacks.onOpenPaperListening?.(paper.paperId),
-        },
-        {
-          label: 'Apple 三环精密听力算分仪',
-          subtitle: '以苹果三同心表盘环查看本卷听力得分与拿不准预警',
-          icon: 'activity-rings',
-          onSelect: () => openPaperRings(),
-        },
-      ];
-      if (props.graded && wrongAnswered.length > 0) {
-        menuItems.push({
-          label: `归集本次错题 (${wrongAnswered.length})`,
-          subtitle: '一键写入四六级错题本与双链索引',
-          icon: 'flag',
-          onSelect: () => callbacks.onAddAllWrongToMistakes?.(),
-        });
-      }
-      if (callbacks.onOpenMistakeBook) {
-        menuItems.push({
-          label: '打开错题本',
-          subtitle: '查看已收集的四六级错题记录',
-          icon: 'flag',
-          onSelect: () => callbacks.onOpenMistakeBook?.(),
-        });
-      }
-      if (callbacks.onToggleAutoWideExam) {
-        const autoWideOn = Boolean(props.autoWideExam);
-        menuItems.push(
-          { type: 'separator' },
-          {
-            label: '写题库时自动宽屏',
-            subtitle: autoWideOn
-              ? '已开启 · 进入原卷或听力精听自动主区双栏展开'
-              : '开启后点开真题将自动在主阅读区双栏打开',
-            icon: 'arrow-up-right',
-            checked: autoWideOn,
-            onSelect: () => callbacks.onToggleAutoWideExam?.(!autoWideOn),
-          }
-        );
-      }
-      if (paper.notePath) {
-        menuItems.push(
-          { type: 'separator' },
-          {
-            label: '打开 Markdown 原卷笔记',
-            subtitle: paper.notePath,
-            icon: 'file-text',
-            onSelect: () => callbacks.onOpenLocalNote?.(paper.notePath!),
-          }
-        );
-      }
-      toggleAppleMenu(paperMoreBtn, menuItems, { align: 'right', minWidth: 244 });
-    });
-    right.appendChild(paperMoreBtn);
-
-    header.append(left, right);
-    host.appendChild(header);
-
-    // 漏题交卷防误触内联确认条（零弹窗打断，支持一键定位首个漏题或仍然判分）
-    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'all' && !props.graded) {
-      const confirmBar = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
-      confirmBar.setAttribute('role', 'alert');
-      const cMain = el('div', 'ciyu-banner-main');
-      cMain.append(
-        createIcon('alert-circle', 'sm'),
-        el('span', undefined, `还有 ${pendingGradeConfirm.missingCount} 道客观题未作答，确定现在交卷判分吗？`)
-      );
-      const cActs = el('div', 'ciyu-paper-actions');
-      if (pendingGradeConfirm.firstMissingNo !== null) {
-        const targetNo = pendingGradeConfirm.firstMissingNo;
-        const locBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${targetNo} 题`);
-        locBtn.type = 'button';
-        locBtn.addEventListener('click', () => {
-          pendingGradeConfirm = null;
-          render();
-          window.requestAnimationFrame(() => scrollToQuestionNumber(targetNo));
-        });
-        cActs.appendChild(locBtn);
-      }
-      const forceBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然判分');
-      forceBtn.type = 'button';
-      forceBtn.addEventListener('click', () => {
-        pendingGradeConfirm = null;
-        callbacks.onSubmitGrading?.();
-      });
-      const cancelBtn = el('button', 'ciyu-mini-btn', '取消');
-      cancelBtn.type = 'button';
-      cancelBtn.addEventListener('click', () => {
-        pendingGradeConfirm = null;
-        render();
-      });
-      cActs.append(forceBtn, cancelBtn);
-      confirmBar.append(cMain, cActs);
-      host.appendChild(confirmBar);
-    }
-
-    // 2. 卷首可跳转目录（Sticky Wrapper 吸顶防透字鬼影，正常流绝不遮挡上方「交卷判分」按钮）
-    const tocWrap = el('div', 'ciyu-paper-jumper-wrap');
-    const toc = el('nav', 'ciyu-paper-jumper');
-    const tocBtns: HTMLButtonElement[] = [];
-    let activeTocIdx = 0;
-    TOC_ITEMS.forEach((item, idx) => {
-      const active = props.activeSection === item.id;
-      if (active) activeTocIdx = idx;
-      const btn = el('button', 'ciyu-jump-btn', item.label);
-      btn.type = 'button';
-      btn.setAttribute('aria-current', String(active));
-      tocBtns.push(btn);
-      toc.appendChild(btn);
-    });
-    const tocLens = attachLiquidLens({
-      container: toc,
-      buttons: tocBtns,
-      activeIndex: activeTocIdx,
-      cacheKey: 'cet6-paper-jumper',
-      allowReselect: true,
-      onSelect: (idx) => {
-        const picked = TOC_ITEMS[idx];
-        if (!picked) return;
-        pendingJumpSection = picked.id;
-        scrollSpyPausedUntil = Date.now() + 650;
-        tocBtns.forEach((b, i) => b.setAttribute('aria-current', String(i === idx)));
-        emitPaperFocusSync(picked.id);
-        callbacks.onJumpSection?.(picked.id);
-        // 若回调未触发重绘（例如重复点击当前分节），立即消费并滚动
-        if (pendingJumpSection === picked.id) {
-          pendingJumpSection = null;
-          window.requestAnimationFrame(() => {
-            scrollToPaperSection(picked.id);
-          });
-        }
-      },
-    });
-    tocLensCleanup = () => tocLens.destroy?.();
-    tocWrap.appendChild(toc);
-    host.appendChild(tocWrap);
-
-    // 滚动联动（Scroll-Spy）：捕获任意可滚动祖先容器的滚动事件，平滑滑移吸顶目录透镜并实时同步右侧伴侣栏到当前正在做的题型与子段落
-    const bindScrollSpy = () => {
-      const doc = root.ownerDocument;
-      if (!doc) return;
-      let spyIdx = activeTocIdx;
-      let spyCarefulIdx = -1;
-      let spyRaf = 0;
-      let lastScroller: HTMLElement | null = null;
-      const syncSpy = () => {
-        spyRaf = 0;
-        if (!toc.isConnected || Date.now() < scrollSpyPausedUntil) return;
-        const scroller = lastScroller && lastScroller.isConnected ? lastScroller : findPaperScroller(tocWrap);
-        if (!scroller) return;
-        const sRect = scroller.getBoundingClientRect();
-        const tocH = Math.ceil(tocWrap.getBoundingClientRect().height || 48);
-        const probeY = sRect.top + tocH + 44;
-        let matchedIdx = 0;
-        for (let i = 0; i < TOC_ITEMS.length; i++) {
-          const secEl = host.querySelector<HTMLElement>(`[data-paper-section="${TOC_ITEMS[i].id}"]`);
-          if (!secEl) continue;
-          const r = secEl.getBoundingClientRect();
-          if (r.top <= probeY) matchedIdx = i;
-        }
-        // 滚动到最底部时自动激活末项（参考答案）
-        if (scroller.scrollTop > 20 && scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 24) {
-          matchedIdx = TOC_ITEMS.length - 1;
-        }
-        const matchedSection = TOC_ITEMS[matchedIdx]?.id ?? 'writing';
-        let nextCarefulIdx = -1;
-        if (matchedSection === 'careful') {
-          const psgNodes = host.querySelectorAll<HTMLElement>('[data-careful-passage]');
-          psgNodes.forEach((node) => {
-            const pIdx = Number(node.dataset.carefulPassage);
-            if (Number.isFinite(pIdx) && node.getBoundingClientRect().top <= probeY + 28) {
-              nextCarefulIdx = pIdx;
-            }
-          });
-          if (nextCarefulIdx < 0) nextCarefulIdx = 0;
-        }
-        const sectionChanged = matchedIdx !== spyIdx;
-        const carefulChanged = matchedSection === 'careful' && nextCarefulIdx !== spyCarefulIdx;
-        if (sectionChanged) {
-          spyIdx = matchedIdx;
-          tocBtns.forEach((b, i) => b.setAttribute('aria-current', String(i === matchedIdx)));
-          tocLens.setActive(matchedIdx, false);
-          const activeBtn = tocBtns[matchedIdx];
-          if (activeBtn && toc.scrollWidth > toc.clientWidth + 4) {
-            const targetScroll = Math.max(
-              0,
-              activeBtn.offsetLeft - (toc.clientWidth - activeBtn.offsetWidth) / 2
-            );
-            toc.scrollTo?.({ left: targetScroll, behavior: 'smooth' });
-          }
-        }
-        if (sectionChanged || carefulChanged) {
-          spyCarefulIdx = nextCarefulIdx;
-          emitPaperFocusSync(
-            matchedSection,
-            matchedSection === 'careful' && nextCarefulIdx >= 0
-              ? { carefulPassageIdx: nextCarefulIdx }
-              : undefined
-          );
-        }
-      };
-      const onCaptureScroll = (ev: Event) => {
-        const t = ev.target;
-        if (!(t instanceof HTMLElement) || !tocWrap.isConnected || !t.contains(tocWrap)) return;
-        lastScroller = t;
-        if (!spyRaf) spyRaf = window.requestAnimationFrame(syncSpy);
-      };
-      doc.addEventListener('scroll', onCaptureScroll, { passive: true, capture: true });
-      scrollSpyCleanup = () => {
-        doc.removeEventListener('scroll', onCaptureScroll, true);
-        if (spyRaf) cancelAnimationFrame(spyRaf);
-      };
-    };
-    bindScrollSpy();
-
-    // 仅在交卷判分后呈现简洁成绩单、多刷进步对比条与元认知校准（超矫正高信心误判 + 低信心蒙对预警）
-    if (props.graded) {
-      if (props.scoreHistory) {
-        const sh = props.scoreHistory;
-        const scoreBanner = el('div', 'ciyu-surface ciyu-paper-score-banner');
-        const scoreLeft = el('div', 'ciyu-paper-score-left');
-        scoreLeft.append(
-          el('strong', 'ciyu-paper-score-num', `客观题 ${sh.latestScore} / 497`),
-          el('span', 'ciyu-paper-score-meta', `第 ${sh.attemptCount} 次作答`)
-        );
-        if (sh.attemptCount >= 2 && !sh.isNewBest) {
-          scoreLeft.appendChild(el('span', 'ciyu-paper-score-meta', `最高 ${sh.bestScore}`));
-        }
-        const scoreRight = el('div', 'ciyu-paper-score-badges');
-        if (typeof sh.deltaFromPrev === 'number') {
-          const deltaCls =
-            sh.deltaFromPrev > 0
-              ? 'ciyu-score-delta-pill ciyu-score-delta-pill--up'
-              : sh.deltaFromPrev < 0
-                ? 'ciyu-score-delta-pill ciyu-score-delta-pill--down'
-                : 'ciyu-score-delta-pill';
-          const deltaText =
-            sh.deltaFromPrev > 0
-              ? `较上次 +${sh.deltaFromPrev} 分 ↑`
-              : sh.deltaFromPrev < 0
-                ? `较上次 ${sh.deltaFromPrev} 分 ↓`
-                : '与上次持平';
-          scoreRight.appendChild(el('span', deltaCls, deltaText));
-        }
-        if (sh.isNewBest) {
-          scoreRight.appendChild(
-            el('span', 'ciyu-score-delta-pill ciyu-score-delta-pill--best', '刷新个人最高分')
-          );
-        }
-        scoreBanner.append(scoreLeft, scoreRight);
-        host.appendChild(scoreBanner);
-      }
-
-      const gradeStrip = el('div', 'ciyu-banner ciyu-banner--ok ciyu-grade-summary-strip');
-      const gradeLeft = el('div', 'ciyu-banner-main');
-      const parts = [`已判分：作答 ${answered.length} 题，答错 ${wrongAnswered.length} 题`];
-      if (highConfWrong.length > 0) parts.push(`高信心误判 ${highConfWrong.length} 题`);
-      if (luckyGuesses.length > 0) parts.push(`蒙对预警 ${luckyGuesses.length} 题`);
-      gradeLeft.appendChild(el('span', undefined, parts.join(' · ')));
-      gradeStrip.appendChild(gradeLeft);
-
-      const gradeBtns = el('div', 'ciyu-paper-actions');
-      if (luckyGuesses.length > 0 && callbacks.onAddLuckyGuessesToMistakes) {
-        const luckyBtn = el(
-          'button',
-          'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
-          `归集 ${luckyGuesses.length} 道蒙对预警`
-        );
-        luckyBtn.type = 'button';
-        luckyBtn.title = '低信心蒙对的题记忆极脆弱，建议纳入错题本间隔重测';
-        luckyBtn.addEventListener('click', () => callbacks.onAddLuckyGuessesToMistakes?.());
-        gradeBtns.appendChild(luckyBtn);
-      }
-      if (wrongAnswered.length > 0) {
-        const batchWrongBtn = el(
-          'button',
-          'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-          `归集 ${wrongAnswered.length} 道错题`
-        );
-        batchWrongBtn.type = 'button';
-        batchWrongBtn.addEventListener('click', () => callbacks.onAddAllWrongToMistakes?.());
-        gradeBtns.appendChild(batchWrongBtn);
-      }
-      if (gradeBtns.childElementCount > 0) gradeStrip.appendChild(gradeBtns);
-      host.appendChild(gradeStrip);
-    }
-
-    // 3. Part I · 写作
-    const writingSec = el('section', 'ciyu-surface ciyu-paper-section');
-    writingSec.dataset.paperSection = 'writing';
-    writingSec.dataset.blockId = paper.writing.blockId;
-    writingSec.append(
-      el('h4', undefined, 'Part I · Writing'),
-      el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.writing.directions),
-      el('p', 'ciyu-paper-prose ciyu-selectable-prose', paper.writing.prompt)
-    );
-    if (props.dualPaneRole !== 'passage') {
-      writingSec.appendChild(
-        buildExamWritingGraderCard({
-          paperId: paper.paperId,
-          kind: 'writing',
-          promptText: `${paper.writing.directions}\n${paper.writing.prompt}`,
-          referenceText: paper.writing.sampleEssay,
-          grade: props.writingGrades?.[`${paper.paperId}:writing`] ?? null,
-          callbacks,
-        })
-      );
-    }
-
-    // 4. Part II · 听力理解（内置在线播放器 + 下载全文 + 下载音频 + 逐段精听入口）
+  function buildListeningSection(): HTMLElement {
+    const paper = props.activePaper!;
     const listeningSec = el('section', 'ciyu-surface ciyu-paper-section');
     listeningSec.dataset.paperSection = 'listening';
 
@@ -984,6 +566,7 @@ export function createExamWorkspaceView(
     const bar = el('div', 'ciyu-scrubber-bar ciyu-paper-scrubber-bar');
     bar.setAttribute('role', 'slider');
     bar.setAttribute('aria-label', '听力音频进度条');
+    bar.setAttribute('aria-orientation', 'horizontal');
     bar.tabIndex = 0;
     bar.setAttribute('aria-valuemin', '0');
     const track = el('div', 'ciyu-scrubber-track');
@@ -1159,1331 +742,131 @@ export function createExamWorkspaceView(
       grpBlock.appendChild(qList);
       listeningSec.appendChild(grpBlock);
     }
+    return listeningSec;
+  }
 
-    // 5. Part III · Section A 选词填空（交互式内联填词 + 独立核对答案 + 考场/精学双模式 + 0ms 词性筛选 + 逐句轻译）
+  function renderPaper(): void {
+    const paper = props.activePaper;
+    if (!paper) {
+      renderIndex();
+      return;
+    }
+
+    const openPaperRings = () => {
+      const listeningWrongs = new Set<number>();
+      for (const g of paper.listening.groups) {
+        for (const q of g.questions) {
+          if (q.selectedKey && q.answerKey && q.selectedKey !== q.answerKey) {
+            listeningWrongs.add(q.number);
+          }
+        }
+      }
+      const listeningUncertain = new Set<number>(
+        (props.uncertainQuestions ?? []).filter((n) => n >= 1 && n <= 25)
+      );
+      const examLevel =
+        paper.paperId.toLowerCase().includes('cet4') || paper.title.includes('四级')
+          ? 'cet4'
+          : 'cet6';
+      closeRingsModal?.();
+      closeRingsModal = openListeningRingsModal({
+        paperTitle: paper.title,
+        initialLevel: examLevel,
+        wrongSet: listeningWrongs,
+        uncertainSet: listeningUncertain,
+        onClose: () => {
+          closeRingsModal = null;
+        },
+      });
+    };
+
+    const headerRes = renderPaperHeaderAndToc({
+      root,
+      host,
+      paper,
+      props,
+      callbacks,
+      pendingGradeConfirm,
+      setPendingGradeConfirm: (next) => {
+        pendingGradeConfirm = next;
+      },
+      getPendingJumpSection: () => pendingJumpSection,
+      setPendingJumpSection: (sec) => {
+        pendingJumpSection = sec;
+      },
+      pauseScrollSpyFor: (ms) => {
+        scrollSpyPausedUntil = Date.now() + ms;
+      },
+      isScrollSpyPaused: () => Date.now() < scrollSpyPausedUntil,
+      findPaperScroller,
+      scrollToPaperSection,
+      scrollToQuestionNumber,
+      emitPaperFocusSync,
+      openPaperRings,
+      render,
+    });
+    tocLensCleanup = headerRes.tocLensCleanup;
+    scrollSpyCleanup = headerRes.scrollSpyCleanup;
+
     const isPassageOnlyDual = props.dualPaneRole === 'passage';
     const checkedSet = new Set(props.checkedSections ?? []);
     const bankedGraded = props.graded || checkedSet.has('banked');
     const matchingGraded = props.graded || checkedSet.has('matching');
     const carefulGraded = props.graded || checkedSet.has('careful');
-    if (props.bankedStudyMode !== undefined) {
-      bankedStudyMode = Boolean(props.bankedStudyMode);
-    }
-    if (props.activeBankedNo !== undefined && props.activeBankedNo !== null) {
-      activeBankedNo = props.activeBankedNo;
-    }
-    const bankedSec = el('section', 'ciyu-surface ciyu-paper-section ciyu-bc-section');
-    bankedSec.dataset.paperSection = 'banked';
 
-    const bankedQs = paper.bankedCloze.questions;
-    const bankedQByNo = new Map(bankedQs.map((q) => [q.number, q]));
-    const wordByKey = new Map(paper.bankedCloze.wordBank.map((wb) => [wb.key, wb]));
-    const usedWordMap = new Map<string, number>();
-    let filledBankedCount = 0;
-    let correctBankedCount = 0;
-    for (const qItem of bankedQs) {
-      if (qItem.selectedKey) {
-        filledBankedCount++;
-        if (!usedWordMap.has(qItem.selectedKey)) {
-          usedWordMap.set(qItem.selectedKey, qItem.number);
-        }
-        if (qItem.selectedKey === qItem.answerKey) correctBankedCount++;
-      }
-    }
-    if (activeBankedNo === null || !bankedQByNo.has(activeBankedNo)) {
-      const firstUnfilled = bankedQs.find((q) => !q.selectedKey);
-      activeBankedNo = firstUnfilled?.number ?? bankedQs[0]?.number ?? null;
-    }
-    const studyAidOn = bankedStudyMode || bankedGraded;
+    const rwCtx: ReadingWritingContext = {
+      root,
+      host,
+      paper,
+      props,
+      callbacks,
+      isPassageOnlyDual,
+      matchingGraded,
+      carefulGraded,
+      armedResetKey,
+      pendingGradeConfirm,
+      getFocusedStandaloneQNo: () => focusedStandaloneQNo,
+      setFocusedStandaloneQNo: (no) => {
+        focusedStandaloneQNo = no;
+      },
+      armResetConfirm,
+      clearArmedReset,
+      setPendingGradeConfirm: (next) => {
+        pendingGradeConfirm = next;
+      },
+      scrollToQuestionNumber,
+      emitPaperFocusSync,
+      createMistakeActionControl,
+      renderChoiceQuestion,
+      render,
+    };
 
-    // 顶部栏：标题 + 进度 + 考场/精学双模式切换
-    const bcTop = el('div', 'ciyu-bc-header');
-    const bcTitleWrap = el('div', 'ciyu-bc-title-wrap');
-    bcTitleWrap.append(
-      el('h4', undefined, 'Part III · Section A（选词填空）'),
-      el(
-        'span',
-        'ciyu-bc-progress-pill',
-        bankedGraded
-          ? `答对 ${correctBankedCount} / ${bankedQs.length}`
-          : `已填 ${filledBankedCount} / ${bankedQs.length}`
-      )
-    );
-    if (isPassageOnlyDual) {
-      bcTitleWrap.appendChild(
-        el('span', 'ciyu-dual-reading-badge', '左原文 · 右侧作答与判分')
-      );
-    }
-
-    const bcHeaderTools = el('div', 'ciyu-bc-header-tools');
-    if (!isPassageOnlyDual) {
-      const bcModeGroup = el('div', 'ciyu-bc-mode-seg');
-      bcModeGroup.setAttribute('role', 'tablist');
-      const examModeBtn = el(
-        'button',
-        !studyAidOn ? 'ciyu-bc-mode-btn ciyu-bc-mode-btn--active' : 'ciyu-bc-mode-btn',
-        '考场模式'
-      );
-      examModeBtn.type = 'button';
-      examModeBtn.title = '纯净真题模式：不剧透词性与译文，专注实战';
-      examModeBtn.addEventListener('click', () => {
-        if (!bankedStudyMode) return;
-        bankedStudyMode = false;
-        bankedPosFilter = 'all';
-        peekedBankWordKey = null;
-        bankedCollectOpen = false;
-        callbacks.onToggleBankedStudyMode?.(false);
-        render();
-      });
-      const studyModeBtn = el(
-        'button',
-        studyAidOn ? 'ciyu-bc-mode-btn ciyu-bc-mode-btn--active' : 'ciyu-bc-mode-btn',
-        '精学辅助'
-      );
-      studyModeBtn.type = 'button';
-      studyModeBtn.title = '解锁 0ms 离线词性筛选、语法信号提示、点词释义、逐句译文与批量收词';
-      studyModeBtn.addEventListener('click', () => {
-        if (bankedStudyMode) return;
-        bankedStudyMode = true;
-        callbacks.onToggleBankedStudyMode?.(true);
-        render();
-      });
-      bcModeGroup.append(examModeBtn, studyModeBtn);
-
-      if (callbacks.onOpenInWideWorkspace && !props.isWideOpen) {
-        const bcWideBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '宽屏双栏');
-        bcWideBtn.type = 'button';
-        bcWideBtn.title = '切到 Obsidian 宽屏主区：左侧显示原文，右侧显示题目与译文对照';
-        bcWideBtn.addEventListener('click', () =>
-          callbacks.onOpenInWideWorkspace?.(paper.paperId, 'banked')
-        );
-        bcHeaderTools.appendChild(bcWideBtn);
-      }
-      const swapSideBtn = el(
-        'button',
-        'ciyu-mini-btn ciyu-bc-swap-side-btn',
-        bankedBankSide === 'left' ? '词库在左 ⇄' : '词库在右 ⇄'
-      );
-      swapSideBtn.type = 'button';
-      swapSideBtn.title = '一键切换宽屏备选词库在左侧还是右侧';
-      swapSideBtn.addEventListener('click', () => {
-        bankedBankSide = bankedBankSide === 'left' ? 'right' : 'left';
-        writeVaultStorage('ciyu-bc-bank-side', bankedBankSide);
-        render();
-      });
-      bcHeaderTools.appendChild(swapSideBtn);
-      bcHeaderTools.appendChild(bcModeGroup);
-      if (callbacks.onResetReadingSection && (filledBankedCount > 0 || bankedGraded)) {
-        const isArmed = armedResetKey === 'banked-head';
-        const clearBcBtn = el(
-          'button',
-          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
-          isArmed ? '再点确认清空' : bankedGraded ? '清空重做' : '清空答案'
-        );
-        clearBcBtn.type = 'button';
-        clearBcBtn.title = isArmed ? '3.5 秒内再次点击以清空选词填空作答' : '一键清空选词填空（26–35）的全部作答';
-        clearBcBtn.addEventListener('click', () => {
-          if (isArmed) {
-            clearArmedReset();
-            callbacks.onResetReadingSection?.('banked');
-          } else {
-            armResetConfirm('banked-head');
-          }
-        });
-        bcHeaderTools.appendChild(clearBcBtn);
-      }
-      if (callbacks.onCheckReadingSection && !bankedGraded) {
-        const checkBcBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '核对答案');
-        checkBcBtn.type = 'button';
-        checkBcBtn.title = '立即核对选词填空（26–35）正误并显示折合分与正确选项';
-        checkBcBtn.addEventListener('click', () => {
-          const missing = bankedQs.filter((q) => !q.selectedKey);
-          if (missing.length > 0) {
-            pendingGradeConfirm = { scope: 'banked', missingCount: missing.length, firstMissingNo: missing[0]?.number ?? null };
-            render();
-            return;
-          }
-          pendingGradeConfirm = null;
-          callbacks.onCheckReadingSection?.('banked');
-        });
-        bcHeaderTools.appendChild(checkBcBtn);
-      }
-    }
-    bcTop.append(bcTitleWrap, bcHeaderTools);
-
-    bankedSec.append(
-      bcTop,
-      el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.bankedCloze.directions)
-    );
-
-    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'banked' && !bankedGraded && !isPassageOnlyDual) {
-      const cb = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
-      const cm = el('div', 'ciyu-banner-main');
-      cm.append(createIcon('alert-circle', 'sm'), el('span', undefined, `选词填空还有 ${pendingGradeConfirm.missingCount} 空未填，确定现在核对吗？`));
-      const ca = el('div', 'ciyu-paper-actions');
-      if (pendingGradeConfirm.firstMissingNo !== null) {
-        const no = pendingGradeConfirm.firstMissingNo;
-        const lb = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位空 ${no}`);
-        lb.type = 'button';
-        lb.addEventListener('click', () => {
-          pendingGradeConfirm = null;
-          activeBankedNo = no;
-          callbacks.onSelectBankedBlank?.(no);
-          render();
-          window.requestAnimationFrame(() => scrollToQuestionNumber(no));
-        });
-        ca.appendChild(lb);
-      }
-      const fb = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然核对');
-      fb.type = 'button';
-      fb.addEventListener('click', () => {
-        pendingGradeConfirm = null;
-        callbacks.onCheckReadingSection?.('banked');
-      });
-      const xb = el('button', 'ciyu-mini-btn', '取消');
-      xb.type = 'button';
-      xb.addEventListener('click', () => { pendingGradeConfirm = null; render(); });
-      ca.append(fb, xb);
-      cb.append(cm, ca);
-      bankedSec.appendChild(cb);
-    }
-
-    if (bankedGraded && !isPassageOnlyDual) {
-      const wrongBcCount = bankedQs.length - correctBankedCount;
-      const pct = bankedQs.length > 0 ? Math.round((correctBankedCount / bankedQs.length) * 100) : 0;
-      const scorePts = (correctBankedCount * 3.55).toFixed(1);
-      const maxPts = (bankedQs.length * 3.55).toFixed(1);
-      const scoreStrip = el('div', 'ciyu-bc-score-strip');
-      scoreStrip.appendChild(
-        el(
-          'span',
-          'ciyu-bc-score-text',
-          `选词填空核对完成：答对 ${correctBankedCount} / ${bankedQs.length}（正确率 ${pct}% · 约 ${scorePts} / ${maxPts} 分）`
-        )
-      );
-      const scoreActs = el('div', 'ciyu-bc-score-actions');
-      if (wrongBcCount > 0 && callbacks.onAddSectionWrongToMistakes) {
-        const addWrongBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', `错题入本 (${wrongBcCount})`);
-        addWrongBtn.type = 'button';
-        addWrongBtn.addEventListener('click', () => callbacks.onAddSectionWrongToMistakes?.('banked'));
-        scoreActs.appendChild(addWrongBtn);
-      }
-      if (callbacks.onResetReadingSection) {
-        const isArmed = armedResetKey === 'banked-strip';
-        const redoBtn = el(
-          'button',
-          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
-          isArmed ? '再点确认清空' : '清空重做'
-        );
-        redoBtn.type = 'button';
-        redoBtn.addEventListener('click', () => {
-          if (isArmed) {
-            clearArmedReset();
-            callbacks.onResetReadingSection?.('banked');
-          } else {
-            armResetConfirm('banked-strip');
-          }
-        });
-        scoreActs.appendChild(redoBtn);
-      }
-      scoreStrip.appendChild(scoreActs);
-      bankedSec.appendChild(scoreStrip);
-    }
-
-    // 预建「空号 -> 所在完整原句」映射（清洗首段可能混入的 Directions 残余文本）
-    const sentenceByBlankNo = new Map<number, string>();
-    const parsedParagraphs = paper.bankedCloze.paragraphsWithBlanks.map((para, idx) => {
-      const cleanedPara = idx === 0 ? stripBankedDirectionsBoilerplate(para) : para;
-      const sents = splitBankedSentences(cleanedPara);
-      for (const s of sents) {
-        const matches = s.matchAll(/〔(\d+)〕/gu);
-        for (const mm of matches) {
-          const num = Number(mm[1]);
-          if (Number.isFinite(num) && !sentenceByBlankNo.has(num)) {
-            sentenceByBlankNo.set(num, s);
-          }
-        }
-      }
-      return sents;
+    const writingSec = buildWritingSection(rwCtx);
+    const listeningSec = buildListeningSection();
+    const bankedSec = buildBankedClozeSection({
+      root,
+      paper,
+      props,
+      callbacks,
+      state: bankedState,
+      isPassageOnlyDual,
+      bankedGraded,
+      armedResetKey,
+      pendingGradeConfirm,
+      armResetConfirm,
+      clearArmedReset,
+      setPendingGradeConfirm: (next) => {
+        pendingGradeConfirm = next;
+      },
+      scrollToQuestionNumber,
+      emitPaperFocusSync,
+      createMistakeActionControl,
+      render,
     });
-
-    // 主工作台：宽屏左文章 + 右悬浮 A–O 词库（可一键换边到左词库）；窄栏优雅上下堆叠
-    const bcWorkbench = el('div', 'ciyu-bc-workbench');
-    bcWorkbench.dataset.bankSide = bankedBankSide;
-    const bcPassageCol = el('div', 'ciyu-bc-passage');
-
-    // 双击正文任意英文单词直接触发词屿查词
-    bcPassageCol.addEventListener('dblclick', (ev) => {
-      const target = ev.target as HTMLElement | null;
-      if (target?.closest('button')) return;
-      const sel = root.ownerDocument?.getSelection?.();
-      const word = sel?.toString().trim() || '';
-      if (!/^[A-Za-z][A-Za-z'-]{1,32}$/u.test(word)) return;
-      const sentEl = target?.closest('.ciyu-bc-sent-block');
-      const sentText = (sentEl?.textContent || word).replace(/\s+/gu, ' ').trim().slice(0, 360);
-      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
-      const r = range?.getBoundingClientRect();
-      callbacks.onLookupSelection?.(word, sentText, r);
-    });
-
-    const sentTransMap = props.bankedSentenceTranslations ?? {};
-
-    parsedParagraphs.forEach((sentences, pIdx) => {
-      const pEl = el('div', 'ciyu-bc-para ciyu-selectable-prose');
-      sentences.forEach((sentText, sIdx) => {
-        const sentKey = `${paper.paperId}:${pIdx}:${sIdx}`;
-        const transState = sentTransMap[sentKey];
-        const sentBlock = el('span', 'ciyu-bc-sent-block');
-
-        // 将 〔26〕 解析为可点击内联填空槽
-        const parts = sentText.split(/(〔\d+〕)/gu);
-        for (const part of parts) {
-          const blankMatch = /^〔(\d+)〕$/u.exec(part);
-          if (!blankMatch) {
-            sentBlock.appendChild(document.createTextNode(part));
-            continue;
-          }
-          const qNo = Number(blankMatch[1]);
-          const bq = bankedQByNo.get(qNo);
-          const isActive = activeBankedNo === qNo;
-          const pickedKey = bq?.selectedKey || '';
-          const pickedWord = pickedKey ? wordByKey.get(pickedKey)?.word || pickedKey : '';
-          const isCorrect = Boolean(bankedGraded && bq && pickedKey && pickedKey === bq.answerKey);
-          const isWrong = Boolean(bankedGraded && bq && pickedKey !== bq.answerKey);
-
-          const slotCls = [
-            'ciyu-bc-slot',
-            isActive ? 'ciyu-bc-slot--active' : '',
-            pickedKey && !bankedGraded ? 'ciyu-bc-slot--filled' : '',
-            isCorrect ? 'ciyu-bc-slot--correct' : '',
-            isWrong ? 'ciyu-bc-slot--wrong' : '',
-          ]
-            .filter(Boolean)
-            .join(' ');
-          const slotBtn = el('button', slotCls);
-          slotBtn.type = 'button';
-          slotBtn.dataset.blankNo = String(qNo);
-          slotBtn.title = pickedWord
-            ? `空 〔${qNo}〕 已填 ${pickedKey}) ${pickedWord}（点击选中重填，右键清空）`
-            : `点击选中空 〔${qNo}〕，再点右侧词库直接填入`;
-
-          if (bankedGraded && bq && isWrong) {
-            slotBtn.append(
-              el('span', 'ciyu-bc-slot-num', String(qNo)),
-              el(
-                'span',
-                'ciyu-bc-slot-wrong-word',
-                pickedWord ? `${pickedKey}) ${pickedWord}` : '未填'
-              ),
-              el('span', 'ciyu-bc-slot-arrow', '→'),
-              el('span', 'ciyu-bc-slot-ans-word', `${bq.answerKey}) ${bq.answerWord}`)
-            );
-          } else if (pickedWord) {
-            slotBtn.append(
-              el('span', 'ciyu-bc-slot-num', String(qNo)),
-              ...(isCorrect ? [el('span', 'ciyu-bc-slot-check', '✓')] : []),
-              el('span', 'ciyu-bc-slot-key', `${pickedKey})`),
-              el('span', 'ciyu-bc-slot-word', pickedWord)
-            );
-          } else {
-            slotBtn.appendChild(el('span', 'ciyu-bc-slot-empty', `〔${qNo}〕`));
-          }
-
-          slotBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            activeBankedNo = qNo;
-            emitPaperFocusSync('banked', { blankNo: qNo });
-            callbacks.onSelectBankedBlank?.(qNo);
-            render();
-          });
-          slotBtn.addEventListener('contextmenu', (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            if (pickedKey) {
-              callbacks.onAnswerObjective?.(qNo, '');
-            }
-          });
-          sentBlock.appendChild(slotBtn);
-        }
-
-        // 精学模式或交卷后：每句末尾附极轻「译」按钮，点击原地展开/收起该句中文译文
-        if (studyAidOn && callbacks.onToggleBankedSentenceTranslation) {
-          const isVisible = Boolean(transState?.visible);
-          const isLoading = transState?.status === 'loading';
-          const trBtn = el(
-            'button',
-            isVisible ? 'ciyu-bc-tr-btn ciyu-bc-tr-btn--active' : 'ciyu-bc-tr-btn',
-            isLoading ? '…' : '译'
-          );
-          trBtn.type = 'button';
-          trBtn.disabled = isLoading;
-          trBtn.title = isVisible ? '收起本句中文译文' : '翻译本句中文（结果自动本地缓存）';
-          trBtn.addEventListener('click', (ev) => {
-            ev.stopPropagation();
-            callbacks.onToggleBankedSentenceTranslation?.(paper.paperId, sentKey, sentText);
-          });
-          sentBlock.appendChild(trBtn);
-        }
-
-        sentBlock.appendChild(document.createTextNode(' '));
-        pEl.appendChild(sentBlock);
-
-        if (studyAidOn && transState?.visible) {
-          const zhLine = el(
-            'div',
-            transState.status === 'error'
-              ? 'ciyu-bc-sent-zh ciyu-bc-sent-zh--error'
-              : 'ciyu-bc-sent-zh'
-          );
-          if (transState.status === 'loading') {
-            zhLine.textContent = '正在翻译本句…';
-          } else if (transState.status === 'error') {
-            zhLine.textContent = transState.error || '翻译失败，请先连接本地或云端模型。';
-          } else {
-            zhLine.textContent = transState.zh || '';
-          }
-          pEl.appendChild(zhLine);
-        }
-      });
-      bcPassageCol.appendChild(pEl);
-    });
-
-    // 右侧：智能 A–O 备选词工作台（宽屏自动吸顶跟随）
-    const bcBankPane = el('aside', 'ciyu-bc-bank-pane');
-
-    // 1) 当前选中空位导航条
-    const activeBar = el('div', 'ciyu-bc-active-bar');
-    const activeQ = activeBankedNo !== null ? bankedQByNo.get(activeBankedNo) : undefined;
-    const activeIdx = activeBankedNo !== null ? bankedQs.findIndex((q) => q.number === activeBankedNo) : -1;
-
-    const activeLabel = el('span', 'ciyu-bc-active-label');
-    if (activeQ) {
-      const curWord = activeQ.selectedKey ? wordByKey.get(activeQ.selectedKey)?.word : '';
-      activeLabel.textContent = curWord
-        ? `空 〔${activeQ.number}〕 · ${activeQ.selectedKey}) ${curWord}`
-        : `正在填 空 〔${activeQ.number}〕`;
-    } else {
-      activeLabel.textContent = '点文章空格开始填词';
-    }
-
-    const activeNavBtns = el('div', 'ciyu-bc-active-nav');
-    const prevBlankBtn = el('button', 'ciyu-mini-btn', '‹ 上空');
-    prevBlankBtn.type = 'button';
-    prevBlankBtn.disabled = activeIdx <= 0;
-    prevBlankBtn.addEventListener('click', () => {
-      if (activeIdx > 0) {
-        activeBankedNo = bankedQs[activeIdx - 1].number;
-        render();
-      }
-    });
-    const nextBlankBtn = el('button', 'ciyu-mini-btn', '下空 ›');
-    nextBlankBtn.type = 'button';
-    nextBlankBtn.disabled = activeIdx < 0 || activeIdx >= bankedQs.length - 1;
-    nextBlankBtn.addEventListener('click', () => {
-      if (activeIdx >= 0 && activeIdx < bankedQs.length - 1) {
-        activeBankedNo = bankedQs[activeIdx + 1].number;
-        render();
-      }
-    });
-    activeNavBtns.append(prevBlankBtn, nextBlankBtn);
-    if (activeQ?.selectedKey) {
-      const clearCurBtn = el('button', 'ciyu-mini-btn', '清空');
-      clearCurBtn.type = 'button';
-      clearCurBtn.addEventListener('click', () => {
-        callbacks.onAnswerObjective?.(activeQ.number, '');
-      });
-      activeNavBtns.appendChild(clearCurBtn);
-    }
-    activeBar.append(activeLabel, activeNavBtns);
-    bcBankPane.appendChild(activeBar);
-
-    // 2) 精学模式 / 交卷后：0ms 语法信号提示（析）+ 词性一键过滤
-    if (studyAidOn && activeBankedNo !== null) {
-      const activeSent = sentenceByBlankNo.get(activeBankedNo) || '';
-      const cue = analyzeBlankCueLocal(activeSent, activeBankedNo);
-      const cueBox = el('div', 'ciyu-bc-cue-box');
-      const cueHead = el('div', 'ciyu-bc-cue-head');
-      cueHead.append(
-        el('span', 'ciyu-bc-cue-badge', `空 ${activeBankedNo} 析`),
-        el('strong', 'ciyu-bc-cue-label', cue.label)
-      );
-      if (cue.targetPos !== 'all') {
-        const isFiltered = bankedPosFilter === cue.targetPos;
-        const quickFilterBtn = el(
-          'button',
-          isFiltered ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-          isFiltered ? '已筛词性' : `只看 ${cue.targetPos}`
-        );
-        quickFilterBtn.type = 'button';
-        quickFilterBtn.addEventListener('click', () => {
-          bankedPosFilter = isFiltered ? 'all' : cue.targetPos;
-          render();
-        });
-        cueHead.appendChild(quickFilterBtn);
-      }
-      cueBox.append(cueHead, el('p', 'ciyu-bc-cue-reason', cue.reason));
-      bcBankPane.appendChild(cueBox);
-
-      // 词性筛选胶囊条
-      const posBar = el('div', 'ciyu-bc-pos-bar');
-      const posItems: ReadonlyArray<{ id: BankedPosFilter; label: string }> = [
-        { id: 'all', label: '全部' },
-        { id: 'n.', label: '名词 n.' },
-        { id: 'v.', label: '动词 v.' },
-        { id: 'adj.', label: '形容词' },
-        { id: 'adv.', label: '副词' },
-      ];
-      for (const pi of posItems) {
-        const pBtn = el(
-          'button',
-          bankedPosFilter === pi.id ? 'ciyu-bc-pos-pill ciyu-bc-pos-pill--active' : 'ciyu-bc-pos-pill',
-          pi.label
-        );
-        pBtn.type = 'button';
-        pBtn.addEventListener('click', () => {
-          bankedPosFilter = pi.id;
-          render();
-        });
-        posBar.appendChild(pBtn);
-      }
-      bcBankPane.appendChild(posBar);
-    }
-
-    // 3) A–O 15 词交互网格（左键直填当前空并自动跳下一空，右键划掉排除，精学态可一键看音标释义+收词）
-    const wbGrid = el('div', 'ciyu-bc-word-grid');
-    for (const item of paper.bankedCloze.wordBank) {
-      const usedByNo = usedWordMap.get(item.key);
-      const isEliminated = eliminatedBankWords.has(`${paper.paperId}:${item.key}`);
-      const posTags = (item.posTags && item.posTags.length > 0)
-        ? item.posTags
-        : inferBankedPosFallback(item.word);
-      const dimmedByPos = studyAidOn && bankedPosFilter !== 'all' && !posTags.includes(bankedPosFilter);
-      const isSelectedForActive = Boolean(activeQ && activeQ.selectedKey === item.key);
-      const isPeeked = studyAidOn && peekedBankWordKey === item.key;
-
-      const cardCls = [
-        'ciyu-bc-word-card',
-        isSelectedForActive ? 'ciyu-bc-word-card--current' : '',
-        usedByNo !== undefined && !isSelectedForActive ? 'ciyu-bc-word-card--used' : '',
-        isEliminated ? 'ciyu-bc-word-card--eliminated' : '',
-        dimmedByPos ? 'ciyu-bc-word-card--dimmed' : '',
-        isPeeked ? 'ciyu-bc-word-card--peeked' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
-      const wordCard = el('div', cardCls);
-
-      const mainBtn = el('button', 'ciyu-bc-word-main');
-      mainBtn.type = 'button';
-      mainBtn.title = usedByNo !== undefined
-        ? `${item.key}) ${item.word}（已填入第 ${usedByNo} 空 · 左键填入当前空，右键划掉排除）`
-        : `点击填入空 〔${activeBankedNo ?? 26}〕（右键可划掉排除）`;
-      mainBtn.append(
-        el('strong', 'ciyu-option-key', `${item.key})`),
-        el('span', 'ciyu-bc-word-text', item.word)
-      );
-      if (studyAidOn && posTags.length > 0) {
-        mainBtn.appendChild(el('span', 'ciyu-bc-word-pos', posTags.join('/')));
-      }
-      if (usedByNo !== undefined) {
-        mainBtn.appendChild(el('span', 'ciyu-bc-word-used-tag', `${usedByNo}`));
-      }
-      mainBtn.addEventListener('click', () => {
-        const targetNo = activeBankedNo ?? bankedQs[0]?.number;
-        if (targetNo === undefined) return;
-        // 填完立刻推进到下一个未填空（须在 onAnswerObjective 同步触发重绘之前更新），形成无阻断流畅做题节奏
-        const nextEmpty =
-          bankedQs.find((q) => q.number > targetNo && !q.selectedKey) ??
-          bankedQs.find((q) => q.number !== targetNo && !q.selectedKey);
-        if (nextEmpty) {
-          activeBankedNo = nextEmpty.number;
-          bankedPosFilter = 'all';
-          callbacks.onSelectBankedBlank?.(nextEmpty.number);
-        }
-        callbacks.onAnswerObjective?.(targetNo, item.key);
-      });
-      mainBtn.addEventListener('contextmenu', (ev) => {
-        ev.preventDefault();
-        const eKey = `${paper.paperId}:${item.key}`;
-        if (eliminatedBankWords.has(eKey)) eliminatedBankWords.delete(eKey);
-        else eliminatedBankWords.add(eKey);
-        render();
-      });
-      wordCard.appendChild(mainBtn);
-
-      if (studyAidOn) {
-        const peekBtn = el(
-          'button',
-          isPeeked ? 'ciyu-bc-peek-btn ciyu-bc-peek-btn--active' : 'ciyu-bc-peek-btn',
-          '释'
-        );
-        peekBtn.type = 'button';
-        peekBtn.title = `查看「${item.word}」音标与释义`;
-        peekBtn.addEventListener('click', (ev) => {
-          ev.stopPropagation();
-          peekedBankWordKey = isPeeked ? null : item.key;
-          render();
-        });
-        wordCard.appendChild(peekBtn);
-      }
-
-      wbGrid.appendChild(wordCard);
-
-      // 点击「释」后原地展开精简释义条（音标 + 释义 + 朗读 + 一键 +生词）
-      if (isPeeked) {
-        const peekDrawer = el('div', 'ciyu-bc-peek-drawer');
-        const peekTop = el('div', 'ciyu-bc-peek-top');
-        peekTop.appendChild(el('strong', 'ciyu-bc-peek-word', `${item.key}) ${item.word}`));
-        if (item.phonetic) {
-          const cleanIpa = item.phonetic.replace(/^\/+|\/+$/gu, '').trim();
-          if (cleanIpa) peekTop.appendChild(el('span', 'ciyu-phonetic', `/${cleanIpa}/`));
-        }
-        const peekActs = el('div', 'ciyu-bc-peek-actions');
-        if (callbacks.onSpeakWord) {
-          const spBtn = el('button', 'ciyu-mini-btn', '朗读');
-          spBtn.type = 'button';
-          spBtn.addEventListener('click', () => callbacks.onSpeakWord?.(item.word));
-          peekActs.appendChild(spBtn);
-        }
-        if (callbacks.onAddBankedWordsToVocab) {
-          const addBtn = el(
-            'button',
-            item.inVocabulary ? 'ciyu-mini-btn' : 'ciyu-mini-btn ciyu-mini-btn--accent',
-            item.inVocabulary ? '已在生词本' : '+ 生词本'
-          );
-          addBtn.type = 'button';
-          addBtn.disabled = Boolean(item.inVocabulary);
-          addBtn.addEventListener('click', () => {
-            const matchedQ = bankedQs.find((q) => q.answerKey === item.key || q.selectedKey === item.key);
-            const sent = matchedQ ? sentenceByBlankNo.get(matchedQ.number) : paper.bankedCloze.paragraphsWithBlanks[0];
-            callbacks.onAddBankedWordsToVocab?.(paper.paperId, [{ word: item.word, sentence: sent }]);
-          });
-          peekActs.appendChild(addBtn);
-        }
-        if (callbacks.onLookupSelection) {
-          const detailBtn = el('button', 'ciyu-mini-btn', '详解');
-          detailBtn.type = 'button';
-          detailBtn.addEventListener('click', () => {
-            const rect = peekDrawer.getBoundingClientRect();
-            const sent = (activeBankedNo ? sentenceByBlankNo.get(activeBankedNo) : '') || item.word;
-            callbacks.onLookupSelection?.(item.word, sent, rect);
-          });
-          peekActs.appendChild(detailBtn);
-        }
-        peekTop.appendChild(peekActs);
-        peekDrawer.append(
-          peekTop,
-          el('div', 'ciyu-bc-peek-gloss', item.gloss || '点击右侧「详解」可查完整离线词库与 AI 解析')
-        );
-        wbGrid.appendChild(peekDrawer);
-      }
-    }
-    bcBankPane.appendChild(wbGrid);
-
-    // 4) 底部快捷条：精学/交卷后支持一键批量把不熟备选词收入生词本
-    const bcBankFoot = el('div', 'ciyu-bc-bank-foot');
-    bcBankFoot.appendChild(
-      el(
-        'span',
-        'ciyu-bc-foot-tip',
-        studyAidOn
-          ? '提示：点「释」秒查生词 · 双击正文查词 · 右键备选词划掉排除'
-          : '点击文章空格再点词填入 · 右键备选词可划掉排除 · 卡壳可切右上「精学辅助」'
-      )
-    );
-    if (studyAidOn && callbacks.onAddBankedWordsToVocab) {
-      const toggleCollectBtn = el(
-        'button',
-        bankedCollectOpen ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-        bankedCollectOpen ? '收起批量收词' : '批量收生词'
-      );
-      toggleCollectBtn.type = 'button';
-      toggleCollectBtn.addEventListener('click', () => {
-        bankedCollectOpen = !bankedCollectOpen;
-        if (bankedCollectOpen && bankedCollectSelected.size === 0) {
-          // 默认勾选未收录的错题正解词（支持单模块核对与整卷判分）
-          for (const bq of bankedQs) {
-            if (bankedGraded && bq.selectedKey !== bq.answerKey) {
-              const wb = wordByKey.get(bq.answerKey);
-              if (wb && !wb.inVocabulary) bankedCollectSelected.add(wb.key);
-            }
-          }
-        }
-        render();
-      });
-      bcBankFoot.appendChild(toggleCollectBtn);
-    }
-    bcBankPane.appendChild(bcBankFoot);
-
-    if (studyAidOn && bankedCollectOpen && callbacks.onAddBankedWordsToVocab) {
-      const collectBox = el('div', 'ciyu-bc-collect-box');
-      const collectList = el('div', 'ciyu-bc-collect-grid');
-      for (const wb of paper.bankedCloze.wordBank) {
-        const checked = bankedCollectSelected.has(wb.key);
-        const chip = el(
-          'button',
-          wb.inVocabulary
-            ? 'ciyu-bc-collect-chip ciyu-bc-collect-chip--saved'
-            : checked
-            ? 'ciyu-bc-collect-chip ciyu-bc-collect-chip--checked'
-            : 'ciyu-bc-collect-chip'
-        );
-        chip.type = 'button';
-        chip.disabled = Boolean(wb.inVocabulary);
-        chip.append(
-          el('span', undefined, `${wb.key}) ${wb.word}`),
-          ...(wb.inVocabulary ? [el('span', 'ciyu-bc-collect-saved-tag', '已收')] : [])
-        );
-        chip.addEventListener('click', () => {
-          if (bankedCollectSelected.has(wb.key)) bankedCollectSelected.delete(wb.key);
-          else bankedCollectSelected.add(wb.key);
-          render();
-        });
-        collectList.appendChild(chip);
-      }
-      const collectActRow = el('div', 'ciyu-bc-collect-actions');
-      const selCount = bankedCollectSelected.size;
-      const submitCollectBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
-      submitCollectBtn.type = 'button';
-      submitCollectBtn.disabled = selCount === 0;
-      submitCollectBtn.textContent = selCount > 0 ? `收入生词本（${selCount} 词 · 带真题原句）` : '先点选不认识的词';
-      submitCollectBtn.addEventListener('click', () => {
-        const payload = [...bankedCollectSelected]
-          .map((k) => {
-            const wb = wordByKey.get(k);
-            if (!wb) return null;
-            const matchedQ = bankedQs.find((q) => q.answerKey === k || q.selectedKey === k);
-            const sent = matchedQ ? sentenceByBlankNo.get(matchedQ.number) : paper.bankedCloze.paragraphsWithBlanks[0];
-            return { word: wb.word, sentence: sent };
-          })
-          .filter((x): x is { word: string; sentence: string | undefined } => Boolean(x));
-        if (payload.length > 0) {
-          callbacks.onAddBankedWordsToVocab?.(paper.paperId, payload);
-          bankedCollectSelected.clear();
-          bankedCollectOpen = false;
-          render();
-        }
-      });
-      collectActRow.appendChild(submitCollectBtn);
-      collectBox.append(collectList, collectActRow);
-      bcBankPane.appendChild(collectBox);
-    }
-
-    if (isPassageOnlyDual) {
-      bcWorkbench.classList.add('ciyu-bc-workbench--passage-only');
-      bcWorkbench.appendChild(bcPassageCol);
-      bankedSec.appendChild(bcWorkbench);
-    } else {
-      bcWorkbench.append(bcPassageCol, bcBankPane);
-      bankedSec.appendChild(bcWorkbench);
-
-      // 折叠式题号与错题操作清单（保留完整 blockId 与错题本双向跳转；判分后允许手动收起）
-      const hasHighlightedBanked = bankedQs.some((q) => q.blockId === props.highlightedQuestionBlockId);
-      const showBankedRows =
-        bankedMistakesExpanded !== null
-          ? bankedMistakesExpanded
-          : bankedGraded || hasHighlightedBanked;
-      const toggleRowsBtn = el('button', 'ciyu-bc-rows-toggle');
-      toggleRowsBtn.type = 'button';
-      toggleRowsBtn.textContent = showBankedRows
-        ? '收起逐空错题标记与下拉清单'
-        : `展开逐空下拉与错题标记（${bankedQs.length} 空）`;
-      toggleRowsBtn.addEventListener('click', () => {
-        bankedMistakesExpanded = !showBankedRows;
-        render();
-      });
-      bankedSec.appendChild(toggleRowsBtn);
-
-      if (showBankedRows) {
-        const bankedList = el('div', 'ciyu-question-list');
-        for (const bq of bankedQs) {
-          const isTarget = props.highlightedQuestionBlockId === bq.blockId;
-          const row = el(
-            'div',
-            isTarget ? 'ciyu-question-item ciyu-block-highlight' : 'ciyu-question-item'
-          );
-          row.dataset.blockId = bq.blockId;
-          row.id = bq.blockId;
-          const head = el('div', 'ciyu-question-head-row');
-          const leftWrap = el('div', 'ciyu-paper-info');
-          leftWrap.appendChild(el('strong', undefined, `空 〔${bq.number}〕：`));
-
-          let pickerCls = 'ciyu-apple-menu-picker ciyu-apple-menu-picker--sm ciyu-exam-picker';
-          if (bankedGraded && bq.selectedKey && bq.selectedKey === bq.answerKey) {
-            pickerCls += ' ciyu-exam-picker--correct';
-          } else if (bankedGraded && bq.selectedKey !== bq.answerKey) {
-            pickerCls += ' ciyu-exam-picker--wrong';
-          } else if (bq.selectedKey) {
-            pickerCls += ' ciyu-exam-picker--filled';
-          }
-          const pickerBtn = el('button', pickerCls);
-          pickerBtn.type = 'button';
-          pickerBtn.setAttribute('aria-haspopup', 'menu');
-          pickerBtn.setAttribute('aria-expanded', 'false');
-          const selectedWord = bq.selectedKey ? wordByKey.get(bq.selectedKey)?.word : '';
-          const pickerLabel = bq.selectedKey
-            ? `${bq.selectedKey}) ${selectedWord ?? ''}`.trim()
-            : '未选';
-          pickerBtn.append(
-            el('span', 'ciyu-apple-menu-picker-label', pickerLabel),
-            createIcon('chevron-down', 'sm')
-          );
-          pickerBtn.addEventListener('click', () => {
-            const menuItems: AppleMenuItem[] = [];
-            if (bq.selectedKey) {
-              menuItems.push(
-                {
-                  label: '清空选择',
-                  subtitle: '恢复为未作答',
-                  icon: 'x',
-                  onSelect: () => callbacks.onAnswerObjective?.(bq.number, ''),
-                },
-                { type: 'separator' }
-              );
-            }
-            for (const wb of paper.bankedCloze.wordBank) {
-              const usedBy = usedWordMap.get(wb.key);
-              menuItems.push({
-                label: `${wb.key}) ${wb.word}`,
-                subtitle:
-                  usedBy !== undefined && usedBy !== bq.number
-                    ? `已用于第 ${usedBy} 空`
-                    : studyAidOn && wb.gloss
-                    ? wb.gloss
-                    : undefined,
-                checked: bq.selectedKey === wb.key,
-                onSelect: () => callbacks.onAnswerObjective?.(bq.number, wb.key),
-              });
-            }
-            toggleAppleMenu(pickerBtn, menuItems, { align: 'left', minWidth: 212 });
-          });
-          leftWrap.appendChild(pickerBtn);
-
-          const rightWrap = el('div', 'ciyu-paper-actions');
-          rightWrap.appendChild(
-            createMistakeActionControl({
-              paperId: paper.paperId,
-              questionNumber: bq.number,
-              blockId: bq.blockId,
-              questionType: 'banked_cloze',
-              stemPreview: `选词填空第 〔${bq.number}〕 空`,
-              myAnswer: bq.selectedKey ?? '未作答',
-              correctAnswer: `${bq.answerKey} (${bq.answerWord})`,
-            })
-          );
-          head.append(leftWrap, rightWrap);
-          row.appendChild(head);
-          bankedList.appendChild(row);
-        }
-        bankedSec.appendChild(bankedList);
-      }
-    }
-
-    // 6. Part III · Section B 段落匹配（保留段落字母 A–N；双屏模式左屏专注原文，右屏承接 36–45 题与译文）
-    const matchingSec = el('section', 'ciyu-surface ciyu-paper-section');
-    matchingSec.dataset.paperSection = 'matching';
-    const matchHead = el('div', 'ciyu-bc-header');
-    const matchTitleWrap = el('div', 'ciyu-bc-title-wrap');
-    matchTitleWrap.appendChild(el('h4', undefined, 'Part III · Section B（长篇阅读段落匹配）'));
-    const mFirstNo = paper.matching.questions[0]?.number;
-    const mLastNo = paper.matching.questions[paper.matching.questions.length - 1]?.number;
-    const mRangeLabel =
-      mFirstNo && mLastNo ? (mFirstNo === mLastNo ? `第 ${mFirstNo} 题` : `${mFirstNo}–${mLastNo} 题`) : '段落匹配';
-    if (isPassageOnlyDual) {
-      matchTitleWrap.appendChild(el('span', 'ciyu-dual-reading-badge', `左原文 · 右侧作答 ${mRangeLabel}`));
-    }
-    matchHead.appendChild(matchTitleWrap);
-    const mFilledCount = paper.matching.questions.filter((q) => Boolean(q.selectedKey)).length;
-    if (!isPassageOnlyDual) {
-      const matchTools = el('div', 'ciyu-bc-header-tools');
-      if (callbacks.onResetReadingSection && (mFilledCount > 0 || matchingGraded)) {
-        const isArmed = armedResetKey === 'matching-head';
-        const clearMBtn = el(
-          'button',
-          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
-          isArmed ? '再点确认清空' : matchingGraded ? '清空重做' : '清空答案'
-        );
-        clearMBtn.type = 'button';
-        clearMBtn.title = isArmed ? '3.5 秒内再次点击以清空段落匹配作答' : '一键清空段落匹配的全部作答';
-        clearMBtn.addEventListener('click', () => {
-          if (isArmed) {
-            clearArmedReset();
-            callbacks.onResetReadingSection?.('matching');
-          } else {
-            armResetConfirm('matching-head');
-          }
-        });
-        matchTools.appendChild(clearMBtn);
-      }
-      if (callbacks.onCheckReadingSection && !matchingGraded) {
-        const btn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '核对答案');
-        btn.type = 'button';
-        btn.title = '单独判分段落匹配';
-        btn.addEventListener('click', () => {
-          const missing = paper.matching.questions.filter((q) => !q.selectedKey);
-          if (missing.length > 0) {
-            pendingGradeConfirm = { scope: 'matching', missingCount: missing.length, firstMissingNo: missing[0]?.number ?? null };
-            render();
-            return;
-          }
-          pendingGradeConfirm = null;
-          callbacks.onCheckReadingSection?.('matching');
-        });
-        matchTools.appendChild(btn);
-      }
-      if (matchTools.childElementCount > 0) matchHead.appendChild(matchTools);
-    }
-    matchingSec.append(
-      matchHead,
-      el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.matching.directions)
-    );
-    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'matching' && !matchingGraded && !isPassageOnlyDual) {
-      const cb = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
-      const cm = el('div', 'ciyu-banner-main');
-      cm.append(createIcon('alert-circle', 'sm'), el('span', undefined, `段落匹配还有 ${pendingGradeConfirm.missingCount} 题未答，确定现在核对吗？`));
-      const ca = el('div', 'ciyu-paper-actions');
-      if (pendingGradeConfirm.firstMissingNo !== null) {
-        const no = pendingGradeConfirm.firstMissingNo;
-        const lb = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${no} 题`);
-        lb.type = 'button';
-        lb.addEventListener('click', () => {
-          pendingGradeConfirm = null;
-          focusedStandaloneQNo = no;
-          render();
-          window.requestAnimationFrame(() => scrollToQuestionNumber(no));
-        });
-        ca.appendChild(lb);
-      }
-      const fb = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然核对');
-      fb.type = 'button';
-      fb.addEventListener('click', () => {
-        pendingGradeConfirm = null;
-        callbacks.onCheckReadingSection?.('matching');
-      });
-      const xb = el('button', 'ciyu-mini-btn', '取消');
-      xb.type = 'button';
-      xb.addEventListener('click', () => { pendingGradeConfirm = null; render(); });
-      ca.append(fb, xb);
-      cb.append(cm, ca);
-      matchingSec.appendChild(cb);
-    }
-    if (matchingGraded && !isPassageOnlyDual) {
-      const mTotal = paper.matching.questions.length;
-      const mCorrect = paper.matching.questions.filter((q) => q.selectedKey === q.answerKey).length;
-      const mWrong = mTotal - mCorrect;
-      const mPct = mTotal > 0 ? Math.round((mCorrect / mTotal) * 100) : 0;
-      const mStrip = el('div', 'ciyu-bc-score-strip');
-      mStrip.appendChild(
-        el(
-          'span',
-          'ciyu-bc-score-text',
-          `段落匹配核对完成：答对 ${mCorrect} / ${mTotal}（正确率 ${mPct}% · 约 ${(mCorrect * 7.1).toFixed(1)} / ${(mTotal * 7.1).toFixed(1)} 分）`
-        )
-      );
-      const mActs = el('div', 'ciyu-bc-score-actions');
-      if (mWrong > 0 && callbacks.onAddSectionWrongToMistakes) {
-        const wBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', `错题入本 (${mWrong})`);
-        wBtn.type = 'button';
-        wBtn.addEventListener('click', () => callbacks.onAddSectionWrongToMistakes?.('matching'));
-        mActs.appendChild(wBtn);
-      }
-      if (callbacks.onResetReadingSection) {
-        const isArmed = armedResetKey === 'matching-strip';
-        const rBtn = el(
-          'button',
-          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
-          isArmed ? '再点确认清空' : '清空重做'
-        );
-        rBtn.type = 'button';
-        rBtn.addEventListener('click', () => {
-          if (isArmed) {
-            clearArmedReset();
-            callbacks.onResetReadingSection?.('matching');
-          } else {
-            armResetConfirm('matching-strip');
-          }
-        });
-        mActs.appendChild(rBtn);
-      }
-      mStrip.appendChild(mActs);
-      matchingSec.appendChild(mStrip);
-    }
-    for (const p of paper.matching.paragraphs) {
-      const pEl = el('p', 'ciyu-paper-prose ciyu-selectable-prose');
-      pEl.dataset.matchLetter = p.letter;
-      pEl.append(
-        el('strong', 'ciyu-option-key', `${p.letter}) `),
-        document.createTextNode(p.text)
-      );
-      if (isPassageOnlyDual) {
-        pEl.addEventListener('click', () => {
-          const sel = root.ownerDocument?.getSelection?.();
-          if (sel && !sel.isCollapsed) return;
-          emitPaperFocusSync('matching', { matchLetter: p.letter });
-        });
-      }
-      matchingSec.appendChild(pEl);
-    }
-    if (!isPassageOnlyDual) {
-      const matchList = el('div', 'ciyu-question-list');
-      for (const mq of paper.matching.questions) {
-        const isTarget = props.highlightedQuestionBlockId === mq.blockId;
-        const isFocused = focusedStandaloneQNo === mq.number;
-        const row = el(
-          'div',
-          [
-            'ciyu-question-item',
-            isTarget ? 'ciyu-block-highlight' : '',
-            isFocused ? 'ciyu-question-item--focused' : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
-        );
-        row.dataset.blockId = mq.blockId;
-        row.dataset.qNo = String(mq.number);
-        row.id = mq.blockId;
-        row.tabIndex = 0;
-        row.addEventListener('click', () => {
-          if (focusedStandaloneQNo !== mq.number) {
-            focusedStandaloneQNo = mq.number;
-            host.querySelectorAll('.ciyu-question-item--focused').forEach((n) =>
-              n.classList.remove('ciyu-question-item--focused')
-            );
-            row.classList.add('ciyu-question-item--focused');
-          }
-        });
-        const head = el('div', 'ciyu-question-head-row');
-        head.appendChild(
-          el('p', 'ciyu-question-stem ciyu-selectable-prose', `${mq.number}. ${mq.statement}`)
-        );
-
-        const rightWrap = el('div', 'ciyu-paper-actions');
-        let matchPickerCls = 'ciyu-apple-menu-picker ciyu-apple-menu-picker--sm ciyu-exam-picker';
-        if (matchingGraded && mq.selectedKey && mq.selectedKey === mq.answerKey) {
-          matchPickerCls += ' ciyu-exam-picker--correct';
-        } else if (matchingGraded && mq.selectedKey !== mq.answerKey) {
-          matchPickerCls += ' ciyu-exam-picker--wrong';
-        } else if (mq.selectedKey) {
-          matchPickerCls += ' ciyu-exam-picker--filled';
-        }
-        const matchPickerBtn = el('button', matchPickerCls);
-        matchPickerBtn.type = 'button';
-        matchPickerBtn.setAttribute('aria-haspopup', 'menu');
-        matchPickerBtn.setAttribute('aria-expanded', 'false');
-        matchPickerBtn.append(
-          el('span', 'ciyu-apple-menu-picker-label', mq.selectedKey ? `段落 ${mq.selectedKey}` : '段落'),
-          createIcon('chevron-down', 'sm')
-        );
-        matchPickerBtn.addEventListener('click', () => {
-          const menuItems: AppleMenuItem[] = [];
-          if (mq.selectedKey) {
-            menuItems.push(
-              {
-                label: '清空选择',
-                icon: 'x',
-                onSelect: () => callbacks.onAnswerObjective?.(mq.number, ''),
-              },
-              { type: 'separator' }
-            );
-          }
-          for (const p of paper.matching.paragraphs) {
-            const preview = p.text.replace(/\s+/g, ' ').trim();
-            menuItems.push({
-              label: `段落 ${p.letter}`,
-              subtitle: preview.length > 28 ? `${preview.slice(0, 28)}…` : preview,
-              checked: mq.selectedKey === p.letter,
-              onSelect: () => callbacks.onAnswerObjective?.(mq.number, p.letter),
-            });
-          }
-          toggleAppleMenu(matchPickerBtn, menuItems, { align: 'right', minWidth: 224 });
-        });
-
-        rightWrap.append(
-          matchPickerBtn,
-          createMistakeActionControl({
-            paperId: paper.paperId,
-            questionNumber: mq.number,
-            blockId: mq.blockId,
-            questionType: 'matching',
-            stemPreview: mq.statement,
-            myAnswer: mq.selectedKey || '未作答',
-            correctAnswer: mq.answerKey,
-          })
-        );
-        head.appendChild(rightWrap);
-        row.appendChild(head);
-        matchList.appendChild(row);
-      }
-      matchingSec.appendChild(matchList);
-    }
-
-    // 7. Part III · Section C 仔细阅读（双屏模式左屏专注文章，右屏承接 46–55 题与完整译文对照）
-    const carefulSec = el('section', 'ciyu-surface ciyu-paper-section');
-    carefulSec.dataset.paperSection = 'careful';
-    const carefulHead = el('div', 'ciyu-bc-header');
-    const carefulTitleWrap = el('div', 'ciyu-bc-title-wrap');
-    carefulTitleWrap.appendChild(
-      el(
-        'h4',
-        undefined,
-        isPassageOnlyDual
-          ? 'Part III · Section C（仔细阅读）'
-          : 'Part III · Section C（仔细阅读 · 题随文后）'
-      )
-    );
-    const carefulAllQs = paper.carefulReading.passages.flatMap((p) => p.questions);
-    const cFirstNo = carefulAllQs[0]?.number;
-    const cLastNo = carefulAllQs[carefulAllQs.length - 1]?.number;
-    const cRangeLabel =
-      cFirstNo && cLastNo ? (cFirstNo === cLastNo ? `第 ${cFirstNo} 题` : `${cFirstNo}–${cLastNo} 题`) : '仔细阅读';
-    if (isPassageOnlyDual) {
-      carefulTitleWrap.appendChild(el('span', 'ciyu-dual-reading-badge', `左原文 · 右侧作答 ${cRangeLabel}`));
-    }
-    carefulHead.appendChild(carefulTitleWrap);
-    const cFilledCount = carefulAllQs.filter((q) => Boolean(q.selectedKey)).length;
-    if (!isPassageOnlyDual) {
-      const carefulTools = el('div', 'ciyu-bc-header-tools');
-      if (callbacks.onResetReadingSection && (cFilledCount > 0 || carefulGraded)) {
-        const isArmed = armedResetKey === 'careful-head';
-        const clearCBtn = el(
-          'button',
-          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
-          isArmed ? '再点确认清空' : carefulGraded ? '清空重做' : '清空答案'
-        );
-        clearCBtn.type = 'button';
-        clearCBtn.title = isArmed ? '3.5 秒内再次点击以清空仔细阅读作答' : '一键清空仔细阅读的全部作答';
-        clearCBtn.addEventListener('click', () => {
-          if (isArmed) {
-            clearArmedReset();
-            callbacks.onResetReadingSection?.('careful');
-          } else {
-            armResetConfirm('careful-head');
-          }
-        });
-        carefulTools.appendChild(clearCBtn);
-      }
-      if (callbacks.onCheckReadingSection && !carefulGraded) {
-        const btn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '核对答案');
-        btn.type = 'button';
-        btn.title = '单独判分仔细阅读';
-        btn.addEventListener('click', () => {
-          const missing = carefulAllQs.filter((q) => !q.selectedKey);
-          if (missing.length > 0) {
-            pendingGradeConfirm = { scope: 'careful', missingCount: missing.length, firstMissingNo: missing[0]?.number ?? null };
-            render();
-            return;
-          }
-          pendingGradeConfirm = null;
-          callbacks.onCheckReadingSection?.('careful');
-        });
-        carefulTools.appendChild(btn);
-      }
-      if (carefulTools.childElementCount > 0) carefulHead.appendChild(carefulTools);
-    }
-    carefulSec.append(
-      carefulHead,
-      el(
-        'blockquote',
-        'ciyu-directions-box ciyu-selectable-prose',
-        paper.carefulReading.directions
-      )
-    );
-    if (pendingGradeConfirm && pendingGradeConfirm.scope === 'careful' && !carefulGraded && !isPassageOnlyDual) {
-      const cb = el('div', 'ciyu-banner ciyu-banner--warn ciyu-inline-confirm-bar');
-      const cm = el('div', 'ciyu-banner-main');
-      cm.append(createIcon('alert-circle', 'sm'), el('span', undefined, `仔细阅读还有 ${pendingGradeConfirm.missingCount} 题未答，确定现在核对吗？`));
-      const ca = el('div', 'ciyu-paper-actions');
-      if (pendingGradeConfirm.firstMissingNo !== null) {
-        const no = pendingGradeConfirm.firstMissingNo;
-        const lb = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${no} 题`);
-        lb.type = 'button';
-        lb.addEventListener('click', () => {
-          pendingGradeConfirm = null;
-          focusedStandaloneQNo = no;
-          render();
-          window.requestAnimationFrame(() => scrollToQuestionNumber(no));
-        });
-        ca.appendChild(lb);
-      }
-      const fb = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '仍然核对');
-      fb.type = 'button';
-      fb.addEventListener('click', () => {
-        pendingGradeConfirm = null;
-        callbacks.onCheckReadingSection?.('careful');
-      });
-      const xb = el('button', 'ciyu-mini-btn', '取消');
-      xb.type = 'button';
-      xb.addEventListener('click', () => { pendingGradeConfirm = null; render(); });
-      ca.append(fb, xb);
-      cb.append(cm, ca);
-      carefulSec.appendChild(cb);
-    }
-    if (carefulGraded && !isPassageOnlyDual) {
-      const cQs = paper.carefulReading.passages.flatMap((p) => p.questions);
-      const cCorrect = cQs.filter((q) => q.selectedKey === q.answerKey).length;
-      const cWrong = cQs.length - cCorrect;
-      const cPct = cQs.length > 0 ? Math.round((cCorrect / cQs.length) * 100) : 0;
-      const cStrip = el('div', 'ciyu-bc-score-strip');
-      cStrip.appendChild(
-        el(
-          'span',
-          'ciyu-bc-score-text',
-          `仔细阅读核对完成：答对 ${cCorrect} / ${cQs.length}（正确率 ${cPct}% · 约 ${(cCorrect * 14.2).toFixed(1)} / ${(cQs.length * 14.2).toFixed(1)} 分）`
-        )
-      );
-      const cActs = el('div', 'ciyu-bc-score-actions');
-      if (cWrong > 0 && callbacks.onAddSectionWrongToMistakes) {
-        const wBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', `错题入本 (${cWrong})`);
-        wBtn.type = 'button';
-        wBtn.addEventListener('click', () => callbacks.onAddSectionWrongToMistakes?.('careful'));
-        cActs.appendChild(wBtn);
-      }
-      if (callbacks.onResetReadingSection) {
-        const isArmed = armedResetKey === 'careful-strip';
-        const rBtn = el(
-          'button',
-          isArmed ? 'ciyu-mini-btn ciyu-mini-btn--danger' : 'ciyu-mini-btn',
-          isArmed ? '再点确认清空' : '清空重做'
-        );
-        rBtn.type = 'button';
-        rBtn.addEventListener('click', () => {
-          if (isArmed) {
-            clearArmedReset();
-            callbacks.onResetReadingSection?.('careful');
-          } else {
-            armResetConfirm('careful-strip');
-          }
-        });
-        cActs.appendChild(rBtn);
-      }
-      cStrip.appendChild(cActs);
-      carefulSec.appendChild(cStrip);
-    }
-
-    paper.carefulReading.passages.forEach((passage, pIdx) => {
-      const pWrap = el('div', 'ciyu-detail-block');
-      pWrap.dataset.carefulPassage = String(pIdx);
-      if (isPassageOnlyDual) {
-        pWrap.addEventListener('click', () => {
-          const sel = root.ownerDocument?.getSelection?.();
-          if (sel && !sel.isCollapsed) return;
-          emitPaperFocusSync('careful', { carefulPassageIdx: pIdx });
-        });
-      }
-      pWrap.appendChild(el('strong', 'ciyu-settings-title', passage.title));
-      for (const para of passage.paragraphs) {
-        pWrap.appendChild(el('p', 'ciyu-paper-prose ciyu-selectable-prose', para));
-      }
-      if (!isPassageOnlyDual) {
-        const qList = el('ol', 'ciyu-question-list');
-        for (const q of passage.questions) {
-          const itemEl = renderChoiceQuestion(paper.paperId, q, 'careful_reading', true);
-          itemEl.dataset.qNo = String(q.number);
-          itemEl.tabIndex = 0;
-          if (focusedStandaloneQNo === q.number) itemEl.classList.add('ciyu-question-item--focused');
-          itemEl.addEventListener('click', () => {
-            if (focusedStandaloneQNo !== q.number) {
-              focusedStandaloneQNo = q.number;
-              host.querySelectorAll('.ciyu-question-item--focused').forEach((n) =>
-                n.classList.remove('ciyu-question-item--focused')
-              );
-              itemEl.classList.add('ciyu-question-item--focused');
-            }
-          });
-          qList.appendChild(itemEl);
-        }
-        pWrap.appendChild(qList);
-      }
-      carefulSec.appendChild(pWrap);
-    });
-
-    // 8. Part IV · 汉译英
-    const transSec = el('section', 'ciyu-surface ciyu-paper-section');
-    transSec.dataset.paperSection = 'translation';
-    transSec.dataset.blockId = paper.translation.blockId;
-    transSec.append(
-      el('h4', undefined, 'Part IV · Translation（汉译英）'),
-      el('blockquote', 'ciyu-directions-box ciyu-selectable-prose', paper.translation.directions),
-      el('p', 'ciyu-paper-prose', paper.translation.sourceZh)
-    );
-    if (props.dualPaneRole !== 'passage') {
-      transSec.appendChild(
-        buildExamWritingGraderCard({
-          paperId: paper.paperId,
-          kind: 'translation',
-          promptText: `${paper.translation.directions}\n${paper.translation.sourceZh}`,
-          referenceText: paper.translation.referenceEn,
-          grade: props.writingGrades?.[`${paper.paperId}:translation`] ?? null,
-          callbacks,
-        })
-      );
-    }
-
-    // 9. 参考答案、解析与参考译文（默认折叠）
-    const ansSec = el('section', 'ciyu-surface ciyu-paper-section');
-    ansSec.dataset.paperSection = 'answers';
-    ansSec.appendChild(el('h4', undefined, '参考答案、解析与参考译文'));
-
-    const toggleAns = el('button', 'ciyu-disclosure-btn');
-    toggleAns.type = 'button';
-    toggleAns.setAttribute('aria-expanded', String(props.answersExpanded));
-    toggleAns.appendChild(
-      el(
-        'span',
-        undefined,
-        props.answersExpanded
-          ? '收起参考答案、客观题解析与参考译文'
-          : '展开参考答案、客观题解析与参考译文（默认折叠）'
-      )
-    );
-    const chev = createIcon('chevron-down', 'sm');
-    chev.classList.add('ciyu-disclosure-chevron');
-    toggleAns.appendChild(chev);
-    toggleAns.addEventListener('click', () =>
-      callbacks.onToggleAnswers?.(!props.answersExpanded)
-    );
-    ansSec.appendChild(toggleAns);
-
-    if (props.answersExpanded) {
-      const table = el('table', 'ciyu-answer-table');
-      const thead = el('thead');
-      const hr = el('tr');
-      hr.append(
-        el('th', undefined, '分节'),
-        el('th', undefined, '题号'),
-        el('th', undefined, '参考答案')
-      );
-      thead.appendChild(hr);
-      const tbody = el('tbody');
-      for (const row of paper.answerSummaryRows) {
-        const tr = el('tr');
-        tr.append(
-          el('td', undefined, row.sectionLabel),
-          el('td', undefined, row.rangeLabel),
-          el('td', undefined, row.answersText)
-        );
-        tbody.appendChild(tr);
-      }
-      table.append(thead, tbody);
-      ansSec.appendChild(table);
-
-      if (paper.writing.sampleEssay) {
-        const wBox = el('div', 'ciyu-answer-box');
-        wBox.append(
-          el('strong', undefined, 'Part I 写作参考范文'),
-          el('p', 'ciyu-paper-prose ciyu-selectable-prose', paper.writing.sampleEssay)
-        );
-        ansSec.appendChild(wBox);
-      }
-      if (paper.translation.referenceEn) {
-        const tBox = el('div', 'ciyu-answer-box');
-        tBox.append(
-          el('strong', undefined, 'Part IV 翻译参考译文'),
-          el('p', 'ciyu-paper-prose ciyu-selectable-prose', paper.translation.referenceEn)
-        );
-        ansSec.appendChild(tBox);
-      }
-    }
+    const matchingSec = buildMatchingSection(rwCtx);
+    const carefulSec = buildCarefulReadingSection(rwCtx);
+    const transSec = buildTranslationSection(rwCtx);
+    const ansSec = buildAnswersSection(rwCtx);
 
     host.append(
       writingSec,
@@ -2590,18 +973,13 @@ export function createExamWorkspaceView(
 
   // 单栏模式（非 passage-only）下：焦点位于做题区时支持段落匹配 A–P 与仔细阅读 A–D/1–4 键盘流（绝不劫持外部窗格输入）
   const onStandalonePaperKeydown = (e: KeyboardEvent) => {
-    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (isImeComposing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
     if (props.mode !== 'paper' || props.dualPaneRole === 'passage' || !props.activePaper) return;
     if (!root.isConnected || root.hidden) return;
-    const activeEl = root.ownerDocument?.activeElement as HTMLElement | null;
-    if (
-      !activeEl ||
-      !root.contains(activeEl) ||
-      activeEl.tagName === 'INPUT' ||
-      activeEl.tagName === 'TEXTAREA' ||
-      activeEl.tagName === 'SELECT' ||
-      activeEl.isContentEditable
-    ) {
+    const doc = root.ownerDocument;
+    if (hasBlockingOverlay(doc)) return;
+    const activeEl = doc?.activeElement as HTMLElement | null;
+    if (!activeEl || !root.contains(activeEl) || isEditableTarget(activeEl)) {
       return;
     }
     const onAudioFocusOrPlaying = Boolean(
@@ -2702,18 +1080,18 @@ export function createExamWorkspaceView(
       const nextPaperId = nextProps.activePaper?.paperId ?? null;
       if (nextPaperId !== lastActivePaperId) {
         lastActivePaperId = nextPaperId;
-        activeBankedNo = null;
-        bankedPosFilter = 'all';
-        peekedBankWordKey = null;
-        bankedCollectOpen = false;
-        bankedCollectSelected.clear();
-        bankedMistakesExpanded = null;
+        bankedState.activeBankedNo = null;
+        bankedState.bankedPosFilter = 'all';
+        bankedState.peekedBankWordKey = null;
+        bankedState.bankedCollectOpen = false;
+        bankedState.bankedCollectSelected.clear();
+        bankedState.bankedMistakesExpanded = null;
         clearArmedReset();
         pendingGradeConfirm = null;
         focusedStandaloneQNo = null;
       }
       const prevSection = props.activeSection;
-      const prevBankedNo = activeBankedNo;
+      const prevBankedNo = bankedState.activeBankedNo;
       const nextSig = paperContentSig(nextProps);
       props = nextProps;
 
@@ -2724,13 +1102,13 @@ export function createExamWorkspaceView(
         if (props.dualPaneRole === 'passage') {
           const nextBankedNo = props.activeBankedNo ?? prevBankedNo;
           if (nextBankedNo !== prevBankedNo) {
-            activeBankedNo = nextBankedNo ?? null;
+            bankedState.activeBankedNo = nextBankedNo ?? null;
             host.querySelectorAll<HTMLElement>('.ciyu-bc-slot--active').forEach((n) =>
               n.classList.remove('ciyu-bc-slot--active')
             );
-            if (activeBankedNo !== null) {
+            if (bankedState.activeBankedNo !== null) {
               host
-                .querySelector<HTMLElement>(`.ciyu-bc-slot[data-blank-no="${activeBankedNo}"]`)
+                .querySelector<HTMLElement>(`.ciyu-bc-slot[data-blank-no="${bankedState.activeBankedNo}"]`)
                 ?.classList.add('ciyu-bc-slot--active');
             }
           }

@@ -694,7 +694,7 @@ class IpadPencilController {
 
   blurVirtualKeyboard() {
     try {
-      const ae = document.activeElement;
+      const ae = /** @type {HTMLElement | null} */ (document.activeElement);
       if (ae && typeof ae.blur === 'function' && !ae.closest?.('.ciyu-ui')) {
         ae.blur();
       }
@@ -1746,7 +1746,9 @@ class IpadPencilController {
     if (!(target instanceof Element)) return;
     if (target.closest('.ciyu-ui')) return;
     if (target.closest('.cm-content, .markdown-source-view, .inline-title')) {
-      try { target.blur?.(); } catch {}
+      if (target instanceof HTMLElement) {
+        try { target.blur?.(); } catch {}
+      }
     }
   }
 

@@ -47,6 +47,18 @@ function resolveServiceBaseUrl(settings) {
   return `http://127.0.0.1:${settings?.port || 11434}`;
 }
 
+function supportsNodeHttp() {
+  /** @type {any} */
+  const plat = detectPlatform();
+  return Boolean(plat?.supportsNodeHttp);
+}
+
+/**
+ * @param {any} settings
+ * @param {string} path
+ * @param {any} payload
+ * @param {{ method?: string, signal?: AbortSignal, onStatus?: (chunk: any) => void }} [options]
+ */
 async function serviceRequestViaObsidian(settings, path, payload, { method = payload ? 'POST' : 'GET' } = {}) {
   if (typeof requestUrl !== 'function') {
     throw new Error('当前环境不支持网络请求。');
@@ -54,6 +66,7 @@ async function serviceRequestViaObsidian(settings, path, payload, { method = pay
   const baseUrl = resolveServiceBaseUrl(settings);
   const url = `${baseUrl}${path}`;
   const body = payload ? JSON.stringify(payload) : undefined;
+  /** @type {Record<string, string>} */
   const headers = {};
   if (body) headers['Content-Type'] = 'application/json';
   const apiKey = clean(settings?.apiKey || '', 300);
@@ -63,12 +76,13 @@ async function serviceRequestViaObsidian(settings, path, payload, { method = pay
   try {
     response = await requestUrl({ url, method, headers, body, throw: false });
   } catch (error) {
+    ciyuDiagLog('model:requestUrl', error);
     throw new Error(`无法连接模型服务（${baseUrl}）。请确认服务已启动且设备在同一网络。`);
   }
   const status = Number(response?.status) || 0;
   let data = response?.json;
   if (data === undefined && typeof response?.text === 'string' && response.text.trim()) {
-    try { data = JSON.parse(response.text.trim()); } catch {}
+    try { data = JSON.parse(response.text.trim()); } catch (err) { ciyuDiagLog('model:serviceResponseJson', err); }
   }
   if (status === 404) {
     throw new Error(method === 'DELETE'
@@ -82,12 +96,18 @@ async function serviceRequestViaObsidian(settings, path, payload, { method = pay
   return data;
 }
 
+/**
+ * @param {any} settings
+ * @param {string} path
+ * @param {any} payload
+ * @param {{ signal?: AbortSignal, onStatus?: (chunk: any) => void, method?: string }} [options]
+ */
 function serviceRequest(settings, path, payload, { signal, onStatus, method = payload ? 'POST' : 'GET' } = {}) {
   const baseUrl = resolveServiceBaseUrl(settings);
   const isLoopbackHttp = /^http:\/\/(?:127\.0\.0\.1|localhost)(?::\d+)?$/iu.test(baseUrl);
   let nodeHttp = null;
-  if (detectPlatform().supportsNodeHttp && isLoopbackHttp) {
-    try { nodeHttp = require('http'); } catch {}
+  if (supportsNodeHttp() && isLoopbackHttp) {
+    try { nodeHttp = require('http'); } catch { /* fallback to Obsidian requestUrl */ }
   }
   if (!nodeHttp) {
     return serviceRequestViaObsidian(settings, path, payload, { signal, onStatus, method });
@@ -118,12 +138,12 @@ function serviceRequest(settings, path, payload, { signal, onStatus, method = pa
         }
         if (!streaming) return;
         const lines = buffer.split('\n');
-        buffer = lines.pop();
+        buffer = lines.pop() ?? '';
         try {
           for (const line of lines.filter(line => line.trim())) {
             last = JSON.parse(line);
             if (last.error) throw new Error(last.error);
-            onStatus(last);
+            onStatus?.(last);
           }
         } catch (error) {
           request.destroy(error);
@@ -138,7 +158,7 @@ function serviceRequest(settings, path, payload, { signal, onStatus, method = pa
           if ((response.statusCode !== 200 && !(method === 'DELETE' && response.statusCode === 204)) || data?.error) {
             throw new Error(data?.error || `Ollama 请求失败（HTTP ${response.statusCode}）。`);
           }
-          if (streaming && buffer.trim()) onStatus(data);
+          if (streaming && buffer.trim()) onStatus?.(data);
           resolve(data);
         } catch (error) {
           reject(error);
@@ -169,7 +189,7 @@ async function modelInventory(settings, signal) {
 }
 
 async function pullModel(settings, onStatus, signal) {
-  const canStream = detectPlatform().supportsNodeHttp;
+  const canStream = supportsNodeHttp();
   const reply = await serviceRequest(settings, '/api/pull', { model: settings.model, stream: canStream }, {
     onStatus: canStream ? onStatus : undefined,
     signal,
@@ -439,6 +459,15 @@ function normalizeModelPos(rawPos, term = '', zhToEn = false) {
   return s;
 }
 
+/**
+ * @param {any} settings
+ * @param {string} term
+ * @param {string} context
+ * @param {AbortSignal} [signal]
+ * @param {boolean} [detailed]
+ * @param {boolean} [sentence]
+ * @param {((partial: string) => void) | null} [onPartial]
+ */
 async function translateWithModel(settings, term, context, signal, detailed = false, sentence = false, onPartial = null) {
   const zhToEn = isChineseSourceText(term);
   const shortZh = zhToEn && isShortZhPhrase(term) && !detailed;
@@ -527,7 +556,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
                 .replace(/^(?:译文|中文|英文|翻译)\s*[:：]\s*/u, '')
                 .trim();
               if (cleaned) {
-                try { onPartial(preserveSourceLineBreaks(term, cleaned)); } catch {}
+                try { onPartial?.(preserveSourceLineBreaks(term, cleaned)); } catch (err) { ciyuDiagLog('model:onPartialCloud', err); }
               }
             },
           }
@@ -545,6 +574,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
       } catch (streamErr) {
         if (signal?.aborted) throw streamErr;
         // 若云端服务受浏览器 CORS 限制或不支持 SSE，无缝回退 Obsidian requestUrl 通道
+        ciyuDiagLog('model:cloudStreamFallback', streamErr);
       }
     }
     const fastReply = await serviceRequest(route, chatPath, {
@@ -568,7 +598,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
     && sentence
     && !detailed
     && typeof onPartial === 'function'
-    && detectPlatform().supportsNodeHttp;
+    && supportsNodeHttp();
 
   let streamedContent = '';
   let lastPartialEmitAt = 0;
@@ -597,7 +627,7 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
         const partial = extractStreamingJsonTranslation(streamedContent);
         if (partial && (zhToEn ? /[A-Za-z]{2,}/u.test(partial) : /[\p{Script=Han}]/u.test(partial))) {
           lastPartialEmitAt = now;
-          try { onPartial(preserveSourceLineBreaks(term, partial)); } catch {}
+          try { onPartial?.(preserveSourceLineBreaks(term, partial)); } catch (err) { ciyuDiagLog('model:onPartialLocal', err); }
         }
       },
     })
@@ -613,7 +643,8 @@ async function translateWithModel(settings, term, context, signal, detailed = fa
   let fieldsFromModel;
   try {
     fieldsFromModel = JSON.parse(output?.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ''));
-  } catch {
+  } catch (err) {
+    ciyuDiagLog('model:translateJsonParse', err);
     const recovered = sentence ? extractStreamingJsonTranslation(output) : '';
     if (recovered) {
       fieldsFromModel = { translation: recovered };
@@ -709,7 +740,8 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
   let parsed;
   try {
     parsed = JSON.parse(output?.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ''));
-  } catch {
+  } catch (err) {
+    ciyuDiagLog('model:morphemesJsonParse', err);
     throw new Error('本地模型未返回有效的词根派生词 JSON。');
   }
 
@@ -788,7 +820,8 @@ async function fetchWordMindMapWithModel(settings, term, baseMeaning, signal) {
   let parsed;
   try {
     parsed = JSON.parse(output?.trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ''));
-  } catch {
+  } catch (err) {
+    ciyuDiagLog('model:mindMapJsonParse', err);
     throw new Error('模型未返回有效的发散词网 JSON。');
   }
 
@@ -903,7 +936,9 @@ async function freeKeylessTranslateEnToZh(term, context = '') {
         return entryFields({ term: source, translation: text, context });
       }
     }
-  } catch {}
+  } catch (err) {
+    ciyuDiagLog('model:freeTranslateMyMemory', err);
+  }
 
   // 2. 备用公开翻译接口
   try {
@@ -921,7 +956,9 @@ async function freeKeylessTranslateEnToZh(term, context = '') {
         return entryFields({ term: source, translation: joined, context });
       }
     }
-  } catch {}
+  } catch (err) {
+    ciyuDiagLog('model:freeTranslateGoogle', err);
+  }
 
   throw new Error('免 Key 在线翻译暂不可用，请检查网络或配置云端 API / Ollama。');
 }
@@ -1078,6 +1115,10 @@ async function fetchNounCountabilityWithModel(settings, term, sourceSentence, si
 
 /**
  * 方案 4b：OpenAI 兼容云端 SSE 流式读取器（带 50ms 节流，避免高频 DOM 抖动）
+ * @param {any} route
+ * @param {string} path
+ * @param {any} payload
+ * @param {{ signal?: AbortSignal, onDelta?: (partial: string) => void }} [options]
  */
 async function streamOpenAiChatViaFetch(route, path, payload, { signal, onDelta } = {}) {
   const url = `${resolveServiceBaseUrl(route)}${path}`;

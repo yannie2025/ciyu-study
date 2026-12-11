@@ -879,7 +879,7 @@
   flex-shrink: 0;
   color: var(--ciyu-text-tertiary);
   transform: rotate(-90deg);
-  transition: transform var(--ciyu-motion-fast) var(--ciyu-ease-apple);
+  transition: transform var(--ciyu-motion-fast) var(--ciyu-ease-spring);
 }
 
 .ciyu-ui .ciyu-apple-disclosure[open] > .ciyu-apple-disclosure-summary .ciyu-apple-disclosure-chevron {
@@ -1520,7 +1520,8 @@
   }
 
   .ciyu-ui .ciyu-sidebar-body {
-    padding: 4px 10px 96px;
+    padding-left: 10px;
+    padding-right: 10px;
   }
 
   .ciyu-ui .ciyu-seg-btn {
@@ -1701,7 +1702,7 @@
   top: 0;
   z-index: 6;
   padding: 2px 0 4px;
-  background: linear-gradient(to bottom, var(--ciyu-surface-page, transparent) 72%, transparent 100%);
+  background: linear-gradient(to bottom, var(--ciyu-canvas-bg, transparent) 72%, transparent 100%);
 }
 
 /* 窄侧栏笔记工作台紧凑收紧 */
@@ -1807,6 +1808,20 @@
   gap: 4px;
 }
 
+@container ciyu-root (max-width: 370px) {
+  .ciyu-ui .ciyu-heatmap-grid {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 5px;
+  }
+
+  .ciyu-ui.ciyu-ui .ciyu-heatmap-cell {
+    aspect-ratio: auto;
+    height: 20px;
+    min-height: 20px;
+    border-radius: 5px;
+  }
+}
+
 .ciyu-ui.ciyu-ui .ciyu-heatmap-cell {
   aspect-ratio: 1 / 1;
   width: 100%;
@@ -1891,15 +1906,6 @@
   }
 }
 
-.ciyu-ui .ciyu-state-icon--celebrate::after {
-  content: "";
-  position: absolute;
-  inset: -4px;
-  border-radius: 19px;
-  border: 2px solid rgba(34, 160, 107, 0.35);
-  pointer-events: none;
-  animation: ciyuCelebrateRing 1.8s cubic-bezier(0.16, 1, 0.3, 1) infinite;
-}
 
 .ciyu-ui .ciyu-stat-box[data-grade="again"] .ciyu-stat-num { color: #d94848; }
 .ciyu-ui .ciyu-stat-box[data-grade="hard"] .ciyu-stat-num { color: #c77c14; }
@@ -1999,7 +2005,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .ciyu-ui.ciyu-ui .ciyu-state-icon--celebrate::after,
   .ciyu-ui.ciyu-ui .ciyu-archive-group--pulse {
     animation: none;
   }
@@ -2305,7 +2310,7 @@
   bottom: 0;
   left: -4px;
   width: 24px;
-  z-index: 40;
+  z-index: var(--ciyu-z-dock);
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -2612,7 +2617,7 @@ body.ciyu-pen-dragging .ciyu-option-text {
 .ciyu-range-highlight-layer {
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: var(--ciyu-z-modal, 9998);
   pointer-events: none;
   opacity: 0;
   transition: opacity 120ms ease;
@@ -2657,7 +2662,7 @@ body.ciyu-pen-dragging .ciyu-option-text {
   left: -17px;
   width: 34px;
   height: 34px;
-  z-index: 9999;
+  z-index: calc(var(--ciyu-z-modal, 9998) + 1);
   pointer-events: auto;
   touch-action: none;
   cursor: grab;

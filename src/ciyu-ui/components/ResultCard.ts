@@ -323,7 +323,9 @@ export function createResultCard(
     };
     const onEsc = (ev: KeyboardEvent) => {
       if (ev.key === 'Escape') {
+        ev.preventDefault();
         ev.stopPropagation();
+        ev.stopImmediatePropagation();
         closeInlinePeek();
       }
     };

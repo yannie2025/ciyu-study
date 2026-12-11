@@ -19,6 +19,18 @@ export { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, applyColorTheme, resolveThemeC
 export { createIcon, createBrandLogo, CIYU_BRAND_ICON_INNER, type IconName } from './icons';
 export { ensureLiquidGlassFilter, applyGlassPreferences } from './glass';
 export { applyProMotionToRoot, attachAdaptiveProMotion, getProMotionState, probeDisplayRefreshRate, normalizeDragVelocity, type ProMotionState, type RefreshTier } from './promotion';
+export {
+  CIYU_OVERLAY_SELECTOR,
+  CIYU_UPPER_POPOVER_OVERLAY_SELECTOR,
+  isImeComposing,
+  isEditableTarget,
+  hasBlockingOverlay,
+  isFocusInScope,
+  isVisiblePeerPresent,
+  resolveShortcutLetter,
+  consumeEscapeEvent,
+  resolveTargetDocument,
+} from './keyboard';
 export { showCiyuToast, destroyCiyuToasts, type CiyuToastTone, type CiyuToastOptions, type CiyuToastHandle } from './toast';
 export { createSegmentedNav, type SegmentedNavProps, type SegmentedNavCallbacks } from './components/SegmentedNav';
 export { attachLiquidLens } from './components/LiquidSegmented';

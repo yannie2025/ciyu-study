@@ -6,6 +6,7 @@ import type { CiyuTabId, UIComponentHandle } from '../types';
 export interface SegmentedNavProps {
   activeTab: CiyuTabId;
   dueTodayCount: number;
+  hideExamTab?: boolean;
 }
 
 export interface SegmentedNavCallbacks {
@@ -49,6 +50,7 @@ export function createSegmentedNav(
     const stage = el('div', `ciyu-seg-refract-stage ciyu-seg-refract-stage--${variant}`);
     for (const item of NAV_ITEMS) {
       const cell = el('div', 'ciyu-seg-refract-item');
+      cell.dataset.tabId = item.id;
       cell.append(createIcon(item.icon, 'sm'), el('span', undefined, item.label));
       stage.appendChild(cell);
     }
@@ -88,8 +90,10 @@ export function createSegmentedNav(
     btn.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         e.preventDefault();
+        const visibleIndices = NAV_ITEMS.map((it, i) => (props.hideExamTab && it.id === 'exams' ? -1 : i)).filter((i) => i >= 0);
+        const curPos = Math.max(0, visibleIndices.indexOf(index));
         const delta = e.key === 'ArrowRight' ? 1 : -1;
-        const nextIdx = (index + delta + NAV_ITEMS.length) % NAV_ITEMS.length;
+        const nextIdx = visibleIndices[(curPos + delta + visibleIndices.length) % visibleIndices.length] ?? 0;
         const next = NAV_ITEMS[nextIdx];
         callbacks.onTabChange?.(next.id);
         window.requestAnimationFrame(() => buttons[nextIdx]?.focus());
@@ -128,10 +132,24 @@ export function createSegmentedNav(
     lens.style.transform = `translate3d(${left}px, 0, 0) scale(1, 1)`;
   }
 
+  function visibleCount(): number {
+    return props.hideExamTab ? NAV_ITEMS.length - 1 : NAV_ITEMS.length;
+  }
+
   function syncSelection(instantLens = false): void {
+    const hideExam = Boolean(props.hideExamTab);
+    nav.dataset.tabCount = String(visibleCount());
+    buttons.forEach((btn, i) => {
+      const isExam = NAV_ITEMS[i].id === 'exams';
+      btn.hidden = hideExam && isExam;
+    });
+    for (const stage of [stageCenter, stageCyan, stageMagenta]) {
+      const examCell = stage.querySelector<HTMLElement>('[data-tab-id="exams"]');
+      if (examCell) examCell.hidden = hideExam;
+    }
     const idx = activeIndex();
     buttons.forEach((btn, i) => {
-      const selected = i === idx;
+      const selected = i === idx && !btn.hidden;
       btn.setAttribute('aria-selected', String(selected));
       btn.tabIndex = (idx >= 0 ? selected : i === 0) ? 0 : -1;
       delete btn.dataset.dragHover;
@@ -209,9 +227,10 @@ export function createSegmentedNav(
   function indexFromClientX(clientX: number): number {
     const navRect = cachedNavRect ?? nav.getBoundingClientRect();
     if (navRect.width <= 0) return activeIndex();
+    const visCount = visibleCount();
     const rel = Math.max(0, Math.min(navRect.width - 1, clientX - navRect.left));
-    const idx = Math.floor((rel / navRect.width) * NAV_ITEMS.length);
-    return Math.max(0, Math.min(NAV_ITEMS.length - 1, idx));
+    const idx = Math.floor((rel / navRect.width) * visCount);
+    return Math.max(0, Math.min(visCount - 1, idx));
   }
 
   function syncRefractStages(bubbleLeft: number, bubbleW: number, navW: number, stretchDelta: number): void {
