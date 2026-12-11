@@ -2934,11 +2934,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
    ResultCard 单行元信息 / Apple 骨架微光 / 复习卡物理跟手滑评
    ========================================================================== */
 
-/* 1. 全局键盘焦点双环（鼠标点击不显示，键盘 Tab/快捷键立刻清晰可见） */
-.ciyu-ui :is(button, a, input, textarea, select, [role="tab"], [role="button"]):focus-visible {
-  outline: 2px solid var(--ciyu-accent);
-  outline-offset: 2px;
-}
+/* 1. 全局键盘焦点柔光已统一收口至 base.css 单一真源 */
 
 /* 2. 触屏端（iPad / 手机）彻底消除 :hover 隐身按钮，保证触控热区可达 */
 @media (hover: none), (pointer: coarse) {

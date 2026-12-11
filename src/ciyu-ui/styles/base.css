@@ -105,15 +105,32 @@
   opacity: 0.48;
 }
 
-/* 键盘焦点：清晰、克制、不遮挡；鼠标点击不残余刺眼焦点框 */
+/* 键盘焦点单一真源：清晰、克制、不遮挡；鼠标点击不残余刺眼焦点框 */
 .ciyu-ui :focus:not(:focus-visible) {
   outline: none;
 }
 
-.ciyu-ui :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], [role="slider"], a, input, select, textarea):focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--ciyu-accent, #007aff) 55%, transparent);
-  outline-offset: 2px;
+.ciyu-ui :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], a, input, select, textarea, [tabindex="0"]):focus-visible {
+  outline: none;
   box-shadow: var(--ciyu-focus-ring);
+}
+
+/* 程序化聚焦容器（侧栏根、弹窗壳、题号锚点）、无框命令输入框、进度条轨道不画多余外框 */
+.ciyu-ui [tabindex="-1"]:focus,
+.ciyu-ui [tabindex="-1"]:focus-visible,
+.ciyu-ui .ciyu-palette-input:focus,
+.ciyu-ui .ciyu-palette-input:focus-visible,
+.ciyu-ui .ciyu-scrubber-bar:focus,
+.ciyu-ui .ciyu-scrubber-bar:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+/* 玻璃胶囊内的分段按钮用克制内描边替代外溢光环 */
+.ciyu-ui.ciyu-ui .ciyu-seg-btn:focus-visible,
+.ciyu-ui.ciyu-ui .ciyu-apple-seg-btn:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ciyu-accent) 42%, transparent);
 }
 
 .ciyu-ui .ciyu-nowrap {

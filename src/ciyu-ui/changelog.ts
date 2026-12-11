@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.1.10';
+export const CIYU_VERSION = '2.2.0';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,15 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.0',
+    date: '2026-12-11',
+    title: '全站 Apple 原生焦点柔光统一与多余外框清零 ✨',
+    highlights: [
+      '【焦点柔光单一真源】合并分散在 3 份样式表中的全局 :focus-visible 规则，彻底移除主按钮外围突兀的 2px 双层实线蓝框与白缝，升级为 Apple 原生 3px 柔和半透明光晕',
+      '【清零 4 类组件多余选中框】屏蔽侧栏根/弹窗壳/题号锚点等程序化聚焦容器（[tabindex="-1"]）、⌘K 无框搜索条与听力进度条整轨的外溢焦点框，玻璃胶囊分段按钮改用 1.5px 克制内描边',
+    ],
+  },
   {
     version: '2.1.10',
     date: '2026-12-11',
