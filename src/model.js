@@ -897,11 +897,32 @@ async function translateQuestionWithModel(settings, question, signal) {
     throw new Error('当前题目没有可翻译的内容。');
   }
 
-  const stemZh = stem ? await translateSentencePlainWithModel(settings, stem, signal) : '';
+  const translateOne = async text => {
+    try {
+      const primary = await translateSentencePlainWithModel(settings, text, signal);
+      if (primary) return primary;
+    } catch {
+      // 单条失败时走一次重试兜底，避免整题漏翻某一项
+    }
+    try {
+      const retry = await translateSentencePlainWithModel(settings, text, signal);
+      if (retry) return retry;
+    } catch {
+      // 忽略重试失败，继续兜底
+    }
+    try {
+      const online = await freeKeylessTranslateEnToZh(text, '');
+      return clean(String(online?.translation || ''), 400);
+    } catch {
+      return '';
+    }
+  };
+
+  const stemZh = stem ? await translateOne(stem) : '';
   const optionsZh = {};
   for (const opt of options) {
     if (!opt?.key || !opt?.text) continue;
-    const zh = await translateSentencePlainWithModel(settings, opt.text, signal);
+    const zh = await translateOne(opt.text);
     if (zh) optionsZh[opt.key] = zh;
   }
   if (!stemZh && Object.keys(optionsZh).length === 0) {

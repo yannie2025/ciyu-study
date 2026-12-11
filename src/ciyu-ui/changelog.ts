@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.2.1';
+export const CIYU_VERSION = '2.2.2';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,17 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.2',
+    date: '2026-12-11',
+    title: '真题选项零错行、大写自动转小写与 2024-12 高清广播音频修复 🎧✨',
+    highlights: [
+      '【仔细阅读选项译文零错行折行 & 漏翻重试】显式覆盖 Obsidian 默认按钮固定 32px 高度与单行不换行，彻底根治选项译文溢出叠压下一行及长英文右侧裁切；单条题干/选项翻译新增自动重试与免费在线译文兜底',
+      '【2024 年 12 月六级第 2 套升级高清广播原声】新增高清音频覆盖表，将 202412-2 劣质 12.2 MB 录屏音频替换为 25.9 MB 48kHz 立体声 128kbps 官方广播原声',
+      '【切卷自动复位 Section A】跨套卷切换听力精听或套卷阅读时自动复位到 Section A（1–4 题），不再把上一套停在 Section C 的分组状态串台带入新卷子',
+      '【大写锁定 / 全大写自动转小写查词】输入与查词入口自动将 Caps Lock 或全大写英文词句（如 CONVENTIONALLY）转为小写查词、翻译与归档，保留光标位置并放行 AI / USA / CEO / GDP / CET 等常见缩写',
+    ],
+  },
   {
     version: '2.2.1',
     date: '2026-12-11',

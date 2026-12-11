@@ -281,19 +281,56 @@ export function createLookupView(
     }
   });
 
+  const UPPER_ACRONYM_WHITELIST = new Set([
+    'AI', 'API', 'CEO', 'CFO', 'CTO', 'CET', 'CPU', 'DNA', 'GDP', 'GPA', 'GPS',
+    'GRE', 'IELTS', 'MBA', 'NGO', 'PDF', 'PHD', 'SAT', 'TOEFL', 'UI', 'UK', 'UN', 'US', 'USA', 'VIP',
+  ]);
+  const normalizeCapsInput = (raw: string, forceCapsLock: boolean): string => {
+    if (!/[A-Z]/u.test(raw)) return raw;
+    const trimmed = raw.trim();
+    if (UPPER_ACRONYM_WHITELIST.has(trimmed)) return raw;
+    if (forceCapsLock && /^[A-Za-z0-9\s'’.,?!:;/-]+$/u.test(raw)) {
+      return raw.toLowerCase();
+    }
+    const upperCount = (trimmed.match(/[A-Z]/gu) || []).length;
+    if (upperCount >= 2 && !/[a-z]/u.test(trimmed) && !/\p{Script=Han}/u.test(trimmed)) {
+      return raw.toLowerCase();
+    }
+    return raw;
+  };
+  let capsLockOn = false;
+  input.addEventListener('keydown', (e: KeyboardEvent) => {
+    if (typeof e.getModifierState === 'function') {
+      capsLockOn = e.getModifierState('CapsLock');
+    }
+  });
+
   input.addEventListener('input', (e) => {
     const empty = input.value.length === 0;
     clearBtn.hidden = empty;
     if ((e as InputEvent).isComposing || isImeComposing) return;
+    const lowered = normalizeCapsInput(input.value, capsLockOn);
+    if (lowered !== input.value) {
+      const s = input.selectionStart;
+      const en = input.selectionEnd;
+      input.value = lowered;
+      if (typeof s === 'number' && typeof en === 'number') {
+        try { input.setSelectionRange(s, en); } catch { /* ignore */ }
+      }
+    }
     activeSuggestionIndex = -1;
     callbacks.onQueryChange?.(input.value);
   });
 
   form.addEventListener('submit', (e) => {
     e.preventDefault();
-    const trimmed = input.value.trim();
-    if (trimmed) {
-      callbacks.onSearch?.(trimmed);
+    const rawTrimmed = input.value.trim();
+    if (rawTrimmed) {
+      const normalized = normalizeCapsInput(rawTrimmed, capsLockOn);
+      if (normalized !== rawTrimmed) {
+        input.value = normalized;
+      }
+      callbacks.onSearch?.(normalized);
     }
   });
 

@@ -1472,19 +1472,24 @@
   gap: 5px;
 }
 
-.ciyu-ui .ciyu-option-btn {
+.ciyu-ui.ciyu-ui .ciyu-option-btn,
+.ciyu-ui.ciyu-ui .ciyu-retest-opt-btn {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
+  justify-content: flex-start;
   gap: 8px;
   width: 100%;
+  height: auto;
+  min-height: 36px;
   box-sizing: border-box;
   text-align: left;
-  padding: 8px 11px;
+  white-space: normal;
+  padding: 9px 12px;
   border-radius: 12px;
   background: var(--ciyu-reading-bg-solid);
   border: 0.5px solid var(--ciyu-border-subtle);
-  font-size: 12.5px;
-  line-height: 1.48;
+  font-size: 13px;
+  line-height: 1.5;
   color: var(--ciyu-text-primary);
   cursor: pointer;
   transition:
@@ -1494,15 +1499,24 @@
     transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.ciyu-ui .ciyu-option-key {
+  flex-shrink: 0;
+  line-height: 1.5;
+}
+
 .ciyu-ui .ciyu-option-btn > span:last-child,
 .ciyu-ui .ciyu-option-en {
+  display: block;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   cursor: text;
 }
 
 .ciyu-ui .ciyu-option-body {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -1520,11 +1534,14 @@
 
 .ciyu-ui .ciyu-option-zh {
   display: block;
-  margin-top: 3px;
-  padding-top: 3px;
+  margin-top: 2px;
+  padding-top: 4px;
   border-top: 0.5px dashed color-mix(in srgb, var(--ciyu-border-outer) 78%, transparent);
   font-size: 12px;
-  line-height: 1.48;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   color: var(--ciyu-text-secondary);
   cursor: text;
   animation: ciyuTransUnfold 220ms cubic-bezier(0.22, 1, 0.36, 1) both;

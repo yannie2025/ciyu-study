@@ -69,6 +69,11 @@ const EXAM_SHARED_LISTENING_SOURCE = {
   'cet4-202306-3': 'cet4-202306-1',
 };
 
+// 官方高清广播原声音频覆盖表（替换原题源中劣质录屏/低码率 MP3）
+const EXAM_AUDIO_URL_OVERRIDES = {
+  '202412-2': 'https://catteacher0515.github.io/cet6-download/audio/2024/12/cet6-2024-12-set-02.mp3',
+};
+
 function sharedListeningSourceId(paperOrId) {
   const id = typeof paperOrId === 'string' ? paperOrId : paperOrId?.id;
   if (!id) return '';
@@ -486,6 +491,10 @@ class Cet6StudyController {
       sortedSents.sort((a, b) => a.endSec - b.endSec);
       doc._segmentById = segById;
       doc._sortedSentences = sortedSents;
+    }
+    if (doc && EXAM_AUDIO_URL_OVERRIDES[paperId]) {
+      doc.audioUrl = EXAM_AUDIO_URL_OVERRIDES[paperId];
+      if (!doc.audioStatus || doc.audioStatus === 'no_audio') doc.audioStatus = 'link_only';
     }
     this.docCache.set(paperId, doc);
   }
@@ -2193,6 +2202,10 @@ class Cet6StudyController {
   async openPaperReader(paperId, options = {}) {
     void ensureCetTimingsLoaded(this.plugin);
     const targetId = paperId || this.activePaperId || '202606-1';
+    if (targetId !== this.activePaperId) {
+      this.listeningSection = 'A';
+      this.listeningGroupId = '';
+    }
     this.activePaperId = targetId;
     this.subView = 'paper';
     this.workspaceMode = 'paper';
@@ -2212,11 +2225,16 @@ class Cet6StudyController {
   async openListeningSelfCheck(paperId, focusQuestionNo, options = {}) {
     await ensureCetTimingsLoaded(this.plugin);
     const targetId = paperId || this.activePaperId || '202606-1';
+    const switchingPaper = targetId !== this.activePaperId;
     if (this.fullListeningExamMode) {
       this.fullListeningExamMode = false;
       this.fullListeningExamFinished = false;
       this.fullListeningActiveGroupId = null;
       this._preFullExamSnapshot = null;
+    }
+    if (switchingPaper && !focusQuestionNo) {
+      this.listeningSection = 'A';
+      this.listeningGroupId = '';
     }
     this.activePaperId = targetId;
     this.subView = 'listening';

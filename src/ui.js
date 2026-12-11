@@ -264,8 +264,13 @@ class LookupSession {
   }
 
   async search(value, detailed = false, forceModel = false, forceSentence = false, keepReverseBack = false, keepMindMapTrail = false, keepLookupTrail = false) {
-    const term = normalizeStructuredSelection(value, MAX_SELECTION);
+    let term = normalizeStructuredSelection(value, MAX_SELECTION);
     if (!term) return;
+    // 大写锁定或全大写英文标题自动转小写查词与翻译（保留常见专有缩写）
+    const _acr = new Set(['AI', 'API', 'CEO', 'CFO', 'CTO', 'CET', 'CPU', 'DNA', 'GDP', 'GPA', 'GPS', 'GRE', 'IELTS', 'MBA', 'NGO', 'PDF', 'PHD', 'SAT', 'TOEFL', 'UI', 'UK', 'UN', 'US', 'USA', 'VIP']);
+    if (!/[\p{Script=Han}a-z]/u.test(term) && (term.match(/[A-Z]/gu) || []).length >= 2 && !_acr.has(term.trim())) {
+      term = term.toLowerCase();
+    }
     this.clearPendingSuggestions();
     this.suggestions = [];
     this.suggestionsKind = 'prefix';
