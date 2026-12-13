@@ -160,7 +160,7 @@ export function buildTranscriptColumn(
   }
   sourceMeta.appendChild(srcInfo);
 
-  const metaTools = el('div', 'ciyu-paper-actions');
+  const metaTools = el('div', 'ciyu-paper-actions ciyu-transcript-meta-tools');
   if (callbacks.onToggleFollowHighlight && props.transcriptMode !== 'blind') {
     const followOn = props.followHighlight !== false;
     const followBtn = el(

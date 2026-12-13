@@ -692,7 +692,9 @@ export function createArchiveView(
             const inVocab = Boolean(entry.inVocabulary);
             const vocabBtn = el(
               'button',
-              inVocab ? 'ciyu-icon-btn ciyu-icon-btn--saved' : 'ciyu-icon-btn'
+              inVocab
+                ? 'ciyu-icon-btn ciyu-icon-btn--saved ciyu-touch-secondary-btn'
+                : 'ciyu-icon-btn ciyu-touch-secondary-btn'
             );
             vocabBtn.type = 'button';
             vocabBtn.disabled = inVocab;
@@ -710,8 +712,8 @@ export function createArchiveView(
             const editMetaBtn = el(
               'button',
               isEditing
-                ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
-                : 'ciyu-mini-btn ciyu-toggle-stable-btn--md'
+                ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md ciyu-touch-secondary-btn'
+                : 'ciyu-mini-btn ciyu-toggle-stable-btn--md ciyu-touch-secondary-btn'
             );
             editMetaBtn.type = 'button';
             editMetaBtn.title = '点选词根与派生词';
@@ -748,8 +750,8 @@ export function createArchiveView(
           const jumpBtn = el(
             'button',
             isJumpedHere
-              ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
-              : 'ciyu-mini-btn ciyu-toggle-stable-btn--md'
+              ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md ciyu-touch-secondary-btn'
+              : 'ciyu-mini-btn ciyu-toggle-stable-btn--md ciyu-touch-secondary-btn'
           );
           jumpBtn.type = 'button';
           if (isJumpedHere) {
@@ -776,14 +778,15 @@ export function createArchiveView(
           actions.appendChild(jumpBtn);
 
           let confirmBarEl: HTMLDivElement | null = null;
+          let runDeleteFn: (() => Promise<void>) | null = null;
           if (callbacks.onDeleteEntryBlock) {
             const isArmed = confirmingDeleteId === entry.id;
             const isDeleting = deletingEntryId === entry.id;
             const delBtn = el(
               'button',
               isArmed
-                ? 'ciyu-icon-btn ciyu-archive-del-btn ciyu-icon-btn--armed'
-                : 'ciyu-icon-btn ciyu-archive-del-btn'
+                ? 'ciyu-icon-btn ciyu-archive-del-btn ciyu-icon-btn--armed ciyu-touch-secondary-btn'
+                : 'ciyu-icon-btn ciyu-archive-del-btn ciyu-touch-secondary-btn'
             );
             delBtn.type = 'button';
             delBtn.disabled = isDeleting;
@@ -807,6 +810,7 @@ export function createArchiveView(
                 render();
               }
             };
+            runDeleteFn = runDelete;
 
             confirmBarEl = el('div', 'ciyu-confirm-bar ciyu-archive-confirm-bar');
             confirmBarEl.setAttribute('role', 'alertdialog');
@@ -846,6 +850,79 @@ export function createArchiveView(
 
             actions.appendChild(delBtn);
           }
+
+          const touchMoreBtn = el('button', 'ciyu-icon-btn ciyu-touch-more-btn');
+          touchMoreBtn.type = 'button';
+          touchMoreBtn.title = `更多操作（${entry.term}）`;
+          touchMoreBtn.setAttribute('aria-label', `更多操作 ${entry.term}`);
+          touchMoreBtn.setAttribute('aria-haspopup', 'menu');
+          touchMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+          touchMoreBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            const menuItems: AppleMenuItem[] = [];
+            if (callbacks.onAddToVocabulary) {
+              const inVocab = Boolean(entry.inVocabulary);
+              menuItems.push({
+                label: inVocab ? '已在生词本中' : '加入生词本复习',
+                subtitle: inVocab ? '已进入 FSRS 间隔复习队列' : '同步加入生词本并安排间隔复习',
+                icon: inVocab ? 'bookmark-check' : 'bookmark',
+                checked: inVocab,
+                disabled: inVocab,
+                onSelect: () => {
+                  void callbacks.onAddToVocabulary?.(entry, group.notePath);
+                },
+              });
+            }
+            if (callbacks.onUpdateEntryMeta) {
+              menuItems.push({
+                label: isEditing ? '收起词根与派生词' : '补充词根与派生词',
+                subtitle: '点选或编辑该词的词根与同源派生词',
+                icon: isEditing ? 'x' : 'plus',
+                onSelect: () => {
+                  if (isEditing) {
+                    closeEditor();
+                    renderContent();
+                    return;
+                  }
+                  editingEntryId = entry.id;
+                  draftRootsText = roots.join('；');
+                  draftDerivsText = derivatives.join('；');
+                  renderContent();
+                  loadEntrySuggestions(entry.id, entry.term, false);
+                },
+              });
+            }
+            menuItems.push({
+              label: isJumpedHere ? '返回跳转前笔记' : '定位归档词块',
+              subtitle: isJumpedHere ? props.returnTarget!.title : `${group.date} 笔记原文`,
+              icon: isJumpedHere ? 'arrow-left' : 'arrow-up-right',
+              onSelect: () => {
+                if (isJumpedHere) {
+                  callbacks.onReturnToOriginNote?.();
+                } else if (callbacks.onJumpToEntryBlock) {
+                  callbacks.onJumpToEntryBlock(entry, group.notePath);
+                } else {
+                  callbacks.onOpenArchiveNote?.(group.date, group.notePath);
+                }
+              },
+            });
+            if (runDeleteFn) {
+              menuItems.push(
+                { type: 'separator' },
+                {
+                  label: '删除该归档词块',
+                  subtitle: '从当日归档笔记中移除该词条',
+                  icon: 'trash-2',
+                  destructive: true,
+                  onSelect: () => {
+                    void runDeleteFn?.();
+                  },
+                }
+              );
+            }
+            toggleAppleMenu(touchMoreBtn, menuItems, { align: 'right', minWidth: 220 });
+          });
+          actions.appendChild(touchMoreBtn);
 
           topRow.append(titleWrap, actions);
           card.appendChild(topRow);

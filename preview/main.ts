@@ -116,14 +116,20 @@ const listeningState: ListeningIntensiveProps = {
   ),
   activeSection: 'A',
   activeGroupId: 'sec-a-conv-1',
-  groups: SYNTHETIC_LISTENING_GROUPS.map((g) => ({
+  groups: SYNTHETIC_LISTENING_GROUPS.map((g, idx) => ({
     ...g,
+    startSec: g.startSec ?? (idx === 0 ? 33 : idx === 1 ? 342 : 650),
+    endSec: g.endSec ?? (idx === 0 ? 166 : idx === 1 ? 520 : 940),
     segments: g.segments.map((s) => ({
       ...s,
       sentences: s.sentences?.map((sn) => ({ ...sn })),
     })),
     questions: g.questions.map((q) => ({ ...q })),
   })),
+  followHighlight: true,
+  highlightOffsetMs: 280,
+  shadowingGapRatio: 0,
+  audioAlignmentStatus: 'aligned',
   selfCheck: {
     checkedGroupIds: [],
     fullSubmitted: false,
@@ -854,6 +860,57 @@ const listeningCallbacks = {
   onToggleHideChinese(hide: boolean) {
     listeningState.hideChineseInBilingual = hide;
     logEvent('listening.onToggleHideChinese', { hide });
+    syncAll();
+  },
+  onToggleFollowHighlight(follow: boolean) {
+    listeningState.followHighlight = follow;
+    logEvent('listening.onToggleFollowHighlight', { follow });
+    syncAll();
+  },
+  onAdjustHighlightOffset(ms: number) {
+    listeningState.highlightOffsetMs = Math.max(-1000, Math.min(1500, ms));
+    logEvent('listening.onAdjustHighlightOffset', { ms: listeningState.highlightOffsetMs });
+    syncAll();
+  },
+  onChangeShadowingGap(ratio: 0 | 1 | 1.2 | 1.5) {
+    listeningState.shadowingGapRatio = ratio;
+    logEvent('listening.onChangeShadowingGap', { ratio });
+    syncAll();
+  },
+  onToggleGroupTranslations(questions: Array<{ blockId: string }>, show: boolean) {
+    const next = { ...(listeningState.questionTranslations ?? {}) };
+    const samples: Record<string, { stemZh: string; optionsZh: Record<string, string> }> = {
+      'q-01': {
+        stemZh: '说话人提到档案馆阅览室日程有什么变化？',
+        optionsZh: {
+          A: '将工作日晚上开放时间延长至九点半。',
+          B: '周五下午提前闭馆。',
+          C: '要求教师审批后才能使用微缩胶卷。',
+          D: '取消所有周末对外开放时段。',
+        },
+      },
+      'q-02': {
+        stemZh: '关于研讨会参考资料，女士接下来打算做什么？',
+        optionsZh: {
+          A: '向图书馆申请延长借阅期限。',
+          B: '在周五闭馆前把扫描件整理完毕。',
+          C: '把研讨会改期到下周一下午。',
+          D: '请系里统一复印全部历史报刊。',
+        },
+      },
+    };
+    for (const q of questions) {
+      const sample = samples[q.blockId] ?? samples['q-01'];
+      next[q.blockId] = {
+        status: 'ready',
+        visible: show,
+        builtIn: true,
+        stemZh: sample.stemZh,
+        optionsZh: sample.optionsZh,
+      };
+    }
+    listeningState.questionTranslations = next;
+    logEvent('listening.onToggleGroupTranslations', { count: questions.length, show });
     syncAll();
   },
   onChangeNarrowPane(pane: ListeningIntensiveProps['narrowPane']) {

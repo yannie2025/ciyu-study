@@ -243,15 +243,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.2.2 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.2.5 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.2.2');
-  assert.equal(pkg.version, '2.2.2');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.2.2');
+  assert.equal(manifest.version, '2.2.5');
+  assert.equal(pkg.version, '2.2.5');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.2.5');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -259,13 +259,13 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.2.2 and matches manifes
     '2.0.0', '2.0.1', '2.0.2', '2.0.3', '2.0.4', '2.0.5', '2.0.6', '2.0.7', '2.0.8', '2.0.9', '2.0.10',
     '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4', '2.1.5',
     '2.1.6', '2.1.7', '2.1.8', '2.1.9', '2.1.10',
-    '2.2.0', '2.2.1', '2.2.2',
+    '2.2.0', '2.2.1', '2.2.2', '2.2.3', '2.2.4', '2.2.5',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.2.2');
+  assert.equal(parsed[0].version, '2.2.5');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -277,8 +277,18 @@ test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zer
   assert.equal((css.match(/\.ciyu-ui\.ciyu-ui\.ciyu-ui/g) || []).length, 0, 'zero triple .ciyu-ui specificity hacks');
   assert.equal((css.match(/cubic-bezier\([^)]*(?:1\.[1-9]|-[0-9])/g) || []).length, 0, 'zero overshoot springs');
   assert.equal((css.match(/transition\s*:[^;]*\ball\b/g) || []).length, 0, 'zero transition: all');
-  const sub11 = [...css.matchAll(/font-size\s*:\s*([0-9.]+)px/g)].filter(m => parseFloat(m[1]) < 11);
-  assert.equal(sub11.length, 0, `zero sub-11px ant fonts (found: ${sub11.map(m => m[0]).join(', ')})`);
+  const sub12 = [...css.matchAll(/font-size\s*:\s*([0-9.]+)px/g)].filter(m => parseFloat(m[1]) < 12);
+  assert.equal(sub12.length, 0, `zero sub-12px ant fonts (found: ${sub12.map(m => m[0]).join(', ')})`);
+  // Design-system CI guard: non-token CSS must strictly use --ciyu-text-* & --ciyu-radius-* tokens
+  const stylesDir = path.join(__dirname, '../src/ciyu-ui/styles');
+  for (const fname of readdirSync(stylesDir)) {
+    if (!fname.endsWith('.css') || fname === 'tokens.css') continue;
+    const rawCss = readFileSync(path.join(stylesDir, fname), 'utf8');
+    const rawPxFont = [...rawCss.matchAll(/font-size\s*:\s*([0-9]+(?:\.[0-9]+)?)px\b/g)].filter(m => parseFloat(m[1]) > 0);
+    assert.equal(rawPxFont.length, 0, `${fname} must use --ciyu-text-* tokens instead of raw px font-size (found: ${rawPxFont.map(m => m[0]).slice(0, 5).join(', ')})`);
+    const rawPxRad = [...rawCss.matchAll(/border-radius\s*:\s*([0-9]+(?:\.[0-9]+)?)px\b/g)].filter(m => parseFloat(m[1]) > 0);
+    assert.equal(rawPxRad.length, 0, `${fname} must use --ciyu-radius-* tokens instead of raw px border-radius (found: ${rawPxRad.map(m => m[0]).slice(0, 5).join(', ')})`);
+  }
   assert.ok(css.includes('--ciyu-fs-caption'), 'canonical Apple Dynamic Type tokens must be present');
   assert.ok(css.includes('--ciyu-motion-fast'), 'canonical Apple motion tokens must be present');
   assert.ok(css.includes('Segoe UI Variable Text'), 'Windows 11 ClearType font stack must be present');

@@ -178,6 +178,7 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   const playBtn = el('button', 'ciyu-play-btn');
   playBtn.type = 'button';
   playBtn.title = props.playing ? '暂停（快捷键 Space）' : '播放（快捷键 Space）';
+  playBtn.setAttribute('aria-label', props.playing ? '暂停' : '播放');
   playBtn.setAttribute('aria-pressed', String(props.playing));
   playBtn.appendChild(createIcon(props.playing ? 'pause-solid' : 'play-solid', 'md'));
   playBtn.addEventListener('click', () => callbacks.onTogglePlay?.());
@@ -242,8 +243,8 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   scrubWrap.append(bar, timeRow);
   mainRow.append(transport, scrubWrap);
 
-  // Apple Podcasts 风格极简底排控制：单一倍速菜单胶囊 + 截取/重播/循环轻按钮
-  const toolsRow = el('div', 'ciyu-audio-tools ciyu-apple-audio-tools');
+  // Apple Podcasts 风格极简底排控制：倍速与片段/重播/循环统一流式排布，窄栏自然折为整齐两行
+  const toolsRow = el('div', 'ciyu-audio-tools ciyu-apple-audio-tools ciyu-apple-audio-tools--flow');
 
   const rateMenuBtn = el('button', 'ciyu-apple-audio-pill ciyu-apple-rate-trigger');
   rateMenuBtn.type = 'button';
@@ -264,9 +265,9 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
     }));
     toggleAppleMenu(rateMenuBtn, rateItems, { align: 'left', minWidth: 176 });
   });
-  toolsRow.appendChild(rateMenuBtn);
 
-  const segActions = el('div', 'ciyu-toolbar-actions ciyu-apple-audio-right');
+  const segActions = el('div', 'ciyu-toolbar-actions ciyu-apple-audio-right ciyu-apple-audio-right--flow');
+  segActions.appendChild(rateMenuBtn);
   if (clip.hasGroupClip && callbacks.onToggleClipMode) {
     const clipToggleBtn = el(
       'button',

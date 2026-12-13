@@ -45,8 +45,8 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
   const groupAnswered = activeGroup.questions.filter((q) => Boolean(q.selectedKey)).length;
   const isGroupChecked = fullSubmitted || checkedIds.has(activeGroup.id);
 
-  const qHead = el('div', 'ciyu-session-head');
-  const qHeadRight = el('div', 'ciyu-paper-actions');
+  const qHead = el('div', 'ciyu-session-head ciyu-session-head--stacked');
+  const qHeadRight = el('div', 'ciyu-paper-actions ciyu-session-head-actions');
   if (callbacks.onToggleGroupTranslations && activeGroup.questions.length > 0) {
     const qTransMap = props.questionTranslations ?? {};
     const anyLoading = activeGroup.questions.some(
@@ -117,8 +117,12 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
   }
 
   const qTitleWrap = el('div', 'ciyu-apple-qhead-left');
+  const titleAlreadyHasRange = /\d+\s*[-–—]\s*\d+/u.test(activeGroup.title);
+  const cleanGroupTitle = titleAlreadyHasRange || !activeGroup.questionRange
+    ? activeGroup.title.replace(/-/gu, '–')
+    : `${activeGroup.title} · ${activeGroup.questionRange}`;
   qTitleWrap.append(
-    el('h4', 'ciyu-session-title', `${activeGroup.title} · ${activeGroup.questionRange}`),
+    el('h4', 'ciyu-session-title', cleanGroupTitle),
     el(
       'span',
       'ciyu-apple-subbar-meta',

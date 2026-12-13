@@ -206,6 +206,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
     const playBtn = el('button', 'ciyu-play-btn');
     playBtn.type = 'button';
     playBtn.title = props.playing ? '暂停（快捷键 Space）' : '播放（快捷键 Space）';
+    playBtn.setAttribute('aria-label', props.playing ? '暂停' : '播放');
     playBtn.setAttribute('aria-pressed', String(props.playing));
     playBtn.appendChild(createIcon(props.playing ? 'pause-solid' : 'play-solid', 'md'));
     playBtn.addEventListener('click', () => callbacks.onTogglePlay?.());

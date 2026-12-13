@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.2.2';
+export const CIYU_VERSION = '2.2.5';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,36 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.5',
+    date: '2026-12-13',
+    title: '全量真机手动巡检 5 项深层 Bug 修复与暗色精修 🛡️✨',
+    highlights: [
+      '【设置页窄侧栏挤压修复】「每日学习目标」与「记忆调度算法」升级纵向堆叠布局，360px 侧栏不再把标题压成 2 字一行',
+      '【精听跟随高亮开关修复】将 followHighlight 纳入结构哈希，关闭再开启时稳定恢复 ±0.1s 高亮提前量微调组',
+      '【深色模式精听对比度 & 隐藏遮罩守卫】提亮深色模式下音频栏与 Section A/B/C 分区栏文字对比度；保留 .ciyu-ui.ciyu-ui[hidden] 权重杜绝隐藏弹窗遮罩拦截点击',
+      '【播放按钮无障碍补全】主播放/暂停按钮在初渲染与切态时同步写入 aria-label="播放" / "暂停"',
+    ],
+  },
+  {
+    version: '2.2.4',
+    date: '2026-12-13',
+    title: 'macOS 台前调度精听双屏 5 处适配与 iPad 触控收口 🎧📱',
+    highlights: [
+      '【台前调度 5 处溢出/重叠清零】精听题组头 2 行堆叠去重题号，右栏工具栏自动折行零右溢，Section A/B/C 时间戳窄栏双行堆叠不截断数字，播放栏 1× 融入流式按钮组',
+      '【iPad 触屏三视图行内菜单收口】查词卡、生词本与归档列表在触屏端统一将次级操作收口到单枚 ••• AppleMenu，减少误触并保留桌面端悬停体验',
+      '【分栏容器查询与去套娃精简】为精听主栏与左右双屏启用独立 container-type: inline-size，精简冗余外框与层级噪声',
+    ],
+  },
+  {
+    version: '2.2.3',
+    date: '2026-12-13',
+    title: '全站设计系统 Token 收束与重复 CSS 物理清理 🎨📐',
+    highlights: [
+      '【零裸像素字号/圆角 + CI 守卫】547 处裸 px 字号与 341 处裸 px 圆角全部迁移至 5 档字号 / 4 档圆角 Token（零 <12px），并写入自动化测试守卫',
+      '【语义色收敛与 CSS 物理瘦身】硬编码 hex 色值削减 75%（603 → 149），AST 安全清理 176 条死声明与 19 条空规则，权重债削减 28%',
+    ],
+  },
   {
     version: '2.2.2',
     date: '2026-12-11',

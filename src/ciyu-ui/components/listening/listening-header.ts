@@ -349,10 +349,13 @@ export function buildSectionTabs(
     btn.type = 'button';
     btn.setAttribute('role', 'tab');
     btn.setAttribute('aria-selected', String(selected));
-    btn.append(
-      el('span', undefined, sec.title),
-      el('small', undefined, rangeStr ? `${sec.subtitle} · ${rangeStr}` : sec.subtitle)
-    );
+    btn.title = rangeStr ? `${sec.title} · ${sec.subtitle}（${rangeStr}）` : `${sec.title} · ${sec.subtitle}`;
+    const subWrap = el('small', 'ciyu-section-sub');
+    subWrap.appendChild(el('span', 'ciyu-section-sub-label', sec.subtitle));
+    if (rangeStr) {
+      subWrap.appendChild(el('span', 'ciyu-section-sub-time', rangeStr));
+    }
+    btn.append(el('span', undefined, sec.title), subWrap);
     secBtns.push(btn);
     secTabs.appendChild(btn);
   });

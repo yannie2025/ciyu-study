@@ -427,6 +427,7 @@ export function createListeningIntensiveView(
     h = fnvNum(h, preReadRemainingSec);
     h = fnvFeed(h, p.loopSegmentId ?? '');
     h = fnvFeed(h, p.loopSentenceId ?? '');
+    h = fnvNum(h, p.followHighlight !== false ? 1 : 0);
     h = fnvNum(h, p.highlightOffsetMs ?? 280);
     h = fnvFeed(h, p.highlightedQuestionBlockId ?? '');
     h = fnvNum(h, Boolean(p.answersExpanded));
@@ -681,6 +682,7 @@ export function createListeningIntensiveView(
 
     if (playerPlayBtnEl) {
       playerPlayBtnEl.title = props.playing ? '暂停（快捷键 Space）' : '播放（快捷键 Space）';
+      playerPlayBtnEl.setAttribute('aria-label', props.playing ? '暂停' : '播放');
       playerPlayBtnEl.setAttribute('aria-pressed', String(props.playing));
       playerPlayBtnEl.replaceChildren(createIcon(props.playing ? 'pause-solid' : 'play-solid', 'md'));
       const audioBarRegion = playerPlayBtnEl.closest<HTMLElement>('.ciyu-audio-bar');

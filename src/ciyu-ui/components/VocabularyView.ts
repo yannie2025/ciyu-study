@@ -572,7 +572,7 @@ export function createVocabularyView(
         speakIconBtn.addEventListener('click', () => callbacks.onSpeak?.(item.word));
         tools.appendChild(speakIconBtn);
       }
-      const editBtn = el('button', 'ciyu-icon-btn');
+      const editBtn = el('button', 'ciyu-icon-btn ciyu-touch-secondary-btn');
       editBtn.type = 'button';
       editBtn.title = '编辑词条';
       editBtn.setAttribute('aria-label', `编辑 ${item.word}`);
@@ -586,7 +586,12 @@ export function createVocabularyView(
 
       const isArmed = confirmingDeleteId === item.id;
       if (isArmed) li.classList.add('ciyu-actions-pinned');
-      const delBtn = el('button', isArmed ? 'ciyu-icon-btn ciyu-icon-btn--armed' : 'ciyu-icon-btn');
+      const delBtn = el(
+        'button',
+        isArmed
+          ? 'ciyu-icon-btn ciyu-icon-btn--armed ciyu-touch-secondary-btn'
+          : 'ciyu-icon-btn ciyu-touch-secondary-btn'
+      );
       delBtn.type = 'button';
       delBtn.dataset.word = item.word;
       delBtn.title = isArmed ? `再次点击确认删除「${item.word}」` : '双击垃圾桶删除词条';
@@ -612,7 +617,49 @@ export function createVocabularyView(
         }, 3000);
       });
 
-      tools.append(editBtn, delBtn);
+      const touchMoreBtn = el('button', 'ciyu-icon-btn ciyu-touch-more-btn');
+      touchMoreBtn.type = 'button';
+      touchMoreBtn.title = `更多操作（${item.word}）`;
+      touchMoreBtn.setAttribute('aria-label', `更多操作 ${item.word}`);
+      touchMoreBtn.setAttribute('aria-haspopup', 'menu');
+      touchMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+      touchMoreBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const menuItems: AppleMenuItem[] = [
+          {
+            label: '编辑词条',
+            subtitle: '修改释义、例句、可数性或笔记',
+            icon: 'pencil',
+            onSelect: () => {
+              editorMode = { type: 'edit', item };
+              clearConfirmDelete();
+              renderEditor();
+              renderList();
+            },
+          },
+        ];
+        if (item.sourceNotePath && callbacks.onOpenSourceNote) {
+          menuItems.push({
+            label: '打开来源笔记',
+            subtitle: item.sourceNoteTitle || item.sourceNotePath,
+            icon: 'file-text',
+            onSelect: () => callbacks.onOpenSourceNote?.(item.sourceNotePath!),
+          });
+        }
+        menuItems.push(
+          { type: 'separator' },
+          {
+            label: '删除该生词',
+            subtitle: '从生词本与 FSRS 复习队列移除',
+            icon: 'trash-2',
+            destructive: true,
+            onSelect: () => callbacks.onDeleteItem?.(item.id),
+          }
+        );
+        toggleAppleMenu(touchMoreBtn, menuItems, { align: 'right', minWidth: 210 });
+      });
+
+      tools.append(editBtn, delBtn, touchMoreBtn);
       top.append(titleArea, tools);
 
       const meaning = el('p', 'ciyu-vocab-meaning', item.meaningZh);

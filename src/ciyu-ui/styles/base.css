@@ -5,7 +5,7 @@
 
 .ciyu-ui {
   /* Apple Dynamic Type 6-step scale (min 11px) */
-  --ciyu-fs-caption: 11px;
+  --ciyu-fs-caption: 12px;
   --ciyu-fs-footnote: 12px;
   --ciyu-fs-subhead: 13px;
   --ciyu-fs-body: 14.5px;
@@ -27,7 +27,7 @@
   --ciyu-dock-clearance: 128px;
   box-sizing: border-box;
   font-family: var(--ciyu-font-sans);
-  font-size: var(--ciyu-text-base);
+  font-size: var(--ciyu-text-sm);
   line-height: 1.62;
   letter-spacing: -0.005em;
   color: var(--ciyu-text-primary);
@@ -54,7 +54,7 @@
 
 .mod-windows .ciyu-ui ::-webkit-scrollbar-thumb,
 .mod-linux .ciyu-ui ::-webkit-scrollbar-thumb {
-  border-radius: 999px;
+  border-radius: var(--ciyu-radius-pill);
   background: rgba(120, 120, 128, 0.28);
 }
 
@@ -225,13 +225,7 @@
 .ciyu-ui .ciyu-surface {
   background-color: var(--ciyu-reading-bg);
   background-image: var(--ciyu-glass-sheen);
-  border: 1px solid var(--ciyu-border-glass);
-  border-radius: var(--ciyu-radius-lg);
-  box-shadow:
-    var(--ciyu-specular-top),
-    var(--ciyu-specular-rim),
-    var(--ciyu-specular-bottom),
-    var(--ciyu-shadow-xs);
+  border-radius: var(--ciyu-radius-md);
   contain: layout style;
 }
 
@@ -340,7 +334,6 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
   padding: 0 2px;
 }
 
@@ -358,9 +351,6 @@
 }
 
 .ciyu-ui .ciyu-brand-tools {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   min-width: 0;
 }
 
@@ -371,7 +361,7 @@
   height: 22px;
   padding: 0 7px;
   border-radius: var(--ciyu-radius-pill);
-  font-size: 11px;
+  font-size: var(--ciyu-text-xs);
   font-weight: 550;
   white-space: nowrap;
   flex-shrink: 0;
@@ -423,7 +413,6 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 4px 12px 92px;
   scrollbar-width: thin;
   -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 44px), transparent 100%);
   mask-image: linear-gradient(to bottom, #000 0%, #000 calc(100% - 44px), transparent 100%);
@@ -441,7 +430,7 @@
   align-items: center;
   gap: 2px;
   padding: 4px;
-  border-radius: 999px;
+  border-radius: var(--ciyu-radius-pill);
   background-color: var(--ciyu-glass-bg);
   touch-action: none;
   user-select: none;
@@ -455,7 +444,7 @@
   bottom: 4px;
   left: 0;
   z-index: 1;
-  border-radius: 999px;
+  border-radius: var(--ciyu-radius-pill);
   pointer-events: none;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
@@ -520,7 +509,7 @@
   bottom: 3px;
   left: 0;
   z-index: 1;
-  border-radius: 12px;
+  border-radius: var(--ciyu-radius-sm);
   pointer-events: none;
   background: var(--ciyu-glass-thumb-bg);
   box-shadow:
@@ -697,9 +686,9 @@
   gap: 2px;
   min-height: 40px;
   padding: 5px 2px;
-  border-radius: 12.5px;
+  border-radius: var(--ciyu-radius-sm);
   color: var(--ciyu-text-secondary);
-  font-size: 11px;
+  font-size: var(--ciyu-text-xs);
   font-weight: 500;
   line-height: 1.15;
   cursor: pointer;
@@ -736,7 +725,7 @@
   border-radius: var(--ciyu-radius-pill);
   background: var(--ciyu-accent);
   color: var(--ciyu-on-accent);
-  font-size: var(--ciyu-fs-caption, 11px);
+  font-size: var(--ciyu-text-xs);
   font-weight: 600;
   line-height: 15px;
   text-align: center;
@@ -749,25 +738,12 @@
 
 .ciyu-ui .ciyu-search-form {
   display: block;
-  margin-bottom: 12px;
 }
 
 .ciyu-ui .ciyu-search-capsule {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 6px 5px 12px;
-  border-radius: var(--ciyu-radius-pill);
   background-color: var(--ciyu-input-bg);
-  min-height: 42px;
-}
-
-.ciyu-ui .ciyu-search-capsule:focus-within {
-  border-color: var(--ciyu-accent-border);
-  box-shadow:
-    var(--ciyu-specular-top),
-    0 0 0 3px var(--ciyu-accent-soft),
-    var(--ciyu-shadow-sm);
 }
 
 .ciyu-ui .ciyu-search-icon {
@@ -785,7 +761,7 @@
   border: none;
   background: transparent;
   color: var(--ciyu-text-primary);
-  font-size: 13.5px;
+  font-size: var(--ciyu-text-sm);
   line-height: 1.4;
   padding: 4px 0;
 }
@@ -833,7 +809,7 @@
   border-radius: var(--ciyu-radius-pill);
   background: linear-gradient(180deg, var(--ciyu-accent), var(--ciyu-accent-hover));
   color: var(--ciyu-on-accent);
-  font-size: 12px;
+  font-size: var(--ciyu-text-xs);
   font-weight: 550;
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.34),
@@ -861,7 +837,7 @@
   min-height: 32px;
   padding: 0 12px;
   border-radius: var(--ciyu-radius-pill);
-  font-size: 12.5px;
+  font-size: var(--ciyu-text-xs);
   font-weight: 500;
   line-height: 1;
   white-space: nowrap;
@@ -894,14 +870,12 @@
 }
 
 .ciyu-ui .ciyu-btn--glass {
-  background: var(--ciyu-glass-pill-bg);
   color: var(--ciyu-text-primary);
   border: 1px solid var(--ciyu-border-subtle);
   box-shadow: var(--ciyu-specular-top);
 }
 
 .ciyu-ui .ciyu-btn--glass:hover:not(:disabled) {
-  background: var(--ciyu-glass-pill-hover);
   border-color: var(--ciyu-accent-border);
 }
 
@@ -919,11 +893,11 @@
 
 .ciyu-ui .ciyu-btn--danger:hover:not(:disabled) {
   background: var(--ciyu-danger);
-  color: #ffffff;
+  color: var(--ciyu-pure-white);
 }
 
 .ciyu-ui .ciyu-btn--sm {
   min-height: 28px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--ciyu-text-xs);
 }

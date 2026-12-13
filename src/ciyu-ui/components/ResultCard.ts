@@ -482,7 +482,7 @@ export function createResultCard(
     if (fullMeaningZh) {
       const copyBtn = el(
         'button',
-        copiedFeedback ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
+        copiedFeedback ? 'ciyu-icon-btn ciyu-icon-btn--active ciyu-touch-secondary-btn' : 'ciyu-icon-btn ciyu-touch-secondary-btn'
       );
       copyBtn.type = 'button';
       const syncCopyBtnDom = (active: boolean) => {
@@ -522,19 +522,32 @@ export function createResultCard(
     moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      const menuItems: AppleMenuItem[] = [
-        {
-          label: editing ? '退出编辑模式' : '编辑释义与笔记',
-          subtitle: isSentenceCard ? '自定义中文译文或批注' : '修改释义、词根词缀或派生词',
-          icon: 'pencil',
-          checked: editing,
+      const menuItems: AppleMenuItem[] = [];
+      if (fullMeaningZh) {
+        menuItems.push({
+          label: '复制中文译文',
+          subtitle: '将完整释义复制到剪贴板',
+          icon: 'copy',
           onSelect: () => {
-            editing = !editing;
-            render();
-            root.querySelector<HTMLElement>(editing ? 'textarea' : '[aria-label="更多词条操作"]')?.focus();
+            try {
+              void navigator.clipboard?.writeText(fullMeaningZh);
+            } catch {
+              // 忽略无剪贴板权限环境
+            }
           },
+        });
+      }
+      menuItems.push({
+        label: editing ? '退出编辑模式' : '编辑释义与笔记',
+        subtitle: isSentenceCard ? '自定义中文译文或批注' : '修改释义、词根词缀或派生词',
+        icon: 'pencil',
+        checked: editing,
+        onSelect: () => {
+          editing = !editing;
+          render();
+          root.querySelector<HTMLElement>(editing ? 'textarea' : '[aria-label="更多词条操作"]')?.focus();
         },
-      ];
+      });
 
       if (!isSentenceCard && callbacks.onEditEntry && !editing) {
         menuItems.push({
@@ -631,9 +644,9 @@ export function createResultCard(
       'button',
       inVocabVisual
         ? justVocabPop
-          ? 'ciyu-icon-btn ciyu-icon-btn--accent ciyu-motion-confirm-pop'
-          : 'ciyu-icon-btn ciyu-icon-btn--accent'
-        : 'ciyu-icon-btn'
+          ? 'ciyu-icon-btn ciyu-icon-btn--accent ciyu-motion-confirm-pop ciyu-touch-secondary-btn'
+          : 'ciyu-icon-btn ciyu-icon-btn--accent ciyu-touch-secondary-btn'
+        : 'ciyu-icon-btn ciyu-touch-secondary-btn'
     );
     vocabIconBtn.type = 'button';
     vocabIconBtn.disabled = inVocabVisual;

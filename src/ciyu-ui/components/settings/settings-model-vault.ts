@@ -563,7 +563,7 @@ export function buildVaultPane(
     const activeGoalId = goalPresets.some((g) => Number(g.id) === dailyGoalVal)
       ? String(dailyGoalVal)
       : '10';
-    const dailyGoalRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
+    const dailyGoalRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon ciyu-apple-row--stack');
     const goalLead = el('div', 'ciyu-apple-row-lead');
     goalLead.append(
       createSquircleIcon('sparkles', 'green'),
@@ -679,7 +679,7 @@ export function buildVaultPane(
     );
     const examDateVal = props.examTargetDate ?? '';
 
-    const schedulerRow = el('div', 'ciyu-apple-row');
+    const schedulerRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon ciyu-apple-row--stack');
     const schedulerLead = el('div', 'ciyu-apple-row-lead');
     schedulerLead.append(
       createSquircleIcon('sparkles', 'blue'),
