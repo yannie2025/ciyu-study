@@ -28,9 +28,10 @@ export function createSettingsView(
   callbacks: SettingsViewCallbacks = {}
 ): UIComponentHandle<SettingsViewProps> {
   let props = initialProps;
-  let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'hotkeys';
+  let activeCategory: AppleSettingsCategory = initialProps.requestedCategory ?? 'appearance';
   let narrowFilter: AppleSettingsCategory | 'all' = initialProps.requestedCategory ?? 'all';
   let advancedAppearanceExpanded = false;
+  let advancedPanesOpen = false;
   const aboutState: AboutPaneState = {
     changelogExpanded: false,
     fullChangelogEntries: null,
@@ -559,13 +560,39 @@ export function createSettingsView(
       onRequestRender: render,
     });
 
+    modelPane.classList.add('ciyu-apple-pane--advanced');
+    hotkeysPane.classList.add('ciyu-apple-pane--advanced');
+    aboutPane.classList.add('ciyu-apple-pane--advanced');
+    detail.dataset.advOpen = String(advancedPanesOpen);
+
+    const advToggleBtn = el(
+      'button',
+      advancedPanesOpen
+        ? 'ciyu-settings-adv-toggle ciyu-settings-adv-toggle--open'
+        : 'ciyu-settings-adv-toggle'
+    );
+    advToggleBtn.type = 'button';
+    advToggleBtn.setAttribute('aria-expanded', String(advancedPanesOpen));
+    advToggleBtn.append(
+      createIcon('sliders', 'sm'),
+      el('span', undefined, '高级与模型配置（本地模型 · 快捷键 · 关于）'),
+      createIcon('chevron-down', 'sm')
+    );
+    advToggleBtn.addEventListener('click', () => {
+      advancedPanesOpen = !advancedPanesOpen;
+      detail.dataset.advOpen = String(advancedPanesOpen);
+      advToggleBtn.setAttribute('aria-expanded', String(advancedPanesOpen));
+      advToggleBtn.classList.toggle('ciyu-settings-adv-toggle--open', advancedPanesOpen);
+    });
+
     detail.append(
-      hotkeysPane,
       appearanceResult.pane,
       dictionariesPane,
       speechPane,
-      modelPane,
       vaultPane,
+      advToggleBtn,
+      modelPane,
+      hotkeysPane,
       aboutPane
     );
     layout.append(sideNav, detail);

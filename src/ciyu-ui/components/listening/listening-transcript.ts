@@ -157,7 +157,26 @@ export function buildTranscriptColumn(
       },
     })
   );
-  modeHeader.append(modeTitleWrap, modeSwitch);
+  const modeRight = el('div', 'ciyu-transcript-mode-right');
+  if (props.transcriptMode === 'bilingual') {
+    const hideZhBtn = el(
+      'button',
+      props.hideChineseInBilingual
+        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--sm'
+        : 'ciyu-mini-btn ciyu-toggle-stable-btn--sm',
+      props.hideChineseInBilingual ? '显中文' : '隐中文'
+    );
+    hideZhBtn.type = 'button';
+    hideZhBtn.title = props.hideChineseInBilingual ? '显示中文译文' : '单独隐藏中文译文';
+    hideZhBtn.setAttribute('aria-pressed', String(props.hideChineseInBilingual));
+    hideZhBtn.addEventListener('click', () =>
+      callbacks.onToggleHideChinese?.(!getProps().hideChineseInBilingual)
+    );
+    hideZhBtnEl = hideZhBtn;
+    modeRight.appendChild(hideZhBtn);
+  }
+  modeRight.appendChild(modeSwitch);
+  modeHeader.append(modeTitleWrap, modeRight);
 
   const hasDialogueSpeakers = activeGroup.segments.some(
     (s) => s.speakerRole === 'a' || s.speakerRole === 'b'
@@ -183,111 +202,7 @@ export function buildTranscriptColumn(
 
   const sourceMeta = el('div', 'ciyu-source-meta-bar ciyu-source-meta-bar--compact');
   sourceMeta.appendChild(infoDrawer);
-
-  const metaTools = el('div', 'ciyu-paper-actions ciyu-transcript-meta-tools');
-  if (callbacks.onToggleFollowHighlight && props.transcriptMode !== 'blind') {
-    const followOn = props.followHighlight !== false;
-    const followBtn = el(
-      'button',
-      followOn
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
-        : 'ciyu-mini-btn ciyu-toggle-stable-btn--md',
-      followOn ? '跟随高亮：开' : '跟随高亮：关'
-    );
-    followBtn.type = 'button';
-    followBtn.setAttribute('aria-pressed', String(followOn));
-    followBtn.title = followOn
-      ? '播放时自动高亮并滚动到当前段落（点击关闭）'
-      : '已关闭自动跟随高亮（点击开启）';
-    followBtn.addEventListener('click', () =>
-      callbacks.onToggleFollowHighlight?.(!(getProps().followHighlight !== false))
-    );
-    followHighlightBtnEl = followBtn;
-    metaTools.appendChild(followBtn);
-
-    if (callbacks.onAdjustHighlightOffset && followOn) {
-      const curOffset = props.highlightOffsetMs ?? 280;
-      const stepper = el('span', 'ciyu-offset-stepper');
-      stepper.title = '微调高亮提前量（适配蓝牙耳机延迟；点中间数值恢复默认 +0.28s）';
-      const minusBtn = el('button', 'ciyu-offset-btn', '-0.1s');
-      minusBtn.type = 'button';
-      minusBtn.addEventListener('click', () =>
-        callbacks.onAdjustHighlightOffset?.((getProps().highlightOffsetMs ?? 280) - 100)
-      );
-      const valBtn = el(
-        'button',
-        'ciyu-offset-val',
-        `${curOffset >= 0 ? '+' : ''}${(curOffset / 1000).toFixed(2)}s`
-      );
-      valBtn.type = 'button';
-      valBtn.addEventListener('click', () => callbacks.onAdjustHighlightOffset?.(280));
-      const plusBtn = el('button', 'ciyu-offset-btn', '+0.1s');
-      plusBtn.type = 'button';
-      plusBtn.addEventListener('click', () =>
-        callbacks.onAdjustHighlightOffset?.((getProps().highlightOffsetMs ?? 280) + 100)
-      );
-      stepper.append(minusBtn, valBtn, plusBtn);
-      metaTools.appendChild(stepper);
-    }
-  }
-
-  if (props.transcriptMode !== 'blind') {
-    const kwBtn = el(
-      'button',
-      keywordHighlightOn
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent'
-        : 'ciyu-mini-btn',
-      keywordHighlightOn ? '关键词轻亮：开' : '关键词轻亮：关'
-    );
-    kwBtn.type = 'button';
-    kwBtn.setAttribute('aria-pressed', String(keywordHighlightOn));
-    kwBtn.title = '自动轻亮生词本已收录词汇与本题组选项关键词（Montero Perez 关键词字幕研究）';
-    kwBtn.addEventListener('click', () => {
-      setKeywordHighlightOn(!getKeywordHighlightOn());
-      requestRender();
-    });
-    metaTools.appendChild(kwBtn);
-
-    const clozeBtn = el(
-      'button',
-      contentClozeOn
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent'
-        : 'ciyu-mini-btn',
-      contentClozeOn ? '实词挖空：开' : '实词挖空'
-    );
-    clozeBtn.type = 'button';
-    clozeBtn.setAttribute('aria-pressed', String(contentClozeOn));
-    clozeBtn.title = '遮蔽原文高频实词，点按单格即显，将看字幕升级为主动抓词听写';
-    clozeBtn.addEventListener('click', () => {
-      const next = !getContentClozeOn();
-      setContentClozeOn(next);
-      if (!next) revealedClozeKeys.clear();
-      requestRender();
-    });
-    metaTools.appendChild(clozeBtn);
-  }
-
-  if (props.transcriptMode === 'bilingual') {
-    const hideZhBtn = el(
-      'button',
-      props.hideChineseInBilingual
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
-        : 'ciyu-mini-btn ciyu-toggle-stable-btn--md',
-      props.hideChineseInBilingual ? '显示中文译文' : '单独隐藏中文'
-    );
-    hideZhBtn.type = 'button';
-    hideZhBtn.setAttribute('aria-pressed', String(props.hideChineseInBilingual));
-    hideZhBtn.addEventListener('click', () =>
-      callbacks.onToggleHideChinese?.(!getProps().hideChineseInBilingual)
-    );
-    hideZhBtnEl = hideZhBtn;
-    metaTools.appendChild(hideZhBtn);
-  }
   bindTranscriptRefs({ hideZhBtnEl, followHighlightBtnEl });
-
-  if (metaTools.childElementCount > 0) {
-    sourceMeta.appendChild(metaTools);
-  }
 
   const stickyHead = el('div', 'ciyu-transcript-sticky-head');
   stickyHead.append(modeHeader, sourceMeta);

@@ -19,6 +19,13 @@ export interface ListeningPlayerBarContext {
   hasAnyTimestamp: boolean;
   getShowAudioHelp: () => boolean;
   setShowAudioHelp: (show: boolean) => void;
+  getKeywordHighlightOn: () => boolean;
+  setKeywordHighlightOn: (on: boolean) => void;
+  getContentClozeOn: () => boolean;
+  setContentClozeOn: (on: boolean) => void;
+  clearRevealedClozeKeys: () => void;
+  getTrainingDrawerOpen: () => boolean;
+  setTrainingDrawerOpen: (open: boolean) => void;
   getPreReadRemainingSec: () => number;
   startPreReadCountdown: (seconds: number, groupId: string) => void;
   stopPreReadCountdown: (shouldRender?: boolean) => void;
@@ -51,6 +58,13 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
     hasAnyTimestamp,
     getShowAudioHelp,
     setShowAudioHelp,
+    getKeywordHighlightOn,
+    setKeywordHighlightOn,
+    getContentClozeOn,
+    setContentClozeOn,
+    clearRevealedClozeKeys,
+    getTrainingDrawerOpen,
+    setTrainingDrawerOpen,
     getPreReadRemainingSec,
     startPreReadCountdown,
     stopPreReadCountdown,
@@ -207,6 +221,48 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   const fill = el('div', 'ciyu-scrubber-fill');
   const thumb = el('div', 'ciyu-scrubber-thumb');
   track.appendChild(fill);
+
+  // 声学切点刻度：利用已有段/题毫秒时间戳在轨道上标出对话轮次与设问起点（同时兼容整轨绝对秒数与题组相对秒数）
+  if (activeGroup && clip.duration > 1) {
+    const addedPct: number[] = [];
+    const appendTick = (sec: number, label: string, isQuestion: boolean) => {
+      let rel = sec - clip.startSec;
+      let targetSeek = sec;
+      if ((rel < 0 || rel > clip.duration) && clip.startSec > 0 && sec >= 0 && sec <= clip.duration) {
+        rel = sec;
+        targetSeek = clip.startSec + sec;
+      }
+      const pct = (rel / clip.duration) * 100;
+      if (pct < 1.5 || pct > 98.5) return;
+      if (addedPct.some((p) => Math.abs(p - pct) < 1.4)) return;
+      addedPct.push(pct);
+      const tick = el(
+        'button',
+        isQuestion ? 'ciyu-scrubber-tick ciyu-scrubber-tick--question' : 'ciyu-scrubber-tick'
+      );
+      tick.type = 'button';
+      tick.style.left = `${pct.toFixed(2)}%`;
+      tick.title = `${formatTime(Math.max(0, rel))} · ${label}`;
+      tick.setAttribute('aria-label', `跳到 ${tick.title}`);
+      tick.addEventListener('pointerdown', (e) => e.stopPropagation());
+      tick.addEventListener('click', (e) => {
+        e.stopPropagation();
+        callbacks.onSeek?.(targetSeek);
+      });
+      track.appendChild(tick);
+    };
+    for (const seg of activeGroup.segments) {
+      if (typeof seg.startSec === 'number') {
+        appendTick(seg.startSec, seg.speaker || '段落起点', false);
+      }
+    }
+    for (const sq of activeGroup.spokenQuestions ?? []) {
+      if (typeof sq.startSec === 'number') {
+        appendTick(sq.startSec, `第 ${sq.number} 题设问`, true);
+      }
+    }
+  }
+
   bar.append(track, thumb);
 
   const curTimeSpan = el('span', undefined, formatTime(relSec));
@@ -324,81 +380,39 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
     segActions.append(replayBtn, loopBtn);
   }
 
-  if (callbacks.onChangeShadowingGap) {
-    const ratio = props.shadowingGapRatio ?? 0;
-    const shadowBtn = el(
-      'button',
-      ratio > 0 ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active' : 'ciyu-apple-audio-pill'
-    );
-    shadowBtn.type = 'button';
-    shadowBtn.setAttribute('aria-haspopup', 'menu');
-    shadowBtn.title = '句级跟读留白（Shadowing Gap）：每句播完自动停顿等价时长留给你开口复述';
-    shadowBtn.append(
-      createIcon('volume-2', 'sm'),
-      el('span', undefined, ratio > 0 ? `跟读 ${ratio}×` : '跟读留白')
-    );
-    shadowBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const liveRatio = getProps().shadowingGapRatio ?? 0;
-      const ratioOpts: ReadonlyArray<{ val: ShadowingGapRatio; label: string; sub: string }> = [
-        { val: 0, label: '关闭跟读留白', sub: '连续正常播放' },
-        { val: 1, label: '1.0× 原长留白', sub: '紧跟原速复述，练反应速度' },
-        { val: 1.2, label: '1.2× 推荐留白', sub: '兼顾完整复述与流畅节奏' },
-        { val: 1.5, label: '1.5× 充裕留白', sub: '适合长难句慢速模仿连读弱读' },
-      ];
-      const items: AppleMenuItem[] = ratioOpts.map((opt) => ({
-        label: opt.label,
-        subtitle: opt.sub,
-        checked: liveRatio === opt.val,
-        onSelect: () => callbacks.onChangeShadowingGap?.(opt.val),
-      }));
-      toggleAppleMenu(shadowBtn, items, { align: 'right', minWidth: 230 });
-    });
-    segActions.appendChild(shadowBtn);
-  }
+  // Apple Podcasts 式「训练设置」收口胶囊：将 5 项低频偏好收进可展开配置卡，释放 ~100px 垂直空间
+  const followOn = props.followHighlight !== false;
+  const kwOn = getKeywordHighlightOn();
+  const clozeOn = getContentClozeOn();
+  const shadowRatio = props.shadowingGapRatio ?? 0;
+  const drawerOpen = getTrainingDrawerOpen();
+  const notBlind = props.transcriptMode !== 'blind';
+  // 仅统计主动训练模式（实词挖空 / 跟读留白 / 考场预读），避免默认态出现「训练 · 2」任务焦虑
+  let activePrefCount = 0;
+  if (notBlind && clozeOn) activePrefCount += 1;
+  if (callbacks.onChangeShadowingGap && shadowRatio > 0) activePrefCount += 1;
+  if (preReadRemainingSec > 0) activePrefCount += 1;
 
-  if (activeGroup) {
-    const preBtn = el(
-      'button',
-      preReadRemainingSec > 0
-        ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active'
-        : 'ciyu-apple-audio-pill'
-    );
-    preBtn.type = 'button';
-    preBtn.setAttribute('aria-haspopup', 'menu');
-    preBtn.title = '考场预读倒计时（Vandergrift 元认知听力循环：先扫选项预测，结束自动开播）';
-    preBtn.append(
-      createIcon('sparkles', 'sm'),
-      el('span', undefined, preReadRemainingSec > 0 ? `预读 ${preReadRemainingSec}s` : '考场预读')
-    );
-    preBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const items: AppleMenuItem[] = [
-        {
-          label: '20 秒考场预读',
-          subtitle: '模拟真实试音空窗，速扫选项差异词后自动开播',
-          onSelect: () => startPreReadCountdown(20, activeGroup.id),
-        },
-        {
-          label: '30 秒充裕预读',
-          subtitle: '适合长对话 / 讲座题组提前圈定关键词',
-          onSelect: () => startPreReadCountdown(30, activeGroup.id),
-        },
-      ];
-      if (getPreReadRemainingSec() > 0) {
-        items.push(
-          { type: 'separator' },
-          {
-            label: '取消当前预读倒计时',
-            destructive: true,
-            onSelect: () => stopPreReadCountdown(true),
-          }
-        );
-      }
-      toggleAppleMenu(preBtn, items, { align: 'right', minWidth: 236 });
-    });
-    segActions.appendChild(preBtn);
-  }
+  const trainingBtn = el(
+    'button',
+    drawerOpen || activePrefCount > 0
+      ? 'ciyu-apple-audio-pill ciyu-apple-audio-pill--active ciyu-training-drawer-trigger'
+      : 'ciyu-apple-audio-pill ciyu-training-drawer-trigger'
+  );
+  trainingBtn.type = 'button';
+  trainingBtn.setAttribute('aria-expanded', String(drawerOpen));
+  trainingBtn.title = '精听训练设置（跟随高亮、耳机提前量、关键词轻亮、实词挖空、跟读留白、考场预读）';
+  trainingBtn.append(
+    createIcon('sparkles', 'sm'),
+    el('span', undefined, activePrefCount > 0 ? `训练 · ${activePrefCount}` : '训练设置'),
+    createIcon('chevron-down', 'sm')
+  );
+  trainingBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setTrainingDrawerOpen(!getTrainingDrawerOpen());
+    requestRender();
+  });
+  segActions.appendChild(trainingBtn);
 
   if (props.audioDownloadStatus !== 'saved') {
     segActions.appendChild(createAudioHelpTrigger());
@@ -409,6 +423,175 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   }
 
   player.append(mainRow, toolsRow);
+
+  // 可展开的精听训练配置抽屉卡（稳定位于播放器内，零裁切、支持多开关连续调节）
+  if (drawerOpen) {
+    const drawer = el('div', 'ciyu-training-drawer');
+    const drawerHead = el('div', 'ciyu-training-drawer-head');
+    drawerHead.appendChild(el('span', 'ciyu-training-drawer-title', '精听训练配置'));
+    const doneBtn = el('button', 'ciyu-training-drawer-done', '完成');
+    doneBtn.type = 'button';
+    doneBtn.addEventListener('click', () => {
+      setTrainingDrawerOpen(false);
+      requestRender();
+    });
+    drawerHead.appendChild(doneBtn);
+    drawer.appendChild(drawerHead);
+
+    const rows = el('div', 'ciyu-training-drawer-rows');
+
+    if (callbacks.onToggleFollowHighlight && notBlind) {
+      const row = el('div', 'ciyu-training-row');
+      const info = el('div', 'ciyu-training-row-info');
+      info.append(
+        el('span', 'ciyu-training-row-label', '跟随高亮'),
+        el('span', 'ciyu-training-row-sub', '播放时自动滚动并高亮当前句')
+      );
+      const sw = el(
+        'button',
+        followOn ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        followOn ? '已开启' : '已关闭'
+      );
+      sw.type = 'button';
+      sw.setAttribute('aria-pressed', String(followOn));
+      sw.addEventListener('click', () =>
+        callbacks.onToggleFollowHighlight?.(!(getProps().followHighlight !== false))
+      );
+      row.append(info, sw);
+      rows.appendChild(row);
+
+      if (callbacks.onAdjustHighlightOffset && followOn) {
+        const curOffset = props.highlightOffsetMs ?? 280;
+        const offRow = el('div', 'ciyu-training-row ciyu-training-row--sub');
+        offRow.appendChild(el('span', 'ciyu-training-row-sub', '蓝牙耳机提前量（点数值重置）'));
+        const stepper = el('span', 'ciyu-offset-stepper');
+        const minusBtn = el('button', 'ciyu-offset-btn', '-0.1s');
+        minusBtn.type = 'button';
+        minusBtn.addEventListener('click', () =>
+          callbacks.onAdjustHighlightOffset?.((getProps().highlightOffsetMs ?? 280) - 100)
+        );
+        const valBtn = el(
+          'button',
+          'ciyu-offset-val',
+          `${curOffset >= 0 ? '+' : ''}${(curOffset / 1000).toFixed(2)}s`
+        );
+        valBtn.type = 'button';
+        valBtn.addEventListener('click', () => callbacks.onAdjustHighlightOffset?.(280));
+        const plusBtn = el('button', 'ciyu-offset-btn', '+0.1s');
+        plusBtn.type = 'button';
+        plusBtn.addEventListener('click', () =>
+          callbacks.onAdjustHighlightOffset?.((getProps().highlightOffsetMs ?? 280) + 100)
+        );
+        stepper.append(minusBtn, valBtn, plusBtn);
+        offRow.appendChild(stepper);
+        rows.appendChild(offRow);
+      }
+    }
+
+    if (notBlind) {
+      const kwRow = el('div', 'ciyu-training-row');
+      const kwInfo = el('div', 'ciyu-training-row-info');
+      kwInfo.append(
+        el('span', 'ciyu-training-row-label', '关键词轻亮'),
+        el('span', 'ciyu-training-row-sub', '轻标生词本词汇与选项高频词')
+      );
+      const kwBtn = el(
+        'button',
+        kwOn ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        kwOn ? '已开启' : '已关闭'
+      );
+      kwBtn.type = 'button';
+      kwBtn.setAttribute('aria-pressed', String(kwOn));
+      kwBtn.addEventListener('click', () => {
+        setKeywordHighlightOn(!getKeywordHighlightOn());
+        requestRender();
+      });
+      kwRow.append(kwInfo, kwBtn);
+      rows.appendChild(kwRow);
+
+      const clRow = el('div', 'ciyu-training-row');
+      const clInfo = el('div', 'ciyu-training-row-info');
+      clInfo.append(
+        el('span', 'ciyu-training-row-label', '实词挖空听写'),
+        el('span', 'ciyu-training-row-sub', '遮蔽高频实词，点按单格即显')
+      );
+      const clBtn = el(
+        'button',
+        clozeOn ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        clozeOn ? '已开启' : '已关闭'
+      );
+      clBtn.type = 'button';
+      clBtn.setAttribute('aria-pressed', String(clozeOn));
+      clBtn.addEventListener('click', () => {
+        const next = !getContentClozeOn();
+        setContentClozeOn(next);
+        if (!next) clearRevealedClozeKeys();
+        requestRender();
+      });
+      clRow.append(clInfo, clBtn);
+      rows.appendChild(clRow);
+    }
+
+    if (callbacks.onChangeShadowingGap) {
+      const shRow = el('div', 'ciyu-training-row');
+      const shInfo = el('div', 'ciyu-training-row-info');
+      shInfo.append(
+        el('span', 'ciyu-training-row-label', '跟读留白'),
+        el('span', 'ciyu-training-row-sub', '每句播完自动停顿留出复述时间')
+      );
+      const shGroup = el('div', 'ciyu-training-pill-group');
+      const ratios: ReadonlyArray<{ val: ShadowingGapRatio; label: string }> = [
+        { val: 0, label: '关' },
+        { val: 1, label: '1×' },
+        { val: 1.2, label: '1.2×' },
+        { val: 1.5, label: '1.5×' },
+      ];
+      for (const opt of ratios) {
+        const b = el(
+          'button',
+          shadowRatio === opt.val ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+          opt.label
+        );
+        b.type = 'button';
+        b.setAttribute('aria-pressed', String(shadowRatio === opt.val));
+        b.addEventListener('click', () => callbacks.onChangeShadowingGap?.(opt.val));
+        shGroup.appendChild(b);
+      }
+      shRow.append(shInfo, shGroup);
+      rows.appendChild(shRow);
+    }
+
+    if (activeGroup) {
+      const preRow = el('div', 'ciyu-training-row');
+      const preInfo = el('div', 'ciyu-training-row-info');
+      preInfo.append(
+        el('span', 'ciyu-training-row-label', '考场预读倒计时'),
+        el('span', 'ciyu-training-row-sub', '扫读选项差异词，归零自动开播')
+      );
+      const preGroup = el('div', 'ciyu-training-pill-group');
+      for (const sec of [20, 30]) {
+        const b = el('button', 'ciyu-mini-btn', `${sec}s`);
+        b.type = 'button';
+        b.addEventListener('click', () => {
+          setTrainingDrawerOpen(false);
+          startPreReadCountdown(sec, activeGroup.id);
+        });
+        preGroup.appendChild(b);
+      }
+      if (preReadRemainingSec > 0) {
+        const cancelB = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '取消');
+        cancelB.type = 'button';
+        cancelB.addEventListener('click', () => stopPreReadCountdown(true));
+        preGroup.appendChild(cancelB);
+      }
+      preRow.append(preInfo, preGroup);
+      rows.appendChild(preRow);
+    }
+
+    drawer.appendChild(rows);
+    player.appendChild(drawer);
+  }
+
   root.appendChild(player);
   attachCompactOnScroll(player);
 

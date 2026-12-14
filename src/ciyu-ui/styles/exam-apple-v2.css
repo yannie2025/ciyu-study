@@ -920,6 +920,504 @@
   color: var(--ciyu-text-secondary);
 }
 
+/* ==========================================================================
+   三项大改动：1) 精听训练配置抽屉  2) 真题「继续上次练习」主焦点卡  3) 声学切点 + 读物纸面
+   ========================================================================== */
+
+/* 1. 精听右栏模式区紧凑右侧容器 + 播放器内嵌训练配置抽屉 */
+.ciyu-ui .ciyu-transcript-mode-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-training-drawer {
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--ciyu-radius-sm);
+  background: var(--ciyu-reading-subtle);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-training-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 0.5px solid var(--ciyu-border-subtle);
+}
+
+.ciyu-ui .ciyu-training-drawer-title {
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-training-drawer-done {
+  border: none;
+  background: transparent;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  font-size: var(--ciyu-text-xs);
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: var(--ciyu-radius-xs);
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-training-drawer-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-training-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-training-row--sub {
+  padding: 6px 8px;
+  border-radius: var(--ciyu-radius-xs);
+  background: var(--ciyu-reading-bg);
+}
+
+.ciyu-ui .ciyu-training-row-info {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.ciyu-ui .ciyu-training-row-label {
+  font-size: var(--ciyu-text-xs);
+  font-weight: 600;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-training-row-sub {
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-training-pill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+/* 2. 真题索引顶部「继续上次练习」唯一主焦点卡 + 下方静音原卷胶囊 */
+.ciyu-ui .ciyu-continue-hero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-top: 10px;
+  margin-bottom: 6px;
+  padding: 14px 16px;
+  border-radius: var(--ciyu-radius-md);
+  background: color-mix(in srgb, var(--ciyu-accent) 7%, var(--ciyu-reading-bg));
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-accent) 26%, var(--ciyu-border-subtle));
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-continue-hero {
+  background: color-mix(in srgb, var(--ciyu-accent) 12%, var(--ciyu-reading-bg));
+  border-color: color-mix(in srgb, var(--ciyu-accent) 32%, transparent);
+}
+
+.ciyu-ui .ciyu-continue-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.ciyu-ui .ciyu-continue-hero-kicker {
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+}
+
+.ciyu-ui .ciyu-continue-hero-title {
+  font-size: var(--ciyu-text-md);
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-continue-hero-sub {
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-continue-progress {
+  margin-top: 4px;
+  height: 5px;
+  width: 100%;
+  max-width: 260px;
+  border-radius: var(--ciyu-radius-pill);
+  background: rgba(118, 118, 128, 0.16);
+  overflow: hidden;
+}
+
+.ciyu-ui .ciyu-continue-progress-fill {
+  height: 100%;
+  border-radius: var(--ciyu-radius-pill);
+  background: var(--ciyu-accent);
+  transition: width 240ms ease;
+}
+
+.ciyu-ui .ciyu-continue-hero-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.ciyu-ui .ciyu-continue-primary-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 14px;
+  border: none;
+  border-radius: var(--ciyu-radius-pill);
+  background: var(--ciyu-accent);
+  color: var(--ciyu-pure-white);
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  cursor: pointer;
+  transition: filter 140ms ease, transform 140ms ease;
+}
+
+.ciyu-ui .ciyu-continue-primary-btn:hover {
+  filter: brightness(1.06);
+}
+
+.ciyu-ui .ciyu-continue-primary-btn:active {
+  transform: scale(0.96);
+}
+
+.ciyu-ui .ciyu-continue-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 0.5px solid var(--ciyu-border-subtle);
+  border-radius: var(--ciyu-radius-pill);
+  background: var(--ciyu-reading-bg);
+  color: var(--ciyu-text-primary);
+  font-size: var(--ciyu-text-xs);
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.ciyu-ui .ciyu-continue-secondary-btn:hover {
+  background: var(--ciyu-surface-hover);
+}
+
+.ciyu-ui .ciyu-apple-row-pill--quiet {
+  background: var(--ciyu-reading-bg);
+  color: var(--ciyu-text-primary);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  font-weight: 560;
+}
+
+.ciyu-ui .ciyu-apple-row-pill--quiet:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--ciyu-accent) 10%, var(--ciyu-reading-bg));
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  border-color: color-mix(in srgb, var(--ciyu-accent) 28%, transparent);
+}
+
+/* 3. 听力进度条声学切点刻度 + 编辑级温润读物纸面质感 */
+.ciyu-ui .ciyu-scrubber-track {
+  position: relative;
+}
+
+.ciyu-ui .ciyu-scrubber-tick {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 3px;
+  height: 9px;
+  min-height: 9px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ciyu-radius-pill);
+  background: color-mix(in srgb, var(--ciyu-accent) 62%, var(--ciyu-pure-white));
+  cursor: pointer;
+  z-index: 2;
+  transition: transform 140ms ease, background 140ms ease;
+}
+
+.ciyu-ui .ciyu-scrubber-tick:hover {
+  transform: translate(-50%, -50%) scaleY(1.45);
+  background: var(--ciyu-accent);
+}
+
+.ciyu-ui .ciyu-scrubber-tick--question {
+  background: var(--ciyu-warning);
+  height: 11px;
+  min-height: 11px;
+}
+
+.ciyu-ui .ciyu-scrubber-tick--question:hover {
+  background: var(--ciyu-warning-vivid);
+}
+
+.ciyu-ui .ciyu-segment-item,
+.ciyu-ui .ciyu-segment-item[data-active="true"][data-has-sentences="true"] {
+  background: color-mix(in srgb, var(--ciyu-warning) 2.6%, var(--ciyu-reading-bg));
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-segment-item,
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-segment-item[data-active="true"][data-has-sentences="true"] {
+  background: var(--ciyu-reading-bg);
+}
+
+.ciyu-ui .ciyu-segment-en,
+.ciyu-ui .ciyu-paper-passage {
+  line-height: 1.68;
+}
+
+/* ==========================================================================
+   6 项产品级升级样式：侧栏轻重试条 · Directions 折叠 · 错题冲刺接力 · 挑词批量收词 · 设置分层 · 首日微引导
+   ========================================================================== */
+
+/* 1. 侧栏选卷 1 行轻失败重试条 */
+.ciyu-ui .ciyu-bank-inline-retry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: var(--ciyu-radius-sm);
+  background: color-mix(in srgb, var(--ciyu-danger) 8%, transparent);
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-danger) 24%, transparent);
+  font-size: var(--ciyu-text-xs);
+}
+
+.ciyu-ui .ciyu-bank-inline-retry-text {
+  color: var(--ciyu-danger);
+  font-weight: 560;
+}
+
+.ciyu-ui .ciyu-bank-inline-retry-btn {
+  border: none;
+  background: transparent;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  padding: 2px 6px;
+  border-radius: var(--ciyu-radius-xs);
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-bank-inline-retry-btn:hover {
+  background: color-mix(in srgb, var(--ciyu-accent) 10%, transparent);
+}
+
+/* 2. 精听 Directions 1 行折叠 */
+.ciyu-ui .ciyu-directions-disclosure {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ciyu-ui .ciyu-directions-toggle {
+  align-self: flex-start;
+  border: none;
+  background: transparent;
+  color: var(--ciyu-text-secondary);
+  font-size: var(--ciyu-text-xs);
+  font-weight: 550;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-directions-toggle:hover {
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-directions-body {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--ciyu-radius-sm);
+  background: var(--ciyu-reading-subtle);
+}
+
+/* 3. 今日冲刺包：复习通关页错题接力卡 */
+.ciyu-ui .ciyu-sprint-relay-card {
+  width: 100%;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: var(--ciyu-radius-md);
+  background: color-mix(in srgb, var(--ciyu-accent) 7%, var(--ciyu-reading-bg));
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-accent) 26%, var(--ciyu-border-subtle));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-sprint-relay-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-sprint-relay-kicker {
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+}
+
+.ciyu-ui .ciyu-sprint-relay-eta {
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-sprint-relay-desc {
+  margin: 0;
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-primary);
+  line-height: 1.5;
+}
+
+/* 4. 核对本组微复盘 + 点选挑词批量收入生词本 */
+.ciyu-ui .ciyu-recap-vocab-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--ciyu-radius-md);
+  background: color-mix(in srgb, var(--ciyu-accent) 6%, var(--ciyu-reading-bg));
+  border: 0.5px solid color-mix(in srgb, var(--ciyu-accent) 22%, var(--ciyu-border-subtle));
+}
+
+.ciyu-ui .ciyu-recap-vocab-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-recap-vocab-title {
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-recap-toggle-all {
+  border: none;
+  background: transparent;
+  color: var(--ciyu-accent-text, var(--ciyu-accent));
+  font-size: var(--ciyu-text-xs);
+  font-weight: 560;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-recap-word-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.ciyu-ui .ciyu-recap-word-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 25px;
+  min-height: 25px;
+  padding: 0 10px;
+  border-radius: var(--ciyu-radius-pill);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  background: var(--ciyu-reading-bg);
+  color: var(--ciyu-text-secondary);
+  font-size: var(--ciyu-text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.ciyu-ui .ciyu-recap-word-chip--selected {
+  background: color-mix(in srgb, var(--ciyu-accent) 14%, var(--ciyu-reading-bg));
+  border-color: color-mix(in srgb, var(--ciyu-accent) 46%, transparent);
+  color: var(--ciyu-text-primary);
+  font-weight: 600;
+}
+
+.ciyu-ui .ciyu-recap-word-chip--saved {
+  background: var(--ciyu-reading-subtle);
+  color: var(--ciyu-text-tertiary);
+  cursor: default;
+}
+
+.ciyu-ui .ciyu-recap-vocab-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 0.5px solid var(--ciyu-border-subtle);
+}
+
+.ciyu-ui .ciyu-recap-vocab-hint {
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-secondary);
+}
+
+/* 5. 设置页窄栏「高级与模型配置」分层折叠 */
+.ciyu-ui .ciyu-settings-adv-toggle {
+  display: none;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  margin-top: 8px;
+  border-radius: var(--ciyu-radius-md);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  background: var(--ciyu-reading-bg);
+  color: var(--ciyu-text-secondary);
+  font-size: var(--ciyu-text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ciyu-ui .ciyu-settings-adv-toggle:hover {
+  color: var(--ciyu-text-primary);
+}
+
+@container ciyu-root (max-width: 559px) {
+  .ciyu-ui .ciyu-apple-settings-detail[data-narrow-filter="all"]:not([data-searching="true"]) .ciyu-settings-adv-toggle {
+    display: flex;
+  }
+
+  .ciyu-ui .ciyu-apple-settings-detail[data-narrow-filter="all"]:not([data-searching="true"]):not([data-adv-open="true"]) > .ciyu-apple-pane--advanced {
+    display: none;
+  }
+}
+
+/* 6. 首日 2 步微引导快捷体验条 */
+.ciyu-ui .ciyu-onboarding-quick-try {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-right: auto;
+}
+
 .ciyu-ui .ciyu-apple-row-icon-btn {
   display: inline-flex;
   align-items: center;

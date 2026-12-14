@@ -130,6 +130,7 @@ export function createListeningIntensiveView(
   let scrubLastPaintedSecInt = -1;
   let scrollCompactCleanup: (() => void) | null = null;
   let narrowSheetExpanded = false;
+  let trainingDrawerOpen = false;
   let playerBarEl: HTMLElement | null = null;
   let playerFillEl: HTMLElement | null = null;
   let playerThumbEl: HTMLElement | null = null;
@@ -424,6 +425,7 @@ export function createListeningIntensiveView(
     h = fnvNum(h, p.vocabHighlightWords?.length ?? 0);
     h = fnvNum(h, keywordHighlightOn);
     h = fnvNum(h, contentClozeOn);
+    h = fnvNum(h, trainingDrawerOpen ? 1 : 0);
     h = fnvNum(h, preReadRemainingSec);
     h = fnvFeed(h, p.loopSegmentId ?? '');
     h = fnvFeed(h, p.loopSentenceId ?? '');
@@ -731,10 +733,11 @@ export function createListeningIntensiveView(
       restoreVisibleSegmentAnchor(scrollHost, anchor);
     }
     if (hideZhBtnEl) {
-      hideZhBtnEl.textContent = props.hideChineseInBilingual ? '显示中文译文' : '单独隐藏中文';
+      hideZhBtnEl.textContent = props.hideChineseInBilingual ? '显中文' : '隐中文';
+      hideZhBtnEl.title = props.hideChineseInBilingual ? '显示中文译文' : '单独隐藏中文译文';
       hideZhBtnEl.className = props.hideChineseInBilingual
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--md'
-        : 'ciyu-mini-btn ciyu-toggle-stable-btn--md';
+        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--sm'
+        : 'ciyu-mini-btn ciyu-toggle-stable-btn--sm';
       hideZhBtnEl.setAttribute('aria-pressed', String(props.hideChineseInBilingual));
     }
 
@@ -1051,6 +1054,21 @@ export function createListeningIntensiveView(
       getShowAudioHelp: () => showAudioHelp,
       setShowAudioHelp: (show) => {
         showAudioHelp = show;
+      },
+      getKeywordHighlightOn: () => keywordHighlightOn,
+      setKeywordHighlightOn: (on) => {
+        keywordHighlightOn = on;
+      },
+      getContentClozeOn: () => contentClozeOn,
+      setContentClozeOn: (on) => {
+        contentClozeOn = on;
+      },
+      clearRevealedClozeKeys: () => {
+        revealedClozeKeys.clear();
+      },
+      getTrainingDrawerOpen: () => trainingDrawerOpen,
+      setTrainingDrawerOpen: (open) => {
+        trainingDrawerOpen = open;
       },
       getPreReadRemainingSec: () => preReadRemainingSec,
       startPreReadCountdown,

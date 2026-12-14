@@ -1572,6 +1572,8 @@ export interface ListeningIntensiveCallbacks {
   onToggleHideChinese?: (hide: boolean) => void;
   onToggleFollowHighlight?: (enabled: boolean) => void;
   onAdjustHighlightOffset?: (nextOffsetMs: number) => void;
+  /** 精听核对本组后：点选挑词批量收入生词本（保留本段听力原句） */
+  onBatchSaveWords?: (items: Array<{ word: string; context?: string }>) => void | Promise<void>;
   onToggleLoopSentence?: (segmentId: string, sentenceId: string, startSec: number, endSec: number) => void;
   onChangeNarrowPane?: (pane: ListeningNarrowPane) => void;
   onTogglePlay?: () => void;
@@ -1793,6 +1795,15 @@ export interface ExamWorkspaceProps {
     string,
     { status: 'loading' | 'ready' | 'error'; visible: boolean; zh?: string; error?: string }
   >;
+  /** 真题索引顶部「继续上次练习」主焦点卡数据 */
+  lastPractice?: {
+    paperId: string;
+    paperTitle: string;
+    mode: 'listening' | 'paper';
+    sectionLabel?: string;
+    answeredCount?: number;
+    totalCount?: number;
+  } | null;
   /** 是否已在 Obsidian 主阅读区独立宽窗口打开 */
   isWideOpen?: boolean;
   /** 进入原卷做题或听力精听时自动在主阅读区以宽屏打开 */

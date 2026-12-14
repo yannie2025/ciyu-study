@@ -380,39 +380,37 @@ export function createExamBankView(
       }
     });
 
+    const bankNoticeToggle = el('button', 'ciyu-index-notice-btn');
+    bankNoticeToggle.type = 'button';
+    bankNoticeToggle.title = '查看套卷编号说明';
+    bankNoticeToggle.setAttribute('aria-label', '查看套卷编号说明');
+    bankNoticeToggle.setAttribute('aria-expanded', 'false');
+    bankNoticeToggle.appendChild(createIcon('alert-circle', 'sm'));
+    leftGroup.appendChild(bankNoticeToggle);
+
+    const numberingNote = el('div', 'ciyu-exam-bank-notice ciyu-exam-bank-notice--collapsible');
+    numberingNote.setAttribute('role', 'note');
+    numberingNote.hidden = true;
+    const noteBody = el('p', 'ciyu-exam-bank-notice-text');
+    noteBody.append(
+      el('strong', 'ciyu-exam-bank-notice-title', '套卷编号提示：'),
+      document.createTextNode(
+        '全国四六级考场原卷无统一套次号，若与纸质书编号不同，点右侧搜索文章首句或主题即可定位。'
+      )
+    );
+    numberingNote.appendChild(noteBody);
+    bankNoticeToggle.addEventListener('click', () => {
+      const nextOpen = numberingNote.hidden;
+      numberingNote.hidden = !nextOpen;
+      bankNoticeToggle.setAttribute('aria-expanded', String(nextOpen));
+      bankNoticeToggle.classList.toggle('ciyu-index-notice-btn--active', nextOpen);
+    });
+
     if (autoWideBtn) rightGroup.appendChild(autoWideBtn);
     rightGroup.append(searchToggleBtn, listenQuickBtn, moreBtn);
     topBar.append(leftGroup, rightGroup);
 
-    // 0. 题库套次编号差异声明（单行可关闭，绝不常年霸占上半屏）
-    if (!noticeDismissed) {
-      const numberingNote = el('div', 'ciyu-exam-bank-notice');
-      numberingNote.setAttribute('role', 'note');
-      numberingNote.title = '全国四六级考场原卷不印“第 1/2/3 套”编号，不同出版社与在线题库套次号可能不同；本库每套卷内部全对齐，可用搜索按文章首句或主题秒定位。';
-      const noteLead = el('div', 'ciyu-exam-bank-notice-lead');
-      const noteIcon = createIcon('alert-circle', 'sm');
-      noteIcon.classList.add('ciyu-exam-bank-notice-icon');
-      const noteBody = el('p', 'ciyu-exam-bank-notice-text');
-      noteBody.append(
-        el('strong', 'ciyu-exam-bank-notice-title', '套卷编号提示：'),
-        document.createTextNode('考场原卷无统一套次号，若与纸质书编号不同，点右侧搜索文章首句或主题即可定位')
-      );
-      noteLead.append(noteIcon, noteBody);
-      const closeBtn = el('button', 'ciyu-exam-bank-notice-close');
-      closeBtn.type = 'button';
-      closeBtn.title = '收起此提示';
-      closeBtn.setAttribute('aria-label', '收起套卷编号提示');
-      closeBtn.appendChild(createIcon('x', 'sm'));
-      closeBtn.addEventListener('click', () => {
-        noticeDismissed = true;
-        writeVaultStorage('ciyu-exam-numbering-notice-dismissed', '1');
-        numberingNote.remove();
-      });
-      numberingNote.append(noteLead, closeBtn);
-      headHost.appendChild(numberingNote);
-    }
-
-    headHost.appendChild(topBar);
+    headHost.append(topBar, numberingNote);
     searchHost.hidden = !searchExpanded && !searchQuery.trim();
 
     if (showFolderTree) {
@@ -568,24 +566,21 @@ export function createExamBankView(
       }
       headHost.appendChild(banner);
     } else if (props.overallStatus === 'partial' && failedIds.length > 0) {
-      const banner = el('div', 'ciyu-banner ciyu-banner--warn');
-      banner.setAttribute('role', 'status');
-      const main = el('div', 'ciyu-banner-main');
-      main.append(
-        createIcon('alert-circle', 'sm'),
+      // 极轻 1 行失败重试条（消除大橙块对视觉层级的轰炸）
+      const retryStrip = el('div', 'ciyu-bank-inline-retry');
+      retryStrip.setAttribute('role', 'status');
+      retryStrip.appendChild(
         el(
           'span',
-          undefined,
-          props.errorMessage ??
-            `已导入 ${props.downloadedCount} 套，另有 ${failedIds.length} 套网络超时未完成。`
+          'ciyu-bank-inline-retry-text',
+          `● ${failedIds.length} 套下载超时未完成`
         )
       );
-      const retryBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+      const retryBtn = el('button', 'ciyu-bank-inline-retry-btn', '一键重试');
       retryBtn.type = 'button';
-      retryBtn.append(createIcon('refresh-cw', 'sm'), el('span', undefined, '重试失败套卷'));
       retryBtn.addEventListener('click', () => callbacks.onRetryFailedPapers?.(failedIds));
-      banner.append(main, retryBtn);
-      headHost.appendChild(banner);
+      retryStrip.appendChild(retryBtn);
+      headHost.appendChild(retryStrip);
     } else if (props.overallStatus === 'error') {
       const banner = el('div', 'ciyu-banner ciyu-banner--error');
       banner.setAttribute('role', 'alert');
@@ -846,7 +841,7 @@ export function createExamBankView(
 
         const actions = el('div', 'ciyu-apple-paper-row-actions');
         if (paper.status === 'downloaded') {
-          const openBtn = el('button', 'ciyu-apple-row-pill', '原卷');
+          const openBtn = el('button', 'ciyu-apple-row-pill ciyu-apple-row-pill--quiet', '原卷');
           openBtn.type = 'button';
           openBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -910,7 +905,7 @@ export function createExamBankView(
         } else if (paper.status === 'downloading') {
           actions.appendChild(el('span', 'ciyu-apple-subbar-meta', '导入中…'));
         } else if (paper.status === 'error') {
-          const retryOne = el('button', 'ciyu-apple-row-pill', '重试');
+          const retryOne = el('button', 'ciyu-apple-row-pill ciyu-apple-row-pill--muted', '重试');
           retryOne.type = 'button';
           retryOne.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -918,7 +913,7 @@ export function createExamBankView(
           });
           actions.appendChild(retryOne);
         } else {
-          const dlOne = el('button', 'ciyu-apple-row-pill', '下载');
+          const dlOne = el('button', 'ciyu-apple-row-pill ciyu-apple-row-pill--muted', '下载');
           dlOne.type = 'button';
           dlOne.disabled = isDownloading;
           dlOne.addEventListener('click', (e) => {

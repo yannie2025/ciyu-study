@@ -2729,9 +2729,38 @@ class Cet6StudyController {
       isWideOpen && this.workspaceMode === 'paper'
         ? (inWideLeaf ? 'passage' : 'companion')
         : 'standalone';
+    const sessions = this.sessionsProps();
+    const activeEntry = activePaper
+      ? sessions.flatMap(s => s.papers).find(x => x.id === activePaper.id)
+      : null;
+    let lastPractice = null;
+    if (activePaper && activeEntry?.status === 'downloaded') {
+      const ansMap = this.userAnswersByPaper.get(activePaper.id);
+      const answeredCount = ansMap ? ansMap.size : 0;
+      const isListen = this.subView === 'listening' || this.activePaperSection === 'listening';
+      const secNames = {
+        writing: '写作',
+        listening: '精听 Section ' + (this.listeningSection || 'A'),
+        banked_cloze: '选词填空',
+        matching: '段落匹配',
+        careful_reading: '仔细阅读',
+        translation: '翻译',
+      };
+      lastPractice = {
+        paperId: activePaper.id,
+        paperTitle: activePaper.title,
+        mode: isListen ? 'listening' : 'paper',
+        sectionLabel: isListen
+          ? `精听 Section ${this.listeningSection || 'A'}`
+          : secNames[this.activePaperSection] || '原卷练习',
+        answeredCount,
+        totalCount: isListen ? 25 : 55,
+      };
+    }
     return {
       mode: this.workspaceMode,
       examLevel: level,
+      lastPractice,
       isWideOpen,
       autoWideExam: this.isAutoWideExamEnabled(),
       dualPaneRole,
@@ -2749,7 +2778,7 @@ class Cet6StudyController {
       indexNotePath: p.examIndexNote,
       filter: this.indexFilter,
       searchQuery: this.indexQuery,
-      sessions: this.sessionsProps(),
+      sessions,
       activePaper: this.decoratedPaperDoc(this.activePaperId),
       activeSection: this.activePaperSection,
       answersExpanded: this.paperAnswersExpanded,
@@ -3597,6 +3626,24 @@ class Cet6StudyController {
           this.syncActiveSegmentToTime(this.audioCurrentTime);
         }
         this.notify();
+      },
+      onBatchSaveWords: async items => {
+        if (!Array.isArray(items) || !items.length) return;
+        let savedCount = 0;
+        for (const it of items) {
+          const word = String(it?.word || '').trim();
+          if (!word) continue;
+          try {
+            await this.plugin.quickAddSelection?.({ term: word, context: it?.context || '' });
+            savedCount += 1;
+          } catch (err) {
+            ciyuDiagLog('listening:batchSaveWord', err);
+          }
+        }
+        if (savedCount > 0) {
+          new Notice(`已批量收入 ${savedCount} 个高频词到生词本`);
+          this.notify();
+        }
       },
       onToggleLoopSentence: (segId, sentId, startSec, endSec) => {
         if (this.loopSentence?.id === sentId) {

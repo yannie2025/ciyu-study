@@ -167,6 +167,14 @@ const workspaceState: ExamWorkspaceProps = {
   indexNotePath: vaultPaths.examIndexNote,
   filter: 'all',
   searchQuery: '',
+  lastPractice: {
+    paperId: '202606-1',
+    paperTitle: '2026 年 6 月 · 第 1 套',
+    mode: 'listening',
+    sectionLabel: '精听 Section A · Conversation 1',
+    answeredCount: 8,
+    totalCount: 25,
+  },
   sessions,
   activePaper: structuredClone(SYNTHETIC_FULL_PAPER),
   activeSection: 'writing',
@@ -870,6 +878,14 @@ const listeningCallbacks = {
   onAdjustHighlightOffset(ms: number) {
     listeningState.highlightOffsetMs = Math.max(-1000, Math.min(1500, ms));
     logEvent('listening.onAdjustHighlightOffset', { ms: listeningState.highlightOffsetMs });
+    syncAll();
+  },
+  onBatchSaveWords(items: Array<{ word: string; context?: string }>) {
+    const existing = new Set(listeningState.vocabHighlightWords ?? []);
+    for (const it of items) existing.add(it.word);
+    listeningState.vocabHighlightWords = Array.from(existing);
+    logEvent('listening.onBatchSaveWords', { words: items.map((i) => i.word) });
+    showCiyuToast(`已批量收入 ${items.length} 个词到生词本（保留听力原句）`, { tone: 'success' });
     syncAll();
   },
   onChangeShadowingGap(ratio: 0 | 1 | 1.2 | 1.5) {

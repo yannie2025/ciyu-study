@@ -227,6 +227,30 @@ export function createReviewView(
       const emptyForecast = buildForecast7dChart(props.forecast7d);
       if (emptyForecast) card.appendChild(emptyForecast);
 
+      // 今日冲刺包：单词复习通关后顺手接力到期错题（把背单词与真题提分串成同一个每日心流）
+      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
+        const sprintCount = Math.min(props.dueMistakeCount!, 3);
+        const relayCard = el('div', 'ciyu-sprint-relay-card');
+        const relayHead = el('div', 'ciyu-sprint-relay-head');
+        relayHead.append(
+          el('span', 'ciyu-sprint-relay-kicker', '⚡ 顺手冲刺 · 今日错题热身'),
+          el('span', 'ciyu-sprint-relay-eta', '约 2 分钟')
+        );
+        relayCard.append(
+          relayHead,
+          el(
+            'p',
+            'ciyu-sprint-relay-desc',
+            `你有 ${props.dueMistakeCount} 道近期高频错题到达遗忘临界点，趁热秒杀 ${sprintCount} 题？`
+          )
+        );
+        const relayBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `开始 ${sprintCount} 题重测`);
+        relayBtn.type = 'button';
+        relayBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
+        relayCard.appendChild(relayBtn);
+        card.appendChild(relayCard);
+      }
+
       const actions = el('div', 'ciyu-quick-picks');
       if ((props.totalVocabCount ?? 0) > 0 && callbacks.onStartWarmupReview) {
         const warmupBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
@@ -406,6 +430,30 @@ export function createReviewView(
 
       const emptyForecast = buildForecast7dChart(props.forecast7d);
       if (emptyForecast) card.appendChild(emptyForecast);
+
+      // 今日冲刺包：单词复习通关后顺手接力到期错题（把背单词与真题提分串成同一个每日心流）
+      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
+        const sprintCount = Math.min(props.dueMistakeCount!, 3);
+        const relayCard = el('div', 'ciyu-sprint-relay-card');
+        const relayHead = el('div', 'ciyu-sprint-relay-head');
+        relayHead.append(
+          el('span', 'ciyu-sprint-relay-kicker', '⚡ 顺手冲刺 · 今日错题热身'),
+          el('span', 'ciyu-sprint-relay-eta', '约 2 分钟')
+        );
+        relayCard.append(
+          relayHead,
+          el(
+            'p',
+            'ciyu-sprint-relay-desc',
+            `你有 ${props.dueMistakeCount} 道近期高频错题到达遗忘临界点，趁热秒杀 ${sprintCount} 题？`
+          )
+        );
+        const relayBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `开始 ${sprintCount} 题重测`);
+        relayBtn.type = 'button';
+        relayBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
+        relayCard.appendChild(relayBtn);
+        card.appendChild(relayCard);
+      }
 
       const actions = el('div', 'ciyu-quick-picks');
       const copySummaryBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');

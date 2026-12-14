@@ -139,6 +139,59 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
   filterBar.append(filterNav, searchCapsule);
   host.appendChild(filterBar);
 
+  // Things 3 / Apple Books 式「继续上次练习」全页唯一主焦点卡（仅在全部未搜索态展示）
+  const lp = props.lastPractice;
+  const lpPaper = lp ? allPapers.find((p) => p.id === lp.paperId && p.status === 'downloaded') : null;
+  if (lp && lpPaper && props.filter === 'all' && !props.searchQuery.trim()) {
+    const hero = el('section', 'ciyu-continue-hero');
+    const heroLeft = el('div', 'ciyu-continue-hero-main');
+    heroLeft.append(
+      el('div', 'ciyu-continue-hero-kicker', '继续上次练习'),
+      el('div', 'ciyu-continue-hero-title', `${lpPaper.session} · 第 ${lpPaper.setNumber} 套`)
+    );
+    const hasCount = typeof lp.answeredCount === 'number' && typeof lp.totalCount === 'number' && lp.totalCount > 0;
+    const pct = hasCount ? Math.min(100, Math.round((lp.answeredCount! / lp.totalCount!) * 100)) : 0;
+    const subParts: string[] = [];
+    if (lp.sectionLabel) subParts.push(lp.sectionLabel);
+    if (hasCount) subParts.push(`已完成 ${lp.answeredCount} / ${lp.totalCount} 题（${pct}%）`);
+    if (subParts.length > 0) {
+      heroLeft.appendChild(el('div', 'ciyu-continue-hero-sub', subParts.join(' · ')));
+    }
+    if (hasCount) {
+      const progTrack = el('div', 'ciyu-continue-progress');
+      const progFill = el('div', 'ciyu-continue-progress-fill');
+      progFill.style.width = `${Math.max(4, pct)}%`;
+      progTrack.appendChild(progFill);
+      heroLeft.appendChild(progTrack);
+    }
+
+    const heroActions = el('div', 'ciyu-continue-hero-actions');
+    const primaryBtn = el('button', 'ciyu-continue-primary-btn');
+    primaryBtn.type = 'button';
+    primaryBtn.append(
+      createIcon(lp.mode === 'listening' ? 'headphones' : 'book-open', 'sm'),
+      el('span', undefined, lp.mode === 'listening' ? '继续精听' : '继续做题')
+    );
+    primaryBtn.addEventListener('click', () => {
+      if (lp.mode === 'listening') callbacks.onOpenPaperListening?.(lpPaper.id);
+      else callbacks.onSelectPaper?.(lpPaper.id);
+    });
+
+    const secondaryBtn = el(
+      'button',
+      'ciyu-continue-secondary-btn',
+      lp.mode === 'listening' ? '看原卷' : '去精听'
+    );
+    secondaryBtn.type = 'button';
+    secondaryBtn.addEventListener('click', () => {
+      if (lp.mode === 'listening') callbacks.onSelectPaper?.(lpPaper.id);
+      else callbacks.onOpenPaperListening?.(lpPaper.id);
+    });
+    heroActions.append(primaryBtn, secondaryBtn);
+    hero.append(heroLeft, heroActions);
+    host.appendChild(hero);
+  }
+
   const q = props.searchQuery.trim().toLowerCase();
   const filtered = allPapers.filter((p) => {
     if (props.filter === 'downloaded' && p.status !== 'downloaded') return false;
@@ -214,7 +267,11 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
 
       const actions = el('div', 'ciyu-apple-paper-row-actions');
       if (paper.status === 'downloaded') {
-        const readBtn = el('button', 'ciyu-apple-row-pill', '原卷');
+        const readBtn = el(
+          'button',
+          lpPaper ? 'ciyu-apple-row-pill ciyu-apple-row-pill--quiet' : 'ciyu-apple-row-pill',
+          '原卷'
+        );
         readBtn.type = 'button';
         readBtn.addEventListener('click', (e) => {
           e.stopPropagation();

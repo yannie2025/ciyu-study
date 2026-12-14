@@ -1058,6 +1058,22 @@ export function createLookupView(
         obCard.appendChild(goalRow);
 
         const obFoot = el('div', 'ciyu-onboarding-foot');
+        const tryRow = el('div', 'ciyu-onboarding-quick-try');
+        const tryWordBtn = el('button', 'ciyu-mini-btn', '① 试查 resilient');
+        tryWordBtn.type = 'button';
+        tryWordBtn.addEventListener('click', () => {
+          callbacks.onSearch?.('resilient');
+        });
+        tryRow.appendChild(tryWordBtn);
+        if (callbacks.onHubResumeExam) {
+          const tryListenBtn = el('button', 'ciyu-mini-btn', '② 体验四六级精听');
+          tryListenBtn.type = 'button';
+          tryListenBtn.addEventListener('click', () => {
+            const targetId = props.todayHub?.resumeExam?.paperId || '202606-1';
+            callbacks.onHubResumeExam?.(targetId, 'listening');
+          });
+          tryRow.appendChild(tryListenBtn);
+        }
         const startBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '开始使用');
         startBtn.type = 'button';
         startBtn.addEventListener('click', () => {
@@ -1066,7 +1082,7 @@ export function createLookupView(
             dailyGoalWords: selectedGoal,
           });
         });
-        obFoot.appendChild(startBtn);
+        obFoot.append(tryRow, startBtn);
         obCard.appendChild(obFoot);
         stage.appendChild(obCard);
       }

@@ -214,12 +214,144 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
 
     selfCheckBar.append(scoreSummary, barActions);
     questionCol.appendChild(selfCheckBar);
+
+    // 1 分钟微复盘 + 点选挑词批量收入生词本（不想收的词可取消勾选，已在生词本自动置灰）
+    if (callbacks.onBatchSaveWords) {
+      const STOP = new Set([
+        'about', 'after', 'again', 'against', 'always', 'another', 'around', 'because',
+        'before', 'being', 'between', 'could', 'different', 'during', 'every', 'first',
+        'found', 'great', 'having', 'however', 'might', 'never', 'other', 'people',
+        'place', 'really', 'right', 'several', 'should', 'since', 'small', 'something',
+        'still', 'study', 'their', 'there', 'these', 'thing', 'think', 'those', 'three',
+        'through', 'today', 'under', 'until', 'using', 'water', 'where', 'which', 'while',
+        'without', 'women', 'world', 'would', 'years', 'young', 'conversation', 'question',
+        'questions', 'speakers', 'mention', 'according', 'following', 'section', 'passage',
+      ]);
+      const vocabSet = new Set((props.vocabHighlightWords ?? []).map((w) => w.toLowerCase()));
+      const candidates: Array<{ word: string; context: string; inVocab: boolean }> = [];
+      const seen = new Set<string>();
+      for (const seg of activeGroup.segments) {
+        const text = seg.textEn || '';
+        const matches = text.match(/\b[a-zA-Z]{6,14}\b/g) ?? [];
+        for (const raw of matches) {
+          const w = raw.toLowerCase();
+          if (seen.has(w) || STOP.has(w)) continue;
+          seen.add(w);
+          candidates.push({ word: w, context: text.slice(0, 180), inVocab: vocabSet.has(w) });
+          if (candidates.length >= 6) break;
+        }
+        if (candidates.length >= 6) break;
+      }
+      if (candidates.length > 0) {
+        const recapCard = el('div', 'ciyu-recap-vocab-card');
+        const recapHead = el('div', 'ciyu-recap-vocab-head');
+        recapHead.appendChild(
+          el('span', 'ciyu-recap-vocab-title', '点选本段高频词批量收入生词本')
+        );
+        const toggleAllBtn = el('button', 'ciyu-recap-toggle-all', '全选 / 清空');
+        toggleAllBtn.type = 'button';
+        recapHead.appendChild(toggleAllBtn);
+
+        const chipsWrap = el('div', 'ciyu-recap-word-chips');
+        const selectable = candidates.filter((c) => !c.inVocab);
+        const selectedWords = new Set<string>(selectable.slice(0, 3).map((c) => c.word));
+        const chipEls: Array<{ btn: HTMLButtonElement; word: string }> = [];
+
+        const foot = el('div', 'ciyu-recap-vocab-foot');
+        const footHint = el('span', 'ciyu-recap-vocab-hint');
+        const saveBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+        saveBtn.type = 'button';
+        let batchSaved = false;
+
+        const syncRecapUI = () => {
+          for (const item of chipEls) {
+            const on = selectedWords.has(item.word);
+            item.btn.className = on
+              ? 'ciyu-recap-word-chip ciyu-recap-word-chip--selected'
+              : 'ciyu-recap-word-chip';
+            item.btn.setAttribute('aria-pressed', String(on));
+            item.btn.textContent = on ? `✓ ${item.word}` : item.word;
+          }
+          if (batchSaved) return;
+          const cnt = selectedWords.size;
+          saveBtn.disabled = cnt === 0;
+          saveBtn.textContent = cnt > 0 ? `+ 收入已选 ${cnt} 词` : '请先点选词条';
+          footHint.textContent =
+            cnt > 0 ? `已选 ${cnt} 词 · 自动附带本段听力原句` : '点击上方词条即可勾选或取消';
+        };
+
+        for (const c of candidates) {
+          if (c.inVocab) {
+            const doneChip = el('span', 'ciyu-recap-word-chip ciyu-recap-word-chip--saved', `${c.word} · 已在词库`);
+            doneChip.title = '该词已在生词本中';
+            chipsWrap.appendChild(doneChip);
+          } else {
+            const chipBtn = el('button', 'ciyu-recap-word-chip', c.word);
+            chipBtn.type = 'button';
+            chipBtn.title = '点击勾选或取消收入生词本';
+            chipBtn.addEventListener('click', () => {
+              batchSaved = false;
+              if (selectedWords.has(c.word)) selectedWords.delete(c.word);
+              else selectedWords.add(c.word);
+              syncRecapUI();
+            });
+            chipEls.push({ btn: chipBtn, word: c.word });
+            chipsWrap.appendChild(chipBtn);
+          }
+        }
+
+        toggleAllBtn.addEventListener('click', () => {
+          batchSaved = false;
+          if (selectedWords.size === selectable.length) {
+            selectedWords.clear();
+          } else {
+            for (const c of selectable) selectedWords.add(c.word);
+          }
+          syncRecapUI();
+        });
+
+        saveBtn.addEventListener('click', () => {
+          const picked = selectable
+            .filter((c) => selectedWords.has(c.word))
+            .map((c) => ({ word: c.word, context: c.context }));
+          if (picked.length === 0) return;
+          batchSaved = true;
+          saveBtn.disabled = true;
+          saveBtn.textContent = `✓ 已收入 ${picked.length} 词`;
+          footHint.textContent = `已收入：${picked.map((x) => x.word).join('、')}`;
+          void callbacks.onBatchSaveWords?.(picked);
+        });
+
+        if (selectable.length === 0) {
+          toggleAllBtn.hidden = true;
+          saveBtn.hidden = true;
+          footHint.textContent = '本段高频词均已在生词本中 ✓';
+        } else {
+          syncRecapUI();
+        }
+
+        foot.append(footHint, saveBtn);
+        recapCard.append(recapHead, chipsWrap, foot);
+        questionCol.appendChild(recapCard);
+      }
+    }
   }
 
   if (activeGroup.directions) {
-    questionCol.appendChild(
-      el('p', 'ciyu-toggle-desc ciyu-selectable-prose', activeGroup.directions)
-    );
+    const dirWrap = el('div', 'ciyu-directions-disclosure');
+    const dirBtn = el('button', 'ciyu-directions-toggle', 'Directions ▾');
+    dirBtn.type = 'button';
+    dirBtn.setAttribute('aria-expanded', 'false');
+    const dirBody = el('p', 'ciyu-toggle-desc ciyu-selectable-prose ciyu-directions-body', activeGroup.directions);
+    dirBody.hidden = true;
+    dirBtn.addEventListener('click', () => {
+      const nextOpen = dirBody.hidden;
+      dirBody.hidden = !nextOpen;
+      dirBtn.setAttribute('aria-expanded', String(nextOpen));
+      dirBtn.textContent = nextOpen ? 'Directions ▴' : 'Directions ▾';
+    });
+    dirWrap.append(dirBtn, dirBody);
+    questionCol.appendChild(dirWrap);
   }
 
   const qList = el('ol', 'ciyu-question-list');
