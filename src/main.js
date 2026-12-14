@@ -1554,6 +1554,11 @@ module.exports = class CiyuPlugin extends Plugin {
         );
         entry = entryFields({ ...translated, term: rawTerm, context });
       } catch {
+        // 批量收词模式下绝不连环弹窗打断心流：静默按原词与听力原句建卡待补释义
+        if (options?.batchSilent) {
+          await this.addCard(entryFields({ term: rawTerm, context, translation: '（待补充释义）' }), source);
+          return 'saved-fallback';
+        }
         // 离线未收录且本机 AI 未开启时，直接弹出预填原词与原句语境的编辑框供补充释义
         this.editEntry(entryFields({ term: rawTerm, context }), saved => this.addCard(saved, source));
         return 'manual';

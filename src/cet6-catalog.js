@@ -3634,7 +3634,7 @@ class Cet6StudyController {
           const word = String(it?.word || '').trim();
           if (!word) continue;
           try {
-            await this.plugin.quickAddSelection?.({ term: word, context: it?.context || '' });
+            await this.plugin.quickAddSelection?.({ term: word, context: it?.context || '', batchSilent: true });
             savedCount += 1;
           } catch (err) {
             ciyuDiagLog('listening:batchSaveWord', err);

@@ -809,14 +809,25 @@ class Dictionaries {
 
     const readLocal = async () => {
       if (typeof adapter.readBinary === 'function') {
-        try {
-          const bin = await adapter.readBinary(gzPath);
-          if (bin && bin.byteLength > 0) {
-            const text = await gunzipBytesToUtf8(bin);
-            return JSON.parse(text);
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            const bin = await adapter.readBinary(gzPath);
+            if (bin && bin.byteLength > 0) {
+              const text = await gunzipBytesToUtf8(bin);
+              return JSON.parse(text);
+            }
+          } catch (err) {
+            ciyuDiagLog(`dict:readLocalGz:${id}`, err);
           }
-        } catch (err) {
-          ciyuDiagLog(`dict:readLocalGz:${id}`, err);
+          // iCloud 占位文件刚触发同步时可能短暂不可读：若文件确实存在则退避 350ms 重试一次，避免误判缺失触发重下
+          if (attempt === 0 && typeof adapter.exists === 'function') {
+            const stillExists = await adapter.exists(gzPath).catch(() => false);
+            if (stillExists) {
+              await new Promise(resolve => setTimeout(resolve, 350));
+              continue;
+            }
+          }
+          break;
         }
       }
       try {
@@ -938,7 +949,9 @@ class Dictionaries {
       const pack = availablePacks.find(item => item.id === id);
       if (!pack) continue;
       try {
-        const entries = await this.load(id);
+        // 查词热路径仅读本地已缓存词库，避免单个可选词包缺文件时阻塞查词 12 秒
+        const entries = await this.loadLocalOnly(id);
+        if (!entries) continue;
         if (Object.hasOwn(entries, key)) return this.lookupResult(pack, entries[key], term, context);
         packs.push({ pack, entries });
       } catch (err) {

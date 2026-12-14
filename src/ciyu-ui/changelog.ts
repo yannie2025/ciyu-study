@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.3.0';
+export const CIYU_VERSION = '2.3.1';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.3.1',
+    date: '2026-12-14',
+    title: 'iCloud 词库防重下、查词零阻塞与批量收词静默兜底 🛡️',
+    highlights: [
+      '【iCloud 词库占位退避重试】本地读取 .json.gz 失败但文件存在时自动等待 350ms 重试一次，避免 iCloud 同步抖动触发多余在线重下',
+      '【多词库查词零阻塞】find() 仅检索本地已缓存词库，启用多词库时不再因单个词包缺文件阻塞查词 12 秒',
+      '【精听批量收词静默兜底】点选挑词批量收入生词本遇到离线未收录词条时静默建卡待补释义，绝不连环弹窗打断心流',
+    ],
+  },
   {
     version: '2.3.0',
     date: '2026-12-14',
