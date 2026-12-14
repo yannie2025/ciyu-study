@@ -139,7 +139,8 @@ export function createStudyNotesManagerView(
       const input = el('input', 'ciyu-input');
       input.type = 'text';
       input.maxLength = 120;
-      input.placeholder = '输入新笔记名称（自动保存至 词屿/笔记/）';
+      input.placeholder = '输入笔记名称…';
+      input.title = '自动保存至 词屿/笔记/';
       input.value = draftName;
       input.addEventListener('input', () => {
         draftName = input.value;

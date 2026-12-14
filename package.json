@@ -1,6 +1,6 @@
 {
   "name": "ciyu-study",
-  "version": "2.2.5",
+  "version": "2.2.6",
   "private": true,
   "scripts": {
     "build": "node scripts/build.cjs",

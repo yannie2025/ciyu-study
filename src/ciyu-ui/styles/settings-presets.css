@@ -1159,10 +1159,10 @@
 
 .ciyu-ui.ciyu-sonner-toaster {
   position: fixed;
-  right: 18px;
+  right: 14px;
   bottom: calc(106px + env(safe-area-inset-bottom, 0px));
   z-index: var(--ciyu-z-toast, 10080);
-  width: min(356px, calc(100vw - 28px));
+  width: min(328px, calc(100vw - 28px));
   pointer-events: none;
 }
 

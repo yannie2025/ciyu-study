@@ -23,10 +23,24 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
   const allPapers = props.sessions.flatMap((s) => s.papers);
   const importedCount = allPapers.filter((p) => p.status === 'downloaded').length;
 
-  const indexNotice = el('div', 'ciyu-exam-bank-notice');
+  // 苹果无框副顶栏：已导入进度 + ⓘ 套卷说明轻展开 + 右侧「•••」UIMenu
+  const topBar = el('div', 'ciyu-apple-subbar');
+  const leftMeta = el('div', 'ciyu-apple-subbar-left');
+  leftMeta.appendChild(
+    el('span', 'ciyu-apple-subbar-meta', `已导入 ${importedCount} / ${allPapers.length} 套真题`)
+  );
+
+  const noticeToggleBtn = el('button', 'ciyu-index-notice-btn');
+  noticeToggleBtn.type = 'button';
+  noticeToggleBtn.title = '套卷编号说明';
+  noticeToggleBtn.setAttribute('aria-label', '查看套卷编号说明');
+  noticeToggleBtn.setAttribute('aria-expanded', 'false');
+  noticeToggleBtn.appendChild(createIcon('alert-circle', 'sm'));
+  leftMeta.appendChild(noticeToggleBtn);
+
+  const indexNotice = el('div', 'ciyu-exam-bank-notice ciyu-exam-bank-notice--collapsible');
   indexNotice.setAttribute('role', 'note');
-  const indexNoticeIcon = createIcon('alert-circle', 'sm');
-  indexNoticeIcon.classList.add('ciyu-exam-bank-notice-icon');
+  indexNotice.hidden = true;
   const indexNoticeText = el('p', 'ciyu-exam-bank-notice-text');
   indexNoticeText.append(
     el('strong', 'ciyu-exam-bank-notice-title', '套卷编号说明：'),
@@ -34,15 +48,13 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
       '四六级考场原卷无官方套次号，不同纸质真题册的“第 1/2/3 套”编号可能与本库略有差异，刷题对照请以文章首句或主题为准。'
     )
   );
-  indexNotice.append(indexNoticeIcon, indexNoticeText);
-  host.appendChild(indexNotice);
-
-  // 苹果无框副顶栏：已导入进度 + 右侧「•••」UIMenu
-  const topBar = el('div', 'ciyu-apple-subbar');
-  const leftMeta = el('div', 'ciyu-apple-subbar-left');
-  leftMeta.appendChild(
-    el('span', 'ciyu-apple-subbar-meta', `已导入 ${importedCount} / ${allPapers.length} 套真题`)
-  );
+  indexNotice.appendChild(indexNoticeText);
+  noticeToggleBtn.addEventListener('click', () => {
+    const nextOpen = indexNotice.hidden;
+    indexNotice.hidden = !nextOpen;
+    noticeToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+    noticeToggleBtn.classList.toggle('ciyu-index-notice-btn--active', nextOpen);
+  });
 
   const rightMeta = el('div', 'ciyu-apple-subbar-right');
   const idxMoreBtn = el('button', 'ciyu-apple-circle-btn');
@@ -83,7 +95,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
   });
   rightMeta.appendChild(idxMoreBtn);
   topBar.append(leftMeta, rightMeta);
-  host.appendChild(topBar);
+  host.append(topBar, indexNotice);
 
   const filterBar = el('div', 'ciyu-index-filter-bar');
   const filterNav = el('div', 'ciyu-apple-segmented');
@@ -127,9 +139,6 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
   filterBar.append(filterNav, searchCapsule);
   host.appendChild(filterBar);
 
-  const table = el('ul', 'ciyu-surface ciyu-apple-inset-list');
-  table.setAttribute('role', 'list');
-
   const q = props.searchQuery.trim().toLowerCase();
   const filtered = allPapers.filter((p) => {
     if (props.filter === 'downloaded' && p.status !== 'downloaded') return false;
@@ -147,76 +156,109 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
     return true;
   });
 
+  // 按年份拆成 Apple Inset Grouped 分组卡，提升扫视节奏
+  const yearGroups = new Map<string, typeof filtered>();
   for (const paper of filtered) {
-    const canOpenRow = paper.status === 'downloaded';
-    const row = el(
-      'li',
-      canOpenRow ? 'ciyu-apple-paper-row ciyu-apple-paper-row--clickable' : 'ciyu-apple-paper-row'
-    );
-    row.setAttribute('role', 'listitem');
-    if (canOpenRow) {
-      row.title = `点击打开「${paper.title}」`;
-      row.addEventListener('click', (ev) => {
-        if ((ev.target as HTMLElement | null)?.closest('button, input, label')) return;
-        callbacks.onSelectPaper?.(paper.id);
-      });
-    }
-
-    const main = el('div', 'ciyu-apple-paper-row-text');
-    main.appendChild(
-      el('span', 'ciyu-apple-paper-row-title', `${paper.session} · 第 ${paper.setNumber} 套`)
-    );
-    const st = statusTag(paper.status);
-    const au = audioTag(paper.audioStatus);
-    main.appendChild(
-      el('span', 'ciyu-apple-paper-row-sub', `${st.label} · ${au.label}`)
-    );
-
-    const actions = el('div', 'ciyu-apple-paper-row-actions');
-    if (paper.status === 'downloaded') {
-      const readBtn = el('button', 'ciyu-apple-row-pill', '原卷');
-      readBtn.type = 'button';
-      readBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callbacks.onSelectPaper?.(paper.id);
-      });
-
-      const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
-      listenBtn.type = 'button';
-      listenBtn.title = '逐段精听与原文对照';
-      listenBtn.appendChild(createIcon('headphones', 'sm'));
-      listenBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        callbacks.onOpenPaperListening?.(paper.id);
-      });
-
-      actions.append(readBtn, listenBtn);
-
-      if (paper.notePath) {
-        const noteBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
-        noteBtn.type = 'button';
-        noteBtn.title = '打开 Markdown 笔记';
-        noteBtn.appendChild(createIcon('file-text', 'sm'));
-        noteBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          callbacks.onOpenLocalNote?.(paper.notePath!);
-        });
-        actions.appendChild(noteBtn);
-      }
-    } else {
-      const dlBtn = el('button', 'ciyu-apple-row-pill', '去导入');
-      dlBtn.type = 'button';
-      dlBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        if (callbacks.onBackToBank) callbacks.onBackToBank();
-        else callbacks.onOpenBatchDownloadModal?.();
-      });
-      actions.appendChild(dlBtn);
-    }
-
-    row.append(main, actions);
-    table.appendChild(row);
+    const yearMatch = paper.session.match(/^(\d{4})/);
+    const yearKey = yearMatch ? `${yearMatch[1]} 年` : '其他真题';
+    const list = yearGroups.get(yearKey);
+    if (list) list.push(paper);
+    else yearGroups.set(yearKey, [paper]);
   }
 
-  host.appendChild(table);
+  for (const [yearLabel, papersInYear] of yearGroups) {
+    const yearSection = el('section', 'ciyu-apple-year-section');
+    const readyInYear = papersInYear.filter((p) => p.status === 'downloaded').length;
+    const yearHead = el('div', 'ciyu-apple-year-head');
+    yearHead.append(
+      el('span', 'ciyu-apple-year-title', yearLabel),
+      el('span', 'ciyu-apple-year-count', `${readyInYear} / ${papersInYear.length} 已就绪`)
+    );
+    yearSection.appendChild(yearHead);
+
+    const table = el('ul', 'ciyu-surface ciyu-apple-inset-list');
+    table.setAttribute('role', 'list');
+
+    for (const paper of papersInYear) {
+      const canOpenRow = paper.status === 'downloaded';
+      const row = el(
+        'li',
+        canOpenRow ? 'ciyu-apple-paper-row ciyu-apple-paper-row--clickable' : 'ciyu-apple-paper-row'
+      );
+      row.setAttribute('role', 'listitem');
+      if (canOpenRow) {
+        row.title = `点击打开「${paper.title}」`;
+        row.addEventListener('click', (ev) => {
+          if ((ev.target as HTMLElement | null)?.closest('button, input, label')) return;
+          callbacks.onSelectPaper?.(paper.id);
+        });
+      }
+
+      const main = el('div', 'ciyu-apple-paper-row-text');
+      main.appendChild(
+        el('span', 'ciyu-apple-paper-row-title', `${paper.session} · 第 ${paper.setNumber} 套`)
+      );
+      const st = statusTag(paper.status);
+      const au = audioTag(paper.audioStatus);
+      const subClass =
+        paper.status === 'error'
+          ? 'ciyu-apple-paper-row-sub ciyu-apple-paper-row-sub--error'
+          : 'ciyu-apple-paper-row-sub';
+      main.appendChild(
+        el(
+          'span',
+          subClass,
+          paper.status === 'error' ? `● ${st.label} · ${au.label}` : `${st.label} · ${au.label}`
+        )
+      );
+
+      const actions = el('div', 'ciyu-apple-paper-row-actions');
+      if (paper.status === 'downloaded') {
+        const readBtn = el('button', 'ciyu-apple-row-pill', '原卷');
+        readBtn.type = 'button';
+        readBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onSelectPaper?.(paper.id);
+        });
+
+        const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
+        listenBtn.type = 'button';
+        listenBtn.title = '逐段精听与原文对照';
+        listenBtn.appendChild(createIcon('headphones', 'sm'));
+        listenBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          callbacks.onOpenPaperListening?.(paper.id);
+        });
+
+        actions.append(readBtn, listenBtn);
+
+        if (paper.notePath) {
+          const noteBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
+          noteBtn.type = 'button';
+          noteBtn.title = '打开 Markdown 笔记';
+          noteBtn.appendChild(createIcon('file-text', 'sm'));
+          noteBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            callbacks.onOpenLocalNote?.(paper.notePath!);
+          });
+          actions.appendChild(noteBtn);
+        }
+      } else {
+        const dlBtn = el('button', 'ciyu-apple-row-pill ciyu-apple-row-pill--muted', '去导入');
+        dlBtn.type = 'button';
+        dlBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (callbacks.onBackToBank) callbacks.onBackToBank();
+          else callbacks.onOpenBatchDownloadModal?.();
+        });
+        actions.appendChild(dlBtn);
+      }
+
+      row.append(main, actions);
+      table.appendChild(row);
+    }
+
+    yearSection.appendChild(table);
+    host.appendChild(yearSection);
+  }
 }

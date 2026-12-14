@@ -747,7 +747,7 @@
 
 .ciyu-ui .ciyu-apple-paper-row-sub {
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-secondary);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -800,6 +800,124 @@
 
 .ciyu-ui .ciyu-apple-row-pill:active:not(:disabled) {
   transform: scale(0.95);
+}
+
+.ciyu-ui .ciyu-apple-row-pill--muted {
+  background: rgba(118, 118, 128, 0.1);
+  color: var(--ciyu-text-secondary);
+  font-weight: 550;
+}
+
+.ciyu-ui .ciyu-apple-row-pill--muted:hover:not(:disabled) {
+  background: rgba(118, 118, 128, 0.17);
+  color: var(--ciyu-text-primary);
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-apple-row-pill--muted {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ciyu-text-secondary);
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-apple-row-pill--muted:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--ciyu-text-primary);
+}
+
+/* 真题索引年份分组卡 + ⓘ 套卷说明折叠 + 精听元信息折叠 */
+.ciyu-ui .ciyu-apple-subbar-meta {
+  color: var(--ciyu-text-secondary);
+  font-weight: 550;
+}
+
+.ciyu-ui .ciyu-index-notice-btn,
+.ciyu-ui .ciyu-transcript-info-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  min-height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--ciyu-radius-pill);
+  background: transparent;
+  color: var(--ciyu-text-tertiary);
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease;
+}
+
+.ciyu-ui .ciyu-index-notice-btn:hover,
+.ciyu-ui .ciyu-transcript-info-btn:hover,
+.ciyu-ui .ciyu-index-notice-btn--active,
+.ciyu-ui .ciyu-transcript-info-btn--active {
+  background: rgba(118, 118, 128, 0.12);
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-exam-bank-notice--collapsible {
+  margin-bottom: 10px;
+}
+
+.ciyu-ui .ciyu-exam-bank-notice--collapsible .ciyu-exam-bank-notice-text {
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  line-height: 1.5;
+}
+
+.ciyu-ui .ciyu-apple-year-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+.ciyu-ui .ciyu-apple-year-section:first-of-type {
+  margin-top: 4px;
+}
+
+.ciyu-ui .ciyu-apple-year-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+
+.ciyu-ui .ciyu-apple-year-title {
+  font-size: var(--ciyu-text-xs);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui .ciyu-apple-year-count {
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+
+.ciyu-ui .ciyu-source-meta-bar--compact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 0;
+  border-top: none;
+}
+
+.ciyu-ui .ciyu-transcript-info-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--ciyu-radius-sm);
+  background: var(--ciyu-reading-subtle);
+  font-size: var(--ciyu-text-xs);
+  color: var(--ciyu-text-secondary);
+  line-height: 1.5;
+}
+
+.ciyu-ui .ciyu-transcript-info-guide {
+  color: var(--ciyu-text-secondary);
 }
 
 .ciyu-ui .ciyu-apple-row-icon-btn {

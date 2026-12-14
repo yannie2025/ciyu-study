@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.2.5';
+export const CIYU_VERSION = '2.2.6';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.2.6',
+    date: '2026-12-14',
+    title: '真题索引分组降噪、归档微工艺与精听首屏上提 6 项精修 ✨',
+    highlights: [
+      '【真题索引年份分组 + 去蓝色过载】按年份拆为独立 Inset Grouped 分组卡（附已就绪计数），未导入「去导入」降噪为中性灰，蓝色仅留给已就绪「原卷」，下载失败行增加红色语义点',
+      '【说明条与精听元信息轻收口】真题编号说明与精听原文来源/♂♀ 提示均收口为紧凑 ⓘ 按需展开，精听首屏对话正文整体上提约 55px',
+      '【归档占位符、Toast 边界与热力图精修】新笔记输入框消除截断，Toast 严格居中于 360px 侧栏内不再越界，副标题提亮至 AA 对比度且热力图「今天」升级柔和内描边',
+    ],
+  },
   {
     version: '2.2.5',
     date: '2026-12-13',

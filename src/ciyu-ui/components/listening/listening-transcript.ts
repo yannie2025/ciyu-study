@@ -87,6 +87,12 @@ export function buildTranscriptColumn(
   const modeTitleWrap = el('div', 'ciyu-paper-info');
   modeTitleWrap.appendChild(el('strong', 'ciyu-settings-title', '听力原文对照'));
 
+  const alignSuffix =
+    props.transcriptMode !== 'blind' && props.audioAlignmentStatus === 'aligned'
+      ? ' · 毫秒对齐'
+      : props.transcriptMode !== 'blind' && props.audioAlignmentStatus === 'aligning'
+      ? ' · 对齐中…'
+      : '';
   const tsBadge = el(
     'span',
     tsLevel === 'sentence'
@@ -94,15 +100,23 @@ export function buildTranscriptColumn(
       : clip.hasGroupClip || tsLevel === 'paragraph'
       ? 'ciyu-meta-plain ciyu-meta-plain--accent'
       : 'ciyu-meta-plain',
-    tsLevel === 'sentence'
+    (tsLevel === 'sentence'
       ? '句级时间戳'
       : clip.hasGroupClip
       ? `题组切片 ${formatTime(clip.startSec)}–${formatTime(clip.endSec)}`
       : tsLevel === 'paragraph'
       ? '段落级时间戳'
-      : '整轨播放'
+      : '整轨播放') + alignSuffix
   );
   modeTitleWrap.appendChild(tsBadge);
+
+  const infoToggleBtn = el('button', 'ciyu-transcript-info-btn');
+  infoToggleBtn.type = 'button';
+  infoToggleBtn.title = '查看原文来源与说话人标注说明';
+  infoToggleBtn.setAttribute('aria-label', '查看原文来源与使用说明');
+  infoToggleBtn.setAttribute('aria-expanded', 'false');
+  infoToggleBtn.appendChild(createIcon('alert-circle', 'sm'));
+  modeTitleWrap.appendChild(infoToggleBtn);
 
   const modeSwitch = el('div', 'ciyu-apple-segmented ciyu-listening-mode-seg');
   modeSwitch.setAttribute('role', 'tablist');
@@ -145,20 +159,30 @@ export function buildTranscriptColumn(
   );
   modeHeader.append(modeTitleWrap, modeSwitch);
 
-  const sourceMeta = el('div', 'ciyu-source-meta-bar');
+  const hasDialogueSpeakers = activeGroup.segments.some(
+    (s) => s.speakerRole === 'a' || s.speakerRole === 'b'
+  );
+  const guideText = hasDialogueSpeakers
+    ? '♂ 男士（蓝标）· ♀ 女士（玫红标）｜点击「选定本段」自动跳到该段进度（暂停时保持暂停），拖选英文可查词。'
+    : '点击「选定本段」可自动跳到该段音频进度（暂停时保持暂停）；直接拖选英文可查词或加入生词本。';
+
+  const infoDrawer = el('div', 'ciyu-transcript-info-drawer');
+  infoDrawer.hidden = true;
   const srcInfo = el('span', 'ciyu-paper-info');
   srcInfo.append(
     el('span', 'ciyu-section-label', '来源：'),
     el('span', undefined, props.transcriptSourceLabel)
   );
-  if (props.transcriptMode !== 'blind') {
-    if (props.audioAlignmentStatus === 'aligning') {
-      srcInfo.appendChild(el('span', 'ciyu-badge ciyu-badge--neutral', '波形对齐中…'));
-    } else if (props.audioAlignmentStatus === 'aligned') {
-      srcInfo.appendChild(el('span', 'ciyu-badge ciyu-badge--ok', '毫秒句对齐'));
-    }
-  }
-  sourceMeta.appendChild(srcInfo);
+  infoDrawer.append(srcInfo, el('div', 'ciyu-transcript-info-guide', guideText));
+  infoToggleBtn.addEventListener('click', () => {
+    const nextOpen = infoDrawer.hidden;
+    infoDrawer.hidden = !nextOpen;
+    infoToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+    infoToggleBtn.classList.toggle('ciyu-transcript-info-btn--active', nextOpen);
+  });
+
+  const sourceMeta = el('div', 'ciyu-source-meta-bar ciyu-source-meta-bar--compact');
+  sourceMeta.appendChild(infoDrawer);
 
   const metaTools = el('div', 'ciyu-paper-actions ciyu-transcript-meta-tools');
   if (callbacks.onToggleFollowHighlight && props.transcriptMode !== 'blind') {
@@ -465,14 +489,6 @@ export function buildTranscriptColumn(
     }
     transcriptCol.appendChild(emptyTranscriptCard);
   } else {
-    const hasDialogueSpeakers = activeGroup.segments.some(
-      (s) => s.speakerRole === 'a' || s.speakerRole === 'b'
-    );
-    const guideText = hasDialogueSpeakers
-      ? '♂ 男士（蓝标）· ♀ 女士（玫红标）｜点击「选定本段」自动跳到该段进度（暂停时保持暂停），拖选英文可查词。'
-      : '点击「选定本段」可自动跳到该段音频进度（暂停时保持暂停）；直接拖选英文可查词或加入生词本。';
-    transcriptCol.appendChild(el('div', 'ciyu-next-review-tag', guideText));
-
     const vocabSet = new Set(props.vocabHighlightWords ?? []);
     const optionKwSet = extractOptionKeywords(activeGroup);
     const onToggleClozeWord = (key: string) => {

@@ -761,7 +761,8 @@
 }
 
 .ciyu-ui .ciyu-heatmap-cell[data-today="true"] {
-  box-shadow: 0 0 0 1.5px var(--ciyu-accent);
+  background: color-mix(in srgb, var(--ciyu-accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--ciyu-accent) 68%, transparent);
 }
 
 .ciyu-ui .ciyu-heatmap-legend {
