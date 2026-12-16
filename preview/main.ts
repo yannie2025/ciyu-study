@@ -2132,6 +2132,49 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
     onToggleLiquidGlass(enabled) {
       sidebarState.preferences.liquidGlass = enabled;
       sidebarState.preferences.reducedTransparency = !enabled;
+      sidebarState.settings = {
+        ...sidebarState.settings,
+        preferences: {
+          ...sidebarState.settings.preferences,
+          liquidGlass: enabled,
+          reducedTransparency: !enabled,
+        },
+      };
+      syncAll();
+    },
+    onToggleReducedTransparency(enabled) {
+      sidebarState.preferences.reducedTransparency = enabled;
+      sidebarState.preferences.liquidGlass = !enabled;
+      sidebarState.settings = {
+        ...sidebarState.settings,
+        preferences: {
+          ...sidebarState.settings.preferences,
+          reducedTransparency: enabled,
+          liquidGlass: !enabled,
+        },
+      };
+      syncAll();
+    },
+    onToggleReducedMotion(enabled) {
+      sidebarState.preferences.reducedMotion = enabled;
+      sidebarState.settings = {
+        ...sidebarState.settings,
+        preferences: {
+          ...sidebarState.settings.preferences,
+          reducedMotion: enabled,
+        },
+      };
+      syncAll();
+    },
+    onToggleEdgeRefraction(enabled) {
+      sidebarState.preferences.edgeRefraction = enabled;
+      sidebarState.settings = {
+        ...sidebarState.settings,
+        preferences: {
+          ...sidebarState.settings.preferences,
+          edgeRefraction: enabled,
+        },
+      };
       syncAll();
     },
     onWordWiseLevelChange(level) {

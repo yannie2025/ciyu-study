@@ -38,18 +38,18 @@ interface HTMLAudioElement {
   playsInline?: boolean;
 }
 interface HTMLElement {
-  empty?(): void;
-  addClass?(...classes: string[]): void;
-  removeClass?(...classes: string[]): void;
-  setText?(text: string): void;
-  setCssProps?(props: Record<string, string>): void;
-  setCssStyles?(styles: Partial<CSSStyleDeclaration>): void;
-  createEl?<K extends keyof HTMLElementTagNameMap>(
+  empty(): void;
+  addClass(...classes: string[]): void;
+  removeClass(...classes: string[]): void;
+  setText(text: string): void;
+  setCssProps(props: Record<string, string>): void;
+  setCssStyles(styles: Partial<CSSStyleDeclaration>): void;
+  createEl<K extends keyof HTMLElementTagNameMap>(
     tag: K,
     o?: { cls?: string; text?: string; type?: string; href?: string; placeholder?: string; value?: string; attr?: Record<string, string | number | boolean> } | string
   ): HTMLElementTagNameMap[K];
-  createDiv?(o?: { cls?: string; text?: string } | string): HTMLDivElement;
-  createSpan?(o?: { cls?: string; text?: string } | string): HTMLSpanElement;
+  createDiv(o?: { cls?: string; text?: string } | string): HTMLDivElement;
+  createSpan(o?: { cls?: string; text?: string } | string): HTMLSpanElement;
 }
 interface GlobalThisDiagnostics {
   __ciyuDiagnostics?: Array<{ ts: string; scope: string; message: string }>;
@@ -253,8 +253,26 @@ declare function normalizeGithubRepo(raw: string): string;
 declare function appearance(settings: any): any;
 declare function pinRightSidebarOnIpad(app: any, leaf?: any): void;
 declare function ensureCetTimingsLoaded(plugin?: any): Promise<boolean>;
+declare function ensureCetOverridesLoaded(plugin?: any): Promise<boolean>;
+declare function ensureNounCountabilityRulesLoaded(plugin?: any): Promise<boolean>;
 declare function isDomNode(value: unknown): value is Node;
 declare function isDomElement(value: unknown): value is HTMLElement;
+interface CiyuPluginHost extends Plugin {
+  data: any;
+  settings: Record<string, any>;
+  cards: any[];
+  dictionaries: any;
+  cet6Controller: any;
+  _noteAuditCache: any;
+  _incidentalCleanup: (() => void) | null;
+  _incidentalPopoverEl: HTMLElement | null;
+  _altPeekTimer: any;
+  _altPeekSeq: number;
+  _altPeekLastWord: string;
+  _altPeekCard: HTMLElement | null;
+  _altPeekPointerInCard: boolean;
+  [key: string]: any;
+}
 
 // Model / AI / System lookup / OCR / Exam / Doc exchange
 declare function resolveCloudRoute(settings: any): any;
@@ -268,13 +286,13 @@ declare function analyzeSentenceBreakdownOffline(sentence: string, dictionaries?
 declare function analyzeSentenceBreakdownWithModel(settings: any, sentence: string, translation?: string, signal?: AbortSignal): Promise<any>;
 declare function gradeExamWritingOffline(prompt: string, essay: string, mode?: string): any;
 declare function gradeExamWritingWithModel(settings: any, prompt: string, essay: string, mode?: string, signal?: AbortSignal): Promise<any>;
-declare function translateQuestionWithModel(settings: any, stem: string, options: any, signal?: AbortSignal): Promise<any>;
+declare function translateQuestionWithModel(settings: any, question: any, signal?: AbortSignal): Promise<any>;
 declare function discoverLocalModels(settings: any, signal?: AbortSignal): Promise<any[]>;
 declare function modelInventory(settings: any, signal?: AbortSignal): Promise<any>;
 declare function pullModel(...args: any[]): Promise<any>;
 declare function removeLocalModel(settings: any, modelId: string, signal?: AbortSignal): Promise<any>;
 declare function nativeQuery(app: any, term: string, target: string): Promise<any>;
-declare function captureScreenImageBytes(plugin: any): Promise<Uint8Array | null>;
+declare function captureScreenImageBytes(plugin?: any): Promise<Uint8Array | null>;
 declare function ocrImageBytes(plugin: any, bytes: Uint8Array): Promise<string>;
 declare function recognizeImageBytes(plugin: any, bytes: Uint8Array): Promise<string>;
 declare function examDestination(raw: string): string;

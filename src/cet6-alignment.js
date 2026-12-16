@@ -62,6 +62,7 @@ function pairEnZhSentences(enList, zhText) {
 
   const totalEn = enList.reduce((acc, s) => acc + Math.max(1, s.length), 0) || 1;
   const totalZh = zhList.reduce((acc, s) => acc + Math.max(1, s.length), 0) || 1;
+  /** @type {string[][]} */
   const buckets = Array.from({ length: enList.length }, () => []);
   let zhCum = 0;
   for (const z of zhList) {

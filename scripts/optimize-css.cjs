@@ -224,7 +224,7 @@ function compressSelectorList(sel) {
       replaceAt.set(indices[0], `${grp.collapsed}${rest}`);
       for (let k = 1; k < indices.length; k++) dropIdx.add(indices[k]);
     }
-    if (replaceAt.size > 0) {
+      if (replaceAt.size > 0) {
       const next = [];
       for (let i = 0; i < items.length; i++) {
         if (dropIdx.has(i)) continue;
@@ -233,6 +233,41 @@ function compressSelectorList(sel) {
       items = next;
     }
   }
+
+  // Factor common prefix across >= 2 equal-specificity selectors (pure .ciyu-* or .ciyu-*:pseudo)
+  const byCommonPrefix = new Map();
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const m = /^(.+?)\s+(\.ciyu-[a-z0-9_-]+)(:(?:hover|focus-visible|focus|active|disabled|checked))?$/i.exec(it);
+    if (!m) continue;
+    const pref = m[1];
+    const cls = m[2];
+    const pseudo = m[3] || '';
+    if (!isMergeableSelectorList(pref)) continue;
+    const groupKey = `${pref}\0${pseudo}`;
+    if (!byCommonPrefix.has(groupKey)) byCommonPrefix.set(groupKey, { pref, pseudo, entries: [] });
+    byCommonPrefix.get(groupKey).entries.push({ idx: i, cls });
+  }
+  const factorReplace = new Map();
+  const factorDrop = new Set();
+  for (const { pref, pseudo, entries } of byCommonPrefix.values()) {
+    if (entries.length < 2) continue;
+    const origLen = entries.reduce((sum, e) => sum + pref.length + 1 + e.cls.length + pseudo.length, 0) + (entries.length - 1);
+    const factored = `${pref} :is(${entries.map(e => e.cls).join(',')})${pseudo}`;
+    if (factored.length < origLen) {
+      factorReplace.set(entries[0].idx, factored);
+      for (let k = 1; k < entries.length; k++) factorDrop.add(entries[k].idx);
+    }
+  }
+  if (factorReplace.size > 0) {
+    const next = [];
+    for (let i = 0; i < items.length; i++) {
+      if (factorDrop.has(i)) continue;
+      next.push(factorReplace.has(i) ? factorReplace.get(i) : items[i]);
+    }
+    items = next;
+  }
+
   return items.join(',');
 }
 
@@ -438,6 +473,105 @@ function optimizeRuleList(css, isTopLevel = true) {
     }
   }
 
+  // Pass 2.8：层叠安全非相邻同体规则合并（A{X} ... B{X} -> A,B{X}，仅当中间规则零冲突时安全前移）
+  // 仅用于分桶匹配的规范键：全部属性属于互不重叠属性族且无厂商前缀回退时，忽略书写顺序做同体归桶，同时保留原声明书写顺序
+  const canonicalBodyKey = (decls) => {
+    if (decls.length <= 1) return decls.join(';');
+    const seenFams = new Set();
+    const parsedList = [];
+    for (const d of decls) {
+      const p = parseDecl(d);
+      if (!p || p.prop.startsWith('-')) return decls.join(';');
+      const fam = propFamily(p.prop);
+      if (seenFams.has(fam)) return decls.join(';');
+      seenFams.add(fam);
+      parsedList.push({ prop: p.prop, raw: d });
+    }
+    parsedList.sort((a, b) => (a.prop < b.prop ? -1 : a.prop > b.prop ? 1 : 0));
+    return parsedList.map(x => x.raw).join(';');
+  };
+  const tailClassesOfList = (sel) => {
+    const parts = splitSelectorList(sel);
+    if (!parts.length) return null;
+    const set = new Set();
+    for (const p of parts) {
+      const tc = tailClassOf(p);
+      if (!tc) return null;
+      set.add(tc);
+    }
+    return set;
+  };
+  const bodyBuckets = new Map();
+  for (let idx = 0; idx < prepared.length; idx++) {
+    const it = prepared[idx];
+    if (it.raw !== undefined || it.decls.length === 0) continue;
+    if (!isMergeableSelectorList(it.sel)) continue;
+    const bodyKey = canonicalBodyKey(it.decls);
+    if (bodyKey.length < 10) continue;
+    if (!bodyBuckets.has(bodyKey)) bodyBuckets.set(bodyKey, []);
+    bodyBuckets.get(bodyKey).push(idx);
+  }
+  for (const [, indices] of bodyBuckets.entries()) {
+    if (indices.length < 2) continue;
+    for (let a = 0; a < indices.length - 1; a++) {
+      const srcIdx = indices[a];
+      const src = prepared[srcIdx];
+      if (!src || src.decls.length === 0) continue;
+      const srcTails = tailClassesOfList(src.sel);
+      if (!srcTails) continue;
+      const srcProps = [];
+      for (const d of src.decls) {
+        const p = parseDecl(d);
+        if (p) srcProps.push({ prop: p.prop, fam: propFamily(p.prop) });
+      }
+      const dstIdx = indices[a + 1];
+      const dst = prepared[dstIdx];
+      if (!dst || dst.decls.length === 0) continue;
+      let blocked = false;
+      for (let j = srcIdx + 1; j < dstIdx; j++) {
+        const mid = prepared[j];
+        if (!mid) continue;
+        if (mid.raw !== undefined) {
+          if (mid.raw.startsWith('@media') || mid.raw.startsWith('@container') || mid.raw.startsWith('@supports')) {
+            for (const tc of srcTails) {
+              if (mid.raw.includes(tc)) {
+                if (srcProps.some(sp => atRuleTouchesFamily(mid.raw, sp.fam, sp.prop))) {
+                  blocked = true;
+                  break;
+                }
+              }
+            }
+          }
+          if (blocked) break;
+          continue;
+        }
+        if (mid.decls.length === 0) continue;
+        let famHit = false;
+        for (const sp of srcProps) {
+          if (mid.families && mid.families.has(sp.fam)) { famHit = true; break; }
+        }
+        if (!famHit) continue;
+        const midTails = tailClassesOfList(mid.sel);
+        if (!midTails) {
+          blocked = true;
+          break;
+        }
+        for (const tc of srcTails) {
+          if (midTails.has(tc) || mid.sel.includes(tc)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) break;
+      }
+      if (!blocked) {
+        dst.sel = compressSelectorList(`${src.sel},${dst.sel}`);
+        src.decls = [];
+        src.families = new Set();
+      }
+    }
+  }
+
   // Pass 3：组装规则 + 相邻相同声明体合并（A{X} B{X} -> A,B{X}）
   const combined = [];
   for (const it of prepared) {
@@ -455,7 +589,7 @@ function optimizeRuleList(css, isTopLevel = true) {
       isMergeableSelectorList(prev.sel) &&
       isMergeableSelectorList(it.sel)
     ) {
-      prev.sel = `${prev.sel},${it.sel}`;
+      prev.sel = compressSelectorList(`${prev.sel},${it.sel}`);
     } else {
       combined.push({ sel: it.sel, body });
     }

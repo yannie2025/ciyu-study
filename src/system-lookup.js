@@ -14,7 +14,7 @@ function nativeQuery(term, provider, plugin) {
     if (!helper) throw new Error('当前安装中没有可用的有道桌面接入组件。');
     return new Promise((resolve, reject) => {
       const child = execFile(helper, [], { timeout: 8000 }, error => {
-        if (!error) resolve();
+        if (!error) resolve(undefined);
         else if (error.code === 3) reject(new Error('macOS 未能调用有道查词服务。可检查系统设置中的「键盘快捷键 → 服务」，或使用 Easydict、系统词典。'));
         else reject(new Error('有道桌面查询服务未响应。请打开有道翻译，或使用 Easydict、系统词典。'));
       });
@@ -33,7 +33,7 @@ function nativeQuery(term, provider, plugin) {
           ? '没有找到 Easydict。可从右侧「设置」里的项目链接安装。'
           : '无法打开 macOS 系统词典。'));
       } else {
-        resolve();
+        resolve(undefined);
       }
     });
   });

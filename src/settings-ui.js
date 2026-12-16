@@ -103,6 +103,7 @@ class ModelSettings {
       lastCheckedAt: '',
     };
     this.listeners = new Set();
+    /** @type {{ status: string; models: any[] }} */
     this.discovery = { status: 'idle', models: [] };
   }
 
@@ -747,6 +748,40 @@ class ModelSettings {
         await adapter.write(`${pluginDir}/CHANGELOG.md`, changelogText);
       }
 
+      // 顺手补齐按需懒加载的外置静态数据文件（避免老用户仅走一键更新后缺少新增数据表）
+      const lazyAssets = [
+        'dictionaries/countability-rules.json',
+        'transcripts/cet-overrides.json',
+      ];
+      for (const rel of lazyAssets) {
+        try {
+          const gzExists = typeof adapter.exists === 'function' ? await adapter.exists(`${pluginDir}/${rel}.gz`) : false;
+          const jsonExists = typeof adapter.exists === 'function' ? await adapter.exists(`${pluginDir}/${rel}`) : false;
+          if (gzExists || jsonExists) continue;
+          const rawUrl = `https://raw.githubusercontent.com/${repo}/main/${rel}`;
+          let payloadText = '';
+          for (const candidate of [rawUrl, `https://ghfast.top/${rawUrl}`, `https://gh-proxy.com/${rawUrl}`]) {
+            try {
+              const t = await fetchGithubText(candidate);
+              if (t && t.trim().startsWith('{')) {
+                JSON.parse(t);
+                payloadText = t;
+                break;
+              }
+            } catch {}
+          }
+          if (payloadText) {
+            const subDir = rel.split('/')[0];
+            if (typeof adapter.mkdir === 'function') {
+              await adapter.mkdir(`${pluginDir}/${subDir}`).catch(() => {});
+            }
+            await adapter.write(`${pluginDir}/${rel}`, payloadText);
+          }
+        } catch (err) {
+          ciyuDiagLog(`update:lazyAsset:${rel}`, err);
+        }
+      }
+
       this.updateState = {
         ...this.updateState,
         status: 'updated',
@@ -1028,7 +1063,7 @@ class CiyuSettings extends PluginSettingTab {
     CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings));
     this.listener = () => {
       renderDictSlot();
-      this.handle.update({ ...model.props(), dictionarySlot: dictSlot });
+      this.handle?.update({ ...model.props(), dictionarySlot: dictSlot });
       CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings));
     };
     model.listeners.add(this.listener);

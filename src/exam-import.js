@@ -37,7 +37,7 @@ async function downloadExam(rawUrl) {
   if (/\bhtml\b/i.test(type)) throw new Error('链接返回了网页。请使用试卷文件直链或先下载再从本地导入。');
   const disposition = response.headers['content-disposition'] || '';
   const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i)?.[1];
-  const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || url.pathname.split('/').pop();
+  const filename = disposition.match(/filename="?([^";]+)"?/i)?.[1] || url.pathname.split('/').pop() || '';
   let name = filename;
   try { name = decodeURIComponent(encoded || filename); } catch {}
   if (/^text\/plain\b/i.test(type) && !/\.(md|txt|pdf)$/i.test(name)) name = (name || '六级试卷') + '.txt';
@@ -317,7 +317,7 @@ class ExamImportModal extends CiyuModal {
     }]));
     const files = field('本地试卷（可多选）',
       { type: 'file', accept: '.pdf,.md,.txt', multiple: '' });
-    const localButton = action(form, '导入所选文件', () => run(Array.from(files.files, file => async () => {
+    const localButton = action(form, '导入所选文件', () => run(Array.from(files.files || [], file => async () => {
       if (file.size > EXAM_FILE_LIMIT) throw new Error(`${file.name} 超过 32 MB。`);
       return { bytes: examBytes(await file.arrayBuffer()), name: file.name };
     })));

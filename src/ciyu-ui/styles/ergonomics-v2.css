@@ -187,17 +187,6 @@
   flex-wrap: wrap;
 }
 
-.ciyu-ui .ciyu-vocab-filter-pills {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  flex-wrap: wrap;
-}
-
-.ciyu-ui .ciyu-vocab-sort-btn {
-  flex-shrink: 0;
-}
-
 /* 8. 每日归档实时搜索与词块内收词反馈 */
 .ciyu-ui .ciyu-archive-search-host {
   margin-bottom: 8px;
@@ -2180,20 +2169,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   gap: 8px;
 }
 
-.ciyu-ui .ciyu-hub-exam-pill {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-radius: var(--ciyu-radius-pill);
-  font-size: var(--ciyu-text-xs);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  color: var(--ciyu-accent-text, var(--ciyu-accent));
-  background: var(--ciyu-accent-soft, rgba(0, 122, 255, 0.1));
-  border: 0.5px solid var(--ciyu-accent-border, rgba(0, 122, 255, 0.24));
-}
-
 .ciyu-ui .ciyu-hub-title {
   font-size: var(--ciyu-text-sm);
   font-weight: 650;
@@ -2289,17 +2264,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   background: color-mix(in srgb, var(--ciyu-accent) 9%, transparent);
   border-color: color-mix(in srgb, var(--ciyu-accent) 26%, transparent);
 }
-
-.ciyu-ui .ciyu-hub-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-
-.ciyu-ui .ciyu-hub-dot--orange { background: var(--ciyu-warning-vivid); }
-.ciyu-ui .ciyu-hub-dot--blue { background: var(--ciyu-accent); }
-.ciyu-ui .ciyu-hub-dot--purple { background: #af52de; }
 
 .ciyu-ui .ciyu-hub-row-label {
   flex: 1 1 auto;
@@ -3409,16 +3373,15 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   border-radius: var(--ciyu-radius-xs);
 }
 
+.ciyu-ui .ciyu-phonetic-row {
+  row-gap: 4px;
+  column-gap: 10px;
+}
+
 .ciyu-ui .ciyu-word-meta-strip--inline {
   font-size: var(--ciyu-text-xs);
   color: var(--ciyu-text-tertiary);
   gap: 6px;
-}
-
-.ciyu-ui .ciyu-phonetic-row > .ciyu-word-meta-strip--inline::before {
-  content: '·';
-  margin-right: 2px;
-  opacity: 0.45;
 }
 
 /* 去盒化词性标（查词卡、复习卡、生词本、归档统一为克制编辑排版，告别灰胶囊） */
@@ -3703,20 +3666,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   to {
     opacity: 1;
     transform: scale(1);
-  }
-}
-
-.ciyu-ui .ciyu-review-celebrate .ciyu-completion-ring {
-  animation: ciyu-ring-draw 520ms var(--ciyu-ease-spring) both;
-}
-
-.ciyu-ui.ciyu-reduced-motion .ciyu-review-celebrate .ciyu-completion-ring {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .ciyu-ui .ciyu-review-celebrate .ciyu-completion-ring {
-    animation: none;
   }
 }
 

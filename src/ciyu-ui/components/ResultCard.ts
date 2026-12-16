@@ -1386,7 +1386,7 @@ export function createResultCard(
 
         const brickEls: HTMLButtonElement[] = [];
         const renderCognateDrawer = (idx: number) => {
-          drawer.innerHTML = '';
+          drawer.replaceChildren();
           const m = idx >= 0 ? etymDetail.morphemes[idx] : null;
           if (!m || !m.cognates || m.cognates.length === 0) {
             drawer.hidden = true;

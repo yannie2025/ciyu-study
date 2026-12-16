@@ -123,15 +123,11 @@ export function applyGlassPreferences(
     : 42;
 
   const proMotion = getProMotionState();
-  const sig = JSON.stringify([
-    glassEnabled,
-    options.reducedMotion,
-    enableRefraction,
-    rawOpacity,
-    proMotion.tier,
-    options.colorTheme ?? 'system',
-    options.customTheme ?? null,
-  ]);
+  const ct = options.customTheme;
+  const ctSig = ct
+    ? `${ct.accent}|${ct.canvasBg}|${ct.surfaceBg}|${ct.textPrimary}`
+    : '';
+  const sig = `${glassEnabled ? 1 : 0}|${options.reducedMotion ? 1 : 0}|${enableRefraction ? 1 : 0}|${rawOpacity}|${proMotion.tier}|${options.colorTheme ?? 'system'}|${ctSig}`;
   if (root.dataset.ciyuGlassSig === sig) return;
   root.dataset.ciyuGlassSig = sig;
 

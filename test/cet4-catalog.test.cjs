@@ -8,10 +8,10 @@ const project = path.join(__dirname, '..');
 const distDir = path.join(project, 'dist', 'ciyu-study');
 
 function loadCetContext() {
-  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js', 'cet6-audio.js'];
+  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-timings.js', 'cet6-parser.js', 'cet6-alignment.js', 'cet6-catalog.js', 'cet6-props.js', 'cet6-audio.js', 'cet6-workspace-view.js'];
   const combined = srcFiles
     .map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8'))
-    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, EXAM_SHARED_LISTENING_SOURCE, sharedListeningSourceId, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, formatCet6PaperFromDoc, hydrateBundledOfficialDoc, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_SENTENCE_TIMINGS, CET6_QUESTION_TIMINGS, ensureCetTimingsLoaded, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, EXAM_VERIFIED_READING_ANSWERS, verifiedReadingAnswerFor, EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, EXAM_VERIFIED_MATCHING_OVERRIDES, EXAM_VERIFIED_CAREFUL_OVERRIDES, EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, stripBankedDirectionsLeak, replaceBankedBlanksMonotonic, repairMatchingSection, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
+    .join('\n') + '\nmodule.exports = { CET4_CATALOG, CET6_CATALOG, ALL_EXAM_CATALOG, EXAM_SHARED_LISTENING_SOURCE, sharedListeningSourceId, examCatalogFor, findExamPaper, examLevelOf, cet6VaultPaths, parseCet6PaperStructured, formatCet6Paper, formatCet6PaperFromDoc, hydrateBundledOfficialDoc, parseTranscriptMarkdownIntoSegments, applyExactSentenceTimingsForGroup, applySpokenQuestionTimingsForGroup, CET6_SENTENCE_TIMINGS, CET6_QUESTION_TIMINGS, ensureCetTimingsLoaded, ensureCetOverridesLoaded, CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_LISTENING_ANSWERS, verifiedListeningAnswerFor, EXAM_VERIFIED_READING_ANSWERS, verifiedReadingAnswerFor, EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, EXAM_VERIFIED_MATCHING_OVERRIDES, EXAM_VERIFIED_CAREFUL_OVERRIDES, EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, stripBankedDirectionsLeak, replaceBankedBlanksMonotonic, repairMatchingSection, patchVerifiedListeningAnswersInMarkdown, Cet6StudyController };';
   const mod = { exports: {} };
   const ctx = vm.createContext({
     module: mod,
@@ -45,6 +45,12 @@ function loadCetContext() {
   const timingsRaw = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet-timings.json'), 'utf8'));
   Object.assign(mod.exports.CET6_SENTENCE_TIMINGS, timingsRaw.sentenceTimings || {});
   Object.assign(mod.exports.CET6_QUESTION_TIMINGS, timingsRaw.questionTimings || {});
+  const overridesRaw = JSON.parse(fs.readFileSync(path.join(project, 'transcripts', 'cet-overrides.json'), 'utf8'));
+  Object.assign(mod.exports.CET6_REFERENCE_FALLBACKS, overridesRaw.referenceFallbacks || {});
+  Object.assign(mod.exports.EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, overridesRaw.bankedClozeOverrides || {});
+  Object.assign(mod.exports.EXAM_VERIFIED_MATCHING_OVERRIDES, overridesRaw.matchingOverrides || {});
+  Object.assign(mod.exports.EXAM_VERIFIED_CAREFUL_OVERRIDES, overridesRaw.carefulOverrides || {});
+  Object.assign(mod.exports.EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, overridesRaw.carefulPassageOverrides || {});
   return mod.exports;
 }
 
@@ -1056,4 +1062,64 @@ test('Externalized cet-timings.json.gz lazy-loads cleanly and is stripped from m
   assert.equal(loaded, true);
   assert.equal(Object.keys(mod.exports.CET6_SENTENCE_TIMINGS).length, 41);
   assert.equal(Object.keys(mod.exports.CET6_QUESTION_TIMINGS).length, 41);
+});
+
+test('Externalized cet-overrides.json.gz decompresses via Web Streams and hydrates lazily without bloating main.js', async () => {
+  const gzPath = path.join(distDir, 'transcripts', 'cet-overrides.json.gz');
+  assert.ok(fs.existsSync(gzPath), 'dist/ciyu-study/transcripts/cet-overrides.json.gz must exist');
+  const gz = fs.readFileSync(gzPath);
+  const text = await new Response(
+    new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
+  ).text();
+  const payload = JSON.parse(text);
+  assert.deepEqual(Object.keys(payload.referenceFallbacks || {}).sort(), ['202506-1', '202506-2', '202506-3']);
+  assert.ok(payload.bankedClozeOverrides?.['202506-2']?.paragraphs?.length >= 5);
+  assert.ok(payload.matchingOverrides?.['202506-2']?.paragraphs?.length >= 16);
+  assert.ok(payload.carefulOverrides?.['202506-2']?.length === 2);
+  assert.deepEqual(Object.keys(payload.carefulPassageOverrides || {}).sort(), ['cet4-202512-1', 'cet4-202512-2']);
+
+  // Verify cold-start bundle main.js no longer embeds the ~43 KB static CET prose overrides
+  const mainJs = fs.readFileSync(path.join(distDir, 'main.js'), 'utf8');
+  assert.ok(!mainJs.includes('Guangdong-Hong Kong-Macao Greater Bay Area'), 'main.js must not inline CET6_REFERENCE_FALLBACKS');
+  assert.ok(!mainJs.includes('The slow progress of women in elective office'), 'main.js must not inline EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES');
+  assert.ok(!mainJs.includes('I can be a reluctant socializer'), 'main.js must not inline EXAM_VERIFIED_MATCHING_OVERRIDES');
+
+  // Verify ensureCetOverridesLoaded hydrates empty maps lazily from dist/ciyu-study/transcripts/cet-overrides.json.gz
+  const srcFiles = ['core.js', 'dictionaries.js', 'cet6-parser.js'];
+  const combined = srcFiles.map(f => fs.readFileSync(path.join(project, 'src', f), 'utf8')).join('\n')
+    + '\nmodule.exports = { CET6_REFERENCE_FALLBACKS, EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, EXAM_VERIFIED_MATCHING_OVERRIDES, EXAM_VERIFIED_CAREFUL_OVERRIDES, EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, ensureCetOverridesLoaded };';
+  const mod = { exports: {} };
+  const ctx = vm.createContext({
+    module: mod,
+    exports: mod.exports,
+    require,
+    console,
+    URL,
+    Buffer,
+    Blob,
+    Response,
+    DecompressionStream,
+    TextEncoder,
+    TextDecoder,
+    pluginDirectory: p => p.manifest.dir,
+  });
+  vm.runInContext(combined, ctx);
+  assert.equal(Object.keys(mod.exports.CET6_REFERENCE_FALLBACKS).length, 0, 'Fresh cold-start fallback map must start empty');
+  assert.equal(Object.keys(mod.exports.EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES).length, 0, 'Fresh cold-start passage override map must start empty');
+  const loaded = await mod.exports.ensureCetOverridesLoaded({
+    manifest: { id: 'ciyu-study', dir: distDir },
+    app: {
+      vault: {
+        adapter: {
+          readBinary: async p => fs.readFileSync(p),
+        },
+      },
+    },
+  });
+  assert.equal(loaded, true);
+  assert.equal(Object.keys(mod.exports.CET6_REFERENCE_FALLBACKS).length, 3);
+  assert.ok(mod.exports.EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES['202506-2']);
+  assert.ok(mod.exports.EXAM_VERIFIED_MATCHING_OVERRIDES['202506-2']);
+  assert.ok(mod.exports.EXAM_VERIFIED_CAREFUL_OVERRIDES['202506-2']);
+  assert.equal(Object.keys(mod.exports.EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES).length, 2);
 });

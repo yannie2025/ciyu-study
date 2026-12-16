@@ -29,7 +29,7 @@ function pruneUnexpectedFiles(dir, allowedNames) {
   } catch {}
 }
 
-const runtime = ['core.js', 'confusables.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'doc-exchange.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-audio.js', 'cet6-parser.js', 'cet6-alignment.js', 'ipad-pencil.js', 'ui.js', 'settings-ui.js'];
+const runtime = ['core.js', 'confusables.js', 'model.js', 'dictionaries.js', 'system-lookup.js', 'word-wise-engine.js', 'main.js', 'forms.js', 'notes.js', 'exam-import.js', 'doc-exchange.js', 'cet6-timings.js', 'cet6-catalog.js', 'cet6-props.js', 'cet6-audio.js', 'cet6-workspace-view.js', 'cet6-parser.js', 'cet6-alignment.js', 'ipad-pencil.js', 'lookup-session.js', 'selection-popup.js', 'vocab-import.js', 'ui.js', 'settings-ui.js'];
 const code = runtime.map(file =>
   '// src/' + file + '\n' + readFileSync(join(project, 'src', file), 'utf8'),
 ).join('\n');
@@ -56,7 +56,7 @@ const minCss = optimizeMinifiedCss(
 );
 writeFileSync(join(output, 'main.js'), minJs);
 writeFileSync(join(output, 'styles.css'), minCss);
-for (const file of ['manifest.json', 'THIRD-PARTY-NOTICES.txt']) copyFileSync(join(project, file), join(output, file));
+for (const file of ['manifest.json', 'THIRD-PARTY-NOTICES.txt', 'CHANGELOG.md']) copyFileSync(join(project, file), join(output, file));
 
 // 仅内置核心离线词库（common + cet6）并 gzip 预压缩；增量检查 mtime，源未变更时零重复压缩
 const dictOut = join(output, 'dictionaries');
@@ -72,7 +72,7 @@ for (const packId of ['common', 'cet6']) {
     writeFileSync(dstPath, gzipSync(readFileSync(srcPath), { level: 9 }));
   }
 }
-for (const extra of ['pinyin-map', 'wordnet-core', 'word-meta', 'roots-core']) {
+for (const extra of ['pinyin-map', 'wordnet-core', 'word-meta', 'roots-core', 'countability-rules']) {
   const srcPath = join(project, 'dictionaries', `${extra}.json`);
   const outName = `${extra}.json.gz`;
   const dstPath = join(dictOut, outName);
@@ -90,7 +90,7 @@ pruneUnexpectedFiles(dictOut, expectedDictFiles);
 const transcriptSrcDir = join(project, 'transcripts');
 const transcriptOutDir = join(output, 'transcripts');
 const expectedTranscriptFiles = new Set();
-for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans', 'cet6-official-papers', 'cet4-official-papers', 'cet-timings']) {
+for (const name of ['cet6', 'cet4', 'cet6-qtrans', 'cet4-qtrans', 'cet6-reading-trans', 'cet4-reading-trans', 'cet6-official-papers', 'cet4-official-papers', 'cet-timings', 'cet-overrides']) {
   const srcPath = join(transcriptSrcDir, `${name}.json`);
   const outName = `${name}.json.gz`;
   const dstPath = join(transcriptOutDir, outName);

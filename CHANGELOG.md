@@ -12,6 +12,24 @@
 
 ---
 
+## v2.7.6 · 2026-12-16 · 工程重构阶段三收官：CSS 瘦身 20 KB、渲染热路径零 JSON 分配与全仓 0 innerHTML 合规 ✨⚡
+
+- **CSS 样式表直减 `20.23 KiB`（`-4.42%`）**：清理 14 个遗留废弃类；`scripts/optimize-css.cjs` 新增层叠安全非相邻同体规则合并、规范属性族分桶与等权重 `:is()` 前缀因式分解，通过 esbuild 严格解析 0 警告
+- **清零高频渲染路径 `JSON.stringify`**：`glass.ts`、`cet6-workspace-view.js`、`ui.js`（`StudyView.props` / 笔记审计）与 `lookup-session.js` 改用零分配原始值签名与字段直比；官方套卷水合改用原生 `structuredClone`
+- **17 维全仓复评最后 3 项收口**：清零全仓最后 1 处 `ResultCard.ts` `.innerHTML =` 赋值（改用 `replaceChildren()` 并加自动化防回流门禁，100% Obsidian 安全审核合规）；消除 320px 窄栏查词卡音标折行行首孤儿中点「·」；补齐本地预览台设置开关全联动
+
+## v2.7.5 · 2026-12-16 · 工程架构重构阶段二：三大巨石文件拆解与全仓 100% 严格空安全校验 🏗️🛡️
+
+- **三大巨石文件零损模块化拆解**：`src/ui.js`（4,022 行）拆分为 `ui.js`、`lookup-session.js`、`selection-popup.js`、`vocab-import.js`；`src/cet6-catalog.js`（4,229 行）拆出 `cet6-props.js` 与 `cet6-workspace-view.js`；`src/main.js`（3,068 行）拆出 `word-wise-engine.js`，全仓清零 3,000+ 行巨石文件
+- **核心 JS 100% `strictNullChecks: true`**：`tsconfig.core-strict.json` 覆盖率由 `3 / 18` 跃升至 `24 / 24`（配合 TS UI 实现全仓 100% 严格空安全 0 错误），加固 Canvas 2D、FileList、视图销毁与文档偏移合并等多处真实空值边界
+- **架构防回流门禁**：新增阶段二模块化与委托原型回归测试（`106 / 106 PASS`），持续锁定拆解模块体积与功能完整性
+
+## v2.7.4 · 2026-12-16 · 冷启动主脚本瘦身 143 KB：历史日志、可数性规则库与真题校准表全量按需外置 ⚡📦
+
+- **冷启动同步包体直减 `142.92 KiB`（`-9.40%`）**：`dist/ciyu-study/main.js` 由 `1,520.9 KiB` 压降至 `1,378.0 KiB`，内联 `CIYU_CHANGELOG` 常驻精简至最近 6 个版本，构建时自动同步 `CHANGELOG.md` 供按需异步展开完整历史
+- **名词可数性规则库按需外置**：111 组双性词、75 组纯不可数词与 90 组精确复数表迁移至 `dictionaries/countability-rules.json.gz`（`15.9 KiB`），首次分析名词可数性时通过 Web Streams 零 Node 离线解压注入
+- **四六级范文与错卷校准表按需外置**：5 张长文校准表迁移至 `transcripts/cet-overrides.json.gz`（`16.9 KiB`），仅在下载、解析或校准在线真题时懒加载；插件内「一键自动更新」自动补齐缺失外置数据文件，老用户热升级零断层
+
 ## v2.7.3 · 2026-12-16 · 全站 UI 视觉像素级四连精修：窄侧栏确认条、悬停速览卡、词源深色对比与星图纯实色降级 ✨🎨
 
 - **窄侧栏内联确认条优雅折行**：`views-core.css` 为 `.ciyu-confirm-bar` 补齐 `flex-wrap: wrap`、`.ciyu-confirm-bar-text` 弹性行高、`.ciyu-confirm-bar-actions` 6px 按钮间距与深色边框适配

@@ -154,7 +154,7 @@ function ciyuZipCreate(entries) {
     const raw = ciyuToUint8Array(entry.data);
     const crc = ciyuCrc32(raw);
     const shouldDeflate = Boolean(zlib && !entry.store && raw.length > 64);
-    const body = shouldDeflate ? ciyuToUint8Array(zlib.deflateRawSync(raw, { level: 6 })) : raw;
+    const body = shouldDeflate && zlib ? ciyuToUint8Array(zlib.deflateRawSync(raw, { level: 6 })) : raw;
     const method = shouldDeflate ? 8 : 0;
 
     const localHeader = new Uint8Array(30);
@@ -653,6 +653,16 @@ function drawRoundedRect(ctx, x, y, w, h, r) {
   ctx.closePath();
 }
 
+/**
+ * @param {HTMLCanvasElement} canvas
+ * @returns {CanvasRenderingContext2D}
+ */
+function requireCanvas2d(canvas) {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('当前环境无法创建 2D Canvas 绘图上下文。');
+  return ctx;
+}
+
 function renderA4PdfJpegPages(records, options = {}) {
   if (typeof document === 'undefined') {
     throw new Error('当前环境不支持 Canvas 渲染 PDF 页面。');
@@ -674,22 +684,24 @@ function renderA4PdfJpegPages(records, options = {}) {
   const subtitle = options.subtitle || `${localDay()} · 共 ${records.length} 条 · ${preset.label}`;
 
   const pages = [];
-  /** @type {HTMLCanvasElement | null} */
-  let canvas = null;
-  /** @type {CanvasRenderingContext2D | null} */
-  let ctx = null;
+  /** @type {HTMLCanvasElement} */
+  let canvas = document.createElement('canvas');
+  /** @type {CanvasRenderingContext2D} */
+  let ctx = requireCanvas2d(canvas);
+  let hasPage = false;
   let y = 0;
 
   const newPage = (isFirst) => {
-    if (canvas) {
+    if (hasPage) {
       const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
       const b64 = dataUrl.split(',')[1] || '';
       pages.push({ jpeg: ciyuBase64ToBytes(b64), widthPx: W, heightPx: H, pageW: 595.28, pageH: 841.89 });
+      canvas = document.createElement('canvas');
+      ctx = requireCanvas2d(canvas);
     }
-    canvas = document.createElement('canvas');
+    hasPage = true;
     canvas.width = W;
     canvas.height = H;
-    ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fbfbfd';
     ctx.fillRect(0, 0, W, H);
     y = padTop;
@@ -782,7 +794,7 @@ function renderA4PdfJpegPages(records, options = {}) {
     y += cardH + 16;
   });
 
-  if (canvas) {
+  if (hasPage) {
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
     const b64 = dataUrl.split(',')[1] || '';
     pages.push({ jpeg: ciyuBase64ToBytes(b64), widthPx: W, heightPx: H, pageW: 595.28, pageH: 841.89 });
@@ -815,7 +827,7 @@ function renderPptSlidePngs(records, options = {}) {
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
-    const ctx = c.getContext('2d');
+    const ctx = requireCanvas2d(c);
     const bg = ctx.createLinearGradient(0, 0, W, H);
     bg.addColorStop(0, '#f4f7fc');
     bg.addColorStop(1, '#e8eef9');
@@ -859,7 +871,7 @@ function renderPptSlidePngs(records, options = {}) {
     const c = document.createElement('canvas');
     c.width = W;
     c.height = H;
-    const ctx = c.getContext('2d');
+    const ctx = requireCanvas2d(c);
     ctx.fillStyle = '#f5f7fb';
     ctx.fillRect(0, 0, W, H);
 

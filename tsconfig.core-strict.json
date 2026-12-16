@@ -6,8 +6,6 @@
   "include": [
     "src/core-globals.d.ts",
     "src/core-modules.d.ts",
-    "src/core.js",
-    "src/model.js",
-    "src/dictionaries.js"
+    "src/*.js"
   ]
 }

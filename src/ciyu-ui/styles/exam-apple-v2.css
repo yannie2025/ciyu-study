@@ -1185,8 +1185,7 @@
   background: var(--ciyu-reading-bg);
 }
 
-.ciyu-ui .ciyu-segment-en,
-.ciyu-ui .ciyu-paper-passage {
+.ciyu-ui .ciyu-segment-en {
   line-height: 1.68;
 }
 
@@ -4217,19 +4216,6 @@
   color: var(--ciyu-text-secondary);
 }
 
-.ciyu-ui .ciyu-exam-bank-notice-lead {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 0;
-  flex: 1 1 auto;
-}
-
-.ciyu-ui .ciyu-exam-bank-notice-icon {
-  flex-shrink: 0;
-  color: var(--ciyu-text-tertiary);
-}
-
 .ciyu-ui .ciyu-exam-bank-notice-text {
   margin: 0;
   font-size: var(--ciyu-text-xs);
@@ -4242,26 +4228,6 @@
 
 .ciyu-ui .ciyu-exam-bank-notice-title {
   font-weight: 600;
-  color: var(--ciyu-text-primary);
-}
-
-.ciyu-ui .ciyu-exam-bank-notice-close {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--ciyu-radius-pill);
-  border: 0;
-  background: transparent;
-  color: var(--ciyu-text-tertiary);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--ciyu-motion-fast) var(--ciyu-ease-standard), color var(--ciyu-motion-fast) var(--ciyu-ease-standard);
-}
-
-.ciyu-ui .ciyu-exam-bank-notice-close:hover {
-  background: color-mix(in srgb, var(--ciyu-text-primary) 8%, transparent);
   color: var(--ciyu-text-primary);
 }
 
@@ -4355,20 +4321,6 @@
   overflow: visible;
 }
 
-.ciyu-ui .ciyu-transcript-meta-tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  max-width: 100%;
-  min-width: 0;
-}
-
-.ciyu-ui .ciyu-transcript-meta-tools > * {
-  flex-shrink: 0;
-  max-width: 100%;
-}
-
 /* 4. Section A/B/C 分段副标题：宽栏单行中点分隔，窄栏/台前调度自动换行完整展示时间范围 */
 .ciyu-ui .ciyu-section-tab .ciyu-section-sub {
   display: flex;
@@ -4447,8 +4399,7 @@
 }
 
 .ciyu-ui .ciyu-question-card,
-.ciyu-ui .ciyu-transcript-card,
-.ciyu-ui .ciyu-paper-card {
+.ciyu-ui .ciyu-transcript-card {
   border-radius: var(--ciyu-radius-md);
   border-color: var(--ciyu-border-subtle);
 }

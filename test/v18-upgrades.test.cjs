@@ -243,15 +243,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.3 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.6 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.7.3');
-  assert.equal(pkg.version, '2.7.3');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.7.3');
+  assert.equal(manifest.version, '2.7.6');
+  assert.equal(pkg.version, '2.7.6');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.7.6');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -264,13 +264,13 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.3 and matches manifes
     '2.4.0', '2.4.1', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8', '2.4.9', '2.4.10',
     '2.5.0', '2.5.1', '2.5.2', '2.5.3', '2.5.4', '2.5.5', '2.5.6', '2.5.7', '2.5.8', '2.5.9', '2.5.10',
     '2.6.0', '2.6.1', '2.6.2', '2.6.3', '2.6.4', '2.6.5', '2.6.6', '2.6.7', '2.6.8', '2.6.9', '2.6.10',
-    '2.7.0', '2.7.1', '2.7.2', '2.7.3',
+    '2.7.0', '2.7.1', '2.7.2', '2.7.3', '2.7.4', '2.7.5', '2.7.6',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.7.3');
+  assert.equal(parsed[0].version, '2.7.6');
 
   // Popout cross-realm guard: zero instanceof Node/HTMLElement/Element across entire src/
   const srcDir = path.join(__dirname, '../src');
@@ -999,8 +999,8 @@ test('Daily Ergonomics + 120Hz Smooth Listening Scrubber: 1-4 reorder, Space flo
   assert.equal(d0.settings.autoSpeakOnLookup, false, 'autoSpeakOnLookup must default to false');
   const settingsSpeechSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/settings/settings-appearance-speech.ts'), 'utf8');
   assert.ok(settingsSpeechSrc.includes('查词自动朗读') && settingsSpeechSrc.includes('onAutoSpeakOnLookupChange'), 'SettingsView speech pane must expose autoSpeakOnLookup toggle');
-  const uiSrc = readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
-  assert.ok(uiSrc.includes('autoSpeakOnLookup') && uiSrc.includes('_lastAutoSpokenTerm'), 'LookupSession must auto-speak words once when enabled');
+  const lookupSessionSrc = readFileSync(path.join(__dirname, '../src/lookup-session.js'), 'utf8');
+  assert.ok(lookupSessionSrc.includes('autoSpeakOnLookup') && lookupSessionSrc.includes('_lastAutoSpokenTerm'), 'LookupSession must auto-speak words once when enabled');
 
   // 4. Editor right-click Write-in-Place + SelectionPopover dblclick full/mini toggle
   const mainSrc = readFileSync(path.join(__dirname, '../src/main.js'), 'utf8');
@@ -1140,10 +1140,12 @@ test('Offline Etymology Engine (roots-core.json.gz) & Anti-Hallucination Guards:
   );
 
   // 7. End-to-end cognate quick-collect, atomic batch-collect, FSRS review protection, and zero dead persist/addVocabulary calls
-  const uiSrc = readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
-  assert.equal(uiSrc.includes('addVocabulary('), false, 'src/ui.js must never call nonexistent addVocabulary()');
-  const cet6Src = readFileSync(path.join(__dirname, '../src/cet6-catalog.js'), 'utf8');
-  assert.equal(cet6Src.includes('this.plugin.persist('), false, 'src/cet6-catalog.js must use commit() instead of nonexistent persist()');
+  const uiCombinedSrc = ['ui.js', 'lookup-session.js', 'selection-popup.js', 'vocab-import.js']
+    .map(f => readFileSync(path.join(__dirname, '../src', f), 'utf8')).join('\n');
+  assert.equal(uiCombinedSrc.includes('addVocabulary('), false, 'UI modules must never call nonexistent addVocabulary()');
+  const cet6CombinedSrc = ['cet6-catalog.js', 'cet6-props.js', 'cet6-audio.js', 'cet6-workspace-view.js']
+    .map(f => readFileSync(path.join(__dirname, '../src', f), 'utf8')).join('\n');
+  assert.equal(cet6CombinedSrc.includes('this.plugin.persist('), false, 'CET6 modules must use commit() instead of nonexistent persist()');
 
   const plugin = new runtime.Plugin();
   plugin.app = mockPlugin.app;
@@ -1186,4 +1188,148 @@ test('Offline Etymology Engine (roots-core.json.gz) & Anti-Hallucination Guards:
   salientCard.reviews = [{ at: Date.now(), rating: 'good' }];
   await cbs.onRemoveCognate('salient');
   assert.equal(plugin.cards.some(c => c.term === 'salient'), true, 'Card with FSRS review history must NOT be silently deleted by cognate click');
+});
+
+test('Phase 1 cold-start slimming: countability-rules.json.gz lazy-loads cleanly and main.js drops inline bloat', async () => {
+  const vm = require('node:vm');
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  const gzPath = path.join(distDir, 'dictionaries', 'countability-rules.json.gz');
+  assert.ok(existsSync(gzPath), 'dist/ciyu-study/dictionaries/countability-rules.json.gz must be bundled');
+  const gz = readFileSync(gzPath);
+  const text = await new Response(
+    new Blob([new Uint8Array(gz)]).stream().pipeThrough(new DecompressionStream('gzip'))
+  ).text();
+  const payload = JSON.parse(text);
+  assert.ok(Object.keys(payload.curated || {}).length >= 110, 'countability-rules.json.gz must contain curated cn/un nouns');
+  assert.ok(Object.keys(payload.uncountable || {}).length >= 70, 'countability-rules.json.gz must contain curated uncountable nouns');
+  assert.ok(Object.keys(payload.exactPlurals || {}).length >= 85, 'countability-rules.json.gz must contain exact plural table');
+
+  // Verify CHANGELOG.md is copied to dist and inline CIYU_CHANGELOG stays lean (<= 8 recent versions)
+  assert.ok(existsSync(path.join(distDir, 'CHANGELOG.md')), 'dist/ciyu-study/CHANGELOG.md must be shipped alongside main.js');
+  assert.ok(runtime.CiyuUI.CIYU_CHANGELOG.length >= 1 && runtime.CiyuUI.CIYU_CHANGELOG.length <= 8, 'Inline CIYU_CHANGELOG must stay lean');
+
+  // Verify main.js does not inline old changelog entries or heavy countability tables
+  const mainJs = readFileSync(path.join(distDir, 'main.js'), 'utf8');
+  assert.ok(!mainJs.includes('把「塑料弹跳」请出房间'), 'main.js must not inline historical v1.8.x changelog prose');
+  assert.ok(!mainJs.includes('She has rich experience in teaching.'), 'main.js must not inline CURATED_NOUN_COUNTABILITY prose');
+
+  // Verify lazy hydration in a fresh VM without touching main.js
+  const srcFiles = ['core.js', 'dictionaries.js'];
+  const combined = srcFiles.map(f => readFileSync(path.join(__dirname, '../src', f), 'utf8')).join('\n')
+    + '\nmodule.exports = { CURATED_NOUN_COUNTABILITY, CURATED_UNCOUNTABLE_NOUNS, EXACT_NOUN_PLURALS, ensureNounCountabilityRulesLoaded };';
+  const mod = { exports: {} };
+  const ctx = vm.createContext({
+    module: mod,
+    exports: mod.exports,
+    require,
+    console,
+    URL,
+    Buffer,
+    Blob,
+    Response,
+    DecompressionStream,
+    TextEncoder,
+    TextDecoder,
+    pluginDirectory: p => p.manifest.dir,
+  });
+  vm.runInContext(combined, ctx);
+  assert.equal(Object.keys(mod.exports.CURATED_NOUN_COUNTABILITY).length, 0, 'Fresh cold-start countability table must start empty');
+  const ok = await mod.exports.ensureNounCountabilityRulesLoaded({
+    manifest: { id: 'ciyu-study', dir: distDir },
+    app: {
+      vault: {
+        adapter: {
+          readBinary: async p => readFileSync(p),
+        },
+      },
+    },
+  });
+  assert.equal(ok, true);
+  assert.ok(mod.exports.CURATED_NOUN_COUNTABILITY.experience);
+  assert.ok(mod.exports.CURATED_UNCOUNTABLE_NOUNS.information);
+  assert.equal(mod.exports.EXACT_NOUN_PLURALS.child, 'children');
+});
+
+test('Phase 2 modularity & 100% core strictNullChecks guard: zero monolith regressions and all delegated prototypes intact', () => {
+  const strictCfg = JSON.parse(readFileSync(path.join(__dirname, '../tsconfig.core-strict.json'), 'utf8'));
+  assert.equal(strictCfg.compilerOptions?.strictNullChecks, true, 'tsconfig.core-strict.json must keep strictNullChecks enabled');
+  assert.ok(Array.isArray(strictCfg.include) && strictCfg.include.includes('src/*.js'), 'tsconfig.core-strict.json must cover 100% of src/*.js');
+
+  const splitModules = [
+    'lookup-session.js', 'selection-popup.js', 'vocab-import.js', 'ui.js',
+    'cet6-catalog.js', 'cet6-props.js', 'cet6-audio.js', 'cet6-workspace-view.js',
+    'main.js', 'word-wise-engine.js',
+  ];
+  for (const name of splitModules) {
+    const fp = path.join(__dirname, '../src', name);
+    assert.ok(existsSync(fp), `Split module src/${name} must exist`);
+    const lineCount = readFileSync(fp, 'utf8').split('\n').length;
+    assert.ok(lineCount <= 2500, `src/${name} must stay modular (<= 2500 lines, got ${lineCount})`);
+  }
+
+  // Verify compiled runtime preserves every delegated method on CiyuPlugin & Cet6StudyController
+  for (const m of ['auditActiveNote', 'markWordWiseKnown', 'applyWordWisePostProcess', 'writeInPlaceTranslate', 'mountDesktopAltHoverPeek', 'renderDesktopAltHoverPeek']) {
+    assert.equal(typeof runtime.Plugin.prototype[m], 'function', `CiyuPlugin.prototype.${m} must remain callable`);
+  }
+  for (const m of ['openExamModal', 'examBankProps', 'examWorkspaceProps', 'examWorkspaceCallbacks', 'listeningProps', 'listeningCallbacks', 'mistakesProps', 'mistakesCallbacks', 'safePlayAudio', 'downloadAudioOffline']) {
+    assert.equal(typeof runtime.Cet6StudyController.prototype[m], 'function', `Cet6StudyController.prototype.${m} must remain callable`);
+  }
+});
+
+test('Phase 3 CSS slimming & hot-path zero-JSON.stringify guards', () => {
+  const { transformSync } = require('esbuild');
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  const css = readFileSync(path.join(distDir, 'styles.css'), 'utf8');
+  assert.ok(Buffer.byteLength(css) <= 450_000, `Compiled styles.css must stay slim (<= 450 KB, got ${Buffer.byteLength(css)} B)`);
+  const parsed = transformSync(css, { loader: 'css', minify: false });
+  assert.equal((parsed.warnings || []).length, 0, 'Optimized styles.css must have zero CSS syntax warnings');
+
+  for (const deadCls of [
+    '.ciyu-completion-ring',
+    '.ciyu-hub-exam-pill',
+    '.ciyu-hub-dot',
+    '.ciyu-vocab-filter-pills',
+    '.ciyu-vocab-sort-btn',
+    '.ciyu-exam-bank-notice-close',
+    '.ciyu-exam-bank-notice-lead',
+    '.ciyu-transcript-meta-tools',
+    '.ciyu-paper-card',
+    '.ciyu-paper-passage',
+  ]) {
+    assert.equal(css.includes(deadCls), false, `Dead CSS class ${deadCls} must stay pruned`);
+  }
+
+  for (const hotFile of [
+    'src/ciyu-ui/glass.ts',
+    'src/cet6-workspace-view.js',
+  ]) {
+    const src = readFileSync(path.join(__dirname, '..', hotFile), 'utf8');
+    assert.equal(src.includes('JSON.stringify('), false, `Hot-path file ${hotFile} must avoid JSON.stringify allocations`);
+  }
+  const uiSrc = readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
+  const uiAuditFn = uiSrc.slice(uiSrc.indexOf('ensureActiveNoteAudit()'), uiSrc.indexOf('getViewType()'));
+  const uiPropsFn = uiSrc.slice(uiSrc.indexOf('  props() {'), uiSrc.indexOf('  cardById('));
+  assert.equal(uiAuditFn.includes('JSON.stringify('), false, 'StudyView.ensureActiveNoteAudit must avoid JSON.stringify');
+  assert.equal(uiPropsFn.includes('JSON.stringify('), false, 'StudyView.props must avoid JSON.stringify on every render');
+  const lookupSrc = readFileSync(path.join(__dirname, '../src/lookup-session.js'), 'utf8');
+  const wordMetaFn = lookupSrc.slice(lookupSrc.indexOf('async loadWordMetaFor('), lookupSrc.indexOf('async loadNounCountability('));
+  assert.equal(wordMetaFn.includes('JSON.stringify('), false, 'LookupSession.loadWordMetaFor must avoid JSON.stringify equality checks');
+
+  // Whole-repo security compliance: zero .innerHTML assignments across all src/ files
+  const walkSrc = (dir) => {
+    const out = [];
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walkSrc(full));
+      else if (ent.name.endsWith('.ts') || ent.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  const badInnerHtml = [];
+  for (const fp of walkSrc(path.join(__dirname, '../src'))) {
+    if (fp.endsWith('changelog.ts')) continue;
+    const stripped = readFileSync(fp, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+    if (/\.innerHTML\s*=/.test(stripped)) badInnerHtml.push(path.relative(path.join(__dirname, '../src'), fp));
+  }
+  assert.deepEqual(badInnerHtml, [], `Whole src/ must have zero .innerHTML assignments (found: ${badInnerHtml.join(', ')})`);
 });
