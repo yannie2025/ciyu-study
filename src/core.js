@@ -164,6 +164,19 @@ function clean(value, limit = 20000) {
   return typeof value === 'string' ? value.trim().slice(0, limit) : '';
 }
 
+function formatPhoneticDisplay(raw) {
+  const text = clean(String(raw ?? ''), 120);
+  if (!text) return '';
+  if (/^\/.*\/$/u.test(text)) {
+    const inner = text.replace(/^\/+|\/+$/gu, '').trim();
+    return inner ? `/${inner}/` : '';
+  }
+  if (/^\[.*\]$/u.test(text) || /\/[^/]+\//u.test(text) || /\[[^\]]+\]/u.test(text)) {
+    return text;
+  }
+  return `/${text}/`;
+}
+
 function normalizeStructuredSelection(value, limit = 2000) {
   let text = clean(value, limit).replace(/\r\n?/gu, '\n');
   if (!text) return '';
@@ -1358,9 +1371,10 @@ function markdownEntry(entry, sourceLink = '', heading = 3, options = {}) {
       }
       continue;
     }
-    const text = Array.isArray(value)
-      ? value.map(markdownInline).filter(Boolean).join('；')
-      : markdownInline(value || '');
+    const formattedValue = field === 'pronunciation' ? formatPhoneticDisplay(value || '') : value;
+    const text = Array.isArray(formattedValue)
+      ? formattedValue.map(markdownInline).filter(Boolean).join('；')
+      : markdownInline(formattedValue || '');
     if (text || alwaysShow.has(field)) {
       lines.push(`- **${label}**：${text}`);
     }
@@ -1548,9 +1562,10 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
     if (field === 'term' || field === 'translation') continue;
     const value = entry[field];
     const hasIncoming = value !== undefined;
-    const incomingText = Array.isArray(value)
-      ? value.map(markdownInline).filter(Boolean).join('；')
-      : markdownInline(value || '');
+    const formattedValue = field === 'pronunciation' ? formatPhoneticDisplay(value || '') : value;
+    const incomingText = Array.isArray(formattedValue)
+      ? formattedValue.map(markdownInline).filter(Boolean).join('；')
+      : markdownInline(formattedValue || '');
     if (replaceFields.has(field) && hasIncoming) {
       existingFields.set(label, incomingText);
       continue;
@@ -1728,7 +1743,7 @@ function ankiTsv(cards) {
     const details = [html(card.translation)];
     for (const [field, label] of Object.entries(FIELD_LABELS)) {
       if (field === 'term' || field === 'translation') continue;
-      const value = card[field];
+      const value = field === 'pronunciation' ? formatPhoneticDisplay(card[field]) : card[field];
       if (!value?.length) continue;
       details.push(`<b>${label}</b>：${(Array.isArray(value) ? value : [value]).map(html).join('；')}`);
     }

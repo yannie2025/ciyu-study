@@ -1,5 +1,5 @@
 import { CIYU_VERSION } from '../changelog';
-import { el, applyCssProps, isDomNode, isHtmlElementNode } from '../dom';
+import { el, applyCssProps, isDomNode, isHtmlElementNode, syncPortalAccessibility } from '../dom';
 import { applyGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import {
@@ -229,6 +229,7 @@ export function createCiyuSidebar(
     const hostDoc = root.ownerDocument || document;
     shortcutsTriggerEl = isHtmlElementNode(hostDoc.activeElement) ? hostDoc.activeElement : null;
     const overlay = el('div', 'ciyu-ui ciyu-shortcuts-overlay');
+    syncPortalAccessibility(overlay, root);
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', '词屿快捷键速查');
@@ -510,6 +511,7 @@ export function createCiyuSidebar(
     ];
 
     const overlay = el('div', 'ciyu-ui ciyu-palette-overlay');
+    syncPortalAccessibility(overlay, root);
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', '词屿快捷命令面板');

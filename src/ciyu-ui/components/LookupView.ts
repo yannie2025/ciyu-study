@@ -1,4 +1,4 @@
-import { el, svgEl } from '../dom';
+import { el, formatPhonetic, svgEl } from '../dom';
 import { createIcon } from '../icons';
 import { playTactileTick } from '../tactile';
 import {
@@ -130,6 +130,7 @@ export function createLookupView(
   const clearBtn = el('button', 'ciyu-icon-btn');
   clearBtn.type = 'button';
   clearBtn.title = '清空输入';
+  clearBtn.setAttribute('aria-label', '清空输入');
   clearBtn.appendChild(createIcon('x', 'sm'));
   clearBtn.addEventListener('click', () => {
     input.value = '';
@@ -140,12 +141,14 @@ export function createLookupView(
   const ocrBtn = el('button', 'ciyu-icon-btn ciyu-ocr-trigger-btn');
   ocrBtn.type = 'button';
   ocrBtn.title = '截图识词（也支持 ⌘V 粘贴图片）';
+  ocrBtn.setAttribute('aria-label', '截图识词');
   ocrBtn.appendChild(createIcon('scan-text', 'sm'));
   ocrBtn.addEventListener('click', () => callbacks.onCaptureImageOcr?.());
 
   const submitBtn = el('button', 'ciyu-search-submit');
   submitBtn.type = 'submit';
   submitBtn.title = '查词（Enter）';
+  submitBtn.setAttribute('aria-label', '查词');
   submitBtn.appendChild(createIcon('corner-down-left', 'sm'));
 
   capsule.append(searchIcon, input, clearBtn, ocrBtn, submitBtn);
@@ -211,7 +214,8 @@ export function createLookupView(
     const topLine = el('div', 'ciyu-suggest-top');
     topLine.appendChild(el('span', 'ciyu-suggest-word', item.word));
     if (item.phonetic) {
-      topLine.appendChild(el('span', 'ciyu-suggest-phonetic', `/${item.phonetic}/`));
+      const formattedPh = formatPhonetic(item.phonetic);
+      if (formattedPh) topLine.appendChild(el('span', 'ciyu-suggest-phonetic', formattedPh));
     }
     main.appendChild(topLine);
     if (item.meaningZh) {
@@ -807,7 +811,8 @@ export function createLookupView(
         const topLine = el('div', 'ciyu-reverse-top');
         topLine.appendChild(el('span', 'ciyu-reverse-word', item.word));
         if (item.phonetic) {
-          topLine.appendChild(el('span', 'ciyu-suggest-phonetic', `/${item.phonetic}/`));
+          const formattedPh = formatPhonetic(item.phonetic);
+          if (formattedPh) topLine.appendChild(el('span', 'ciyu-suggest-phonetic', formattedPh));
         }
         if (item.pos) {
           topLine.appendChild(el('span', 'ciyu-reverse-pos', item.pos));
@@ -1449,7 +1454,8 @@ export function createLookupView(
         wotdWordBtn.addEventListener('click', openWotd);
         wotdLead.appendChild(wotdWordBtn);
         if (wotd.phonetic) {
-          wotdLead.appendChild(el('span', 'ciyu-wotd-phonetic', `/${wotd.phonetic}/`));
+          const formattedPh = formatPhonetic(wotd.phonetic);
+          if (formattedPh) wotdLead.appendChild(el('span', 'ciyu-wotd-phonetic', formattedPh));
         }
 
         const wotdTools = el('div', 'ciyu-wotd-tools');
@@ -1603,7 +1609,8 @@ export function createLookupView(
         const heroTop = el('div', 'ciyu-suggest-top');
         heroTop.appendChild(el('strong', 'ciyu-dym-hero-word', top.word));
         if (top.phonetic) {
-          heroTop.appendChild(el('span', 'ciyu-suggest-phonetic', `/${top.phonetic}/`));
+          const formattedPh = formatPhonetic(top.phonetic);
+          if (formattedPh) heroTop.appendChild(el('span', 'ciyu-suggest-phonetic', formattedPh));
         }
         heroLeft.appendChild(heroTop);
         if (top.meaningZh) {

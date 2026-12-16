@@ -1532,6 +1532,13 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   -webkit-backdrop-filter: blur(6px);
 }
 
+.ciyu-ui.ciyu-reduced-transparency.ciyu-shortcuts-overlay,
+.ciyu-ui.ciyu-reduced-transparency.ciyu-palette-overlay {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: rgba(15, 18, 26, 0.56);
+}
+
 .ciyu-ui .ciyu-palette-card {
   width: min(440px, 100%);
   border-radius: var(--ciyu-radius-md);

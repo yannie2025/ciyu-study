@@ -61,6 +61,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
   const idxMoreBtn = el('button', 'ciyu-apple-circle-btn');
   idxMoreBtn.type = 'button';
   idxMoreBtn.title = '索引笔记 · 错题本';
+  idxMoreBtn.setAttribute('aria-label', '更多真题索引操作');
   idxMoreBtn.setAttribute('aria-haspopup', 'menu');
   idxMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
   idxMoreBtn.addEventListener('click', (e) => {

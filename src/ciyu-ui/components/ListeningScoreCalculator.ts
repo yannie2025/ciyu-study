@@ -253,6 +253,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     const closeBtn = el('button', 'ciyu-icon-btn');
     closeBtn.type = 'button';
     closeBtn.title = '收起算分器';
+    closeBtn.setAttribute('aria-label', '收起算分器');
     closeBtn.appendChild(createIcon('x', 'sm'));
     closeBtn.addEventListener('click', () => {
       levelLens.destroy?.();

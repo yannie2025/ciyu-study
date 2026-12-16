@@ -39,6 +39,7 @@ function loadRuntime() {
       parseCustomDictionaryText, decodeWordMetaRecord, Dictionaries, initialData, localDay,
       compactWordWiseGloss, shouldAnnotateWordWise, analyzeEnglishNoteReadability,
       computeVocabMilestone, computeWeeklyInsightReport, findConfusableGroup, verifyMorphemeCoverage, LookupSession,
+      markdownEntry, ankiTsv,
     };
   `)(requireMock, module, { platform: process.platform });
 }
@@ -243,15 +244,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.6 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.7 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.7.6');
-  assert.equal(pkg.version, '2.7.6');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.7.6');
+  assert.equal(manifest.version, '2.7.7');
+  assert.equal(pkg.version, '2.7.7');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.7.7');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -264,13 +265,13 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.6 and matches manifes
     '2.4.0', '2.4.1', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8', '2.4.9', '2.4.10',
     '2.5.0', '2.5.1', '2.5.2', '2.5.3', '2.5.4', '2.5.5', '2.5.6', '2.5.7', '2.5.8', '2.5.9', '2.5.10',
     '2.6.0', '2.6.1', '2.6.2', '2.6.3', '2.6.4', '2.6.5', '2.6.6', '2.6.7', '2.6.8', '2.6.9', '2.6.10',
-    '2.7.0', '2.7.1', '2.7.2', '2.7.3', '2.7.4', '2.7.5', '2.7.6',
+    '2.7.0', '2.7.1', '2.7.2', '2.7.3', '2.7.4', '2.7.5', '2.7.6', '2.7.7',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.7.6');
+  assert.equal(parsed[0].version, '2.7.7');
 
   // Popout cross-realm guard: zero instanceof Node/HTMLElement/Element across entire src/
   const srcDir = path.join(__dirname, '../src');
@@ -1332,4 +1333,104 @@ test('Phase 3 CSS slimming & hot-path zero-JSON.stringify guards', () => {
     if (/\.innerHTML\s*=/.test(stripped)) badInnerHtml.push(path.relative(path.join(__dirname, '../src'), fp));
   }
   assert.deepEqual(badInnerHtml, [], `Whole src/ must have zero .innerHTML assignments (found: ${badInnerHtml.join(', ')})`);
+});
+
+test('Unified phonetic /.../ formatting across UI components, Markdown archive & Anki export', () => {
+  const fmt = runtime.CiyuUI.formatPhonetic;
+  assert.equal(fmt("ә'bændәn"), "/ә'bændәn/");
+  assert.equal(fmt('/rɪˈzɪliəns/'), '/rɪˈzɪliəns/');
+  assert.equal(fmt('//rɪˈzɪliəns//'), '/rɪˈzɪliəns/');
+  assert.equal(fmt('[rɪˈzɪliəns]'), '[rɪˈzɪliəns]');
+  assert.equal(fmt('美 /kəˈrɪə/ 英 /kəˈrɪə/'), '美 /kəˈrɪə/ 英 /kəˈrɪə/');
+  assert.equal(fmt(''), '');
+
+  const md = runtime.markdownEntry({
+    term: 'abandon',
+    pronunciation: "ә'bændәn",
+    partOfSpeech: 'vt.',
+    translation: '放弃',
+  });
+  assert.ok(md.includes("- **音标**：/ә'bændәn/"), `markdownEntry must wrap bare IPA in /.../ (got: ${md})`);
+
+  const mdAlready = runtime.markdownEntry({
+    term: 'resilience',
+    pronunciation: '/rɪˈzɪliəns/',
+    partOfSpeech: 'n.',
+    translation: '韧性',
+  });
+  assert.ok(mdAlready.includes('- **音标**：/rɪˈzɪliəns/') && !mdAlready.includes('//rɪˈzɪliəns//'), 'markdownEntry must not double-slash existing /.../');
+
+  const tsv = runtime.ankiTsv([{ term: 'abandon', pronunciation: "ә'bændәn", translation: '放弃' }]);
+  assert.ok(tsv.includes("<b>音标</b>：/ә&#39;bændәn/"), `ankiTsv must wrap bare IPA in /.../ (got: ${tsv})`);
+
+  for (const rel of [
+    'src/ciyu-ui/components/VocabularyView.ts',
+    'src/ciyu-ui/components/ReviewView.ts',
+    'src/ciyu-ui/components/ArchiveView.ts',
+    'src/ciyu-ui/components/SelectionPopover.ts',
+    'src/ciyu-ui/components/VocabularyQuickImportModal.ts',
+    'src/ciyu-ui/components/ResultCard.ts',
+    'src/ciyu-ui/components/LookupView.ts',
+  ]) {
+    const src = readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    assert.ok(src.includes('formatPhonetic('), `${rel} must format phonetics via unified formatPhonetic()`);
+  }
+  const ipadSrc = readFileSync(path.join(__dirname, '../src/ipad-pencil.js'), 'utf8');
+  assert.ok(ipadSrc.includes('formatPhoneticDisplay(phonetic)'), 'ipad-pencil.js peek card must format phonetics via formatPhoneticDisplay()');
+});
+
+test('v2.7.7 final craft guards: 100% icon-button aria-label, reduced-transparency overlay fallbacks, WebKit backdrop prefix & Popout-safe Scroll-Spy', () => {
+  // 1. Every created .ciyu-icon-btn and .ciyu-apple-circle-btn in src/ciyu-ui/ must declare an accessible aria-label
+  const walkTs = (dir) => {
+    const out = [];
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walkTs(full));
+      else if (ent.name.endsWith('.ts')) out.push(full);
+    }
+    return out;
+  };
+  const missingAria = [];
+  for (const fp of walkTs(path.join(__dirname, '../src/ciyu-ui'))) {
+    const lines = readFileSync(fp, 'utf8').split('\n');
+    lines.forEach((line, idx) => {
+      if (!/el\(\s*'button'/.test(line)) return;
+      const callSig = lines.slice(idx, Math.min(lines.length, idx + 5)).join('\n');
+      const closeIdx = callSig.indexOf(');');
+      const head = closeIdx >= 0 ? callSig.slice(0, closeIdx) : callSig;
+      if (!head.includes('ciyu-icon-btn') && !head.includes('ciyu-apple-circle-btn')) return;
+      const win = lines.slice(idx, Math.min(lines.length, idx + 14)).join('\n');
+      if (!win.includes('aria-label') && !win.includes('ariaLabel')) {
+        missingAria.push(`${path.relative(path.join(__dirname, '..'), fp)}:${idx + 1}`);
+      }
+    });
+  }
+  assert.deepEqual(missingAria, [], `All icon-only buttons must set aria-label (missing: ${missingAria.join(', ')})`);
+
+  // 2. Compiled styles.css must include reduced-transparency solid fallbacks for all 7 overlays and WebKit backdrop prefix in base.css
+  const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
+  for (const selectorPart of [
+    '.ciyu-reduced-transparency .ciyu-cn-popover',
+    '.ciyu-reduced-transparency .ciyu-rings-modal-card',
+    '.ciyu-reduced-transparency.ciyu-shortcuts-overlay',
+    '.ciyu-reduced-transparency.ciyu-palette-overlay',
+    '.ciyu-reduced-transparency.ciyu-pencil-peek',
+    '.ciyu-reduced-transparency.ciyu-range-action-bar',
+    '.ciyu-reduced-transparency.ciyu-ipad-dock-bar',
+    '.ciyu-paper-jumper[data-fade-right=true]',
+    '.ciyu-paper-jumper[data-fade-left=true]',
+  ]) {
+    assert.ok(css.includes(selectorPart), `Compiled styles.css must include "${selectorPart}"`);
+  }
+  const baseCss = readFileSync(path.join(__dirname, '../src/ciyu-ui/styles/base.css'), 'utf8');
+  assert.ok(
+    baseCss.includes('-webkit-backdrop-filter: blur(0.6px) saturate(185%) contrast(1.04) brightness(1.02);'),
+    'base.css liquid lens drag rule must include -webkit-backdrop-filter for Safari/WKWebView'
+  );
+
+  // 3. Exam paper header Scroll-Spy & dynamic jumper fade must use Popout-safe targetWin rAF + cleanup
+  const headerSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/exam/exam-paper-header.ts'), 'utf8');
+  assert.ok(headerSrc.includes('const targetWin = doc.defaultView || window;'), 'exam-paper-header must resolve Popout-safe targetWin');
+  assert.ok(headerSrc.includes('targetWin.cancelAnimationFrame(spyRaf);'), 'exam-paper-header must cancel spyRaf on targetWin');
+  assert.ok(headerSrc.includes('targetWin.cancelAnimationFrame(fadeRaf);'), 'exam-paper-header must cancel fadeRaf on targetWin');
 });

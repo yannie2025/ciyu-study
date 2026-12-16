@@ -99,6 +99,7 @@ export function createExamBankView(
   const searchClearBtn = el('button', 'ciyu-icon-btn');
   searchClearBtn.type = 'button';
   searchClearBtn.title = '清空搜索';
+  searchClearBtn.setAttribute('aria-label', '清空搜索');
   searchClearBtn.hidden = true;
   searchClearBtn.appendChild(createIcon('x', 'sm'));
   searchCapsule.append(searchIconEl, searchInput, searchClearBtn);
@@ -252,6 +253,7 @@ export function createExamBankView(
     );
     moreBtn.type = 'button';
     moreBtn.title = '批量选择 · 离线听力 · 导入与目录管理';
+    moreBtn.setAttribute('aria-label', '真题库更多操作');
     moreBtn.setAttribute('aria-haspopup', 'menu');
     moreBtn.appendChild(createIcon('sliders', 'sm'));
     moreBtn.addEventListener('click', (e) => {
@@ -424,6 +426,7 @@ export function createExamBankView(
     );
     searchToggleBtn.type = 'button';
     searchToggleBtn.title = '按年份、文章首句或主题搜索真题（如 accent / 自强自立）';
+    searchToggleBtn.setAttribute('aria-label', '搜索历年真题');
     searchToggleBtn.setAttribute('aria-pressed', String(searchExpanded || Boolean(searchQuery.trim())));
     searchToggleBtn.appendChild(createIcon('search', 'sm'));
     searchToggleBtn.addEventListener('click', () => {
@@ -556,6 +559,7 @@ export function createExamBankView(
       const dismiss = el('button', 'ciyu-icon-btn');
       dismiss.type = 'button';
       dismiss.title = '关闭提示';
+      dismiss.setAttribute('aria-label', '关闭提示');
       dismiss.appendChild(createIcon('x', 'sm'));
       dismiss.addEventListener('click', () => callbacks.onDismissDuplicateNotice?.());
 
@@ -590,6 +594,7 @@ export function createExamBankView(
       const closeDel = el('button', 'ciyu-icon-btn');
       closeDel.type = 'button';
       closeDel.title = '关闭删除提示';
+      closeDel.setAttribute('aria-label', '关闭删除提示');
       closeDel.appendChild(createIcon('x', 'sm'));
       closeDel.addEventListener('click', () => callbacks.onDismissDeleteNotice?.());
       btns.appendChild(closeDel);

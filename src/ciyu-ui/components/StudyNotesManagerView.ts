@@ -66,6 +66,7 @@ export function createStudyNotesManagerView(
     const moreBtn = el('button', 'ciyu-apple-circle-btn');
     moreBtn.type = 'button';
     moreBtn.title = '更多笔记操作（撤销 · 回收站）';
+    moreBtn.setAttribute('aria-label', '更多笔记操作');
     moreBtn.setAttribute('aria-haspopup', 'menu');
     moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
     moreBtn.addEventListener('click', (e) => {

@@ -1,4 +1,4 @@
-import { appendClozeSentence, appendHighlightedText, applyCssProps, el } from '../dom';
+import { appendClozeSentence, appendHighlightedText, applyCssProps, el, formatPhonetic } from '../dom';
 import { parseCountabilityLine } from './CountabilityPopover';
 import { speechButton, updateSpeechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
@@ -849,7 +849,8 @@ export function createReviewView(
         meta.appendChild(el('span', 'ciyu-pos-tag', cardData.partOfSpeech));
       }
       if (cardData.phonetic) {
-        meta.appendChild(el('span', 'ciyu-phonetic', cardData.phonetic));
+        const formattedPh = formatPhonetic(cardData.phonetic);
+        if (formattedPh) meta.appendChild(el('span', 'ciyu-phonetic', formattedPh));
       }
 
       const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));
@@ -1144,7 +1145,8 @@ export function createReviewView(
         const wordRow = el('div', 'ciyu-word-header');
         wordRow.appendChild(el('strong', 'ciyu-vocab-word', cardData.word));
         if (cardData.phonetic) {
-          wordRow.appendChild(el('span', 'ciyu-phonetic', cardData.phonetic));
+          const formattedPh = formatPhonetic(cardData.phonetic);
+          if (formattedPh) wordRow.appendChild(el('span', 'ciyu-phonetic', formattedPh));
         }
         if (props.mode !== 'spell') {
           const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));

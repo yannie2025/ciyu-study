@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, syncPortalAccessibility } from '../dom';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
@@ -398,6 +398,12 @@ export function createCountabilityPopover(
   });
 
   const targetDoc = resolveTargetDocument();
+  syncPortalAccessibility(
+    backdrop,
+    typeof targetDoc.querySelector === 'function'
+      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
+      : null
+  );
   const lastTriggerEl = targetDoc.activeElement as HTMLElement | null;
   let hasInitialFocused = false;
   const onKeyDown = (e: KeyboardEvent) => {

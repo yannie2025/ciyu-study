@@ -12,6 +12,12 @@
 
 ---
 
+## v2.7.7 · 2026-12-16 · 全站音标统一 /.../ 规范显示与最后 5 项微工艺收口（17 维 9.90/10）✨♿
+
+- **全站音标统一 `/.../` 斜杠规范**：新增全局 `formatPhonetic()` / `formatPhoneticDisplay()`，查词结果卡、生词本、复习卡片正反面、归档列表、划词浮窗、快速收词、iPad Apple Pencil 速览卡、Markdown 归档、Anki TSV 与 DOCX/PDF/PPTX 导出全面统一展示 `/ipa/`（自动保留已有 `[ipa]` 与英/美双音标，不叠加双斜杠）
+- **7 处毛玻璃浮层补齐「降低透明度」实色降级 & Safari `-webkit-backdrop-filter`**：新增 `syncPortalAccessibility()` 与 iPad 浮层无障碍属性同步，可数性情景卡、听力三环曜石卡、快捷键速查遮罩、⌘K 命令面板及 iPad 三款悬浮条在开启「降低透明度」时自动切纯实色零模糊；同步补齐 `base.css` 拖拽透镜折射 `-webkit-backdrop-filter` 前缀
+- **全站纯图标按钮 100% 读屏 `aria-label` 与动态卷首目录渐隐**：补齐全部 20 处遗留图标按钮的 `aria-label` 并加入自动化防回流门禁；卷首目录改用滚动位置感知的左右双向动态边缘渐隐（滑至末项「参考答案」自动取消右端遮罩），并将 Scroll-Spy 升级为 Popout 独立窗口安全的 `targetWin.requestAnimationFrame / cancelAnimationFrame` 完整回收
+
 ## v2.7.6 · 2026-12-16 · 工程重构阶段三收官：CSS 瘦身 20 KB、渲染热路径零 JSON 分配与全仓 0 innerHTML 合规 ✨⚡
 
 - **CSS 样式表直减 `20.23 KiB`（`-4.42%`）**：清理 14 个遗留废弃类；`scripts/optimize-css.cjs` 新增层叠安全非相邻同体规则合并、规范属性族分桶与等权重 `:is()` 前缀因式分解，通过 esbuild 严格解析 0 警告

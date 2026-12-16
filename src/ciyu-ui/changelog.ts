@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.7.6';
+export const CIYU_VERSION = '2.7.7';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,16 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期 6 个核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~120 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.7.7',
+    date: '2026-12-16',
+    title: '全站音标统一 /.../ 规范显示与最后 5 项微工艺收口（17 维 9.90/10）✨♿',
+    highlights: [
+      '【全站音标统一 /.../ 斜杠规范】新增全局 formatPhonetic / formatPhoneticDisplay 格式化器，查词卡、生词本、复习卡片正反面、归档、划词浮窗、快速收词、iPad Apple Pencil 速览卡、Markdown 归档、Anki TSV 与 DOCX/PDF/PPTX 导出全面统一规范为 /ipa/（保留已有 [ipa] 与英/美双音标，不重复叠加双斜杠）',
+      '【全部 7 处浮层降低透明度降级 + Safari 前缀】新增 syncPortalAccessibility() 与 iPad 浮层无障碍同步，可数性弹层、听力三环曜石卡、快捷键速查、⌘K 命令面板及 iPad 三款悬浮条全面支持「降低透明度」纯实色零模糊降级；补齐 base.css 透镜折射 -webkit-backdrop-filter 前缀',
+      '【全站图标按钮 100% 读屏可达 & 动态卷首目录渐隐】补齐全部 20 处遗留纯图标按钮 aria-label 并接入自动化防回流门禁；卷首目录横滑改用滚动位置感知的左右双向动态渐隐（滑至末项「参考答案」自动清晰无遮罩），同时升级 Scroll-Spy 为 Popout 独立窗口安全的 rAF 回收',
+    ],
+  },
   {
     version: '2.7.6',
     date: '2026-12-16',
@@ -62,14 +72,6 @@ export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
     title: '全屏星图 4 处层级令牌收编进 tokens.css 统一阶梯与 CI 守护 🌌📐',
     highlights: [
       '【零高段裸 z-index】tokens.css 新增 --ciyu-z-og-pill / dock / inspector / drawer 语义阶梯，收编全屏星图全部 4 处裸写 z-index 并加入自动化回归门禁',
-    ],
-  },
-  {
-    version: '2.7.1',
-    date: '2026-12-16',
-    title: '划词浮窗 SelectionPopup 帧调度 rAF 句柄全量回收 🫧⚡',
-    highlights: [
-      '【零幽灵帧重排】SelectionPopup 将 observeHostSize() 与切微浮条的帧调度统一收口为实例级 placeRafId，重建或秒按 Esc 关闭时规范 cancelAnimationFrame',
     ],
   },
 ];

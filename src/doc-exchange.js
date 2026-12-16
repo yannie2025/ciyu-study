@@ -432,6 +432,22 @@ function buildPdfFromJpegPages(pages) {
 }
 
 // ---------- 纯 JS Word (.docx) 生成器 ----------
+/**
+ * @param {unknown} raw
+ * @returns {string}
+ */
+function docFormatPhonetic(raw) {
+  if (typeof formatPhoneticDisplay === 'function') return formatPhoneticDisplay(raw);
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (/^\/.*\/$/u.test(text)) {
+    const inner = text.replace(/^\/+|\/+$/gu, '').trim();
+    return inner ? `/${inner}/` : '';
+  }
+  if (/^\[.*\]$/u.test(text) || /\/[^/]+\//u.test(text) || /\[[^\]]+\]/u.test(text)) return text;
+  return `/${text}/`;
+}
+
 function buildStudyDocx(records, options = {}) {
   const typo = normalizeStudyTypography(options.typography);
   const preset = STUDY_TYPOGRAPHY_PRESETS[typo.preset];
@@ -487,7 +503,8 @@ function buildStudyDocx(records, options = {}) {
     const headRuns = [
       run(`${idx + 1}. ${rec.term}`, { bold: true, size: termHalfPt, color: '111827' }),
     ];
-    if (rec.phonetic) headRuns.push(run(`  ${rec.phonetic}`, { size: metaHalfPt, color: '6B7280' }));
+    const displayPh = docFormatPhonetic(rec.phonetic);
+    if (displayPh) headRuns.push(run(`  ${displayPh}`, { size: metaHalfPt, color: '6B7280' }));
     if (rec.partOfSpeech) headRuns.push(run(`  [${rec.partOfSpeech}]`, { bold: true, size: metaHalfPt, color: '2563EB' }));
     bodyParts.push(para(headRuns.join(''), { before: 140, after: 40 }));
 
@@ -756,11 +773,12 @@ function renderA4PdfJpegPages(records, options = {}) {
     ctx.fillText(headText, padX + 22, cy);
     let hx = padX + 22 + ctx.measureText(headText).width + 14;
 
-    if (rec.phonetic) {
+    const pdfPh = docFormatPhonetic(rec.phonetic);
+    if (pdfPh) {
       ctx.fillStyle = '#6b7280';
       ctx.font = `400 ${metaPx}px ${preset.bodyFont}`;
-      ctx.fillText(rec.phonetic, hx, cy);
-      hx += ctx.measureText(rec.phonetic).width + 12;
+      ctx.fillText(pdfPh, hx, cy);
+      hx += ctx.measureText(pdfPh).width + 12;
     }
     if (rec.partOfSpeech) {
       ctx.fillStyle = '#2563eb';
@@ -913,7 +931,7 @@ function renderPptSlidePngs(records, options = {}) {
       ctx.fillText(rec.term, x + 44, y + 58);
 
       let subY = y + 96;
-      const metaBits = [rec.phonetic, rec.partOfSpeech].filter(Boolean).join('  ');
+      const metaBits = [docFormatPhonetic(rec.phonetic), rec.partOfSpeech].filter(Boolean).join('  ');
       if (metaBits) {
         ctx.fillStyle = '#3b82f6';
         ctx.font = `500 ${metaPx}px ${preset.bodyFont}`;

@@ -18,6 +18,7 @@ export { CIYU_VERSION, CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, parseChangelogMa
 export { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, applyColorTheme, resolveThemeColors } from './themes';
 export { createIcon, createBrandLogo, CIYU_BRAND_ICON_INNER, type IconName } from './icons';
 export { ensureLiquidGlassFilter, applyGlassPreferences } from './glass';
+export { formatPhonetic } from './dom';
 export { applyProMotionToRoot, attachAdaptiveProMotion, getProMotionState, probeDisplayRefreshRate, normalizeDragVelocity, type ProMotionState, type RefreshTier } from './promotion';
 export {
   CIYU_OVERLAY_SELECTOR,

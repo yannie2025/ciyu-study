@@ -198,6 +198,7 @@ export function createSettingsView(
   const searchClearBtn = el('button', 'ciyu-icon-btn');
   searchClearBtn.type = 'button';
   searchClearBtn.title = '清空搜索';
+  searchClearBtn.setAttribute('aria-label', '清空搜索');
   searchClearBtn.appendChild(createIcon('x', 'sm'));
   searchClearBtn.hidden = true;
   searchCapsule.append(searchIcon, searchInput, searchBadge, searchClearBtn);

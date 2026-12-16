@@ -190,6 +190,7 @@ export function buildListeningTopbar(ctx: ListeningHeaderContext): HTMLElement {
   );
   moreBtn.type = 'button';
   moreBtn.title = '全文笔记 · 离线音频 · 算分器 · 整卷';
+  moreBtn.setAttribute('aria-label', '更多精听操作');
   moreBtn.setAttribute('aria-haspopup', 'menu');
   moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
   moreBtn.addEventListener('click', (e) => {

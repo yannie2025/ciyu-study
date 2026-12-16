@@ -200,6 +200,7 @@ declare function detectPlatform(): {
   isLinux: boolean;
 };
 declare function clean(value: unknown, limit?: number): string;
+declare function formatPhoneticDisplay(raw: unknown): string;
 declare function normalizeStructuredSelection(value: unknown, limit?: number): string;
 declare function normalizeAudioClip(raw: any): any;
 declare function entryFields(raw?: any): any;

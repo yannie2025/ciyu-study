@@ -2471,6 +2471,14 @@
     0 12px 32px rgba(0, 0, 0, 0.48);
 }
 
+.ciyu-ui.ciyu-reduced-transparency.ciyu-pencil-peek,
+.ciyu-ui.ciyu-reduced-transparency.ciyu-range-action-bar,
+.ciyu-ui.ciyu-reduced-transparency.ciyu-ipad-dock-bar {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--ciyu-reading-bg-solid);
+}
+
 .ciyu-ui .ciyu-ipad-dock-text {
   font-size: var(--ciyu-text-sm);
   font-weight: 600;

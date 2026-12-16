@@ -1897,6 +1897,12 @@
   color: var(--ciyu-text-primary);
 }
 
+.ciyu-ui.ciyu-reduced-transparency .ciyu-cn-popover {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  background: var(--ciyu-reading-bg-solid);
+}
+
 .ciyu-cn-pop-head {
   display: flex;
   align-items: center;

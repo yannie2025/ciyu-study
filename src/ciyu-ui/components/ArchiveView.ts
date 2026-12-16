@@ -1,4 +1,4 @@
-import { applyCssProps, el, runAsync } from '../dom';
+import { applyCssProps, el, formatPhonetic, runAsync } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { createIcon } from '../icons';
 import { buildRetentionTrendCard } from './RetentionTrendCard';
@@ -227,6 +227,7 @@ export function createArchiveView(
   const searchClearBtn = el('button', 'ciyu-icon-btn');
   searchClearBtn.type = 'button';
   searchClearBtn.title = '清除搜索';
+  searchClearBtn.setAttribute('aria-label', '清除搜索');
   searchClearBtn.appendChild(createIcon('x', 'sm'));
   searchClearBtn.hidden = true;
   searchClearBtn.addEventListener('click', () => {
@@ -763,7 +764,8 @@ export function createArchiveView(
 
           const isMultiWordPhrase = /\s/u.test(entry.term.trim()) && /[A-Za-z]/u.test(entry.term);
           if (entry.phonetic && !isMultiWordPhrase) {
-            titleWrap.appendChild(el('span', 'ciyu-archive-phonetic', entry.phonetic));
+            const formattedPh = formatPhonetic(entry.phonetic);
+            if (formattedPh) titleWrap.appendChild(el('span', 'ciyu-archive-phonetic', formattedPh));
           }
           const cleanPos = formatArchivePos(entry.partOfSpeech, isMultiWordPhrase);
           if (cleanPos) {

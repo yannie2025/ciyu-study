@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, syncPortalAccessibility } from '../dom';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { showCiyuToast } from '../toast';
@@ -258,6 +258,12 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   targetDoc.querySelectorAll('.ciyu-rings-modal-backdrop').forEach((n) => n.remove());
 
   const backdrop = el('div', 'ciyu-ui ciyu-rings-modal-backdrop');
+  syncPortalAccessibility(
+    backdrop,
+    typeof targetDoc.querySelector === 'function'
+      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
+      : null
+  );
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
   backdrop.setAttribute('aria-label', '听力三环精密算分仪');
@@ -286,16 +292,19 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   const replayBtn = el('button', 'ciyu-rm-icon-btn');
   replayBtn.type = 'button';
   replayBtn.title = '重播 Apple 三环动画';
+  replayBtn.setAttribute('aria-label', '重播三环动画');
   replayBtn.appendChild(createIcon('rotate-ccw', 'sm'));
 
   const copyBtn = el('button', 'ciyu-rm-icon-btn');
   copyBtn.type = 'button';
   copyBtn.title = '复制成绩摘要';
+  copyBtn.setAttribute('aria-label', '复制成绩摘要');
   copyBtn.appendChild(createIcon('copy', 'sm'));
 
   const closeBtn = el('button', 'ciyu-rm-icon-btn ciyu-rm-close-btn');
   closeBtn.type = 'button';
   closeBtn.title = '关闭（Esc）';
+  closeBtn.setAttribute('aria-label', '关闭听力三环算分仪');
   closeBtn.appendChild(createIcon('x', 'sm'));
 
   topActions.append(levelSeg, replayBtn, copyBtn, closeBtn);

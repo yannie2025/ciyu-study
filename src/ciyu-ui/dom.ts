@@ -128,6 +128,55 @@ export function isHtmlElementNode(value: unknown): value is HTMLElement {
 }
 
 /**
+ * 统一规范音标展示为 `/ipa/` 格式（保留已有 `[ipa]` 或含多组斜杠的英/美双音标，避免缺失斜杠或出现 `//...//`）
+ */
+export function formatPhonetic(raw?: string | null): string {
+  const text = String(raw ?? '').trim();
+  if (!text) return '';
+  if (/^\/.*\/$/u.test(text)) {
+    const inner = text.replace(/^\/+|\/+$/gu, '').trim();
+    return inner ? `/${inner}/` : '';
+  }
+  if (/^\[.*\]$/u.test(text) || /\/[^/]+\//u.test(text) || /\[[^\]]+\]/u.test(text)) {
+    return text;
+  }
+  return `/${text}/`;
+}
+
+/**
+ * 将宿主 .ciyu-ui 的无障碍状态（降低透明度 / 减弱动态 / 主题）同步到挂载在 document.body 的浮层节点
+ */
+export function syncPortalAccessibility(
+  overlay: HTMLElement,
+  sourceRoot?: HTMLElement | null
+): void {
+  const doc = overlay.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  const host =
+    sourceRoot ||
+    (typeof doc?.querySelector === 'function'
+      ? doc.querySelector<HTMLElement>('.ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
+      : null);
+  if (!host) return;
+  if (
+    host.dataset?.reducedTransparency === 'true' ||
+    host.classList?.contains('ciyu-reduced-transparency')
+  ) {
+    overlay.dataset.reducedTransparency = 'true';
+    overlay.classList.add('ciyu-reduced-transparency');
+  }
+  if (
+    host.dataset?.reducedMotion === 'true' ||
+    host.classList?.contains('ciyu-reduced-motion')
+  ) {
+    overlay.dataset.reducedMotion = 'true';
+    overlay.classList.add('ciyu-reduced-motion');
+  }
+  if (host.dataset?.theme) {
+    overlay.dataset.theme = host.dataset.theme;
+  }
+}
+
+/**
  * 将句子中包含的目标词高亮为 <mark>（纯 DOM 创建，不拼接 HTML 字符串）
  */
 export function appendHighlightedText(

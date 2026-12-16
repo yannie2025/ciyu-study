@@ -100,6 +100,7 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
   const ringsPaperBtn = el('button', 'ciyu-apple-circle-btn');
   ringsPaperBtn.type = 'button';
   ringsPaperBtn.title = '调出 Apple 三环精密听力算分仪';
+  ringsPaperBtn.setAttribute('aria-label', '打开听力三环精密算分仪');
   ringsPaperBtn.appendChild(createIcon('activity-rings', 'sm'));
   ringsPaperBtn.addEventListener('click', () => openPaperRings());
   right.appendChild(ringsPaperBtn);
@@ -145,6 +146,7 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
   const paperMoreBtn = el('button', 'ciyu-apple-circle-btn');
   paperMoreBtn.type = 'button';
   paperMoreBtn.title = '精听 · 错题本 · Markdown 笔记';
+  paperMoreBtn.setAttribute('aria-label', '更多原卷操作');
   paperMoreBtn.setAttribute('aria-haspopup', 'menu');
   paperMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
   paperMoreBtn.addEventListener('click', (e) => {
@@ -291,14 +293,30 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
   tocWrap.appendChild(toc);
   host.appendChild(tocWrap);
 
-  // 滚动联动（Scroll-Spy）：捕获任意可滚动祖先容器的滚动事件，平滑滑移吸顶目录透镜并实时同步右侧伴侣栏到当前正在做的题型与子段落
+  // 滚动联动（Scroll-Spy）+ 窄栏横滑目录双向渐隐提示：使用宿主窗口 rAF（Popout 多窗安全）并完整回收句柄
   let scrollSpyCleanup: (() => void) | null = null;
   const doc = root.ownerDocument;
   if (doc) {
+    const targetWin = doc.defaultView || window;
     let spyIdx = activeTocIdx;
     let spyCarefulIdx = -1;
     let spyRaf = 0;
+    let fadeRaf = 0;
     let lastScroller: HTMLElement | null = null;
+    const syncTocFade = () => {
+      fadeRaf = 0;
+      if (!toc.isConnected) return;
+      const maxScroll = toc.scrollWidth - toc.clientWidth;
+      const overflow = maxScroll > 2;
+      toc.dataset.fadeLeft = overflow && toc.scrollLeft > 2 ? 'true' : 'false';
+      toc.dataset.fadeRight = overflow && toc.scrollLeft < maxScroll - 2 ? 'true' : 'false';
+    };
+    const scheduleTocFade = () => {
+      if (!fadeRaf) fadeRaf = targetWin.requestAnimationFrame(syncTocFade);
+    };
+    toc.addEventListener('scroll', scheduleTocFade, { passive: true });
+    targetWin.addEventListener('resize', scheduleTocFade, { passive: true });
+    scheduleTocFade();
     const syncSpy = () => {
       spyRaf = 0;
       if (!toc.isConnected || isScrollSpyPaused()) return;
@@ -363,12 +381,21 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
       const t = ev.target;
       if (!isHtmlElementNode(t) || !tocWrap.isConnected || !t.contains(tocWrap)) return;
       lastScroller = t;
-      if (!spyRaf) spyRaf = window.requestAnimationFrame(syncSpy);
+      if (!spyRaf) spyRaf = targetWin.requestAnimationFrame(syncSpy);
     };
     doc.addEventListener('scroll', onCaptureScroll, { passive: true, capture: true });
     scrollSpyCleanup = () => {
       doc.removeEventListener('scroll', onCaptureScroll, true);
-      if (spyRaf) cancelAnimationFrame(spyRaf);
+      toc.removeEventListener('scroll', scheduleTocFade);
+      targetWin.removeEventListener('resize', scheduleTocFade);
+      if (spyRaf) {
+        targetWin.cancelAnimationFrame(spyRaf);
+        spyRaf = 0;
+      }
+      if (fadeRaf) {
+        targetWin.cancelAnimationFrame(fadeRaf);
+        fadeRaf = 0;
+      }
     };
   }
 

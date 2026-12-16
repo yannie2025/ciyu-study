@@ -1,4 +1,4 @@
-import { el, applyCssProps, runAsync } from '../dom';
+import { el, applyCssProps, formatPhonetic, runAsync } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import {
   inferCountabilityBadgeFromLines,
@@ -80,6 +80,7 @@ export function createVocabularyView(
   const clearBtn = el('button', 'ciyu-icon-btn');
   clearBtn.type = 'button';
   clearBtn.title = '清除搜索';
+  clearBtn.setAttribute('aria-label', '清除搜索');
   clearBtn.appendChild(createIcon('x', 'sm'));
   clearBtn.hidden = initialProps.searchQuery.length === 0;
   clearBtn.addEventListener('click', () => {
@@ -853,7 +854,8 @@ export function createVocabularyView(
         metaBadges.appendChild(cnTag);
       }
       if (item.phonetic) {
-        metaBadges.appendChild(el('span', 'ciyu-phonetic', item.phonetic));
+        const formattedPh = formatPhonetic(item.phonetic);
+        if (formattedPh) metaBadges.appendChild(el('span', 'ciyu-phonetic', formattedPh));
       }
 
       const tools = el('div', 'ciyu-card-tools');

@@ -428,6 +428,7 @@ export function createMistakeBookView(
     );
     moreBtn.type = 'button';
     moreBtn.title = '状态筛选 · 打开错题索引笔记';
+    moreBtn.setAttribute('aria-label', '错题筛选与笔记操作');
     moreBtn.setAttribute('aria-haspopup', 'menu');
     moreBtn.appendChild(createIcon('more-horizontal', 'sm'));
     moreBtn.addEventListener('click', (e) => {

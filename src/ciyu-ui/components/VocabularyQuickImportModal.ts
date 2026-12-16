@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, formatPhonetic } from '../dom';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
@@ -200,7 +200,8 @@ export function createVocabularyQuickImportModal(
       );
       leftLabel.append(cb, el('strong', 'ciyu-paper-set', item.word));
       if (item.phonetic) {
-        leftLabel.appendChild(el('span', 'ciyu-phonetic', item.phonetic));
+        const formattedPh = formatPhonetic(item.phonetic);
+        if (formattedPh) leftLabel.appendChild(el('span', 'ciyu-phonetic', formattedPh));
       }
       if (item.partOfSpeech) {
         leftLabel.appendChild(el('span', 'ciyu-pos-tag', item.partOfSpeech));

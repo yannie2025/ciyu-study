@@ -1237,11 +1237,24 @@ class IpadPencilController {
     this.renderPeekCard(hit, phonetic, meaning, clientX, clientY);
   }
 
+  applyAccessibilityFlags(node) {
+    const s = this.plugin && this.plugin.settings;
+    if (s && (s.reduceTransparency || s.liquidGlass === false)) {
+      node.classList.add('ciyu-reduced-transparency');
+      node.dataset.reducedTransparency = 'true';
+    }
+    if (s && s.reducedMotion) {
+      node.classList.add('ciyu-reduced-motion');
+      node.dataset.reducedMotion = 'true';
+    }
+  }
+
   renderPeekCard(hit, phonetic, meaning, clientX, clientY) {
     this.hidePeek();
     const card = document.createElement('div');
     card.className = 'ciyu-ui ciyu-pencil-peek';
     if (document.body.classList.contains('theme-dark')) card.dataset.theme = 'dark';
+    this.applyAccessibilityFlags(card);
 
     const head = document.createElement('div');
     head.className = 'ciyu-pencil-peek-head';
@@ -1249,10 +1262,11 @@ class IpadPencilController {
     wordEl.className = 'ciyu-pencil-peek-word';
     wordEl.textContent = hit.word;
     head.appendChild(wordEl);
-    if (phonetic) {
+    const formattedPhonetic = formatPhoneticDisplay(phonetic);
+    if (formattedPhonetic) {
       const phEl = document.createElement('span');
       phEl.className = 'ciyu-pencil-peek-ph';
-      phEl.textContent = phonetic;
+      phEl.textContent = formattedPhonetic;
       head.appendChild(phEl);
     }
 
@@ -1380,6 +1394,7 @@ class IpadPencilController {
     const bar = document.createElement('div');
     bar.className = 'ciyu-ui ciyu-range-action-bar';
     if (document.body.classList.contains('theme-dark')) bar.dataset.theme = 'dark';
+    this.applyAccessibilityFlags(bar);
     bar.addEventListener('pointerdown', ev => ev.stopPropagation());
 
     const lookupBtn = document.createElement('button');
@@ -1781,6 +1796,7 @@ class IpadPencilController {
     const bar = document.createElement('div');
     bar.className = 'ciyu-ui ciyu-ipad-dock-bar';
     if (document.body.classList.contains('theme-dark')) bar.dataset.theme = 'dark';
+    this.applyAccessibilityFlags(bar);
 
     const preview = document.createElement('span');
     preview.className = 'ciyu-ipad-dock-text';

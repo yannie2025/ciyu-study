@@ -1,4 +1,4 @@
-import { appendHighlightedText, applyCssProps, el } from '../dom';
+import { appendHighlightedText, applyCssProps, el, formatPhonetic } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { speechButton, updateSpeechButton } from './LookupTools';
@@ -257,7 +257,8 @@ export function createResultCard(
     const titleWrap = el('div', 'ciyu-inline-peek-title');
     titleWrap.appendChild(el('strong', 'ciyu-inline-peek-word', res.word));
     if (res.phonetic) {
-      titleWrap.appendChild(el('span', 'ciyu-inline-peek-ph', `/${res.phonetic}/`));
+      const formattedPh = formatPhonetic(res.phonetic);
+      if (formattedPh) titleWrap.appendChild(el('span', 'ciyu-inline-peek-ph', formattedPh));
     }
     const acts = el('div', 'ciyu-inline-peek-actions');
     if (callbacks.onSpeakWord) {
@@ -439,9 +440,8 @@ export function createResultCard(
     if (hasPhonetics || showHeaderPos) {
       metaRow = el('div', 'ciyu-phonetic-row');
       const appendPhonetic = (raw: string, prefix = '') => {
-        const cleanPh = raw.trim();
-        if (!cleanPh) return;
-        const formatted = /^[/[]/.test(cleanPh) ? cleanPh : `/${cleanPh}/`;
+        const formatted = formatPhonetic(raw);
+        if (!formatted) return;
         const btn = el('button', 'ciyu-phonetic', prefix ? `${prefix} ${formatted}` : formatted);
         btn.type = 'button';
         btn.title = `点击朗读「${entry.term}」`;

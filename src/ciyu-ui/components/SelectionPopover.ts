@@ -1,4 +1,4 @@
-import { applyCssProps, el } from '../dom';
+import { applyCssProps, el, formatPhonetic } from '../dom';
 import { createIcon } from '../icons';
 import {
   CIYU_UPPER_POPOVER_OVERLAY_SELECTOR,
@@ -281,7 +281,7 @@ export function createSelectionPopover(
     if (topSense?.partOfSpeech) {
       glossRow.appendChild(el('span', 'ciyu-mini-peek-pos', topSense.partOfSpeech));
     }
-    const phoneticText = entry.phonetic || entry.phoneticUs || '';
+    const phoneticText = formatPhonetic(entry.phonetic || entry.phoneticUs || '');
     if (phoneticText) {
       glossRow.appendChild(el('span', 'ciyu-mini-peek-phonetic', phoneticText));
     }
