@@ -71,8 +71,13 @@
   --ciyu-radius-xl: 18px;
   --ciyu-radius-pill: 999px;
 
-  /* ---------- 统一 7 档语义层级阶梯（单一事实源，严格递增、零碰撞） ---------- */
+  /* ---------- 统一语义层级阶梯（单一事实源，严格递增、零碰撞） ---------- */
+  --ciyu-z-og-pill: 18;
+  --ciyu-z-og-header: 20;
   --ciyu-z-sticky: 24;
+  --ciyu-z-og-dock: 25;
+  --ciyu-z-og-inspector: 28;
+  --ciyu-z-og-drawer: 32;
   --ciyu-z-dock: 40;
   --ciyu-z-popover: 1200;
   --ciyu-z-modal: 9998;

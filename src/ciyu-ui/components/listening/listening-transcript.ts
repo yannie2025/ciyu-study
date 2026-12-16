@@ -241,20 +241,29 @@ export function buildTranscriptColumn(
     showBi.type = 'button';
     showBi.addEventListener('click', () => callbacks.onChangeTranscriptMode?.('bilingual'));
 
-    revealActions.append(showEn, showBi);
-    if (blindPeekedIds.size > 0) {
-      const hideAllPeekBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `重新遮蔽已偷看 (${blindPeekedIds.size})`);
-      hideAllPeekBtn.type = 'button';
-      hideAllPeekBtn.addEventListener('click', () => {
-        blindPeekedIds.clear();
-        requestRender();
-      });
-      revealActions.appendChild(hideAllPeekBtn);
-    }
+    const hideAllPeekBtn = el(
+      'button',
+      'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
+      `重新遮蔽已偷看 (${blindPeekedIds.size})`
+    );
+    hideAllPeekBtn.type = 'button';
+    hideAllPeekBtn.hidden = blindPeekedIds.size === 0;
+    const syncCardFns: Array<() => void> = [];
+    const syncHideAllBtn = () => {
+      hideAllPeekBtn.hidden = blindPeekedIds.size === 0;
+      hideAllPeekBtn.textContent = `重新遮蔽已偷看 (${blindPeekedIds.size})`;
+    };
+    hideAllPeekBtn.addEventListener('click', () => {
+      blindPeekedIds.clear();
+      for (const fn of syncCardFns) fn();
+      syncHideAllBtn();
+    });
+
+    revealActions.append(showEn, showBi, hideAllPeekBtn);
     blindBox.appendChild(revealActions);
     transcriptCol.appendChild(blindBox);
 
-    // 盲听单句防剧透临时偷看列表：只揭示点击的这一句，其余句子保持遮罩
+    // 盲听单句防剧透临时偷看列表：原地局部切换单句揭示状态，不触发整页重建与播放器重挂
     if (activeGroup.segments.length > 0) {
       const peekList = el('ul', 'ciyu-blind-peek-list');
       let sentOrdinal = 0;
@@ -265,20 +274,10 @@ export function buildTranscriptColumn(
             : [{ id: seg.id, en: seg.textEn, zh: seg.translationZh, startSec: seg.startSec, endSec: seg.endSec, timeLabel: seg.timeLabel }];
         for (const unit of units) {
           sentOrdinal += 1;
-          const isPeeked = blindPeekedIds.has(unit.id);
           const isLive =
             (tsLevel === 'sentence' && props.activeSentenceId === unit.id) ||
             (tsLevel !== 'sentence' && props.activeSegmentId === seg.id);
-          const li = el(
-            'li',
-            [
-              'ciyu-blind-peek-card',
-              isPeeked ? 'ciyu-blind-peek-card--open' : '',
-              isLive ? 'ciyu-blind-peek-card--live' : '',
-            ]
-              .filter(Boolean)
-              .join(' ')
-          );
+          const li = el('li', 'ciyu-blind-peek-card');
           li.dataset.sentenceId = unit.id;
 
           const rowHead = el('div', 'ciyu-blind-peek-head');
@@ -312,44 +311,60 @@ export function buildTranscriptColumn(
             });
             metaRight.appendChild(playSentBtn);
           }
-          const peekToggleBtn = el(
-            'button',
-            isPeeked ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-            isPeeked ? '遮起本句' : '偷看本句'
-          );
+          const peekToggleBtn = el('button', 'ciyu-mini-btn', '偷看本句');
           peekToggleBtn.type = 'button';
-          peekToggleBtn.setAttribute('aria-expanded', String(isPeeked));
+          const bodySlot = el('div', 'ciyu-blind-peek-slot');
+
+          const syncCard = () => {
+            const isPeeked = blindPeekedIds.has(unit.id);
+            li.className = [
+              'ciyu-blind-peek-card',
+              isPeeked ? 'ciyu-blind-peek-card--open' : '',
+              isLive ? 'ciyu-blind-peek-card--live' : '',
+            ]
+              .filter(Boolean)
+              .join(' ');
+            peekToggleBtn.className = isPeeked ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn';
+            peekToggleBtn.textContent = isPeeked ? '遮起本句' : '偷看本句';
+            peekToggleBtn.setAttribute('aria-expanded', String(isPeeked));
+            bodySlot.replaceChildren();
+            if (isPeeked) {
+              const revealedBody = el('div', 'ciyu-blind-peek-body');
+              revealedBody.appendChild(el('p', 'ciyu-segment-en ciyu-selectable-prose', unit.en));
+              if (unit.zh) {
+                revealedBody.appendChild(el('p', 'ciyu-segment-zh', unit.zh));
+              }
+              bodySlot.appendChild(revealedBody);
+            } else {
+              const maskBtn = el('button', 'ciyu-blind-mask-bar');
+              maskBtn.type = 'button';
+              maskBtn.title = '点击仅展开这一句的中英原文，不剧透后续句子';
+              maskBtn.append(
+                el('span', 'ciyu-blind-mask-lines'),
+                el('span', 'ciyu-blind-mask-tip', '点击偷看这一句（不剧透其他句）')
+              );
+              maskBtn.addEventListener('click', () => {
+                blindPeekedIds.add(unit.id);
+                syncCard();
+                syncHideAllBtn();
+              });
+              bodySlot.appendChild(maskBtn);
+            }
+          };
+
           peekToggleBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
-            if (isPeeked) blindPeekedIds.delete(unit.id);
+            if (blindPeekedIds.has(unit.id)) blindPeekedIds.delete(unit.id);
             else blindPeekedIds.add(unit.id);
-            requestRender();
+            syncCard();
+            syncHideAllBtn();
           });
+
           metaRight.appendChild(peekToggleBtn);
           rowHead.append(metaLeft, metaRight);
-          li.appendChild(rowHead);
-
-          if (isPeeked) {
-            const revealedBody = el('div', 'ciyu-blind-peek-body');
-            revealedBody.appendChild(el('p', 'ciyu-segment-en ciyu-selectable-prose', unit.en));
-            if (unit.zh) {
-              revealedBody.appendChild(el('p', 'ciyu-segment-zh', unit.zh));
-            }
-            li.appendChild(revealedBody);
-          } else {
-            const maskBtn = el('button', 'ciyu-blind-mask-bar');
-            maskBtn.type = 'button';
-            maskBtn.title = '点击仅展开这一句的中英原文，不剧透后续句子';
-            maskBtn.append(
-              el('span', 'ciyu-blind-mask-lines'),
-              el('span', 'ciyu-blind-mask-tip', '点击偷看这一句（不剧透其他句）')
-            );
-            maskBtn.addEventListener('click', () => {
-              blindPeekedIds.add(unit.id);
-              requestRender();
-            });
-            li.appendChild(maskBtn);
-          }
+          li.append(rowHead, bodySlot);
+          syncCard();
+          syncCardFns.push(syncCard);
           peekList.appendChild(li);
         }
       }

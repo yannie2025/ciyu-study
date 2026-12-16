@@ -37,10 +37,11 @@ const easeOutExpo = (t: number): number => {
 };
 const easeOutCubic = (t: number): number => 1 - Math.pow(1 - clamp(t), 3);
 
-function prefersReducedMotion(): boolean {
-  if (typeof window === 'undefined') return false;
-  if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
-  return Boolean(document.querySelector('.ciyu-ui.ciyu-reduced-motion, .ciyu-ui[data-reduced-motion="true"]'));
+function prefersReducedMotion(doc?: Document): boolean {
+  const win = doc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  if (win?.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
+  const target = doc ?? (typeof document !== 'undefined' ? document : null);
+  return Boolean(target?.querySelector('.ciyu-ui.ciyu-reduced-motion, .ciyu-ui[data-reduced-motion="true"]'));
 }
 
 function drawChronometerRings(
@@ -248,6 +249,8 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   const wrongSet = options.wrongSet;
   const uncertainSet = options.uncertainSet ?? new Set<number>();
   const targetDoc = resolveTargetDocument();
+  const targetWin = targetDoc.defaultView ?? window;
+  const lastTriggerEl = targetDoc.activeElement as HTMLElement | null;
 
   // 防止重复叠开多个三环弹层：先通过旧实例的 closeModal 完整注销 keydown 与 rAF，零泄漏
   activeRingsModalClose?.();
@@ -303,7 +306,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
 
   const ringsVisual = el('div', 'ciyu-rm-rings-visual');
   const canvas = el('canvas', 'ciyu-rm-canvas');
-  const dpr = Math.min(window.devicePixelRatio || 2, 3);
+  const dpr = Math.min(targetWin.devicePixelRatio || 2, 3);
   const logicalSize = 360;
   canvas.width = Math.round(logicalSize * dpr);
   canvas.height = Math.round(logicalSize * dpr);
@@ -339,7 +342,12 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   card.append(topBar, split, foot);
   targetDoc.body.appendChild(backdrop);
 
-  // 动画状态
+  // 动画状态与光柱复用缓存
+  let builtBarsLevel: ListeningExamLevel | null = null;
+  const barBtnMap = new Map<
+    number,
+    { btn: HTMLButtonElement; secCode: string; weight: number; isDouble: boolean; hasGap: boolean }
+  >();
   let rafId = 0;
   let closed = false;
   let curC = 0;
@@ -414,7 +422,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
       secLinesEl.appendChild(row);
     }
 
-    // 25 根交互加权声谱柱（支持点击直接切换某题对/错，实时重扫三环！）
+    // 25 根交互加权声谱柱：仅在首次渲染、切换四/六级或重播入场波浪时重建；点击单根光柱原地更新状态，保留键盘焦点
     const blueprint = getListeningBlueprint(level);
     const secStartNums = new Set<number>();
     for (let si = 1; si < blueprint.length; si++) {
@@ -422,48 +430,57 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
       if (firstNum !== undefined) secStartNums.add(firstNum);
     }
 
-    barRow.replaceChildren();
-    let idx = 0;
-    for (const sec of blueprint) {
-      const isDouble = sec.weight >= 14;
-      for (const grp of sec.groups) {
-        for (const num of grp.numbers) {
-          const isWrong = wrongSet.has(num);
-          const isUncertain = !isWrong && uncertainSet.has(num);
-          const btn = el(
-            'button',
-            [
-              'ciyu-rm-wbar',
-              isDouble ? 'is-2x' : 'is-1x',
-              secStartNums.has(num) ? 'has-gap' : '',
-              isWrong ? 'is-wrong' : isUncertain ? 'is-uncertain' : 'is-ok',
-              animateWave ? 'is-wave-in' : '',
-            ]
-              .filter(Boolean)
-              .join(' ')
-          );
-          btn.type = 'button';
-          if (animateWave) {
-            btn.style.setProperty('--ciyu-bar-delay', `${idx * 22}ms`);
+    const needRebuildBars = animateWave || builtBarsLevel !== level || barBtnMap.size === 0;
+    if (needRebuildBars) {
+      builtBarsLevel = level;
+      barBtnMap.clear();
+      barRow.replaceChildren();
+      let idx = 0;
+      for (const sec of blueprint) {
+        const isDouble = sec.weight >= 14;
+        for (const grp of sec.groups) {
+          for (const num of grp.numbers) {
+            const btn = el('button', 'ciyu-rm-wbar');
+            btn.type = 'button';
+            if (animateWave) {
+              btn.style.setProperty('--ciyu-bar-delay', `${idx * 22}ms`);
+            }
+            const numLbl = el('span', 'ciyu-rm-wbar-num', String(num));
+            const barSlot = el('span', 'ciyu-rm-wbar-bar');
+            barSlot.appendChild(el('i'));
+            btn.append(numLbl, barSlot);
+            const meta = { btn, secCode: sec.code, weight: sec.weight, isDouble, hasGap: secStartNums.has(num) };
+            barBtnMap.set(num, meta);
+            btn.addEventListener('click', () => {
+              if (wrongSet.has(num)) wrongSet.delete(num);
+              else wrongSet.add(num);
+              options.onChange?.(level);
+              renderStaticParts(false);
+              animateRings({ fromZero: false });
+            });
+            barRow.appendChild(btn);
+            idx += 1;
           }
-          const stateText = isWrong ? '已标错（点击恢复正确）' : isUncertain ? '拿不准预警（点击标错）' : '正确（点击标错）';
-          btn.title = `第 ${num} 题 · Section ${sec.code}（${sec.weight.toFixed(1)} 分）· ${stateText}`;
-          btn.setAttribute('aria-label', btn.title);
-          const numLbl = el('span', 'ciyu-rm-wbar-num', String(num));
-          const barSlot = el('span', 'ciyu-rm-wbar-bar');
-          barSlot.appendChild(el('i'));
-          btn.append(numLbl, barSlot);
-          btn.addEventListener('click', () => {
-            if (wrongSet.has(num)) wrongSet.delete(num);
-            else wrongSet.add(num);
-            options.onChange?.(level);
-            renderStaticParts(false);
-            animateRings({ fromZero: false });
-          });
-          barRow.appendChild(btn);
-          idx += 1;
         }
       }
+    }
+
+    for (const [num, meta] of barBtnMap.entries()) {
+      const isWrong = wrongSet.has(num);
+      const isUncertain = !isWrong && uncertainSet.has(num);
+      meta.btn.className = [
+        'ciyu-rm-wbar',
+        meta.isDouble ? 'is-2x' : 'is-1x',
+        meta.hasGap ? 'has-gap' : '',
+        isWrong ? 'is-wrong' : isUncertain ? 'is-uncertain' : 'is-ok',
+        animateWave ? 'is-wave-in' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const stateText = isWrong ? '已标错（点击恢复正确）' : isUncertain ? '拿不准预警（点击标错）' : '正确（点击标错）';
+      meta.btn.title = `第 ${num} 题 · Section ${meta.secCode}（${meta.weight.toFixed(1)} 分）· ${stateText}`;
+      meta.btn.setAttribute('aria-label', meta.btn.title);
+      meta.btn.setAttribute('aria-pressed', String(isWrong));
     }
 
     // 底部汇总元信息
@@ -499,13 +516,15 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   }
 
   function animateRings(opts: { fromZero: boolean }): void {
+    const raf = targetWin.requestAnimationFrame?.bind(targetWin) ?? window.requestAnimationFrame.bind(window);
+    const caf = targetWin.cancelAnimationFrame?.bind(targetWin) ?? window.cancelAnimationFrame.bind(window);
     if (rafId) {
-      window.cancelAnimationFrame(rafId);
+      caf(rafId);
       rafId = 0;
     }
     const { tC, tA, tB, tScore, tPct } = getTargets();
 
-    if (prefersReducedMotion()) {
+    if (prefersReducedMotion(targetDoc)) {
       curC = tC;
       curA = tA;
       curB = tB;
@@ -528,7 +547,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
       gradePill.classList.remove('is-revealed');
     }
 
-    const t0 = performance.now();
+    const t0 = (targetWin.performance ?? performance).now();
     const dur = opts.fromZero ? 1120 : 620;
     const delayC = opts.fromZero ? 90 : 0;
     const delayA = opts.fromZero ? 190 : 40;
@@ -559,7 +578,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
       }
 
       if (elapsed < totalMs) {
-        rafId = window.requestAnimationFrame(tick);
+        rafId = raf(tick);
       } else {
         curC = tC;
         curA = tA;
@@ -574,7 +593,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
       }
     };
 
-    rafId = window.requestAnimationFrame(tick);
+    rafId = raf(tick);
   }
 
   function closeModal(): void {
@@ -582,15 +601,20 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
     closed = true;
     if (activeRingsModalClose === closeModal) activeRingsModalClose = null;
     if (rafId) {
-      window.cancelAnimationFrame(rafId);
+      const caf = targetWin.cancelAnimationFrame?.bind(targetWin) ?? window.cancelAnimationFrame.bind(window);
+      caf(rafId);
       rafId = 0;
     }
     targetDoc.removeEventListener('keydown', onKeyDown, true);
     backdrop.classList.remove('is-open');
     backdrop.classList.add('is-closing');
-    window.setTimeout(() => {
+    const setT = targetWin.setTimeout?.bind(targetWin) ?? window.setTimeout.bind(window);
+    setT(() => {
       backdrop.remove();
     }, 220);
+    if (lastTriggerEl?.isConnected) {
+      lastTriggerEl.focus();
+    }
     options.onClose?.();
   }
   activeRingsModalClose = closeModal;
@@ -599,6 +623,31 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
     if (e.key === 'Escape') {
       consumeEscapeEvent(e);
       closeModal();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = Array.from(
+        card.querySelectorAll<HTMLElement>('button, [tabindex]')
+      ).filter(
+        (node) =>
+          !(node as HTMLButtonElement).disabled &&
+          node.getAttribute('tabindex') !== '-1' &&
+          !node.closest('[hidden]')
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = targetDoc.activeElement;
+      if (!card.contains(activeEl)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && activeEl === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && activeEl === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   };
   targetDoc.addEventListener('keydown', onKeyDown, true);
@@ -652,8 +701,12 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   renderStaticParts(true);
   drawChronometerRings(canvas, 0, 0, 0);
 
-  // 触发 Apple Spring 弹入与三环错峰扫圆
-  window.requestAnimationFrame(() => {
+  // 触发 Apple Spring 弹入、自动聚焦关闭按钮与三环错峰扫圆
+  queueMicrotask(() => {
+    if (!closed) closeBtn.focus();
+  });
+  const rafOpen = targetWin.requestAnimationFrame?.bind(targetWin) ?? window.requestAnimationFrame.bind(window);
+  rafOpen(() => {
     if (closed) return;
     backdrop.classList.add('is-open');
     animateRings({ fromZero: true });

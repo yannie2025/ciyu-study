@@ -1,5 +1,5 @@
 import { CIYU_VERSION } from '../changelog';
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, isDomNode, isHtmlElementNode } from '../dom';
 import { applyGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import {
@@ -21,7 +21,7 @@ import { createArchiveView } from './ArchiveView';
 import { createExamBankView } from './ExamBankView';
 import { createExamWorkspaceView } from './ExamWorkspaceView';
 import { createPaperCompanionView } from './PaperCompanionView';
-import { attachLiquidLens } from './LiquidSegmented';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningIntensiveView } from './ListeningIntensiveView';
 import { createLookupView } from './LookupView';
 import { createMistakeBookView } from './MistakeBookView';
@@ -103,8 +103,8 @@ export function createCiyuSidebar(
         sidebarPenTargetInput.readOnly = true;
         try { sidebarPenTargetInput.blur(); } catch (err) { void err; }
       }
-      const ae = document.activeElement;
-      if (ae instanceof HTMLElement && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+      const ae = (root.ownerDocument || document).activeElement;
+      if (isHtmlElementNode(ae) && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
         try { ae.blur(); } catch (err) { void err; }
       }
     }
@@ -209,15 +209,25 @@ export function createCiyuSidebar(
   moreMenuBtn.appendChild(moreStatusDot);
 
   let shortcutsOverlay: HTMLDivElement | null = null;
+  let shortcutsTriggerEl: HTMLElement | null = null;
+  let shortcutsKeyCleanup: (() => void) | null = null;
   const closeShortcutsCheatsheet = () => {
+    shortcutsKeyCleanup?.();
+    shortcutsKeyCleanup = null;
     shortcutsOverlay?.remove();
     shortcutsOverlay = null;
+    if (shortcutsTriggerEl?.isConnected) {
+      try { shortcutsTriggerEl.focus(); } catch { /* ignore */ }
+    }
+    shortcutsTriggerEl = null;
   };
   const openShortcutsCheatsheet = () => {
     if (shortcutsOverlay) {
       closeShortcutsCheatsheet();
       return;
     }
+    const hostDoc = root.ownerDocument || document;
+    shortcutsTriggerEl = isHtmlElementNode(hostDoc.activeElement) ? hostDoc.activeElement : null;
     const overlay = el('div', 'ciyu-ui ciyu-shortcuts-overlay');
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
@@ -251,8 +261,9 @@ export function createCiyuSidebar(
         rows: [
           ['⌥ + 悬停', '桌面端轻量速览当前光标英文词'],
           ['⌥ + 划词', '跳过胶囊，直出释义浮窗（双击顶栏切换微浮条）'],
-          ['Esc', '任意位置立即关闭浮窗或句内微气泡'],
+          ['Esc', '任意位置立即关闭浮窗、弹窗或句内微气泡'],
           ['A / S / R / C', '归档今日 / 生词本 / 朗读 / 复制译文（查词栏 & 浮窗通用）'],
+          ['⌘ ↵ / Ctrl ↵', '词条编辑弹窗一键快捷保存'],
         ],
       },
       {
@@ -295,16 +306,52 @@ export function createCiyuSidebar(
     overlay.addEventListener('click', (e) => {
       if (e.target === overlay) closeShortcutsCheatsheet();
     });
-    const hostDoc = root.ownerDocument || document;
     hostDoc.body.appendChild(overlay);
     shortcutsOverlay = overlay;
+    const onShortcutsKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !shortcutsOverlay) return;
+      const focusables = Array.from(card.querySelectorAll<HTMLElement>('button, a, [tabindex]')).filter(
+        (node) =>
+          !(node as HTMLButtonElement).disabled &&
+          node.getAttribute('tabindex') !== '-1' &&
+          !node.closest('[hidden]')
+      );
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const cur = hostDoc.activeElement;
+      if (!card.contains(cur)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && cur === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && cur === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    hostDoc.addEventListener('keydown', onShortcutsKeyDown, true);
+    shortcutsKeyCleanup = () => {
+      hostDoc.removeEventListener('keydown', onShortcutsKeyDown, true);
+    };
+    queueMicrotask(() => {
+      if (shortcutsOverlay === overlay && closeBtn.isConnected) {
+        try { closeBtn.focus(); } catch { /* ignore */ }
+      }
+    });
   };
 
   // 全站 Apple Spotlight 风格「微命令面板」（⌘K / Ctrl+K 秒跳任意功能）
   let paletteOverlay: HTMLDivElement | null = null;
+  let paletteTriggerEl: HTMLElement | null = null;
   const closeCommandPalette = () => {
     paletteOverlay?.remove();
     paletteOverlay = null;
+    if (paletteTriggerEl?.isConnected) {
+      try { paletteTriggerEl.focus(); } catch { /* ignore */ }
+    }
+    paletteTriggerEl = null;
   };
   const openCommandPalette = () => {
     if (paletteOverlay) {
@@ -313,6 +360,8 @@ export function createCiyuSidebar(
     }
     closeShortcutsCheatsheet();
     closeActiveAppleMenu();
+    const hostDoc = root.ownerDocument || document;
+    paletteTriggerEl = isHtmlElementNode(hostDoc.activeElement) ? hostDoc.activeElement : null;
 
     interface PaletteAction {
       id: string;
@@ -372,8 +421,32 @@ export function createCiyuSidebar(
         keywords: 'archive heatmap 归档 日记 热力图',
         run: () => callbacks.onTabChange?.('archive'),
       },
+      ...(callbacks.vocabulary?.onOpenQuickImport
+        ? [
+            {
+              id: 'quick-import-vocab',
+              label: '批量导入生词（词单 / 文件 / 笔记）',
+              subtitle: '粘贴英文词单自动补释义，或从库内笔记一键同步',
+              keywords: 'import batch paste vocab 导入 批量 词单 生词',
+              run: () => {
+                callbacks.onTabChange?.('vocabulary');
+                callbacks.vocabulary?.onOpenQuickImport?.();
+              },
+            },
+          ]
+        : []),
       ...(!props.hideExamTab
         ? [
+            {
+              id: 'go-exams-mistakes',
+              label: '错题本间隔重测',
+              subtitle: '遮蔽答案重做近期到期错题，连对 2 次自动掌握',
+              keywords: 'mistake retest wrong 错题 重测',
+              run: () => {
+                callbacks.onTabChange?.('exams');
+                callbacks.onExamSubViewChange?.('mistakes');
+              },
+            },
             {
               id: 'go-exams-banked',
               label: '打开四六级真题 · 选词填空',
@@ -456,9 +529,22 @@ export function createCiyuSidebar(
 
     let selectedIdx = 0;
     let filteredActions = actions;
+    let renderedBtns: HTMLButtonElement[] = [];
+
+    const syncPaletteActive = (scrollIntoView = false) => {
+      renderedBtns.forEach((btn, idx) => {
+        const isAct = idx === selectedIdx;
+        btn.classList.toggle('ciyu-palette-item--active', isAct);
+        btn.setAttribute('aria-selected', String(isAct));
+        if (isAct && scrollIntoView) {
+          btn.scrollIntoView?.({ block: 'nearest' });
+        }
+      });
+    };
 
     const renderList = () => {
       listEl.replaceChildren();
+      renderedBtns = [];
       const q = pInput.value.trim().toLowerCase();
       filteredActions = q
         ? actions.filter(
@@ -493,13 +579,14 @@ export function createCiyuSidebar(
         btn.addEventListener('pointerenter', () => {
           if (selectedIdx !== idx) {
             selectedIdx = idx;
-            renderList();
+            syncPaletteActive(false);
           }
         });
         btn.addEventListener('click', () => {
           closeCommandPalette();
           act.run();
         });
+        renderedBtns.push(btn);
         listEl.appendChild(btn);
       });
     };
@@ -509,6 +596,7 @@ export function createCiyuSidebar(
       renderList();
     });
     pInput.addEventListener('keydown', (ev: KeyboardEvent) => {
+      if (isImeComposing(ev)) return;
       if (ev.key === 'Escape') {
         ev.preventDefault();
         closeCommandPalette();
@@ -516,13 +604,13 @@ export function createCiyuSidebar(
         ev.preventDefault();
         if (filteredActions.length > 0) {
           selectedIdx = (selectedIdx + 1) % filteredActions.length;
-          renderList();
+          syncPaletteActive(true);
         }
       } else if (ev.key === 'ArrowUp') {
         ev.preventDefault();
         if (filteredActions.length > 0) {
           selectedIdx = (selectedIdx - 1 + filteredActions.length) % filteredActions.length;
-          renderList();
+          syncPaletteActive(true);
         }
       } else if (ev.key === 'Enter') {
         ev.preventDefault();
@@ -540,7 +628,6 @@ export function createCiyuSidebar(
       if (ev.target === overlay) closeCommandPalette();
     });
     renderList();
-    const hostDoc = root.ownerDocument || document;
     hostDoc.body.appendChild(overlay);
     paletteOverlay = overlay;
     window.requestAnimationFrame(() => pInput.focus());
@@ -808,6 +895,7 @@ export function createCiyuSidebar(
   let listeningHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['listening']>> | null = null;
   let mistakesHandle: UIComponentHandle<NonNullable<CiyuSidebarProps['mistakes']>> | null = null;
   let lastExamSubNavSig = '';
+  let examSubNavLens: LiquidLensHandle | null = null;
   let lastRenderedDictKey: string | undefined = '__unrendered__';
   let lastRenderedNotesKey: string | undefined = '__unrendered__';
   const dirtyPanels = new Set<string>();
@@ -870,7 +958,7 @@ export function createCiyuSidebar(
   };
 
   const isResizerTarget = (target: EventTarget | null): boolean =>
-    target instanceof Node && (target === touchResizer || touchResizer.contains(target));
+    isDomNode(target) && (target === touchResizer || touchResizer.contains(target));
 
   const applyHostWidth = (widthPx: number) => {
     if (!cachedHostSplit) return;
@@ -1378,7 +1466,82 @@ export function createCiyuSidebar(
         const typo = a.typography ? `${a.typography.preset}:${a.typography.termSize}:${a.typography.bodySize}:${a.typography.lineHeight}` : '';
         return `${a.groups.length}:${(gHash >>> 0).toString(36)}#${repSig}#${a.returnTarget?.path ?? ''}:${a.returnTarget?.jumpedEntryId ?? ''}#${typo}`;
       }
-      return JSON.stringify(props.settings);
+      const st = props.settings;
+      const pref = st.preferences;
+      const modelsSig = (st.models ?? [])
+        .map((m) => `${m.id}:${m.installed ? 1 : 0}:${m.sizeLabel ?? ''}:${m.recommendation ?? ''}`)
+        .join(',');
+      const hkSig = (st.hotkeys ?? [])
+        .map((h) => `${h.commandId}:${h.hotkeys.map((k) => `${k.modifiers.join('+')}+${k.key}`).join('/')}`)
+        .join(',');
+      const cloudSig = st.cloudApi
+        ? `${st.cloudApi.enabled ? 1 : 0}:${st.cloudApi.preset ?? ''}:${st.cloudApi.baseUrl ?? ''}:${st.cloudApi.model ?? ''}:${st.cloudApi.apiKey ? 1 : 0}`
+        : '';
+      const updSig = st.pluginUpdate
+        ? `${st.pluginUpdate.status}:${st.pluginUpdate.autoCheck ? 1 : 0}:${st.pluginUpdate.latestVersion ?? ''}:${st.pluginUpdate.repo ?? ''}:${st.pluginUpdate.message ?? ''}`
+        : '';
+      const discSig = st.discovery
+        ? `${st.discovery.status}:${st.discovery.models.map((d) => `${d.provider}:${d.port}:${d.model}`).join(',')}`
+        : '';
+      const infSig = st.inference
+        ? `${st.inference.provider}:${st.inference.port}:${st.inference.model}`
+        : '';
+      return fnv1a([
+        st.isMobile ? 1 : 0,
+        st.nativeDictionaries ? 1 : 0,
+        st.endpoint,
+        st.connectionStatus,
+        st.connectionDetail ?? '',
+        st.selectedModelId,
+        st.deletingModelId ?? '',
+        st.archiveFolder ?? '',
+        st.archiveAutoAddVocab ? 1 : 0,
+        st.showStatusBarReminder ? 1 : 0,
+        st.useContext ? 1 : 0,
+        st.requestedCategory ?? '',
+        st.diagLogCount ?? 0,
+        st.download?.status ?? '',
+        st.download?.progressPercent ?? 0,
+        st.download?.modelId ?? '',
+        st.download?.downloadedLabel ?? '',
+        st.download?.speedLabel ?? '',
+        st.download?.errorMessage ?? '',
+        st.translationTest?.status ?? '',
+        st.translationTest?.sampleText ?? '',
+        st.translationTest?.outputText ?? '',
+        st.translationTest?.latencyMs ?? '',
+        st.translationTest?.errorMessage ?? '',
+        pref?.liquidGlass ? 1 : 0,
+        pref?.reducedMotion ? 1 : 0,
+        pref?.reducedTransparency ? 1 : 0,
+        pref?.edgeRefraction ? 1 : 0,
+        pref?.glassOpacity ?? '',
+        pref?.colorTheme ?? '',
+        pref?.customTheme
+          ? `${pref.customTheme.accent}:${pref.customTheme.canvasBg}:${pref.customTheme.surfaceBg}:${pref.customTheme.textPrimary}`
+          : '',
+        st.speechEngine ?? '',
+        st.speechAccent ?? '',
+        st.autoSpeakOnLookup ? 1 : 0,
+        st.reviewScheduler ?? '',
+        st.fsrsDesiredRetention ?? '',
+        st.dailyGoalWords ?? '',
+        st.examTargetDate ?? '',
+        st.hideExamTab ? 1 : 0,
+        st.ipadReadingLock ? 1 : 0,
+        st.ipadPenOnlyLock ? 1 : 0,
+        st.tactileSoundEnabled ? 1 : 0,
+        st.wordWiseLevel ?? '',
+        st.wordWiseKnownCount ?? 0,
+        st.desktopAltHoverPeek ? 1 : 0,
+        st.pretestBlurVocabGloss ? 1 : 0,
+        modelsSig,
+        hkSig,
+        cloudSig,
+        updSig,
+        discSig,
+        infSig,
+      ].join('|'));
     };
 
     const panelChanged = (key: string): boolean => {
@@ -1449,6 +1612,8 @@ export function createCiyuSidebar(
         const subNavSig = `${subView}::${mistakeTotal}`;
         if (subNavSig !== lastExamSubNavSig) {
           lastExamSubNavSig = subNavSig;
+          examSubNavLens?.destroy?.();
+          examSubNavLens = null;
           examSubNav.replaceChildren();
           const items: Array<{ id: ExamSubViewId; label: string }> = [
             { id: 'bank', label: '选卷' },
@@ -1476,7 +1641,7 @@ export function createCiyuSidebar(
             subBtns.push(btn);
             track.appendChild(btn);
           });
-          attachLiquidLens({
+          examSubNavLens = attachLiquidLens({
             container: track,
             buttons: subBtns,
             activeIndex: activeSubIdx,
@@ -1659,6 +1824,8 @@ export function createCiyuSidebar(
       closeActiveAppleMenu();
       detachResizerShield();
       detachProMotion();
+      examSubNavLens?.destroy?.();
+      examSubNavLens = null;
       navHandle.destroy();
       lookupHandle.destroy();
       vocabHandle.destroy();

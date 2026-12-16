@@ -172,15 +172,30 @@ export function toggleAppleMenu(
   menu.style.transformOrigin = `${align === 'right' ? 'right' : 'left'} ${originY}`;
   anchor.setAttribute('aria-expanded', 'true');
 
-  // 长列表打开时自动将当前已勾选项滚动到可视区
-  const checkedItem = menu.querySelector<HTMLElement>('.ciyu-apple-menu-item--checked');
+  // 长列表打开时自动将当前已勾选项滚动到可视区，并聚焦已勾选项或首个可用菜单项
+  const enabledMenuItems = (): HTMLButtonElement[] =>
+    Array.from(menu.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')).filter(
+      (b) => !b.disabled
+    );
+  const checkedItem = enabledMenuItems().find((b) =>
+    b.classList.contains('ciyu-apple-menu-item--checked')
+  );
   if (checkedItem && menu.scrollHeight > menu.clientHeight) {
     checkedItem.scrollIntoView({ block: 'nearest' });
   }
+  queueMicrotask(() => {
+    if (activeMenu?.menu !== menu) return;
+    const focusTarget = checkedItem ?? enabledMenuItems()[0];
+    focusTarget?.focus();
+  });
+
+  // 跨 Popout 独立窗口安全节点判定（避免主窗 Node 与 Popout Node Realm 不同导致 instanceof 恒假）
+  const isNodeLike = (target: EventTarget | null): target is Node =>
+    Boolean(target && typeof (target as Node).nodeType === 'number');
 
   const onPointerDown = (e: PointerEvent) => {
     const t = e.target;
-    if (t instanceof Node && (menu.contains(t) || anchor.contains(t))) return;
+    if (isNodeLike(t) && (menu.contains(t) || anchor.contains(t))) return;
     closeActiveAppleMenu();
   };
   const onKeyDown = (e: KeyboardEvent) => {
@@ -190,12 +205,31 @@ export function toggleAppleMenu(
       e.stopImmediatePropagation();
       closeActiveAppleMenu();
       anchor.focus();
+      return;
+    }
+    if (e.key === 'Tab') {
+      closeActiveAppleMenu();
+      return;
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+      const list = enabledMenuItems();
+      if (!list.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const curIdx = list.indexOf(doc.activeElement as HTMLButtonElement);
+      let nextIdx = 0;
+      if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = list.length - 1;
+      else if (e.key === 'ArrowDown') nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % list.length;
+      else nextIdx = curIdx < 0 ? list.length - 1 : (curIdx - 1 + list.length) % list.length;
+      list[nextIdx]?.focus();
+      list[nextIdx]?.scrollIntoView?.({ block: 'nearest' });
     }
   };
   const onResize = () => closeActiveAppleMenu();
   const onScroll = (e: Event) => {
     const t = e.target;
-    if (t instanceof Node && menu.contains(t)) return;
+    if (isNodeLike(t) && menu.contains(t)) return;
     closeActiveAppleMenu();
   };
 

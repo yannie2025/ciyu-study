@@ -79,8 +79,12 @@ export function createLookupView(
   let activeSuggestionIndex = -1;
   let lastSuggestionsSig = '';
   let lastReverseQuery = '';
+  let lastRenderedReverseSig = '';
   let reverseFilter: ReverseFilterKey = 'all';
   let reverseVisibleLimit = REVERSE_PAGE_SIZE;
+  let reverseBatchMode = false;
+  const reverseSelectedWords = new Set<string>();
+  const optimisticSavedReverse = new Set<string>();
 
   const root = el('section', 'ciyu-lookup-view');
 
@@ -569,16 +573,54 @@ export function createLookupView(
     return bar;
   }
 
+  function patchReverseSavedStateInPlace(rev: ReverseLookupResult): void {
+    const savedMap = new Map<string, boolean>();
+    for (const item of rev.items) {
+      const k = item.word.toLowerCase();
+      if (item.inVocabulary) optimisticSavedReverse.add(k);
+      savedMap.set(k, Boolean(item.inVocabulary || optimisticSavedReverse.has(k)));
+    }
+    stage.querySelectorAll<HTMLElement>('.ciyu-reverse-row[data-rev-word]').forEach((li) => {
+      const wKey = li.dataset.revWord || '';
+      const isSaved = Boolean(savedMap.get(wKey));
+      if (!isSaved) return;
+      li.classList.add('ciyu-actions-pinned');
+      const addBtn = li.querySelector<HTMLButtonElement>('.ciyu-reverse-add-btn');
+      if (addBtn && !addBtn.disabled) {
+        addBtn.disabled = true;
+        addBtn.classList.add('ciyu-reverse-action-btn--saved');
+        addBtn.title = `「${addBtn.dataset.word || wKey}」已在生词本`;
+        addBtn.replaceChildren(createIcon('check', 'sm'));
+      }
+      const topLine = li.querySelector<HTMLElement>('.ciyu-reverse-top');
+      if (topLine && !topLine.querySelector('.ciyu-reverse-saved-tag')) {
+        topLine.appendChild(el('span', 'ciyu-reverse-saved-tag', '已收'));
+      }
+      const chk = li.querySelector<HTMLButtonElement>('.ciyu-batch-check');
+      if (chk) {
+        chk.disabled = true;
+        chk.classList.remove('is-checked');
+        reverseSelectedWords.delete(addBtn?.dataset.word || wKey);
+      }
+    });
+  }
+
   function renderReverseStage(rev: ReverseLookupResult): void {
     if (lastReverseQuery !== rev.query) {
       lastReverseQuery = rev.query;
       reverseFilter = 'all';
       reverseVisibleLimit = REVERSE_PAGE_SIZE;
+      reverseBatchMode = false;
+      reverseSelectedWords.clear();
+      optimisticSavedReverse.clear();
+    }
+    for (const item of rev.items) {
+      if (item.inVocabulary) optimisticSavedReverse.add(item.word.toLowerCase());
     }
 
     const card = el('div', 'ciyu-surface ciyu-reverse-card');
 
-    // 1. 头部：中文关键词 + 命中总数 + 可选 AI 译句
+    // 1. 头部：中文关键词 + 命中总数 + 批选开关 + 可选 AI 译句
     const head = el('div', 'ciyu-reverse-head');
     const titleWrap = el('div', 'ciyu-reverse-title-wrap');
     const langIcon = createIcon('languages', 'sm');
@@ -590,13 +632,31 @@ export function createLookupView(
     );
     head.appendChild(titleWrap);
 
+    const headTools = el('div', 'ciyu-reverse-head-tools');
+    let batchToggleBtn: HTMLButtonElement | null = null;
+    const batchBarHost = el('div', 'ciyu-reverse-batch-host');
+    batchBarHost.hidden = true;
+
+    const canBatchAdd = Boolean(callbacks.onQuickAddReverseWordsBatch || callbacks.onQuickAddReverseWord);
+    if (canBatchAdd && rev.items.length > 1) {
+      batchToggleBtn = el(
+        'button',
+        reverseBatchMode ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        reverseBatchMode ? '完成' : '批选'
+      );
+      batchToggleBtn.type = 'button';
+      batchToggleBtn.title = '精准勾选多个近义英文词一次收入生词本';
+      headTools.appendChild(batchToggleBtn);
+    }
+
     if (callbacks.onTranslateSentence) {
       const aiBtn = el('button', 'ciyu-reverse-ai-btn', 'AI 译句');
       aiBtn.type = 'button';
       aiBtn.title = '调用 AI 生成地道英文表达或整句翻译';
       aiBtn.addEventListener('click', () => callbacks.onTranslateSentence?.(rev.query));
-      head.appendChild(aiBtn);
+      headTools.appendChild(aiBtn);
     }
+    if (headTools.childElementCount > 0) head.appendChild(headTools);
     card.appendChild(head);
 
     if (rev.pinyinCandidates && rev.pinyinCandidates.length > 0) {
@@ -652,6 +712,49 @@ export function createLookupView(
 
     const listHost = el('div', 'ciyu-reverse-list-host');
 
+    const syncReverseBatchBar = (): void => {
+      batchBarHost.replaceChildren();
+      if (batchToggleBtn) {
+        batchToggleBtn.className = reverseBatchMode
+          ? 'ciyu-mini-btn ciyu-mini-btn--accent'
+          : 'ciyu-mini-btn';
+        batchToggleBtn.textContent = reverseBatchMode
+          ? (reverseSelectedWords.size > 0 ? `完成 (${reverseSelectedWords.size})` : '完成')
+          : '批选';
+      }
+      if (!reverseBatchMode) {
+        batchBarHost.hidden = true;
+        return;
+      }
+      batchBarHost.hidden = false;
+      const picked = Array.from(reverseSelectedWords).filter(
+        (w) => !optimisticSavedReverse.has(w.toLowerCase())
+      );
+      const bar = el('div', 'ciyu-reverse-batch-bar');
+      const commitBtn = el(
+        'button',
+        'ciyu-btn ciyu-btn--primary ciyu-btn--sm ciyu-reverse-batch-commit',
+        picked.length > 0 ? `一键收入已选 ${picked.length} 词至生词本` : '请点选上方需要收入的英文词'
+      );
+      commitBtn.type = 'button';
+      commitBtn.disabled = picked.length === 0;
+      commitBtn.addEventListener('click', () => {
+        if (!picked.length) return;
+        picked.forEach((w) => optimisticSavedReverse.add(w.toLowerCase()));
+        reverseSelectedWords.clear();
+        reverseBatchMode = false;
+        if (callbacks.onQuickAddReverseWordsBatch) {
+          void callbacks.onQuickAddReverseWordsBatch(picked);
+        } else {
+          picked.forEach((w) => callbacks.onQuickAddReverseWord?.(w));
+        }
+        renderReverseList();
+        syncReverseBatchBar();
+      });
+      bar.appendChild(commitBtn);
+      batchBarHost.appendChild(bar);
+    };
+
     const renderReverseList = (): void => {
       listHost.replaceChildren();
       // 3. 过滤并展示所有对应英文词条
@@ -666,7 +769,38 @@ export function createLookupView(
       list.setAttribute('role', 'list');
 
       for (const item of visibleItems) {
+        const wKey = item.word.toLowerCase();
+        const isSaved = Boolean(item.inVocabulary || optimisticSavedReverse.has(wKey));
         const li = el('li', 'ciyu-reverse-row');
+        li.dataset.revWord = wKey;
+
+        if (reverseBatchMode) {
+          const isPicked = !isSaved && reverseSelectedWords.has(item.word);
+          const chk = el(
+            'button',
+            isPicked ? 'ciyu-batch-check is-checked' : 'ciyu-batch-check',
+            '✓'
+          );
+          chk.type = 'button';
+          chk.disabled = isSaved;
+          chk.setAttribute('aria-pressed', String(isPicked));
+          chk.setAttribute('aria-label', isSaved ? `${item.word} 已在生词本` : `勾选 ${item.word}`);
+          chk.addEventListener('click', (e) => {
+            e.stopPropagation();
+            if (isSaved) return;
+            if (reverseSelectedWords.has(item.word)) {
+              reverseSelectedWords.delete(item.word);
+            } else {
+              reverseSelectedWords.add(item.word);
+            }
+            const on = reverseSelectedWords.has(item.word);
+            chk.classList.toggle('is-checked', on);
+            chk.setAttribute('aria-pressed', String(on));
+            syncReverseBatchBar();
+          });
+          li.appendChild(chk);
+        }
+
         const mainBtn = el('button', 'ciyu-reverse-item-main');
         mainBtn.type = 'button';
 
@@ -681,7 +815,7 @@ export function createLookupView(
         if (item.matchTier === 'exact') {
           topLine.appendChild(el('span', 'ciyu-reverse-exact-tag', '精准'));
         }
-        if (item.inVocabulary) {
+        if (isSaved) {
           topLine.appendChild(el('span', 'ciyu-reverse-saved-tag', '已收'));
         }
         mainBtn.appendChild(topLine);
@@ -691,6 +825,11 @@ export function createLookupView(
         mainBtn.appendChild(glossEl);
 
         mainBtn.addEventListener('click', () => {
+          if (reverseBatchMode) {
+            const chk = li.querySelector<HTMLButtonElement>('.ciyu-batch-check');
+            if (chk && !chk.disabled) chk.click();
+            return;
+          }
           if (callbacks.onInspectReverseWord) {
             callbacks.onInspectReverseWord(item.word);
           } else {
@@ -713,18 +852,37 @@ export function createLookupView(
           rowActions.appendChild(speakBtn);
         }
         if (callbacks.onQuickAddReverseWord) {
-          if (item.inVocabulary) li.classList.add('ciyu-actions-pinned');
+          if (isSaved) li.classList.add('ciyu-actions-pinned');
           const addBtn = el(
             'button',
-            item.inVocabulary
-              ? 'ciyu-reverse-action-btn ciyu-reverse-action-btn--saved'
-              : 'ciyu-reverse-action-btn'
+            isSaved
+              ? 'ciyu-reverse-action-btn ciyu-reverse-add-btn ciyu-reverse-action-btn--saved'
+              : 'ciyu-reverse-action-btn ciyu-reverse-add-btn'
           );
           addBtn.type = 'button';
-          addBtn.title = item.inVocabulary ? `「${item.word}」已在生词本` : `将「${item.word}」加入生词本`;
-          addBtn.appendChild(createIcon(item.inVocabulary ? 'check' : 'plus', 'sm'));
+          addBtn.dataset.word = item.word;
+          addBtn.disabled = isSaved;
+          addBtn.title = isSaved ? `「${item.word}」已在生词本` : `将「${item.word}」加入生词本`;
+          addBtn.appendChild(createIcon(isSaved ? 'check' : 'plus', 'sm'));
           addBtn.addEventListener('click', (e) => {
             e.stopPropagation();
+            if (addBtn.disabled || optimisticSavedReverse.has(wKey)) return;
+            optimisticSavedReverse.add(wKey);
+            reverseSelectedWords.delete(item.word);
+            li.classList.add('ciyu-actions-pinned');
+            addBtn.disabled = true;
+            addBtn.classList.add('ciyu-reverse-action-btn--saved');
+            addBtn.title = `「${item.word}」已在生词本`;
+            addBtn.replaceChildren(createIcon('check', 'sm'));
+            if (!topLine.querySelector('.ciyu-reverse-saved-tag')) {
+              topLine.appendChild(el('span', 'ciyu-reverse-saved-tag', '已收'));
+            }
+            const chk = li.querySelector<HTMLButtonElement>('.ciyu-batch-check');
+            if (chk) {
+              chk.disabled = true;
+              chk.classList.remove('is-checked');
+            }
+            syncReverseBatchBar();
             callbacks.onQuickAddReverseWord?.(item.word);
           });
           rowActions.appendChild(addBtn);
@@ -762,6 +920,15 @@ export function createLookupView(
         listHost.appendChild(moreBar);
       }
     };
+
+    if (batchToggleBtn) {
+      batchToggleBtn.addEventListener('click', () => {
+        reverseBatchMode = !reverseBatchMode;
+        if (!reverseBatchMode) reverseSelectedWords.clear();
+        renderReverseList();
+        syncReverseBatchBar();
+      });
+    }
 
     if (filterDefs.length > 1) {
       const filterScroll = el('div', 'ciyu-reverse-filter-scroll');
@@ -814,7 +981,8 @@ export function createLookupView(
     }
 
     renderReverseList();
-    card.appendChild(listHost);
+    syncReverseBatchBar();
+    card.append(listHost, batchBarHost);
     stage.appendChild(card);
   }
 
@@ -850,6 +1018,15 @@ export function createLookupView(
         detailsExpanded: props.detailsExpanded, isSpeaking: props.isSpeaking });
       return;
     }
+    if (props.status === 'reverse' && props.reverseResult) {
+      const rev = props.reverseResult;
+      const revSig = `${rev.query}::${rev.totalCount}::${rev.items.length}`;
+      if (revSig === lastRenderedReverseSig && stage.querySelector('.ciyu-reverse-card')) {
+        patchReverseSavedStateInPlace(rev);
+        return;
+      }
+    }
+    lastRenderedReverseSig = '';
     if (resultCardHandle) {
       resultCardHandle.destroy();
       resultCardHandle = null;
@@ -867,6 +1044,7 @@ export function createLookupView(
     }
 
     if (props.status === 'reverse' && props.reverseResult) {
+      lastRenderedReverseSig = `${props.reverseResult.query}::${props.reverseResult.totalCount}::${props.reverseResult.items.length}`;
       renderReverseStage(props.reverseResult);
       return;
     }
@@ -1088,6 +1266,7 @@ export function createLookupView(
       }
 
       // 0. 方案 5：「今日摘要」—— 3 秒扫完今日到期复习、未完成真题、到期错题与轻完成度环
+      let hasTodayHubRendered = false;
       if (!hasTypedQuery && props.todayHub) {
         const hub = props.todayHub;
         const hasHubAction =
@@ -1097,6 +1276,7 @@ export function createLookupView(
           hub.todayCollectedCount > 0 ||
           hub.todayReviewedCount > 0;
         if (hasHubAction) {
+          hasTodayHubRendered = true;
           const pct = Math.max(0, Math.min(100, hub.ringPct));
           const isCleared = hub.dueVocabCount === 0 && (pct >= 100 || hub.todayReviewedCount > 0);
           const hubCard = el(
@@ -1216,7 +1396,12 @@ export function createLookupView(
       // 1. 当前笔记生词体检条（Comprehensible Input HUD：仅完全未输入且英文笔记 >= 40 词时出现）
       if (!hasTypedQuery && props.noteAudit && props.noteAudit.wordCount >= 40) {
         const audit = props.noteAudit;
-        const auditPill = el('div', 'ciyu-surface ciyu-note-audit-pill');
+        const auditPill = el(
+          'div',
+          hasTodayHubRendered
+            ? 'ciyu-surface ciyu-note-audit-pill ciyu-lookup-secondary-strip'
+            : 'ciyu-surface ciyu-note-audit-pill'
+        );
         const auditLeft = el('div', 'ciyu-note-audit-info');
         auditLeft.append(
           el('span', 'ciyu-note-audit-title', audit.noteTitle || '当前笔记'),
@@ -1239,7 +1424,12 @@ export function createLookupView(
       // 2. 紧凑双行「今日一词」微卡（窄侧栏首屏不抢戏，整卡点击直达完整释义）
       if (!hasTypedQuery && props.wordOfDay) {
         const wotd = props.wordOfDay;
-        const wotdCard = el('article', 'ciyu-surface ciyu-wotd-card ciyu-wotd-card--compact');
+        const wotdCard = el(
+          'article',
+          hasTodayHubRendered
+            ? 'ciyu-surface ciyu-wotd-card ciyu-wotd-card--compact ciyu-lookup-secondary-strip'
+            : 'ciyu-surface ciyu-wotd-card ciyu-wotd-card--compact'
+        );
         wotdCard.title = `点击查看「${wotd.term}」完整释义`;
         const openWotd = () => {
           input.value = wotd.term;

@@ -24,6 +24,25 @@ export function buildRetentionTrendCard(
   head.append(title, badge);
   box.appendChild(head);
 
+  const hasActivity =
+    trend.totalReviews > 0 ||
+    points.some((p) => p.reviewed > 0 || typeof p.retentionPct === 'number');
+  if (!hasActivity) {
+    box.appendChild(
+      el(
+        'p',
+        'ciyu-toggle-desc',
+        '完成首轮复习后，这里将自动绘制你的专属记忆保持率曲线。'
+      )
+    );
+    const foot = el('div', 'ciyu-trend-foot');
+    foot.append(
+      el('span', undefined, `活跃 0 / ${trend.windowDays} 天 · 稳固 ${trend.currentMastered} 词`)
+    );
+    box.appendChild(foot);
+    return box;
+  }
+
   const W = 280;
   const H = compact ? 64 : 76;
   const padL = 8;

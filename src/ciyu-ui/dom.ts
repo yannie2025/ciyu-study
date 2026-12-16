@@ -112,6 +112,21 @@ export function runAsync<T extends unknown[]>(fn: (...args: T) => Promise<void>)
   };
 }
 
+/** 跨 Realm（Obsidian 独立 Popout 窗口）安全的 DOM 节点判定，避免 instanceof Node 失效 */
+export function isDomNode(value: unknown): value is Node {
+  return Boolean(value && typeof value === 'object' && typeof (value as Node).nodeType === 'number');
+}
+
+/** 跨 Realm（Obsidian 独立 Popout 窗口）安全的 HTMLElement 判定，避免 instanceof HTMLElement 失效 */
+export function isHtmlElementNode(value: unknown): value is HTMLElement {
+  return Boolean(
+    value &&
+      typeof value === 'object' &&
+      (value as Node).nodeType === 1 &&
+      typeof (value as HTMLElement).tagName === 'string'
+  );
+}
+
 /**
  * 将句子中包含的目标词高亮为 <mark>（纯 DOM 创建，不拼接 HTML 字符串）
  */

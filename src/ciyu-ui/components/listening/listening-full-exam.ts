@@ -158,6 +158,56 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
 
   bindFullExamHudRefs({ phaseEl: phaseSpan, skipIntroBtnEl, locateBtnEl: locateBtn });
 
+  const guardSlot = el('div', 'ciyu-full-exam-guard-slot');
+  guardSlot.hidden = true;
+
+  const triggerFullSubmit = () => {
+    const missing = allExamQuestions.filter((q) => !q.selectedKey);
+    if (missing.length === 0) {
+      guardSlot.replaceChildren();
+      guardSlot.hidden = true;
+      callbacks.onSubmitFullSelfCheck?.();
+      return;
+    }
+    const firstMissingNo = missing[0].number;
+    guardSlot.replaceChildren();
+    guardSlot.hidden = false;
+    const bar = el('div', 'ciyu-confirm-bar');
+    bar.setAttribute('role', 'alert');
+    bar.appendChild(
+      el(
+        'span',
+        'ciyu-confirm-bar-text',
+        `还有 ${missing.length} 题未作答（首道未答：第 ${firstMissingNo} 题），确认现在交卷判分吗？`
+      )
+    );
+    const acts = el('div', 'ciyu-confirm-bar-actions');
+    const jumpBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `定位第 ${firstMissingNo} 题`);
+    jumpBtn.type = 'button';
+    jumpBtn.addEventListener('click', () => {
+      guardSlot.replaceChildren();
+      guardSlot.hidden = true;
+      const targetEl = root.querySelector<HTMLElement>(`[data-exam-qno="${firstMissingNo}"]`);
+      targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+    });
+    const cancelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+    cancelBtn.type = 'button';
+    cancelBtn.addEventListener('click', () => {
+      guardSlot.replaceChildren();
+      guardSlot.hidden = true;
+    });
+    const confirmBtn = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '仍然交卷');
+    confirmBtn.type = 'button';
+    confirmBtn.addEventListener('click', () => {
+      guardSlot.replaceChildren();
+      guardSlot.hidden = true;
+      callbacks.onSubmitFullSelfCheck?.();
+    });
+    acts.append(jumpBtn, cancelBtn, confirmBtn);
+    bar.appendChild(acts);
+    guardSlot.appendChild(bar);
+  };
+
   if (!fullGraded && callbacks.onSubmitFullSelfCheck) {
     const submitBtn = el(
       'button',
@@ -165,7 +215,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
       `交卷判分 (${answeredCount}/${allExamQuestions.length})`
     );
     submitBtn.type = 'button';
-    submitBtn.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
+    submitBtn.addEventListener('click', triggerFullSubmit);
     hudActions.appendChild(submitBtn);
   } else if (fullGraded) {
     const ringsCta = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '三环算分仪');
@@ -182,15 +232,39 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
     if (callbacks.onStartFullListeningExam) {
       const againBtn = el('button', 'ciyu-apple-audio-pill', '再来一遍');
       againBtn.type = 'button';
-      againBtn.addEventListener('click', () =>
-        callbacks.onStartFullListeningExam?.({ resetAnswers: true })
-      );
+      let armedAgain = false;
+      let armedAgainTimer: number | null = null;
+      const resetAgainArm = () => {
+        armedAgain = false;
+        if (armedAgainTimer !== null && typeof window !== 'undefined') {
+          window.clearTimeout(armedAgainTimer);
+          armedAgainTimer = null;
+        }
+        againBtn.className = 'ciyu-apple-audio-pill';
+        againBtn.textContent = '再来一遍';
+      };
+      againBtn.addEventListener('click', () => {
+        if (!armedAgain) {
+          armedAgain = true;
+          againBtn.className = 'ciyu-btn ciyu-btn--danger-subtle ciyu-btn--sm';
+          againBtn.textContent = '再点确认重考';
+          if (typeof window !== 'undefined') {
+            armedAgainTimer = window.setTimeout(() => {
+              armedAgainTimer = null;
+              if (againBtn.isConnected) resetAgainArm();
+            }, 3500);
+          }
+          return;
+        }
+        resetAgainArm();
+        callbacks.onStartFullListeningExam?.({ resetAnswers: true });
+      });
       hudActions.appendChild(againBtn);
     }
   }
 
   hudTop.append(hudStatusWrap, hudActions);
-  hud.appendChild(hudTop);
+  hud.append(hudTop, guardSlot);
 
   // 音频控制条（整轨可拖进度条 + 暂停/继续 + ±5s + 倍速）
   if (props.audioState === 'ready') {
@@ -325,7 +399,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
     if (callbacks.onSubmitFullSelfCheck) {
       const gradeNow = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '立即交卷判分');
       gradeNow.type = 'button';
-      gradeNow.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
+      gradeNow.addEventListener('click', triggerFullSubmit);
       acts.appendChild(gradeNow);
     }
     doneBar.append(lead, acts);
@@ -398,8 +472,12 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
         typeof grp.startSec === 'number' && typeof grp.endSec === 'number'
           ? `${formatTime(grp.startSec)}–${formatTime(grp.endSec)}`
           : '';
+      const grpTitleHasRange = /\d+\s*[-–—]\s*\d+/u.test(grp.title);
+      const cleanGrpTitle = grpTitleHasRange || !grp.questionRange
+        ? grp.title.replace(/-/gu, '–')
+        : `${grp.title} · ${grp.questionRange}`;
       grpLeft.append(
-        el('h4', 'ciyu-session-title', `${grp.title} · ${grp.questionRange}`),
+        el('h4', 'ciyu-session-title', cleanGrpTitle),
         el('span', 'ciyu-full-exam-live-pill', '正在播放'),
         el(
           'span',

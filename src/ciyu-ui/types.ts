@@ -566,6 +566,7 @@ export interface LookupViewCallbacks extends ResultCardCallbacks {
   onReturnToReverse?: () => void;
   onReturnToPreviousWord?: () => void;
   onQuickAddReverseWord?: (word: string) => void;
+  onQuickAddReverseWordsBatch?: (words: string[]) => void | Promise<void>;
   onClearQuery?: () => void;
   onRemoveRecentQuery?: (query: string) => void;
   onClearRecentQueries?: () => void;
@@ -666,6 +667,9 @@ export interface VocabularyViewCallbacks {
   onEditItem?: (id: string, draft: VocabularyDraft) => void | Promise<void>;
   onEditItemDetails?: (id: string) => void;
   onDeleteItem?: (id: string) => void;
+  onDeleteItemsBatch?: (ids: string[]) => void | Promise<void>;
+  onPromoteItemsDue?: (ids: string[]) => void | Promise<void>;
+  onStartWarmupReview?: () => void;
   onOpenSourceNote?: (notePath: string) => void;
   onStartReview?: () => void;
   onExportAnki?: () => void;

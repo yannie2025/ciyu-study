@@ -1,6 +1,6 @@
 import { appendClozeSentence, appendHighlightedText, applyCssProps, el } from '../dom';
 import { parseCountabilityLine } from './CountabilityPopover';
-import { speechButton } from './LookupTools';
+import { speechButton, updateSpeechButton } from './LookupTools';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { createIcon } from '../icons';
 import {
@@ -194,7 +194,18 @@ export function createReviewView(
   const bodyHost = el('div', 'ciyu-review-body-host');
   root.append(persistentTopbar, persistentProgressTrack, bodyHost);
 
+  // 原地音频状态句柄：切朗读/原声播放态时不销毁重建整张复习卡片
+  let activeSpeakBtns: HTMLButtonElement[] = [];
+  let activeListenDisc: HTMLButtonElement | null = null;
+  let activeListenHint: HTMLElement | null = null;
+  let activeClipBtn: HTMLButtonElement | null = null;
+  let completionAnalyticsOpen = false;
+
   function render(): void {
+    activeSpeakBtns = [];
+    activeListenDisc = null;
+    activeListenHint = null;
+    activeClipBtn = null;
     bodyHost.replaceChildren();
 
     // 1. 无待复习状态
@@ -227,8 +238,9 @@ export function createReviewView(
       const emptyForecast = buildForecast7dChart(props.forecast7d);
       if (emptyForecast) card.appendChild(emptyForecast);
 
-      // 今日冲刺包：单词复习通关后顺手接力到期错题（把背单词与真题提分串成同一个每日心流）
-      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
+      // 今日冲刺包：单词复习通关后顺手接力到期错题（单屏唯一主 CTA，不再在下方重复放「清错题」）
+      const hasEmptyRelay = Boolean((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes);
+      if (hasEmptyRelay) {
         const sprintCount = Math.min(props.dueMistakeCount!, 3);
         const relayCard = el('div', 'ciyu-sprint-relay-card');
         const relayHead = el('div', 'ciyu-sprint-relay-head');
@@ -253,18 +265,15 @@ export function createReviewView(
 
       const actions = el('div', 'ciyu-quick-picks');
       if ((props.totalVocabCount ?? 0) > 0 && callbacks.onStartWarmupReview) {
-        const warmupBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+        const warmupBtn = el(
+          'button',
+          hasEmptyRelay ? 'ciyu-btn ciyu-btn--glass ciyu-btn--sm' : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+        );
         warmupBtn.type = 'button';
         warmupBtn.title = '按 FSRS 遗忘风险精选 5 个词提前热身，不影响原定计划';
         warmupBtn.append(createIcon('sparkles', 'sm'), el('span', undefined, '抢先热身 5 词'));
         warmupBtn.addEventListener('click', () => callbacks.onStartWarmupReview?.());
         actions.appendChild(warmupBtn);
-      }
-      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
-        const mistakeBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', `清错题 (${props.dueMistakeCount})`);
-        mistakeBtn.type = 'button';
-        mistakeBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
-        actions.appendChild(mistakeBtn);
       }
       const vocabBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
       vocabBtn.type = 'button';
@@ -346,6 +355,50 @@ export function createReviewView(
       }
       card.appendChild(payoffStrip);
 
+      // 今日冲刺包：首屏紧跟核心收益呈现唯一主 CTA，不再在底部重复渲染第二个错题按钮
+      const hasCompletedRelay = Boolean((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes);
+      if (hasCompletedRelay) {
+        const sprintCount = Math.min(props.dueMistakeCount!, 3);
+        const relayCard = el('div', 'ciyu-sprint-relay-card');
+        const relayHead = el('div', 'ciyu-sprint-relay-head');
+        relayHead.append(
+          el('span', 'ciyu-sprint-relay-kicker', '⚡ 顺手冲刺 · 今日错题热身'),
+          el('span', 'ciyu-sprint-relay-eta', '约 2 分钟')
+        );
+        relayCard.append(
+          relayHead,
+          el(
+            'p',
+            'ciyu-sprint-relay-desc',
+            `你有 ${props.dueMistakeCount} 道近期高频错题到达遗忘临界点，趁热秒杀 ${sprintCount} 题？`
+          )
+        );
+        const relayBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `开始 ${sprintCount} 题重测`);
+        relayBtn.type = 'button';
+        relayBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
+        relayCard.appendChild(relayBtn);
+        card.appendChild(relayCard);
+      }
+
+      // 渐进式披露：将 4 档详情、里程碑进度条、30 天留存曲线与 7 天预报收纳进可展开抽屉，告别完成态三屏滚到底
+      const analyticsDrawer = el('div', 'ciyu-review-fold-wrap');
+      const foldTrigger = el(
+        'button',
+        completionAnalyticsOpen ? 'ciyu-review-fold-trigger is-open' : 'ciyu-review-fold-trigger'
+      );
+      foldTrigger.type = 'button';
+      foldTrigger.setAttribute('aria-expanded', String(completionAnalyticsOpen));
+      const foldSummary = el(
+        'span',
+        'ciyu-review-fold-label',
+        `评分详情 · 曲线与 7 天预报（轻松 ${summary.easyCount} · 记得 ${summary.goodCount} · 模糊 ${summary.hardCount} · 忘记 ${summary.againCount}）`
+      );
+      const foldArrow = el('span', 'ciyu-review-fold-arrow', completionAnalyticsOpen ? '收起 ▴' : '展开 ▾');
+      foldTrigger.append(foldSummary, foldArrow);
+
+      const analyticsBody = el('div', 'ciyu-review-fold-body');
+      analyticsBody.hidden = !completionAnalyticsOpen;
+
       const milestonePills: string[] = [];
       if ((props.streakDays ?? 0) > 0) milestonePills.push(`连续打卡 ${props.streakDays} 天`);
       if (typeof props.todayRingPct === 'number') {
@@ -359,7 +412,7 @@ export function createReviewView(
         for (const text of milestonePills) {
           milestoneBar.appendChild(el('span', 'ciyu-review-milestone-pill', text));
         }
-        card.appendChild(milestoneBar);
+        analyticsBody.appendChild(milestoneBar);
       }
 
       const stats = el('div', 'ciyu-review-stats');
@@ -372,7 +425,7 @@ export function createReviewView(
         );
         stats.appendChild(box);
       }
-      card.appendChild(stats);
+      analyticsBody.appendChild(stats);
 
       if (props.vocabMilestone && props.vocabMilestone.totalCount > 0) {
         const ms = props.vocabMilestone;
@@ -402,11 +455,11 @@ export function createReviewView(
               : `再稳固 ${remain} 词即可解锁 ${ms.nextTier} 词里程碑`
           )
         );
-        card.appendChild(msBox);
+        analyticsBody.appendChild(msBox);
       }
 
       if (props.trend30d && props.trend30d.totalReviews > 0) {
-        card.appendChild(buildRetentionTrendCard(props.trend30d, true));
+        analyticsBody.appendChild(buildRetentionTrendCard(props.trend30d, true));
       }
 
       if (distTotal > 0) {
@@ -419,41 +472,27 @@ export function createReviewView(
           seg.title = `${item.label}：${item.count} 张（${Math.round((item.count / distTotal) * 100)}%）`;
           distBar.appendChild(seg);
         }
-        card.appendChild(distBar);
+        analyticsBody.appendChild(distBar);
       }
 
       if (props.sleepConsolidationHint) {
         const sleepBox = el('div', 'ciyu-sleep-hint');
         sleepBox.append(createIcon('sparkles', 'sm'), el('span', undefined, props.sleepConsolidationHint));
-        card.appendChild(sleepBox);
+        analyticsBody.appendChild(sleepBox);
       }
 
       const emptyForecast = buildForecast7dChart(props.forecast7d);
-      if (emptyForecast) card.appendChild(emptyForecast);
+      if (emptyForecast) analyticsBody.appendChild(emptyForecast);
 
-      // 今日冲刺包：单词复习通关后顺手接力到期错题（把背单词与真题提分串成同一个每日心流）
-      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
-        const sprintCount = Math.min(props.dueMistakeCount!, 3);
-        const relayCard = el('div', 'ciyu-sprint-relay-card');
-        const relayHead = el('div', 'ciyu-sprint-relay-head');
-        relayHead.append(
-          el('span', 'ciyu-sprint-relay-kicker', '⚡ 顺手冲刺 · 今日错题热身'),
-          el('span', 'ciyu-sprint-relay-eta', '约 2 分钟')
-        );
-        relayCard.append(
-          relayHead,
-          el(
-            'p',
-            'ciyu-sprint-relay-desc',
-            `你有 ${props.dueMistakeCount} 道近期高频错题到达遗忘临界点，趁热秒杀 ${sprintCount} 题？`
-          )
-        );
-        const relayBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `开始 ${sprintCount} 题重测`);
-        relayBtn.type = 'button';
-        relayBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
-        relayCard.appendChild(relayBtn);
-        card.appendChild(relayCard);
-      }
+      foldTrigger.addEventListener('click', () => {
+        completionAnalyticsOpen = !completionAnalyticsOpen;
+        analyticsBody.hidden = !completionAnalyticsOpen;
+        foldTrigger.classList.toggle('is-open', completionAnalyticsOpen);
+        foldTrigger.setAttribute('aria-expanded', String(completionAnalyticsOpen));
+        foldArrow.textContent = completionAnalyticsOpen ? '收起 ▴' : '展开 ▾';
+      });
+      analyticsDrawer.append(foldTrigger, analyticsBody);
+      card.appendChild(analyticsDrawer);
 
       const actions = el('div', 'ciyu-quick-picks');
       const copySummaryBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
@@ -476,12 +515,7 @@ export function createReviewView(
         }, 1800);
       });
 
-      if ((props.dueMistakeCount ?? 0) > 0 && callbacks.onGoToDueMistakes) {
-        const mistakeBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `去清 ${props.dueMistakeCount} 道错题`);
-        mistakeBtn.type = 'button';
-        mistakeBtn.addEventListener('click', () => callbacks.onGoToDueMistakes?.());
-        actions.appendChild(mistakeBtn);
-      } else if (props.resumeExamTitle && callbacks.onResumeExam) {
+      if (!hasCompletedRelay && props.resumeExamTitle && callbacks.onResumeExam) {
         const examBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '继续真题');
         examBtn.type = 'button';
         examBtn.title = props.resumeExamTitle;
@@ -492,7 +526,9 @@ export function createReviewView(
       if ((props.totalVocabCount ?? 0) > 0 && callbacks.onStartWarmupReview) {
         const warmupMoreBtn = el(
           'button',
-          actions.children.length === 0 ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm' : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
+          !hasCompletedRelay && actions.children.length === 0
+            ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+            : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
         );
         warmupMoreBtn.type = 'button';
         warmupMoreBtn.append(createIcon('sparkles', 'sm'), el('span', undefined, '抢先热身 5 词'));
@@ -817,6 +853,7 @@ export function createReviewView(
       }
 
       const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));
+      activeSpeakBtns.push(speakBtn);
       meta.appendChild(speakBtn);
 
       front.appendChild(meta);
@@ -833,19 +870,20 @@ export function createReviewView(
       playDisc.title = '播放发音（快捷键 R）';
       playDisc.appendChild(createIcon(props.isSpeaking ? 'volume-2' : 'play-solid', 'lg'));
       playDisc.addEventListener('click', () => callbacks.onSpeak?.(cardData.word));
+      activeListenDisc = playDisc;
       listenStage.appendChild(playDisc);
 
       const hintRow = el('div', 'ciyu-phonetic-row');
       if (cardData.partOfSpeech) {
         hintRow.appendChild(el('span', 'ciyu-pos-tag', cardData.partOfSpeech));
       }
-      hintRow.appendChild(
-        el(
-          'span',
-          'ciyu-toggle-desc',
-          props.isSpeaking ? '正在朗读…' : '点按圆盘或按 R 重听'
-        )
+      const listenHintEl = el(
+        'span',
+        'ciyu-toggle-desc',
+        props.isSpeaking ? '正在朗读…' : '点按圆盘或按 R 重听'
       );
+      activeListenHint = listenHintEl;
+      hintRow.appendChild(listenHintEl);
       listenStage.appendChild(hintRow);
       front.appendChild(listenStage);
 
@@ -884,6 +922,7 @@ export function createReviewView(
       const speakSpellBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () =>
         callbacks.onSpeak?.(cardData.word)
       );
+      activeSpeakBtns.push(speakSpellBtn);
       spellHead.appendChild(speakSpellBtn);
       front.appendChild(spellHead);
 
@@ -1109,6 +1148,7 @@ export function createReviewView(
         }
         if (props.mode !== 'spell') {
           const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));
+          activeSpeakBtns.push(speakBtn);
           wordRow.appendChild(speakBtn);
         }
         answer.appendChild(wordRow);
@@ -1134,6 +1174,7 @@ export function createReviewView(
           el('kbd', 'ciyu-kbd', '⇧R')
         );
         clipBtn.addEventListener('click', () => callbacks.onPlayAudioClip?.(cardData.audioClip!));
+        activeClipBtn = clipBtn;
         clipRow.appendChild(clipBtn);
         if (cardData.audioClip.paperTitle) {
           clipRow.appendChild(el('span', 'ciyu-review-clip-src', cardData.audioClip.paperTitle));
@@ -1388,12 +1429,72 @@ export function createReviewView(
     keyDoc.addEventListener('keydown', onReviewKeydown, true);
   }
 
+  function computeReviewSig(p: ReviewViewProps): string {
+    const c = p.currentCard;
+    const cardSig = c
+      ? `${c.id}|${c.word}|${c.phonetic ?? ''}|${c.partOfSpeech}|${c.meaningZh}|${c.sourceSentence ?? ''}|${c.maskedSentence ?? ''}|${c.isRelearn ? 1 : 0}|${c.retrievabilityPct ?? ''}|${c.contextSourceLabel ?? ''}|${c.audioClip?.paperId ?? ''}|${(c.countability ?? []).length}`
+      : '';
+    const sum = p.summary
+      ? `${p.summary.totalReviewed}|${p.summary.easyCount}|${p.summary.goodCount}|${p.summary.hardCount}|${p.summary.againCount}`
+      : '';
+    return [
+      p.status,
+      p.mode,
+      p.currentIndex,
+      p.totalCount,
+      p.revealed ? 1 : 0,
+      p.canUndoLastRating ? 1 : 0,
+      p.relearnPendingCount ?? 0,
+      p.dueMistakeCount ?? 0,
+      p.totalVocabCount ?? 0,
+      p.effortFeedback ?? '',
+      p.nextUpcomingHint ?? '',
+      cardSig,
+      sum,
+    ].join('#');
+  }
+
+  function patchActiveAudioInPlace(nextProps: ReviewViewProps): void {
+    const card = nextProps.currentCard;
+    if (!card) return;
+    const speaking = Boolean(nextProps.isSpeaking);
+    for (const btn of activeSpeakBtns) {
+      updateSpeechButton(btn, card.word, speaking);
+    }
+    if (activeListenDisc) {
+      activeListenDisc.classList.toggle('ciyu-listen-play-disc--playing', speaking);
+      activeListenDisc.replaceChildren(createIcon(speaking ? 'volume-2' : 'play-solid', 'lg'));
+    }
+    if (activeListenHint) {
+      activeListenHint.textContent = speaking ? '正在朗读…' : '点按圆盘或按 R 重听';
+    }
+    if (activeClipBtn) {
+      const clipPlaying = Boolean(nextProps.isPlayingAudioClip);
+      activeClipBtn.classList.toggle('ciyu-audio-clip-pill--playing', clipPlaying);
+      activeClipBtn.replaceChildren(
+        createIcon(clipPlaying ? 'volume-2' : 'play', 'sm'),
+        el('span', undefined, clipPlaying ? '原声例句播放中…' : '原声例句'),
+        el('kbd', 'ciyu-kbd', '⇧R')
+      );
+    }
+  }
+
+  let lastReviewSig = computeReviewSig(props);
   render();
 
   return {
     element: root,
     update(nextProps) {
+      const nextSig = computeReviewSig(nextProps);
+      const prevStatus = props.status;
       props = nextProps;
+      if (nextSig === lastReviewSig) {
+        if (prevStatus === 'active' && nextProps.status === 'active') {
+          patchActiveAudioInPlace(nextProps);
+        }
+        return;
+      }
+      lastReviewSig = nextSig;
       render();
     },
     destroy() {

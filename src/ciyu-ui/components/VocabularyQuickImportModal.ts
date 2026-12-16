@@ -23,6 +23,7 @@ export function createVocabularyQuickImportModal(
   let wasOpen = false;
   let lastTriggerEl: HTMLElement | null = null;
   let tabLensHandle: LiquidLensHandle | null = null;
+  let lastRenderedTab: VocabImportTab | null = null;
 
   const backdrop = el('div', 'ciyu-ui ciyu-modal-backdrop');
   backdrop.hidden = !props.open;
@@ -32,7 +33,60 @@ export function createVocabularyQuickImportModal(
   dialog.setAttribute('aria-modal', 'true');
   const titleId = `ciyu-vocab-import-title-${Math.random().toString(36).slice(2, 8)}`;
   dialog.setAttribute('aria-labelledby', titleId);
+
+  // 持久头部、主体与底栏：勾选候选词或笔记时绝不销毁重建 tabLensHandle，且锚定 bodyHost.scrollTop 零跳顶
+  const header = el('header', 'ciyu-modal-header');
+  const titleRow = el('div', 'ciyu-modal-title-row');
+  const titleEl = el('h3', 'ciyu-modal-title', '快捷批量导入生词本');
+  titleEl.id = titleId;
+
+  const closeBtn = el('button', 'ciyu-icon-btn');
+  closeBtn.type = 'button';
+  closeBtn.title = '关闭弹窗 (Esc)';
+  closeBtn.setAttribute('aria-label', '关闭快捷导入弹窗');
+  closeBtn.appendChild(createIcon('x', 'sm'));
+  closeBtn.addEventListener('click', closeModal);
+  titleRow.append(titleEl, closeBtn);
+
+  const tabs = el('div', 'ciyu-apple-segmented ciyu-modal-seg');
+  tabs.setAttribute('role', 'tablist');
+  const tabDefs: Array<{ id: VocabImportTab; label: string }> = [
+    { id: 'paste_list', label: '粘贴词单' },
+    { id: 'import_file', label: '导入词表' },
+    { id: 'from_notes', label: '笔记提取' },
+  ];
+  const tabBtns: HTMLButtonElement[] = [];
+  for (const t of tabDefs) {
+    const active = initialProps.activeTab === t.id;
+    const btn = el(
+      'button',
+      active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+      t.label
+    );
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(active));
+    tabs.appendChild(btn);
+    tabBtns.push(btn);
+  }
+  header.append(titleRow, tabs);
+
+  const bodyHost = el('div', 'ciyu-modal-body');
+  const footerHost = el('footer', 'ciyu-modal-footer');
+  dialog.append(header, bodyHost, footerHost);
   backdrop.appendChild(dialog);
+
+  tabLensHandle = attachLiquidLens({
+    container: tabs,
+    buttons: tabBtns,
+    activeIndex: Math.max(0, tabDefs.findIndex((t) => t.id === initialProps.activeTab)),
+    cacheKey: 'ciyu-vocab-import-tabs',
+    onSelect: (idx) => {
+      if (props.busy) return;
+      const chosen = tabDefs[idx]?.id;
+      if (chosen && chosen !== props.activeTab) callbacks.onTabChange?.(chosen);
+    },
+  });
 
   function closeModal(): void {
     if (props.busy) return;
@@ -195,72 +249,25 @@ export function createVocabularyQuickImportModal(
       lastTriggerEl = document.activeElement as HTMLElement | null;
     }
 
-    dialog.replaceChildren();
     const busy = Boolean(props.busy);
+    const sameTab = lastRenderedTab === props.activeTab;
+    const prevScrollTop = sameTab ? bodyHost.scrollTop : 0;
+    lastRenderedTab = props.activeTab;
 
-    // 1. 头部 + 三合一液态玻璃分段导航
-    tabLensHandle?.destroy?.();
-    tabLensHandle = null;
-
-    const header = el('header', 'ciyu-modal-header');
-    const titleRow = el('div', 'ciyu-modal-title-row');
-    const titleEl = el('h3', 'ciyu-modal-title', '快捷批量导入生词本');
-    titleEl.id = titleId;
-
-    const closeBtn = el('button', 'ciyu-icon-btn');
-    closeBtn.type = 'button';
+    // 1. 原地同步持久头部与液态玻璃滑块（绝不销毁重建）
     closeBtn.disabled = busy;
-    closeBtn.title = '关闭弹窗 (Esc)';
-    closeBtn.setAttribute('aria-label', '关闭快捷导入弹窗');
-    closeBtn.appendChild(createIcon('x', 'sm'));
-    closeBtn.addEventListener('click', closeModal);
-
-    titleRow.append(titleEl, closeBtn);
-
-    const tabs = el('div', 'ciyu-apple-segmented ciyu-modal-seg');
-    tabs.setAttribute('role', 'tablist');
-    const tabDefs: Array<{ id: VocabImportTab; label: string }> = [
-      { id: 'paste_list', label: '粘贴词单' },
-      { id: 'import_file', label: '导入词表' },
-      { id: 'from_notes', label: '笔记提取' },
-    ];
-    const tabBtns: HTMLButtonElement[] = [];
-    for (const t of tabDefs) {
-      const active = props.activeTab === t.id;
-      const btn = el(
-        'button',
-        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
-        t.label
-      );
-      btn.type = 'button';
+    const activeTabIdx = Math.max(0, tabDefs.findIndex((t) => t.id === props.activeTab));
+    tabBtns.forEach((btn, idx) => {
+      const active = idx === activeTabIdx;
       btn.disabled = busy;
-      btn.setAttribute('role', 'tab');
+      btn.classList.toggle('ciyu-apple-seg-btn--active', active);
       btn.setAttribute('aria-selected', String(active));
-      tabs.appendChild(btn);
-      tabBtns.push(btn);
-    }
-
-    header.append(titleRow, tabs);
-    dialog.appendChild(header);
-
-    const activeTabIdx = Math.max(
-      0,
-      tabDefs.findIndex((t) => t.id === props.activeTab)
-    );
-    tabLensHandle = attachLiquidLens({
-      container: tabs,
-      buttons: tabBtns,
-      activeIndex: activeTabIdx,
-      cacheKey: 'ciyu-vocab-import-tabs',
-      onSelect: (idx) => {
-        if (busy) return;
-        const chosen = tabDefs[idx]?.id;
-        if (chosen && chosen !== props.activeTab) callbacks.onTabChange?.(chosen);
-      },
     });
+    tabLensHandle?.setActive(activeTabIdx, !wasOpen);
 
     // 2. 主体
-    const body = el('div', 'ciyu-modal-body');
+    bodyHost.replaceChildren();
+    const body = bodyHost;
 
     if (props.activeTab === 'paste_list') {
       const pasteCard = el('section', 'ciyu-surface ciyu-inset-group');
@@ -453,10 +460,9 @@ export function createVocabularyQuickImportModal(
       body.appendChild(errBanner);
     }
 
-    dialog.appendChild(body);
-
     // 3. 底部确认栏
-    const footer = el('footer', 'ciyu-modal-footer');
+    footerHost.replaceChildren();
+    const footer = footerHost;
     const shortcutTip = el(
       'span',
       'ciyu-toggle-desc',
@@ -515,7 +521,9 @@ export function createVocabularyQuickImportModal(
     }
 
     footer.append(shortcutTip, actions);
-    dialog.appendChild(footer);
+    if (sameTab && prevScrollTop > 0) {
+      bodyHost.scrollTop = prevScrollTop;
+    }
 
     if (!wasOpen) {
       wasOpen = true;

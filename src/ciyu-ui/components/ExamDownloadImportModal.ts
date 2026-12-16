@@ -23,6 +23,7 @@ export function createExamDownloadImportModal(
   let lastTriggerEl: HTMLElement | null = null;
   let wasOpen = false;
   let tabLensHandle: LiquidLensHandle | null = null;
+  let lastRenderedTab: ExamModalTab | null = null;
 
   const backdrop = el('div', 'ciyu-ui ciyu-modal-backdrop');
   backdrop.hidden = !props.open;
@@ -33,7 +34,59 @@ export function createExamDownloadImportModal(
   const titleId = `ciyu-exam-modal-title-${Math.random().toString(36).slice(2, 8)}`;
   dialog.setAttribute('aria-labelledby', titleId);
 
+  // 持久头部、主体与底栏：勾选历年套卷绝不销毁重建 tabLensHandle，且锚定 bodyHost.scrollTop 零跳顶
+  const header = el('header', 'ciyu-modal-header');
+  const titleRow = el('div', 'ciyu-modal-title-row');
+  const titleEl = el('h3', 'ciyu-modal-title', '批量下载历年四六级真题');
+  titleEl.id = titleId;
+
+  const closeBtn = el('button', 'ciyu-icon-btn');
+  closeBtn.type = 'button';
+  closeBtn.title = '关闭弹窗 (Esc)';
+  closeBtn.setAttribute('aria-label', '关闭弹窗');
+  closeBtn.appendChild(createIcon('x', 'sm'));
+  closeBtn.addEventListener('click', closeModal);
+  titleRow.append(titleEl, closeBtn);
+
+  const tabs = el('div', 'ciyu-apple-segmented ciyu-modal-seg');
+  tabs.setAttribute('role', 'tablist');
+  const tabDefs: Array<{ id: ExamModalTab; label: string }> = [
+    { id: 'batch_download', label: '批量下载历年真题' },
+    { id: 'import_exam', label: '导入样卷 / 链接 / 本地' },
+  ];
+  const tabBtns: HTMLButtonElement[] = [];
+  for (const def of tabDefs) {
+    const active = initialProps.activeTab === def.id;
+    const btn = el(
+      'button',
+      active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+      def.label
+    );
+    btn.type = 'button';
+    btn.dataset.focusKey = `tab-${def.id}`;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(active));
+    tabs.appendChild(btn);
+    tabBtns.push(btn);
+  }
+  header.append(titleRow, tabs);
+
+  const bodyHost = el('div', 'ciyu-modal-body');
+  const footerHost = el('footer', 'ciyu-modal-footer');
+  dialog.append(header, bodyHost, footerHost);
   backdrop.appendChild(dialog);
+
+  tabLensHandle = attachLiquidLens({
+    container: tabs,
+    buttons: tabBtns,
+    activeIndex: Math.max(0, tabDefs.findIndex((t) => t.id === initialProps.activeTab)),
+    cacheKey: 'ciyu-exam-modal-tabs',
+    onSelect: (idx) => {
+      if (props.busy) return;
+      const chosen = tabDefs[idx]?.id;
+      if (chosen && chosen !== props.activeTab) callbacks.onTabChange?.(chosen);
+    },
+  });
 
   function closeModal(): void {
     if (props.busy) return;
@@ -138,81 +191,32 @@ export function createExamDownloadImportModal(
       ? (document.activeElement as HTMLElement | null)?.dataset?.focusKey
       : undefined;
 
-    dialog.replaceChildren();
+    const sameTab = lastRenderedTab === props.activeTab;
+    const prevScrollTop = sameTab ? bodyHost.scrollTop : 0;
+    lastRenderedTab = props.activeTab;
+
     if (props.busy) {
       dialog.setAttribute('aria-busy', 'true');
     } else {
       dialog.removeAttribute('aria-busy');
     }
 
-    // 1. 弹窗头部 + 分段切换
-    const header = el('header', 'ciyu-modal-header');
-    const titleRow = el('div', 'ciyu-modal-title-row');
-    const title = el(
-      'h3',
-      'ciyu-modal-title',
-      props.activeTab === 'batch_download' ? '批量下载历年四六级真题' : '导入真题样卷或其他试卷'
-    );
-    title.id = titleId;
-
-    const closeBtn = el('button', 'ciyu-icon-btn');
-    closeBtn.type = 'button';
+    // 1. 原地同步持久头部与液态玻璃滑块
+    titleEl.textContent =
+      props.activeTab === 'batch_download' ? '批量下载历年四六级真题' : '导入真题样卷或其他试卷';
     closeBtn.disabled = props.busy;
-    closeBtn.title = '关闭弹窗 (Esc)';
-    closeBtn.setAttribute('aria-label', '关闭弹窗');
-    closeBtn.appendChild(createIcon('x', 'sm'));
-    closeBtn.addEventListener('click', closeModal);
-
-    titleRow.append(title, closeBtn);
-
-    tabLensHandle?.destroy?.();
-    tabLensHandle = null;
-
-    const tabs = el('div', 'ciyu-apple-segmented ciyu-modal-seg');
-    tabs.setAttribute('role', 'tablist');
-
-    const tabDefs: Array<{ id: ExamModalTab; label: string }> = [
-      { id: 'batch_download', label: '批量下载历年真题' },
-      { id: 'import_exam', label: '导入样卷 / 链接 / 本地' },
-    ];
-    const tabBtns: HTMLButtonElement[] = [];
-    for (const def of tabDefs) {
-      const active = props.activeTab === def.id;
-      const btn = el(
-        'button',
-        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
-        def.label
-      );
-      btn.type = 'button';
-      btn.dataset.focusKey = `tab-${def.id}`;
+    const activeTabIdx = Math.max(0, tabDefs.findIndex((t) => t.id === props.activeTab));
+    tabBtns.forEach((btn, idx) => {
+      const active = idx === activeTabIdx;
       btn.disabled = props.busy;
-      btn.setAttribute('role', 'tab');
+      btn.classList.toggle('ciyu-apple-seg-btn--active', active);
       btn.setAttribute('aria-selected', String(active));
-      tabs.appendChild(btn);
-      tabBtns.push(btn);
-    }
-
-    header.append(titleRow, tabs);
-    dialog.appendChild(header);
-
-    const activeTabIdx = Math.max(
-      0,
-      tabDefs.findIndex((t) => t.id === props.activeTab)
-    );
-    tabLensHandle = attachLiquidLens({
-      container: tabs,
-      buttons: tabBtns,
-      activeIndex: activeTabIdx,
-      cacheKey: 'ciyu-exam-modal-tabs',
-      onSelect: (idx) => {
-        if (props.busy) return;
-        const chosen = tabDefs[idx]?.id;
-        if (chosen && chosen !== props.activeTab) callbacks.onTabChange?.(chosen);
-      },
     });
+    tabLensHandle?.setActive(activeTabIdx, !wasOpen);
 
     // 2. 弹窗主体
-    const body = el('div', 'ciyu-modal-body');
+    bodyHost.replaceChildren();
+    const body = bodyHost;
     body.appendChild(createDestinationField());
 
     const selectedSet = new Set(props.selectedPaperIds);
@@ -397,7 +401,12 @@ export function createExamDownloadImportModal(
             '包含官方笔试样卷试题、听力文字稿与参考答案，文字识别在 macOS 本机离线完成。'
         )
       );
-      const offBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
+      const offBtn = el(
+        'button',
+        props.officialSample.installed
+          ? 'ciyu-btn ciyu-btn--glass ciyu-btn--sm'
+          : 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+      );
       offBtn.type = 'button';
       applyCssProps(offBtn, { 'align-self': 'flex-start' });
       offBtn.disabled = props.busy || !props.officialSample.ocrSupported;
@@ -506,7 +515,9 @@ export function createExamDownloadImportModal(
       const validFiles = props.selectedLocalFiles.filter((f) => !f.tooLarge && !f.invalidExt);
       const localBtn = el(
         'button',
-        'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+        validFiles.length > 0
+          ? 'ciyu-btn ciyu-btn--primary ciyu-btn--sm'
+          : 'ciyu-btn ciyu-btn--glass ciyu-btn--sm',
         validFiles.length > 0 ? `导入所选 ${validFiles.length} 个文件` : '请先选择本地文件'
       );
       localBtn.type = 'button';
@@ -530,10 +541,9 @@ export function createExamDownloadImportModal(
       }
     }
 
-    dialog.appendChild(body);
-
     // 3. 弹窗底部操作栏
-    const footer = el('footer', 'ciyu-modal-footer');
+    footerHost.replaceChildren();
+    const footer = footerHost;
     if (props.activeTab === 'batch_download') {
       footer.appendChild(
         el(
@@ -596,7 +606,9 @@ export function createExamDownloadImportModal(
       doneBtn.addEventListener('click', closeModal);
       footer.appendChild(doneBtn);
     }
-    dialog.appendChild(footer);
+    if (sameTab && prevScrollTop > 0) {
+      bodyHost.scrollTop = prevScrollTop;
+    }
 
     if (!wasOpen) {
       wasOpen = true;

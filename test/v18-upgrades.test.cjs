@@ -243,15 +243,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.3.4 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.3 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.3.4');
-  assert.equal(pkg.version, '2.3.4');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.3.4');
+  assert.equal(manifest.version, '2.7.3');
+  assert.equal(pkg.version, '2.7.3');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.7.3');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -260,13 +260,40 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.3.4 and matches manifes
     '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4', '2.1.5',
     '2.1.6', '2.1.7', '2.1.8', '2.1.9', '2.1.10',
     '2.2.0', '2.2.1', '2.2.2', '2.2.3', '2.2.4', '2.2.5', '2.2.6', '2.2.7', '2.2.8', '2.2.9', '2.2.10',
-    '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.3.4',
+    '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.3.4', '2.3.5', '2.3.6', '2.3.7', '2.3.8', '2.3.9', '2.3.10',
+    '2.4.0', '2.4.1', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8', '2.4.9', '2.4.10',
+    '2.5.0', '2.5.1', '2.5.2', '2.5.3', '2.5.4', '2.5.5', '2.5.6', '2.5.7', '2.5.8', '2.5.9', '2.5.10',
+    '2.6.0', '2.6.1', '2.6.2', '2.6.3', '2.6.4', '2.6.5', '2.6.6', '2.6.7', '2.6.8', '2.6.9', '2.6.10',
+    '2.7.0', '2.7.1', '2.7.2', '2.7.3',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.3.4');
+  assert.equal(parsed[0].version, '2.7.3');
+
+  // Popout cross-realm guard: zero instanceof Node/HTMLElement/Element across entire src/
+  const srcDir = path.join(__dirname, '../src');
+  const walkSrc = (dir) => {
+    const out = [];
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, ent.name);
+      if (ent.isDirectory()) out.push(...walkSrc(full));
+      else if (ent.name.endsWith('.ts') || ent.name.endsWith('.js')) out.push(full);
+    }
+    return out;
+  };
+  const badInstanceOf = [];
+  for (const fp of walkSrc(srcDir)) {
+    if (fp.endsWith('changelog.ts')) continue;
+    const txt = readFileSync(fp, 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/\/\/[^\n]*/g, '');
+    if (/\binstanceof\s+(?:Node|HTMLElement|Element)\b/.test(txt)) {
+      badInstanceOf.push(path.relative(srcDir, fp));
+    }
+  }
+  assert.deepEqual(badInstanceOf, [], 'Popout cross-realm safety: entire src/ must use isDomNode/isDomElement instead of instanceof');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -289,12 +316,17 @@ test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zer
     assert.equal(rawPxFont.length, 0, `${fname} must use --ciyu-text-* tokens instead of raw px font-size (found: ${rawPxFont.map(m => m[0]).slice(0, 5).join(', ')})`);
     const rawPxRad = [...rawCss.matchAll(/border-radius\s*:\s*([0-9]+(?:\.[0-9]+)?)px\b/g)].filter(m => parseFloat(m[1]) > 0);
     assert.equal(rawPxRad.length, 0, `${fname} must use --ciyu-radius-* tokens instead of raw px border-radius (found: ${rawPxRad.map(m => m[0]).slice(0, 5).join(', ')})`);
+    const highRawZ = [...rawCss.matchAll(/z-index\s*:\s*(\d+)\b/g)].filter(m => Number(m[1]) >= 15);
+    assert.equal(highRawZ.length, 0, `${fname} must use --ciyu-z-* tokens instead of raw high z-index >= 15 (found: ${highRawZ.map(m => m[0]).join(', ')})`);
   }
   assert.ok(css.includes('--ciyu-fs-caption'), 'canonical Apple Dynamic Type tokens must be present');
   assert.ok(css.includes('--ciyu-motion-fast'), 'canonical Apple motion tokens must be present');
   assert.ok(css.includes('Segoe UI Variable Text'), 'Windows 11 ClearType font stack must be present');
   assert.ok(css.includes('.mod-windows .ciyu-ui'), 'Windows/Linux ClearType & scrollbar polish must be present');
   assert.ok(css.includes('.ciyu-apple-disclosure'), 'Apple Settings disclosure panel styles must be present');
+  assert.ok(css.includes('.ciyu-confirm-bar-actions'), 'Narrow sidebar confirm-bar action spacing must be present');
+  assert.ok(css.includes('.ciyu-alt-peek-btn:disabled'), 'Alt-hover peek disabled saved state must be styled');
+  assert.ok(css.includes('.ciyu-og-fs-backdrop.ciyu-reduced-transparency'), 'Star-map reduced-transparency fallback must be present');
 
   // Surgery A guard: zero undefined var(--ciyu-*) tokens & strictly unique ascending --ciyu-z-* ladder
   const tokensCss = readFileSync(path.join(__dirname, '../src/ciyu-ui/styles/tokens.css'), 'utf8');

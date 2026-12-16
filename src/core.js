@@ -24,6 +24,24 @@ function getCiyuDiagnostics() {
   return [...CIYU_DIAG_RING];
 }
 
+/**
+ * 跨 Realm（Obsidian 独立 Popout 窗口）安全的 DOM Node 判定，避免 instanceof Node 跨窗失效
+ * @param {unknown} value
+ * @returns {value is Node}
+ */
+function isDomNode(value) {
+  return Boolean(value && typeof value === 'object' && typeof (/** @type {any} */ (value)).nodeType === 'number');
+}
+
+/**
+ * 跨 Realm（Obsidian 独立 Popout 窗口）安全的 DOM Element / HTMLElement 判定
+ * @param {unknown} value
+ * @returns {value is HTMLElement}
+ */
+function isDomElement(value) {
+  return Boolean(value && typeof value === 'object' && (/** @type {any} */ (value)).nodeType === 1);
+}
+
 function detectPlatform() {
   const obsidianPlatform = typeof Platform !== 'undefined' && Platform ? Platform : null;
   const nodePlatform = typeof process !== 'undefined' && process && typeof process.platform === 'string'

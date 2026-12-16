@@ -6,6 +6,7 @@ import {
 } from '../../changelog';
 import { el } from '../../dom';
 import { createBrandLogo, createIcon } from '../../icons';
+import { showCiyuToast } from '../../toast';
 import type { SettingsViewCallbacks, SettingsViewProps } from '../../types';
 import {
   createAppleGroup,
@@ -133,14 +134,17 @@ export function buildAboutPane(options: AboutPaneOptions): HTMLElement {
   const repoForm = el('form', 'ciyu-endpoint-row');
   const repoInput = el('input', 'ciyu-input');
   repoInput.type = 'text';
+  repoInput.defaultValue = upd.repo;
   repoInput.value = upd.repo;
   repoInput.placeholder = 'GitHub 仓库（如 username/ciyu-study 或完整链接）';
+  repoInput.setAttribute('aria-label', 'GitHub 仓库地址');
   const repoSaveBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存');
   repoSaveBtn.type = 'submit';
   repoForm.append(repoInput, repoSaveBtn);
   repoForm.addEventListener('submit', (e) => {
     e.preventDefault();
     callbacks.onGithubRepoChange?.(repoInput.value.trim());
+    showCiyuToast('已保存 GitHub 更新仓库', { tone: 'success' });
   });
   repoRow.append(
     el(

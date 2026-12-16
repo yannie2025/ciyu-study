@@ -106,7 +106,8 @@ export function applyStudyTypographyVars(
 
 export function buildTypographyPanel(
   current: StudyTypographySettings,
-  onChange: (next: StudyTypographySettings) => void
+  onChange: (next: StudyTypographySettings) => void,
+  registerCleanup?: (fn: () => void) => void
 ): HTMLElement {
   const panel = el('div', 'ciyu-surface ciyu-study-tool-drawer');
 
@@ -140,7 +141,7 @@ export function buildTypographyPanel(
     0,
     UI_STUDY_TYPOGRAPHY_PRESETS.findIndex((p) => p.id === current.preset)
   );
-  attachLiquidLens({
+  const presetLens = attachLiquidLens({
     container: presetSeg,
     buttons: presetBtns,
     activeIndex: activePresetIdx,
@@ -222,7 +223,7 @@ export function buildTypographyPanel(
     lhSeg.appendChild(btn);
     lhBtns.push(btn);
   });
-  attachLiquidLens({
+  const lhLens = attachLiquidLens({
     container: lhSeg,
     buttons: lhBtns,
     activeIndex: activeLhIdx,
@@ -231,6 +232,10 @@ export function buildTypographyPanel(
       const opt = lhOpts[idx];
       if (opt) onChange({ ...current, lineHeight: opt.value });
     },
+  });
+  registerCleanup?.(() => {
+    presetLens.destroy?.();
+    lhLens.destroy?.();
   });
   lhRow.appendChild(lhSeg);
 
@@ -255,12 +260,36 @@ export function buildDocExchangePanel(options: {
     { id: 'ppt-images', label: 'PPT 照片集', tip: '生成 16:9 高清卡片照片（.png）+ 相册索引' },
     { id: 'pptx', label: 'PPTX 演示稿', tip: '同时导出标准 .pptx 与 16:9 照片集' },
   ];
+  let exportingFormat: StudyDocFormat | null = null;
+  const exportBtns: Array<{ id: StudyDocFormat; label: string; btn: HTMLButtonElement }> = [];
+  const syncExportButtons = () => {
+    for (const item of exportBtns) {
+      const isThisBusy = exportingFormat === item.id;
+      item.btn.disabled = !options.hasRecords || exportingFormat !== null;
+      item.btn.setAttribute('aria-busy', String(isThisBusy));
+      item.btn.textContent = isThisBusy ? '导出中…' : item.label;
+    }
+  };
   for (const f of formats) {
     const btn = el('button', 'ciyu-mini-btn', f.label);
     btn.type = 'button';
     btn.title = f.tip;
     btn.disabled = !options.hasRecords;
-    btn.addEventListener('click', () => void options.onExport?.(f.id));
+    btn.addEventListener(
+      'click',
+      runAsync(async () => {
+        if (exportingFormat !== null || !options.onExport) return;
+        exportingFormat = f.id;
+        syncExportButtons();
+        try {
+          await options.onExport(f.id);
+        } finally {
+          exportingFormat = null;
+          syncExportButtons();
+        }
+      })
+    );
+    exportBtns.push({ id: f.id, label: f.label, btn });
     exportPills.appendChild(btn);
   }
   exportRow.appendChild(exportPills);

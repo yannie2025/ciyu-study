@@ -342,14 +342,65 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     }
   }
 
+  let builtGridLevel: ListeningExamLevel | null = null;
+  const qButtonRefs = new Map<number, { btn: HTMLButtonElement; weight: number }>();
+  let wrongSummaryEl: HTMLSpanElement | null = null;
+  let resetBtnEl: HTMLButtonElement | null = null;
+
+  function applyQuestionBtnState(num: number): void {
+    const ref = qButtonRefs.get(num);
+    if (!ref) return;
+    const isWrong = wrongSet.has(num);
+    const isUncertain = Boolean(options.uncertainSet?.has(num));
+    ref.btn.className = [
+      'ciyu-score-q-btn',
+      isWrong ? 'ciyu-score-q-btn--wrong' : '',
+      isUncertain
+        ? isWrong
+          ? 'ciyu-score-q-btn--wrong-uncertain'
+          : 'ciyu-score-q-btn--uncertain'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    ref.btn.setAttribute('aria-pressed', String(isWrong));
+    const uncertainNote = isUncertain ? ' · 已标不确定' : '';
+    ref.btn.title = isWrong
+      ? `第 ${num} 题（已标错 -${ref.weight} 分${uncertainNote}，点击恢复为正确）`
+      : `第 ${num} 题（当前正确${uncertainNote}，点击标为做错 -${ref.weight} 分）`;
+  }
+
+  function syncDynamicStateInPlace(): void {
+    const summary = computeSummary();
+    updateHero(summary);
+    for (const num of qButtonRefs.keys()) {
+      applyQuestionBtnState(num);
+    }
+    const wrongSorted = Array.from(wrongSet).sort((a, b) => a - b);
+    if (wrongSummaryEl) {
+      wrongSummaryEl.textContent =
+        wrongSorted.length > 0
+          ? `已标错 ${wrongSorted.length} 题：Q${wrongSorted.join(', Q')}`
+          : '当前 25 题全对（满分 248.5）';
+    }
+    if (resetBtnEl) {
+      resetBtnEl.disabled = wrongSet.size === 0;
+    }
+  }
+
   function renderBody(): void {
+    if (builtGridLevel === level && qButtonRefs.size > 0) {
+      syncDynamicStateInPlace();
+      return;
+    }
+    builtGridLevel = level;
+    qButtonRefs.clear();
     bodyWrap.replaceChildren();
     const summary = computeSummary();
-    const { roundedEarned, roundedMax, pct, grade, perSection } = summary;
     updateHero(summary);
     const sections = BLUEPRINTS[level];
 
-    // 3. 分篇分题交互网格（点选做错的题号）
+    // 3. 分篇分题交互网格（仅切换四/六级时建树；单题勾选原地更新，零重建且保留键盘焦点）
     const gridWrap = el('div', 'ciyu-score-sections');
     for (const sec of sections) {
       const secBox = el('div', 'ciyu-score-sec-box');
@@ -366,30 +417,14 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
         grpBox.appendChild(el('span', 'ciyu-score-grp-label', grp.label));
         const numRow = el('div', 'ciyu-score-nums');
         for (const num of grp.numbers) {
-          const isWrong = wrongSet.has(num);
-          const isUncertain = Boolean(options.uncertainSet?.has(num));
-          const btnCls = [
-            'ciyu-score-q-btn',
-            isWrong ? 'ciyu-score-q-btn--wrong' : '',
-            isUncertain
-              ? isWrong
-                ? 'ciyu-score-q-btn--wrong-uncertain'
-                : 'ciyu-score-q-btn--uncertain'
-              : '',
-          ]
-            .filter(Boolean)
-            .join(' ');
-          const nBtn = el('button', btnCls, String(num));
+          const nBtn = el('button', 'ciyu-score-q-btn', String(num));
           nBtn.type = 'button';
-          nBtn.setAttribute('aria-pressed', String(isWrong));
-          const uncertainNote = isUncertain ? ' · 已标不确定' : '';
-          nBtn.title = isWrong
-            ? `第 ${num} 题（已标错 -${sec.weight} 分${uncertainNote}，点击恢复为正确）`
-            : `第 ${num} 题（当前正确${uncertainNote}，点击标为做错 -${sec.weight} 分）`;
+          qButtonRefs.set(num, { btn: nBtn, weight: sec.weight });
+          applyQuestionBtnState(num);
           nBtn.addEventListener('click', () => {
             if (wrongSet.has(num)) wrongSet.delete(num);
             else wrongSet.add(num);
-            renderBody();
+            syncDynamicStateInPlace();
           });
           numRow.appendChild(nBtn);
         }
@@ -403,12 +438,8 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
 
     // 4. 底部操作栏：同步线上错题 / 复制成绩 / 重置全对
     const foot = el('div', 'ciyu-score-calc-foot');
-    const wrongSorted = Array.from(wrongSet).sort((a, b) => a - b);
-    const wrongSummaryText =
-      wrongSorted.length > 0
-        ? `已标错 ${wrongSorted.length} 题：Q${wrongSorted.join(', Q')}`
-        : '当前 25 题全对（满分 248.5）';
-    foot.appendChild(el('span', 'ciyu-toggle-desc', wrongSummaryText));
+    wrongSummaryEl = el('span', 'ciyu-toggle-desc', '');
+    foot.appendChild(wrongSummaryEl);
 
     const footActions = el('div', 'ciyu-toolbar-actions');
     if (options.getOnlineWrongNumbers) {
@@ -422,7 +453,7 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
         }
         wrongSet.clear();
         for (const n of onlineWrongs) wrongSet.add(n);
-        renderBody();
+        syncDynamicStateInPlace();
         showCiyuToast(`已同步本卷 ${onlineWrongs.length} 道错题并重新算分`, { tone: 'success' });
       });
       footActions.appendChild(syncBtn);
@@ -431,13 +462,15 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     const copyBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '复制成绩');
     copyBtn.type = 'button';
     copyBtn.addEventListener('click', () => {
+      const cur = computeSummary();
       const label = level === 'cet6' ? '六级' : '四级';
       const titlePrefix = options.paperTitle ? `${options.paperTitle} · ` : '';
-      const secStr = perSection
+      const secStr = cur.perSection
         .map((s) => `Sec ${s.code} ${s.earned.toFixed(1)}/${s.max.toFixed(1)}`)
         .join(' | ');
+      const wrongSorted = Array.from(wrongSet).sort((a, b) => a - b);
       const wrongStr = wrongSorted.length > 0 ? `错题：Q${wrongSorted.join(', Q')}` : '全对';
-      const text = `${titlePrefix}${label}听力得分：${roundedEarned.toFixed(1)} / ${roundedMax.toFixed(1)}（${grade.label} ${pct}%）｜${secStr}｜${wrongStr}`;
+      const text = `${titlePrefix}${label}听力得分：${cur.roundedEarned.toFixed(1)} / ${cur.roundedMax.toFixed(1)}（${cur.grade.label} ${cur.pct}%）｜${secStr}｜${wrongStr}`;
       const done = () => showCiyuToast('已复制听力成绩摘要，可直接粘贴到复盘笔记', { tone: 'success' });
       if (navigator.clipboard?.writeText) {
         void navigator.clipboard.writeText(text).then(done).catch(() => {
@@ -448,12 +481,11 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
       }
     });
 
-    const resetBtn = el('button', 'ciyu-mini-btn', '重置全对');
-    resetBtn.type = 'button';
-    resetBtn.disabled = wrongSet.size === 0;
-    resetBtn.addEventListener('click', () => {
+    resetBtnEl = el('button', 'ciyu-mini-btn', '重置全对');
+    resetBtnEl.type = 'button';
+    resetBtnEl.addEventListener('click', () => {
       wrongSet.clear();
-      renderBody();
+      syncDynamicStateInPlace();
     });
 
     const ringsFootBtn = el('button', 'ciyu-mini-btn ciyu-rings-trigger-btn');
@@ -462,9 +494,10 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     ringsFootBtn.append(createIcon('activity-rings', 'sm'), el('span', undefined, '三环算分仪'));
     ringsFootBtn.addEventListener('click', () => launchRingsModal());
 
-    footActions.append(ringsFootBtn, copyBtn, resetBtn);
+    footActions.append(ringsFootBtn, copyBtn, resetBtnEl);
     foot.appendChild(footActions);
     bodyWrap.appendChild(foot);
+    syncDynamicStateInPlace();
   }
 
   renderBody();

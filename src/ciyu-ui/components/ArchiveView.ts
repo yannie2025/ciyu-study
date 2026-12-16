@@ -209,6 +209,11 @@ export function createArchiveView(
       });
   }
 
+  let insightExpanded = false;
+  let visibleGroupLimit = 10;
+  let loadMoreObserver: IntersectionObserver | null = null;
+  let searchDebounceTimer: number | null = null;
+
   const root = el('section', 'ciyu-archive-view');
 
   // 持久胶囊搜索框（过滤日期组与词块时不丢失输入焦点）
@@ -225,16 +230,27 @@ export function createArchiveView(
   searchClearBtn.appendChild(createIcon('x', 'sm'));
   searchClearBtn.hidden = true;
   searchClearBtn.addEventListener('click', () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     archiveSearchQuery = '';
+    visibleGroupLimit = 10;
     searchInput.value = '';
     searchClearBtn.hidden = true;
     renderContent();
     searchInput.focus();
   });
   searchInput.addEventListener('input', () => {
-    archiveSearchQuery = searchInput.value;
-    searchClearBtn.hidden = archiveSearchQuery.length === 0;
-    renderContent();
+    const val = searchInput.value;
+    searchClearBtn.hidden = val.length === 0;
+    if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      archiveSearchQuery = val;
+      visibleGroupLimit = 10;
+      renderContent();
+    }, 120);
   });
   searchWrap.append(sIcon, searchInput, searchClearBtn);
 
@@ -262,8 +278,12 @@ export function createArchiveView(
     });
   }
 
+  let typoCleanup: (() => void) | null = null;
+
   function render(): void {
     applyStudyTypographyVars(root, props.typography);
+    typoCleanup?.();
+    typoCleanup = null;
     topHost.replaceChildren();
 
     // 苹果原生极简单行工具栏：左统计信息，右工具菜单
@@ -319,8 +339,12 @@ export function createArchiveView(
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
       topHost.appendChild(
-        buildTypographyPanel(resolveUiTypography(props.typography), (next) =>
-          callbacks.onChangeTypography?.(next)
+        buildTypographyPanel(
+          resolveUiTypography(props.typography),
+          (next) => callbacks.onChangeTypography?.(next),
+          (fn) => {
+            typoCleanup = fn;
+          }
         )
       );
     } else if (activeToolDrawer === 'doc') {
@@ -338,7 +362,7 @@ export function createArchiveView(
     renderContent();
   }
 
-  function renderWeeklyReportCard(): void {
+  function renderWeeklyReportCard(host: HTMLElement): boolean {
     const report = props.weeklyReport;
     if (
       !report ||
@@ -350,7 +374,7 @@ export function createArchiveView(
         (report.milestone?.totalCount ?? 0) > 0
       )
     ) {
-      return;
+      return false;
     }
     const repCard = el('section', 'ciyu-surface ciyu-weekly-report-card');
     const repHead = el('div', 'ciyu-weekly-report-head');
@@ -459,19 +483,30 @@ export function createArchiveView(
       repCard.appendChild(stubWrap);
     }
 
-    contentHost.appendChild(repCard);
+    host.appendChild(repCard);
+    return true;
   }
 
   function renderContent(): void {
+    loadMoreObserver?.disconnect();
+    loadMoreObserver = null;
     contentHost.replaceChildren();
 
     const q = archiveSearchQuery.trim().toLowerCase();
-    if (!q) {
-      // Bug 6 修复：即使尚未创建每日归档笔记，只要有复习/生词/错题记录也立刻呈现本周词屿简报
-      renderWeeklyReportCard();
-    }
+    const report = props.weeklyReport;
+    const hasWeekly = Boolean(
+      report &&
+        (report.newWordsCount > 0 ||
+          report.reviewedCount > 0 ||
+          report.stubbornWords.length > 0 ||
+          Boolean(report.weakestSection) ||
+          (report.milestone?.totalCount ?? 0) > 0)
+    );
 
     if (props.groups.length === 0) {
+      if (!q && hasWeekly) {
+        renderWeeklyReportCard(contentHost);
+      }
       const empty = el('div', 'ciyu-surface ciyu-state-card');
       const icon = el('div', 'ciyu-state-icon');
       icon.appendChild(createIcon('calendar-days', 'lg'));
@@ -503,9 +538,64 @@ export function createArchiveView(
       contentHost.appendChild(retBar);
     }
 
-    if (!q) {
+    const filteredGroups = q
+      ? props.groups
+          .map((g) => {
+            const dateMatch =
+              g.date.toLowerCase().includes(q) || g.displayLabel.toLowerCase().includes(q);
+            const entries = dateMatch
+              ? g.entries
+              : g.entries.filter(
+                  (e) =>
+                    e.term.toLowerCase().includes(q) ||
+                    (e.meaningZh ?? '').toLowerCase().includes(q) ||
+                    (e.roots ?? []).some((r) => r.toLowerCase().includes(q)) ||
+                    (e.derivatives ?? []).some((d) => d.toLowerCase().includes(q))
+                );
+            return { ...g, entries };
+          })
+          .filter((g) => g.entries.length > 0)
+      : props.groups;
 
+    if (!q) {
       const { days, streak, total28 } = buildHeatmapDays(props.groups);
+      const insightWrap = el('section', 'ciyu-archive-insight-wrap');
+      const triggerBtn = el(
+        'button',
+        insightExpanded
+          ? 'ciyu-archive-insight-trigger is-open'
+          : 'ciyu-archive-insight-trigger'
+      );
+      triggerBtn.type = 'button';
+      triggerBtn.setAttribute('aria-expanded', String(insightExpanded));
+
+      const summaryBits: string[] = [];
+      if (hasWeekly && report) {
+        summaryBits.push(`本周 +${report.newWordsCount} 词`);
+        if (report.reviewedCount > 0) summaryBits.push(`掌握 ${report.masteryRatePct}%`);
+        if (report.streakDays > 0) summaryBits.push(`连续 ${report.streakDays} 天`);
+        else if (streak > 0) summaryBits.push(`连续 ${streak} 天`);
+      } else {
+        summaryBits.push(`近 28 天归档 ${total28} 词`);
+        if (streak > 0) summaryBits.push(`连续 ${streak} 天`);
+      }
+      const triggerLeft = el('span', 'ciyu-archive-insight-summary');
+      triggerLeft.append(
+        createIcon('activity-rings', 'sm'),
+        el('span', undefined, summaryBits.join(' · '))
+      );
+      const triggerRight = el(
+        'span',
+        'ciyu-archive-insight-toggle',
+        insightExpanded ? '收起 ▴' : '简报与热力图 ▾'
+      );
+      triggerBtn.append(triggerLeft, triggerRight);
+
+      const insightBody = el('div', 'ciyu-archive-insight-body');
+      insightBody.hidden = !insightExpanded;
+
+      const renderedWeekly = hasWeekly ? renderWeeklyReportCard(insightBody) : false;
+
       const heatCard = el('div', 'ciyu-surface ciyu-heatmap-card');
       const heatHead = el('div', 'ciyu-heatmap-head');
       const heatTitleWrap = el('div', 'ciyu-heatmap-title-wrap');
@@ -514,7 +604,7 @@ export function createArchiveView(
         el('span', 'ciyu-heatmap-title', '近 28 天学习热力图')
       );
       const heatBadges = el('div', 'ciyu-heatmap-badges');
-      if (streak > 0) {
+      if (streak > 0 && !renderedWeekly) {
         heatBadges.appendChild(
           el('span', 'ciyu-badge ciyu-badge--accent ciyu-streak-badge', `连续 ${streak} 天`)
         );
@@ -535,15 +625,30 @@ export function createArchiveView(
           btn.disabled = true;
         } else {
           btn.addEventListener('click', () => {
-            const target = root.querySelector<HTMLElement>(
+            const scrollAndPulse = () => {
+              const target = root.querySelector<HTMLElement>(
+                `.ciyu-archive-group[data-archive-date="${cell.date}"]`
+              );
+              if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                target.classList.remove('ciyu-archive-group--pulse');
+                void target.offsetWidth;
+                target.classList.add('ciyu-archive-group--pulse');
+              }
+            };
+            const existing = root.querySelector<HTMLElement>(
               `.ciyu-archive-group[data-archive-date="${cell.date}"]`
             );
-            if (target) {
-              target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              target.classList.remove('ciyu-archive-group--pulse');
-              void target.offsetWidth;
-              target.classList.add('ciyu-archive-group--pulse');
+            if (!existing) {
+              const idx = filteredGroups.findIndex((g) => g.date === cell.date);
+              if (idx >= 0 && idx + 1 > visibleGroupLimit) {
+                visibleGroupLimit = idx + 2;
+                renderContent();
+                window.requestAnimationFrame(scrollAndPulse);
+                return;
+              }
             }
+            scrollAndPulse();
           });
         }
         heatGrid.appendChild(btn);
@@ -571,27 +676,19 @@ export function createArchiveView(
       heatLegend.appendChild(legendScale);
 
       heatCard.append(heatHead, heatGrid, heatRange, heatLegend);
-      contentHost.appendChild(heatCard);
-    }
+      insightBody.appendChild(heatCard);
 
-    const filteredGroups = q
-      ? props.groups
-          .map((g) => {
-            const dateMatch =
-              g.date.toLowerCase().includes(q) || g.displayLabel.toLowerCase().includes(q);
-            const entries = dateMatch
-              ? g.entries
-              : g.entries.filter(
-                  (e) =>
-                    e.term.toLowerCase().includes(q) ||
-                    (e.meaningZh ?? '').toLowerCase().includes(q) ||
-                    (e.roots ?? []).some((r) => r.toLowerCase().includes(q)) ||
-                    (e.derivatives ?? []).some((d) => d.toLowerCase().includes(q))
-                );
-            return { ...g, entries };
-          })
-          .filter((g) => g.entries.length > 0)
-      : props.groups;
+      triggerBtn.addEventListener('click', () => {
+        insightExpanded = !insightExpanded;
+        insightBody.hidden = !insightExpanded;
+        triggerBtn.classList.toggle('is-open', insightExpanded);
+        triggerBtn.setAttribute('aria-expanded', String(insightExpanded));
+        triggerRight.textContent = insightExpanded ? '收起 ▴' : '简报与热力图 ▾';
+      });
+
+      insightWrap.append(triggerBtn, insightBody);
+      contentHost.appendChild(insightWrap);
+    }
 
     if (q && filteredGroups.length === 0) {
       const noMatch = el('div', 'ciyu-surface ciyu-state-card');
@@ -605,7 +702,7 @@ export function createArchiveView(
 
     const list = el('ul', 'ciyu-archive-list');
 
-    for (const group of filteredGroups) {
+    const buildGroupLi = (group: (typeof filteredGroups)[number]): HTMLLIElement => {
       const item = el('li', 'ciyu-surface ciyu-archive-group');
       item.dataset.archiveDate = group.date;
 
@@ -1204,10 +1301,56 @@ export function createArchiveView(
         item.appendChild(entryList);
       }
 
-      list.appendChild(item);
-    }
+      return item;
+    };
 
+    // 按日期组每批 10 天渐进渲染，大归档库 120fps 顺滑滚屏
+    const initialGroups = filteredGroups.slice(0, visibleGroupLimit);
+    let renderedGroupCount = initialGroups.length;
+    for (const group of initialGroups) {
+      list.appendChild(buildGroupLi(group));
+    }
     contentHost.appendChild(list);
+
+    if (renderedGroupCount < filteredGroups.length) {
+      const loadMoreWrap = el('div', 'ciyu-vocab-load-more');
+      const loadMoreBtn = el(
+        'button',
+        'ciyu-mini-btn',
+        `展开更多日期（已显示 ${renderedGroupCount} / ${filteredGroups.length} 天）`
+      );
+      loadMoreBtn.type = 'button';
+      const appendNextBatch = () => {
+        const nextBatch = filteredGroups.slice(renderedGroupCount, renderedGroupCount + 10);
+        for (const group of nextBatch) {
+          list.appendChild(buildGroupLi(group));
+        }
+        renderedGroupCount += nextBatch.length;
+        visibleGroupLimit = Math.max(visibleGroupLimit, renderedGroupCount);
+        if (renderedGroupCount >= filteredGroups.length) {
+          loadMoreObserver?.disconnect();
+          loadMoreObserver = null;
+          loadMoreWrap.remove();
+        } else {
+          loadMoreBtn.textContent = `展开更多日期（已显示 ${renderedGroupCount} / ${filteredGroups.length} 天）`;
+        }
+      };
+      loadMoreBtn.addEventListener('click', appendNextBatch);
+      loadMoreWrap.appendChild(loadMoreBtn);
+      contentHost.appendChild(loadMoreWrap);
+
+      if (typeof IntersectionObserver !== 'undefined') {
+        loadMoreObserver = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((e) => e.isIntersecting)) {
+              appendNextBatch();
+            }
+          },
+          { rootMargin: '280px 0px' }
+        );
+        loadMoreObserver.observe(loadMoreWrap);
+      }
+    }
   }
 
   const archivePropsSig = (p: ArchiveViewProps): string => {
@@ -1242,16 +1385,22 @@ export function createArchiveView(
       const nextSig = archivePropsSig(nextProps);
       const same = nextSig === lastPropsSig;
       props = nextProps;
-      if (editingEntryId && !savingEntryId && same) return;
-      if (!editingEntryId || !same) {
-        lastPropsSig = nextSig;
-        if (editingEntryId && !nextProps.groups.some((g) => g.entries.some((e) => e.id === editingEntryId))) {
-          closeEditor();
-        }
-        if (!editingEntryId) render();
+      if (same) return;
+      lastPropsSig = nextSig;
+      if (editingEntryId && !nextProps.groups.some((g) => g.entries.some((e) => e.id === editingEntryId))) {
+        closeEditor();
       }
+      if (!editingEntryId) render();
     },
     destroy() {
+      if (searchDebounceTimer !== null) {
+        window.clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      typoCleanup?.();
+      typoCleanup = null;
+      loadMoreObserver?.disconnect();
+      loadMoreObserver = null;
       suggestAbort?.abort();
       suggestAbort = null;
       root.remove();

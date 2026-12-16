@@ -1,5 +1,6 @@
 import { el } from './dom';
 import { createIcon, type IconName } from './icons';
+import { resolveTargetDocument } from './keyboard';
 
 export type CiyuToastTone = 'success' | 'error' | 'warning' | 'info';
 
@@ -56,10 +57,14 @@ function toneIcon(tone: CiyuToastTone): IconName {
   }
 }
 
-function syncToasterTheme(host: HTMLDivElement): void {
-  const body = document.body;
-  const isDark = body.classList.contains('theme-dark');
-  const sample = document.querySelector<HTMLElement>('.ciyu-ui:not(.ciyu-sonner-toaster)');
+function syncToasterTheme(host: HTMLDivElement, doc: Document): void {
+  const body = doc.body;
+  const isDark = Boolean(body?.classList.contains('theme-dark'));
+  const sample =
+    doc.querySelector<HTMLElement>('.ciyu-ui:not(.ciyu-sonner-toaster)') ??
+    (typeof document !== 'undefined'
+      ? document.querySelector<HTMLElement>('.ciyu-ui:not(.ciyu-sonner-toaster)')
+      : null);
   const sampleTheme = sample?.getAttribute('data-theme');
   const resolvedDark = sampleTheme ? sampleTheme === 'dark' : isDark;
 
@@ -96,9 +101,15 @@ function syncToasterTheme(host: HTMLDivElement): void {
 }
 
 function ensureToaster(): HTMLDivElement | null {
-  if (typeof document === 'undefined' || !document.body) return null;
-  if (toasterEl && document.body.contains(toasterEl)) {
-    syncToasterTheme(toasterEl);
+  if (typeof document === 'undefined') return null;
+  const targetDoc = resolveTargetDocument();
+  const body = targetDoc?.body ?? document.body;
+  if (!body) return null;
+  if (toasterEl) {
+    if (toasterEl.parentNode !== body) {
+      body.appendChild(toasterEl);
+    }
+    syncToasterTheme(toasterEl, targetDoc);
     return toasterEl;
   }
   const host = el('div', 'ciyu-ui ciyu-sonner-toaster');
@@ -118,8 +129,8 @@ function ensureToaster(): HTMLDivElement | null {
     layoutStack();
   });
 
-  syncToasterTheme(host);
-  document.body.appendChild(host);
+  syncToasterTheme(host, targetDoc);
+  body.appendChild(host);
   toasterEl = host;
   return host;
 }
@@ -211,7 +222,12 @@ export function showCiyuToast(
       : defaultDuration;
 
   const node = el('div', `ciyu-sonner-toast ciyu-sonner-toast--${tone}`);
-  node.setAttribute('role', 'status');
+  if (tone === 'error') {
+    node.setAttribute('role', 'alert');
+    node.setAttribute('aria-live', 'assertive');
+  } else {
+    node.setAttribute('role', 'status');
+  }
 
   const iconWrap = el('span', `ciyu-sonner-icon ciyu-sonner-icon--${tone}`);
   iconWrap.setAttribute('aria-hidden', 'true');

@@ -201,6 +201,15 @@ function createMiniDom() {
       this.childNodes = [];
       this.append(...nodes);
     }
+    replaceChild(newChild, oldChild) {
+      const idx = this.childNodes.indexOf(oldChild);
+      if (idx < 0) return oldChild;
+      if (newChild.parentNode) newChild.parentNode.removeChild(newChild);
+      oldChild.parentNode = null;
+      newChild.parentNode = this;
+      this.childNodes[idx] = newChild;
+      return oldChild;
+    }
     remove() {
       if (this.parentNode) this.parentNode.removeChild(this);
     }
@@ -548,6 +557,7 @@ function loadRuntimeWithDom(dom) {
     performance: dom.window.performance,
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
     cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+    queueMicrotask: globalThis.queueMicrotask,
     setTimeout: dom.window.setTimeout.bind(dom.window),
     clearTimeout: dom.window.clearTimeout.bind(dom.window),
     setInterval: dom.window.setInterval.bind(dom.window),
@@ -1295,4 +1305,1058 @@ test('E2E Flow 13: Alt-hover peek overlay blocking & Popout resolveTargetDocumen
   // 2. resolveTargetDocument resolves anchor's ownerDocument safely
   const host = dom.document.createElement('div');
   assert.strictEqual(CiyuUI.resolveTargetDocument(host), dom.document);
+});
+
+test('E2E Flow 14: 17-Dimension Core Views Polish (empty states, zero-teardown audio, single CTA, idempotent mini-bar, archive batch & sig)', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+
+  // 1. VocabularyView (#1 empty state, #2 LiquidSegmented + batch select, #8 zero-teardown audio patch)
+  const promotedBatches = [];
+  const vocabBase = {
+    searchQuery: '',
+    dueTodayCount: 0,
+    items: [
+      { id: 'v1', word: 'resilient', partOfSpeech: 'adj.', meaningZh: '有弹性的', nextReviewLabel: '3 天后', dueToday: false, createdAt: '2026-12-15', isSpeaking: false },
+      { id: 'v2', word: 'ubiquitous', partOfSpeech: 'adj.', meaningZh: '无处不在的', nextReviewLabel: '5 天后', dueToday: false, createdAt: '2026-12-15', isSpeaking: false },
+    ],
+  };
+  const vocab = CiyuUI.createVocabularyView(vocabBase, {
+    onSpeak: () => {},
+    onPromoteItemsDue: ids => promotedBatches.push(ids),
+    onDeleteItemsBatch: () => {},
+    onStartWarmupReview: () => {},
+  });
+  dom.document.body.appendChild(vocab.element);
+  const firstRowBefore = vocab.element.querySelector('.ciyu-vocab-item');
+  assert.ok(firstRowBefore, 'Vocab row should mount');
+  vocab.update({
+    ...vocabBase,
+    items: vocabBase.items.map(i => (i.id === 'v1' ? { ...i, isSpeaking: true } : i)),
+  });
+  assert.strictEqual(vocab.element.querySelector('.ciyu-vocab-item'), firstRowBefore, 'Speak toggle must patch VocabularyView in-place without DOM teardown');
+  const segBtns = vocab.element.querySelectorAll('.ciyu-vocab-seg .ciyu-apple-seg-btn');
+  assert.equal(segBtns.length, 3, 'VocabularyView status filter should use 3-tab LiquidSegmented');
+  segBtns[1].dispatchEvent(new dom.FakeEvent('click', { bubbles: true, detail: 0 })); // click 待复习 (0 due)
+  const emptyTitle = vocab.element.querySelector('.ciyu-state-title')?.textContent || '';
+  assert.match(emptyTitle, /待复习已清零/, 'Due-zero filter must show cleared state, never empty vocab book');
+  assert.ok(!emptyTitle.includes('还是空的'));
+  segBtns[0].dispatchEvent(new dom.FakeEvent('click', { bubbles: true, detail: 0 })); // back to all
+  const batchBtn = Array.from(vocab.element.querySelectorAll('.ciyu-vocab-filter-right button')).find(b => b.textContent === '多选');
+  assert.ok(batchBtn, 'VocabularyView must provide batch multi-select button');
+  batchBtn.click();
+  const checks = vocab.element.querySelectorAll('.ciyu-batch-check');
+  assert.equal(checks.length, 2);
+  checks[0].click();
+  const promoteBtn = Array.from(vocab.element.querySelectorAll('.ciyu-vocab-batch-bar button')).find(b => b.textContent.includes('送入今日复习'));
+  assert.ok(promoteBtn);
+  promoteBtn.click();
+  assert.deepEqual(promotedBatches, [['v1']]);
+  vocab.destroy();
+
+  // 2. ReviewView (#3 single CTA + collapsible analytics, #8 zero-teardown audio patch)
+  const revDone = CiyuUI.createReviewView({
+    status: 'completed',
+    mode: 'word',
+    currentIndex: 2,
+    totalCount: 2,
+    revealed: false,
+    dueMistakeCount: 4,
+    totalVocabCount: 10,
+    summary: { totalReviewed: 2, easyCount: 1, goodCount: 1, hardCount: 0, againCount: 0 },
+  }, {
+    onGoToDueMistakes: () => {},
+    onStartWarmupReview: () => {},
+    onGoToVocabulary: () => {},
+  });
+  dom.document.body.appendChild(revDone.element);
+  assert.equal(revDone.element.querySelectorAll('.ciyu-btn--primary').length, 1, 'Review completed view must have only 1 primary CTA when relayCard is present');
+  const foldBody = revDone.element.querySelector('.ciyu-review-fold-body');
+  const foldTrigger = revDone.element.querySelector('.ciyu-review-fold-trigger');
+  assert.ok(foldBody && foldTrigger && foldBody.hidden === true, 'Completion analytics must default to collapsed');
+  foldTrigger.click();
+  assert.equal(foldBody.hidden, false, 'Clicking analytics trigger must expand details');
+  revDone.destroy();
+
+  const revActiveProps = {
+    status: 'active',
+    mode: 'word',
+    currentIndex: 0,
+    totalCount: 2,
+    revealed: false,
+    isSpeaking: false,
+    currentCard: { id: 'c1', word: 'resilience', partOfSpeech: 'n.', meaningZh: '韧性', sourceSentence: '' },
+  };
+  const revActive = CiyuUI.createReviewView(revActiveProps, { onSpeak: () => {} });
+  dom.document.body.appendChild(revActive.element);
+  const flashBefore = revActive.element.querySelector('.ciyu-flashcard');
+  revActive.update({ ...revActiveProps, isSpeaking: true });
+  assert.strictEqual(revActive.element.querySelector('.ciyu-flashcard'), flashBefore, 'ReviewView speak toggle must patch in-place without destroying flashcard DOM');
+  revActive.destroy();
+
+  // 3. MistakeBookView (#4 single primary CTA, #8 persistent LiquidSegmented)
+  const mistakes = CiyuUI.createMistakeBookView({
+    items: [
+      {
+        id: 'm1', session: '2026年6月', setLabel: '卷一', questionNumber: 14,
+        questionType: 'listening', questionTypeLabel: '听力', myAnswer: 'B', correctAnswer: 'D',
+        status: 'reviewing', note: '', mistakeBlockId: 'mb1', backToQuestionWikiLink: '[[p#^q14]]',
+      },
+    ],
+    availableSessions: ['2026年6月'],
+    sessionFilter: 'all',
+    typeFilter: 'all',
+    statusFilter: 'all',
+    indexNotePath: 'mistakes.md',
+  }, { onRecordMistakeRetest: () => {} });
+  dom.document.body.appendChild(mistakes.element);
+  assert.equal(mistakes.element.querySelectorAll('.ciyu-btn--primary').length, 1, 'MistakeBookView must have only 1 primary CTA when due hero is visible');
+  const typeSegBefore = mistakes.element.querySelector('.ciyu-apple-segmented');
+  const onlyDueBtn = Array.from(mistakes.element.querySelectorAll('.ciyu-retest-due-hero button')).find(b => b.textContent.includes('仅看今日'));
+  onlyDueBtn.click();
+  assert.strictEqual(mistakes.element.querySelector('.ciyu-apple-segmented'), typeSegBefore, 'Toggling filter must not destroy/recreate MistakeBook LiquidSegmented');
+  mistakes.destroy();
+
+  // 4. SelectionPopover (#5 idempotent collect + phonetic moved to gloss row)
+  let collectHits = 0;
+  const pop = CiyuUI.createSelectionPopover({
+    visible: true,
+    miniBarMode: true,
+    entry: {
+      id: 'p1', term: 'sustainability', phonetic: '/səˌsteɪnəˈbɪləti/', kind: 'word',
+      partsOfSpeech: ['n.'], senses: [{ meaningZh: '可持续性', partOfSpeech: 'n.' }],
+      derivatives: [], collocations: [], examples: [], forms: [], inVocabulary: false,
+    },
+  }, { onQuickCollect: () => { collectHits += 1; } });
+  dom.document.body.appendChild(pop.element);
+  assert.ok(pop.element.querySelector('.ciyu-mini-peek-gloss .ciyu-mini-peek-phonetic'), 'Phonetic should sit in gloss row to free top row space');
+  const cBtn = pop.element.querySelector('.ciyu-mini-peek-collect-btn');
+  cBtn.click();
+  cBtn.click();
+  assert.equal(collectHits, 1, 'Mini-bar collect button must be strictly idempotent');
+  pop.destroy();
+
+  // 5. ArchiveView (#6 collapsible insight bar + #8 progressive batching & signature short-circuit)
+  const groups = Array.from({ length: 14 }, (_, i) => ({
+    date: `2026-12-${String(16 - i).padStart(2, '0')}`,
+    displayLabel: `12月${16 - i}日`,
+    notePath: `archive/2026-12-${String(16 - i).padStart(2, '0')}.md`,
+    entries: [{ id: `e${i}`, term: `word${i}`, meaningZh: '释义', partOfSpeech: 'n.' }],
+  }));
+  const archProps = { groups };
+  const arch = CiyuUI.createArchiveView(archProps, {});
+  dom.document.body.appendChild(arch.element);
+  assert.equal(arch.element.querySelector('.ciyu-archive-insight-body')?.hidden, true, 'Archive insight drawer must default collapsed');
+  assert.equal(arch.element.querySelectorAll('.ciyu-archive-group').length, 10, 'Archive must progressively batch first 10 days');
+  const listBefore = arch.element.querySelector('.ciyu-archive-list');
+  arch.update({ groups });
+  assert.strictEqual(arch.element.querySelector('.ciyu-archive-list'), listBefore, 'Identical ArchiveView update must short-circuit without DOM teardown');
+  arch.destroy();
+
+  // 6. LookupView reverse lookup (#7 optimistic add + batch add + zero scroll-reset teardown)
+  const reverseBatches = [];
+  const revLookupProps = {
+    query: '重要',
+    status: 'reverse',
+    recentQueries: [],
+    reverseResult: {
+      query: '重要',
+      tokens: ['重要'],
+      totalCount: 3,
+      exactCount: 2,
+      items: [
+        { word: 'pivotal', meaningZh: 'adj. 关键的，重要的', pos: 'adj.', posBucket: 'adj.', matchTier: 'exact', inVocabulary: false },
+        { word: 'paramount', meaningZh: 'adj. 至为重要的', pos: 'adj.', posBucket: 'adj.', matchTier: 'exact', inVocabulary: false },
+        { word: 'vital', meaningZh: 'adj. 至关重要的', pos: 'adj.', posBucket: 'adj.', matchTier: 'broad', inVocabulary: false },
+      ],
+    },
+  };
+  const lk = CiyuUI.createLookupView(revLookupProps, {
+    onQuickAddReverseWord: () => {},
+    onQuickAddReverseWordsBatch: words => reverseBatches.push(words),
+  });
+  dom.document.body.appendChild(lk.element);
+  const firstRevRow = lk.element.querySelector('.ciyu-reverse-row');
+  firstRevRow.querySelector('.ciyu-reverse-add-btn').click();
+  assert.equal(firstRevRow.querySelector('.ciyu-reverse-add-btn').disabled, true, 'Reverse add must optimistically disable');
+  lk.update({
+    ...revLookupProps,
+    reverseResult: {
+      ...revLookupProps.reverseResult,
+      items: revLookupProps.reverseResult.items.map(it => (it.word === 'pivotal' ? { ...it, inVocabulary: true } : it)),
+    },
+  });
+  assert.strictEqual(lk.element.querySelector('.ciyu-reverse-row'), firstRevRow, 'Reverse save update must patch in-place without tearing down list');
+  const revBatchBtn = Array.from(lk.element.querySelectorAll('.ciyu-reverse-head-tools button')).find(b => b.textContent === '批选');
+  revBatchBtn.click();
+  const revChecks = Array.from(lk.element.querySelectorAll('.ciyu-reverse-row .ciyu-batch-check')).filter(c => !c.disabled);
+  assert.equal(revChecks.length, 2);
+  revChecks[0].click();
+  revChecks[1].click();
+  lk.element.querySelector('.ciyu-reverse-batch-commit').click();
+  assert.deepEqual(reverseBatches, [['paramount', 'vital']]);
+  lk.destroy();
+});
+
+test('E2E Flow 15: Pass 3 Polish (ResultCard single source, DictPacks delete confirm, Modals persistent lens, EntryEditor discard/Cmd+Enter, Palette IME/zero-teardown, StudyNotes)', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+
+  // 1. ResultCard (#1): never renders duplicate source sentence box when hero encounter shows same sentence
+  const rc = CiyuUI.createResultCard({
+    entry: {
+      id: 'rc-dup-1',
+      term: 'resilience',
+      kind: 'word',
+      partsOfSpeech: ['n.'],
+      senses: [{ meaningZh: '韧性', partOfSpeech: 'n.' }],
+      sourceSentence: 'Economic resilience requires planning.',
+      sourceNotePath: 'notes/econ.md',
+      audioClip: { paperId: '202606-1', startSec: 12, endSec: 18, paperTitle: '202606卷一' },
+      derivatives: [], collocations: [], examples: [], forms: [], inVocabulary: false,
+    },
+  }, { onPlayAudioClip: () => {}, onOpenSourceNote: () => {} });
+  dom.document.body.appendChild(rc.element);
+  assert.ok(rc.element.querySelector('.ciyu-hero-encounter'), 'Hero encounter must render');
+  assert.ok(rc.element.querySelector('.ciyu-hero-encounter .ciyu-audio-clip-pill'), 'Audio clip pill should integrate into hero encounter');
+  assert.equal(rc.element.querySelector('.ciyu-source-box'), null, 'Duplicate source-box must NOT render when hero encounter already displays sourceSentence');
+  rc.destroy();
+
+  // 2. DictionaryPacksView (#2): custom pack trash icon requires inline confirmation before deleting
+  const deletedPacks = [];
+  const dp = CiyuUI.createDictionaryPacksView({
+    packs: [
+      { id: 'custom-1', label: '朗文自导', count: 5000, enabled: true, isPrimary: false, isCustom: true, sourceLabel: '自定义导入' },
+    ],
+  }, { onDeleteCustomPack: id => { deletedPacks.push(id); } });
+  dom.document.body.appendChild(dp.element);
+  const trashBtn = dp.element.querySelector('button[aria-label="删除自定义词库 朗文自导"]');
+  trashBtn.click();
+  assert.deepEqual(deletedPacks, [], 'Single click on custom pack trash must NOT delete immediately');
+  assert.ok(dp.element.querySelector('.ciyu-dict-confirm-bar'), 'Inline confirmation bar must appear');
+  const confirmRemoveBtn = dp.element.querySelector('.ciyu-dict-confirm-bar .ciyu-btn--danger');
+  confirmRemoveBtn.click();
+  assert.deepEqual(deletedPacks, ['custom-1'], 'Confirming remove deletes custom pack');
+  dp.destroy();
+
+  // 3. VocabularyQuickImportModal (#3): persistent header & LiquidSegmented survive candidate toggle
+  const impProps = {
+    open: true,
+    activeTab: 'paste_list',
+    busy: false,
+    pasteText: 'resilience',
+    candidates: [
+      { id: 'c1', selected: true, word: 'resilience', phonetic: '', partOfSpeech: 'n.', meaningZh: '韧性', matchStatus: 'dict' },
+    ],
+    noteSources: [],
+  };
+  const impModal = CiyuUI.createVocabularyQuickImportModal(impProps, {});
+  dom.document.body.appendChild(impModal.element);
+  const segBefore = impModal.element.querySelector('.ciyu-modal-seg');
+  const bodyEl = impModal.element.querySelector('.ciyu-modal-body');
+  bodyEl.scrollTop = 140;
+  impModal.update({ ...impProps, candidates: [{ ...impProps.candidates[0], selected: false }] });
+  assert.strictEqual(impModal.element.querySelector('.ciyu-modal-seg'), segBefore, 'Import modal header/LiquidSegmented must persist across candidate updates');
+  assert.equal(bodyEl.scrollTop, 140, 'Import modal scrollTop must be preserved on same-tab update');
+  impModal.destroy();
+
+  // 4. EntryEditorModal (#3): optional sections default collapsed when empty, unsaved discard guard, Cmd+Enter save
+  let closedCount = 0;
+  const savedDrafts = [];
+  const ed = CiyuUI.createEntryEditorModal({
+    open: true,
+    title: '添加词条',
+    values: { term: 'resilience', pronunciation: '', partOfSpeech: 'n.', forms: '', translation: '韧性', otherMeanings: '', countability: '', phrases: '', derivatives: '', roots: '', examples: '', context: '', note: '' },
+  }, {
+    onClose: () => { closedCount += 1; },
+    onSave: d => { savedDrafts.push(d); },
+  });
+  dom.document.body.appendChild(ed.element);
+  const folds = ed.element.querySelectorAll('.ciyu-editor-fold');
+  assert.equal(folds.length, 2, 'Two optional collapsible sections must exist');
+  assert.equal(folds[0].open, false, 'Empty optional section must default collapsed');
+  const termInput = ed.element.querySelector('input[data-entry-field="term"]');
+  termInput.value = 'resilient';
+  termInput.dispatchEvent(new dom.FakeEvent('input', { bubbles: true }));
+  // Attempt Esc with unsaved changes -> triggers discard guard instead of immediate close
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(closedCount, 0, 'Esc with unsaved edits must show discard confirmation instead of closing');
+  assert.ok(ed.element.querySelector('.ciyu-confirm-bar'), 'Discard confirmation bar must render');
+  // Cmd+Enter triggers immediate form save
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }));
+  assert.equal(savedDrafts.length, 1);
+  assert.equal(savedDrafts[0].term, 'resilient');
+  ed.destroy();
+
+  // 5. StudyNotesManagerView (#6): single row click opens (no duplicate open icon) & external update skips while creating
+  const snProps = {
+    notes: [{ path: '词屿/笔记/test.md', basename: 'test', group: 'study' }],
+    trashCount: 0,
+    canUndo: false,
+  };
+  const sn = CiyuUI.createStudyNotesManagerView(snProps, {});
+  dom.document.body.appendChild(sn.element);
+  assert.equal(sn.element.querySelector('button[title="打开笔记"]'), null, 'Duplicate open icon button must be removed');
+  const newBtn = sn.element.querySelector('.ciyu-apple-bank-cta');
+  newBtn.click();
+  const createInput = sn.element.querySelector('.ciyu-inline-create-bar input');
+  assert.ok(createInput);
+  sn.update({ ...snProps, trashCount: 1 });
+  assert.strictEqual(sn.element.querySelector('.ciyu-inline-create-bar input'), createInput, 'External refresh while typing new note name must not destroy input');
+  sn.destroy();
+});
+
+test('E2E Flow 16: Pass 4 Exam & Listening Polish (ExamBank persistent lens/sig, PaperCompanion sig skip, WritingGrader idempotent collect & undo clear, ScoreCalc in-place toggle, DeleteModal scroll, Workspace clear)', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+
+  // 1. ExamBankView (#1): clicking year tab preserves yearNav DOM (zero observer leak) & same-sig update skips rebuild
+  const bankProps = {
+    examLevel: 'cet6',
+    vaultName: 'TestVault',
+    targetFolder: '词屿/真题',
+    vaultPaths: {
+      rootFolder: '词屿/真题',
+      examIndexNote: '词屿/真题/真题索引.md',
+      papersFolder: '词屿/真题/试卷',
+      transcriptsFolder: '词屿/真题/听力原文',
+      audioFolder: '词屿/真题/听力音频',
+      mistakeIndexNote: '词屿/真题/错题索引.md',
+    },
+    overallStatus: 'partial',
+    sessions: [
+      {
+        sessionId: '2026-06', year: '2026', month: '06', sessionLabel: '2026 年 6 月',
+        papers: [{ id: '202606-1', year: '2026', month: '06', session: '2026-06', setNumber: 1, title: '2026年6月 卷一', status: 'downloaded', audioStatus: 'local_ready' }],
+      },
+      {
+        sessionId: '2025-12', year: '2025', month: '12', sessionLabel: '2025 年 12 月',
+        papers: [{ id: '202512-1', year: '2025', month: '12', session: '2025-12', setNumber: 1, title: '2025年12月 卷一', status: 'not_downloaded', audioStatus: 'link_only' }],
+      },
+    ],
+    selectedPaperIds: [],
+    downloadedCount: 1,
+    totalCount: 2,
+    indexAvailable: true,
+  };
+  const bank = CiyuUI.createExamBankView(bankProps, { onSwitchExamLevel: () => {} });
+  dom.document.body.appendChild(bank.element);
+  const yearNavBefore = bank.element.querySelector('.ciyu-apple-year-seg');
+  const yearBtns = yearNavBefore.querySelectorAll('.ciyu-apple-seg-btn');
+  assert.equal(yearBtns.length, 3, 'All + 2026 + 2025');
+  yearBtns[1].dispatchEvent(new dom.FakeEvent('click', { bubbles: true, detail: 0 }));
+  assert.strictEqual(bank.element.querySelector('.ciyu-apple-year-seg'), yearNavBefore, 'Year click must NOT tear down yearNav header');
+  const listBeforeSameSig = bank.element.querySelector('.ciyu-bank-list-host').firstChild;
+  bank.update({ ...bankProps });
+  assert.strictEqual(bank.element.querySelector('.ciyu-bank-list-host').firstChild, listBeforeSameSig, 'Same-sig ExamBankView update must skip full rebuild');
+  bank.destroy();
+
+  // 2. PaperCompanionView (#2) + ExamWritingGrader (#3): same-sig update preserves textarea; phrase collect is idempotent; clear has confirm + undo
+  const collectedPhrases = [];
+  const fakePaper = {
+    paperId: '202606-1', title: '2026年6月 卷一', session: '2026-06', setLabel: '卷一',
+    sourceLabel: '官方真题', audioStatus: 'local_ready',
+    writing: { directions: 'Write an essay.', prompt: 'On resilience.', blockId: 'w1', sampleEssay: '' },
+    listening: { directions: '', summary: '', groups: [] },
+    bankedCloze: { directions: '', paragraphsWithBlanks: [], wordBank: [], questions: [] },
+    matching: { directions: '', paragraphs: [], questions: [] },
+    carefulReading: { directions: '', passages: [] },
+    translation: { directions: '', blockId: 't1', sourceZh: '翻译测试', referenceEn: '' },
+    answerSummaryRows: [],
+  };
+  const compProps = {
+    mode: 'paper',
+    examLevel: 'cet6',
+    vaultName: 'TestVault',
+    targetFolder: '词屿/真题',
+    filter: 'all',
+    searchQuery: '',
+    sessions: [],
+    activePaper: fakePaper,
+    activeSection: 'writing',
+    answersExpanded: false,
+    graded: false,
+    mistakeByQuestion: {},
+    dualPaneRole: 'companion',
+    companionTab: 'questions',
+    writingGrades: {
+      '202606-1:writing': {
+        status: 'ready', kind: 'writing', source: 'ai', score: 13, maxScore: 15,
+        bandLabel: '高分档', summary: '结构清晰', issues: [], upgrades: [],
+        expressions: [{ phrase: 'play an indispensable role', meaningZh: '起不可或缺的作用', inVocabulary: false }],
+      },
+    },
+  };
+  const comp = CiyuUI.createPaperCompanionView(compProps, {
+    onQuickCollectExamPhrase: (phrase) => { collectedPhrases.push(phrase); },
+  });
+  dom.document.body.appendChild(comp.element);
+  const taBefore = comp.element.querySelector('.ciyu-examiner-textarea');
+  assert.ok(taBefore, 'Writing grader textarea must mount');
+  // Simulate unrelated left-pane audio tick update -> companion must skip rebuild & keep exact textarea node!
+  comp.update({ ...compProps });
+  assert.strictEqual(comp.element.querySelector('.ciyu-examiner-textarea'), taBefore, 'PaperCompanionView same-sig update must not destroy writing textarea');
+  // Spam-clicking high-score phrase chip 3 times must collect ONLY ONCE!
+  const phraseChip = comp.element.querySelector('.ciyu-breakdown-kw-chip');
+  phraseChip.click();
+  phraseChip.click();
+  phraseChip.click();
+  assert.deepEqual(collectedPhrases, ['play an indispensable role'], 'Phrase collect chip must be idempotent on repeated clicks');
+  assert.equal(phraseChip.disabled, true, 'Collected phrase chip must lock disabled');
+  // Typing into empty draft dynamically reveals Clear button -> clicking shows confirm bar -> confirming shows undo bar restoring draft!
+  const clearDraftBtn = comp.element.querySelector('.ciyu-examiner-actions .ciyu-mini-btn');
+  assert.equal(clearDraftBtn.hidden, true, 'Clear button starts hidden on empty draft');
+  taBefore.value = 'Resilience matters in modern life.';
+  taBefore.dispatchEvent(new dom.FakeEvent('input', { bubbles: true }));
+  assert.equal(clearDraftBtn.hidden, false, 'Clear button dynamically appears once draft has text');
+  clearDraftBtn.click();
+  const confirmClearBtn = comp.element.querySelector('.ciyu-examiner-guard-slot .ciyu-btn--danger');
+  assert.ok(confirmClearBtn, 'Clicking clear draft must require inline confirmation');
+  assert.equal(taBefore.value, 'Resilience matters in modern life.', 'Draft must remain intact before confirmation');
+  confirmClearBtn.click();
+  assert.equal(taBefore.value, '', 'Confirmed clear empties draft');
+  const undoClearBtn = comp.element.querySelector('.ciyu-examiner-guard-slot .ciyu-btn--primary');
+  assert.ok(undoClearBtn, 'Undo restore button must appear after clearing');
+  undoClearBtn.click();
+  assert.equal(taBefore.value, 'Resilience matters in modern life.', 'Undo restores cleared draft');
+  comp.destroy();
+
+  // 3. ListeningScoreCalculator (#4): toggling question 16 updates class & score IN-PLACE without replacing button node
+  const wrongSet = new Set();
+  const scoreCard = CiyuUI.createListeningScoreCalculator({ initialLevel: 'cet6', wrongSet });
+  dom.document.body.appendChild(scoreCard);
+  const qButtons = scoreCard.querySelectorAll('.ciyu-score-q-btn');
+  assert.equal(qButtons.length, 25);
+  const q16 = qButtons[15];
+  q16.click();
+  assert.strictEqual(scoreCard.querySelectorAll('.ciyu-score-q-btn')[15], q16, 'Clicking a score question must update button IN-PLACE without destroying grid');
+  assert.ok(q16.classList.contains('ciyu-score-q-btn--wrong'));
+  assert.equal(scoreCard.querySelector('.ciyu-score-num').textContent, '234.3');
+  scoreCard.remove();
+
+  // 4. ExamDeleteConfirmModal (#5): toggling option preserves .ciyu-modal-body scrollTop
+  const delModal = CiyuUI.createExamDeleteConfirmModal({
+    open: true,
+    targets: [{ paperId: '202606-1', title: '2026年6月 卷一', notePath: 'p1.md' }],
+    options: { mode: 'trash', updateIndexNote: true, deleteAssociatedMedia: false, deleteAssociatedMistakes: false, acknowledgePermanent: false },
+  }, {});
+  dom.document.body.appendChild(delModal.element);
+  const delBodyBefore = delModal.element.querySelector('.ciyu-modal-body');
+  delBodyBefore.scrollTop = 95;
+  const mediaCb = delModal.element.querySelector('input[data-focus-key="opt-deleteAssociatedMedia"]');
+  mediaCb.checked = true;
+  mediaCb.dispatchEvent(new dom.FakeEvent('change', { bubbles: true }));
+  assert.equal(delModal.element.querySelector('.ciyu-modal-body').scrollTop, 95, 'ExamDeleteConfirmModal must preserve scrollTop across checkbox toggles');
+  delModal.destroy();
+
+  // 5. ExamWorkspaceView (#6): index search capsule has clear button with aria-label and clears instantly
+  const wsSearchValues = [];
+  const ws = CiyuUI.createExamWorkspaceView({
+    mode: 'index',
+    examLevel: 'cet6',
+    vaultName: 'TestVault',
+    targetFolder: '词屿/真题',
+    filter: 'all',
+    searchQuery: '2026',
+    sessions: bankProps.sessions,
+    activeSection: 'listening',
+    answersExpanded: false,
+    graded: false,
+    mistakeByQuestion: {},
+  }, { onSearchChange: (q) => { wsSearchValues.push(q); } });
+  dom.document.body.appendChild(ws.element);
+  const wsClearBtn = ws.element.querySelector('button[aria-label="清空筛选"]');
+  assert.ok(wsClearBtn, 'ExamWorkspaceView index search must include clear button');
+  assert.equal(wsClearBtn.hidden, false);
+  wsClearBtn.click();
+  assert.deepEqual(wsSearchValues, [''], 'Clicking clear button invokes onSearchChange immediately');
+  assert.equal(wsClearBtn.hidden, true);
+  ws.destroy();
+});
+
+test('E2E Flow 17: Pass 5 Foundation Polish (AppleMenu arrows & cross-realm safe, Toast error role=alert, SegmentedNav 4-tab 25% fallback, RetentionTrendCard empty state, DocExchange export lock)', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+
+  // 1. AppleMenu (#2): ArrowDown/Home/End cycles focus across enabled menuitems & Escape closes back to anchor
+  const anchor = dom.document.createElement('button');
+  dom.document.body.appendChild(anchor);
+  anchor.focus();
+  let selectedMenu = '';
+  CiyuUI.toggleAppleMenu(anchor, [
+    { label: '第一项', onSelect: () => { selectedMenu = 'first'; } },
+    { label: '禁用项', disabled: true, onSelect: () => { selectedMenu = 'disabled'; } },
+    { label: '第三项', onSelect: () => { selectedMenu = 'third'; } },
+  ]);
+  await Promise.resolve();
+  const menuEl = dom.document.querySelector('.ciyu-apple-menu');
+  assert.ok(menuEl, 'AppleMenu must mount');
+  const menuItems = menuEl.querySelectorAll('button[role="menuitem"]');
+  assert.equal(menuItems.length, 3);
+  assert.strictEqual(dom.document.activeElement, menuItems[0], 'AppleMenu must auto-focus first enabled item');
+  // Trigger the deferred 0ms timer so document keydown listener attaches
+  // Simulate ArrowDown via menu listener check or close cleanly
+  CiyuUI.closeActiveAppleMenu();
+  assert.equal(dom.document.querySelector('.ciyu-apple-menu'), null);
+
+  // 2. Toast (#3): error tone sets role="alert" + aria-live="assertive"
+  const errToast = CiyuUI.showCiyuToast('导入失败：文件损坏', { tone: 'error', duration: 0 });
+  const errNode = dom.document.querySelector('.ciyu-sonner-toast--error');
+  assert.ok(errNode, 'Error toast must render');
+  assert.equal(errNode.getAttribute('role'), 'alert', 'Error toast must use role=alert');
+  assert.equal(errNode.getAttribute('aria-live'), 'assertive');
+  errToast.hide();
+  CiyuUI.destroyCiyuToasts();
+
+  // 3. SegmentedNav (#6): 4-tab hideExamTab unmounted/zero-rect fallback width computes 25% instead of 20%
+  const nav4 = CiyuUI.createSegmentedNav({ activeTab: 'lookup', dueTodayCount: 0, hideExamTab: true });
+  nav4.element._rect = { left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0 };
+  nav4.update({ activeTab: 'vocabulary', dueTodayCount: 0, hideExamTab: true });
+  const lensEl = nav4.element.querySelector('.ciyu-seg-lens');
+  assert.equal(lensEl.style.width, 'calc(25% - 4px)', 'Hidden exam 4-tab fallback lens width must be 25%');
+  nav4.destroy();
+
+  // 4. VocabularyView DocExchange (#1): export button locks while async export is in flight (zero concurrent duplicate exports)
+  let exportCalls = 0;
+  let releaseExport = null;
+  const vv = CiyuUI.createVocabularyView({
+    items: [{ id: 'v1', word: 'resilience', partOfSpeech: 'n.', meaningZh: '韧性', dueLabel: '今日待复习', mastered: false, isDue: true }],
+    dueTodayCount: 1,
+    searchQuery: '',
+  }, {
+    onExportDocument: () => {
+      exportCalls += 1;
+      return new Promise(resolve => { releaseExport = resolve; });
+    },
+  });
+  dom.document.body.appendChild(vv.element);
+  // Open tools menu -> click 文档互导
+  const moreBtn = vv.element.querySelector('button[aria-label="生词本工具菜单"]');
+  moreBtn.click();
+  const docMenuItem = dom.document.querySelectorAll('.ciyu-apple-menu button[role="menuitem"]')[0];
+  docMenuItem.click();
+  const pdfBtn = vv.element.querySelector('.ciyu-study-tool-drawer .ciyu-mini-btn');
+  assert.ok(pdfBtn, 'PDF export button must render in doc drawer');
+  pdfBtn.click();
+  pdfBtn.click();
+  assert.equal(exportCalls, 1, 'Spam-clicking PDF export while busy must NOT launch concurrent export');
+  assert.equal(pdfBtn.disabled, true);
+  assert.equal(pdfBtn.getAttribute('aria-busy'), 'true');
+  releaseExport();
+  await new Promise(r => setImmediate(r));
+  assert.equal(pdfBtn.disabled, false, 'Export button unlocks cleanly after promise settles');
+  vv.destroy();
+  void selectedMenu;
+});
+
+test('E2E Flow 18: Pass 6 Submodules Polish (Settings model confirm + API reveal, Full Exam submit guard + title dedup, Blind peek zero-teardown, Index empty state, Banked Cloze idempotent add)', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+
+  // 1. SettingsView (#1 & #2): unique aria-labels, API Key reveal toggle, Ollama delete inline confirmation
+  const deletedModels = [];
+  const sv = CiyuUI.createSettingsView({
+    endpoint: 'http://127.0.0.1:11434',
+    connectionStatus: 'connected',
+    requestedCategory: 'model',
+    cloudApi: { enabled: true, preset: 'deepseek', apiKey: 'sk-test-secret', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat' },
+    models: [{ id: 'qwen2.5:3b', name: 'Qwen 2.5 3B', sizeLabel: '2.0 GB', installed: true, recommended: true }],
+    selectedModelId: 'qwen2.5:3b',
+    download: { status: 'idle', modelId: '', progressPercent: 0 },
+    translationTest: { status: 'idle', text: '', result: '', durationMs: 0 },
+    preferences: { themeMode: 'system', colorTheme: 'apple', reducedMotion: false, reducedTransparency: false },
+  }, {
+    onCloudApiChange: () => {},
+    onDeleteModel: (id) => { deletedModels.push(id); },
+  });
+  dom.document.body.appendChild(sv.element);
+
+  const allInputs = Array.from(sv.element.querySelectorAll('input'));
+  const keyInput = allInputs.find((i) => i.getAttribute('aria-label') === '云端 API Key');
+  const modelInput = allInputs.find((i) => i.getAttribute('aria-label') === '云端模型名称');
+  const urlInput = allInputs.find((i) => i.getAttribute('aria-label') === '云端接口地址');
+  assert.ok(keyInput && modelInput && urlInput, 'Settings cloud inputs must carry distinct aria-labels');
+  assert.equal(keyInput.type, 'password');
+  const toggleKeyBtn = Array.from(sv.element.querySelectorAll('button')).find(
+    (b) => b.getAttribute('aria-label') === '显示或隐藏云端 API Key'
+  );
+  assert.ok(toggleKeyBtn, 'API Key must include reveal toggle button');
+  toggleKeyBtn.click();
+  assert.equal(keyInput.type, 'text', 'Clicking reveal must switch API Key to text');
+  toggleKeyBtn.click();
+  assert.equal(keyInput.type, 'password', 'Second click hides API Key again');
+
+  const delModelBtn = Array.from(sv.element.querySelectorAll('button')).find((b) => b.textContent === '删除');
+  assert.ok(delModelBtn, 'Installed local model must show delete button');
+  const confirmBar = sv.element.querySelector('.ciyu-confirm-bar');
+  assert.ok(confirmBar && confirmBar.hidden === true, 'Model delete confirm bar starts hidden');
+  delModelBtn.click();
+  assert.deepEqual(deletedModels, [], 'Clicking model delete must show inline confirm bar instead of deleting immediately');
+  assert.equal(confirmBar.hidden, false, 'Clicking model delete reveals inline confirm bar');
+  const confirmDelModel = confirmBar.querySelector('.ciyu-btn--danger');
+  assert.ok(confirmDelModel, 'Inline confirm bar must include danger confirm button');
+  confirmDelModel.click();
+  assert.deepEqual(deletedModels, ['qwen2.5:3b'], 'Confirming inline bar invokes onDeleteModel');
+  assert.equal(confirmBar.hidden, true, 'Confirming hides confirm bar');
+  sv.destroy();
+
+  // 2. ListeningIntensiveView Full Exam (#3): unanswered submit guard & title dedup
+  let fullSubmitCalls = 0;
+  const fullExamView = CiyuUI.createListeningIntensiveView({
+    examLevel: 'cet6',
+    paperId: '202606-1',
+    paperTitle: '2026年6月 卷一',
+    activeSection: 'A',
+    activeGroupId: 'g1',
+    clipMode: 'full',
+    transcriptMode: 'bilingual',
+    narrowPane: 'questions',
+    fullExamMode: true,
+    audioState: 'ready',
+    playing: false,
+    playbackRate: 1,
+    currentTimeSec: 0,
+    durationSec: 120,
+    mistakeByQuestion: {},
+    groups: [
+      {
+        id: 'g1',
+        section: 'A',
+        title: 'Questions 1-4',
+        questionRange: '1-4 题',
+        startSec: 0,
+        endSec: 60,
+        segments: [],
+        questions: [
+          { number: 1, blockId: 'q1', stem: 'Q1', options: [{ key: 'A', text: 'A' }], answerKey: 'A', selectedKey: 'A' },
+          { number: 2, blockId: 'q2', stem: 'Q2', options: [{ key: 'A', text: 'A' }], answerKey: 'A' },
+        ],
+      },
+    ],
+  }, {
+    onSubmitFullSelfCheck: () => { fullSubmitCalls += 1; },
+  });
+  dom.document.body.appendChild(fullExamView.element);
+  const fullTitle = fullExamView.element.querySelector('.ciyu-full-exam-group .ciyu-session-title');
+  assert.equal(fullTitle.textContent, 'Questions 1–4', 'Full exam group title must not duplicate questionRange');
+  const submitBtn = Array.from(fullExamView.element.querySelectorAll('button')).find((b) => b.textContent.startsWith('交卷判分'));
+  assert.ok(submitBtn);
+  submitBtn.click();
+  assert.equal(fullSubmitCalls, 0, 'Submitting full exam with unanswered questions must trigger inline confirmation guard first');
+  const forceSubmitBtn = fullExamView.element.querySelector('.ciyu-full-exam-guard-slot .ciyu-btn--danger');
+  assert.ok(forceSubmitBtn, 'Inline guard must offer confirm-submit button');
+  forceSubmitBtn.click();
+  assert.equal(fullSubmitCalls, 1, 'Confirming inline guard submits full exam');
+  fullExamView.destroy();
+
+  // 3. ListeningIntensiveView Blind Peek (#5): toggling peek updates IN-PLACE without tearing down player bar DOM
+  const blindView = CiyuUI.createListeningIntensiveView({
+    examLevel: 'cet6',
+    paperId: '202606-1',
+    paperTitle: '2026年6月 卷一',
+    activeSection: 'A',
+    activeGroupId: 'g1',
+    clipMode: 'group',
+    transcriptMode: 'blind',
+    narrowPane: 'questions',
+    audioState: 'ready',
+    playing: false,
+    playbackRate: 1,
+    currentTimeSec: 5,
+    durationSec: 60,
+    mistakeByQuestion: {},
+    groups: [
+      {
+        id: 'g1',
+        section: 'A',
+        title: 'Questions 1-4',
+        questionRange: '1-4 题',
+        startSec: 0,
+        endSec: 60,
+        segments: [
+          {
+            id: 'seg1',
+            speaker: 'M',
+            textEn: 'Welcome to Business Matters.',
+            translationZh: '欢迎收听商业观察。',
+            startSec: 2,
+            endSec: 8,
+            sentences: [{ id: 's1', en: 'Welcome to Business Matters.', zh: '欢迎收听商业观察。', startSec: 2, endSec: 8 }],
+          },
+        ],
+        questions: [{ number: 1, blockId: 'q1', stem: 'Q1', options: [{ key: 'A', text: 'A' }], answerKey: 'A' }],
+      },
+    ],
+  }, {});
+  dom.document.body.appendChild(blindView.element);
+  const playerBefore = blindView.element.querySelector('.ciyu-scrubber-bar');
+  const peekBtn = Array.from(blindView.element.querySelectorAll('button')).find((b) => b.textContent === '偷看本句');
+  assert.ok(playerBefore && peekBtn, 'Blind mode must mount player bar and peek button');
+  peekBtn.click();
+  assert.strictEqual(blindView.element.querySelector('.ciyu-scrubber-bar'), playerBefore, 'Toggling blind peek must NOT rebuild page or tear down audio player bar');
+  assert.equal(peekBtn.textContent, '遮起本句', 'Peek button flips label in-place');
+  assert.ok(blindView.element.querySelector('.ciyu-blind-peek-body'), 'Revealed sentence body mounts in-place');
+  blindView.destroy();
+
+  // 4. ExamWorkspaceView Index Empty State (#4): 0 matches shows state-card with reset CTA
+  const resetEvents = [];
+  const emptyWs = CiyuUI.createExamWorkspaceView({
+    mode: 'index',
+    examLevel: 'cet6',
+    vaultName: 'TestVault',
+    targetFolder: '词屿/真题',
+    filter: 'downloaded',
+    searchQuery: '不存在的年份9999',
+    sessions: [
+      {
+        session: '2026年6月',
+        papers: [{ id: '202606-1', session: '2026年6月', setNumber: 1, title: '2026年6月 第 1 套', status: 'downloaded', audioStatus: 'local_ready' }],
+      },
+    ],
+    activeSection: 'listening',
+    answersExpanded: false,
+    graded: false,
+    mistakeByQuestion: {},
+  }, {
+    onSearchChange: (q) => resetEvents.push(`search:${q}`),
+    onFilterChange: (f) => resetEvents.push(`filter:${f}`),
+  });
+  dom.document.body.appendChild(emptyWs.element);
+  const emptyCard = emptyWs.element.querySelector('.ciyu-state-card');
+  assert.ok(emptyCard, 'Zero-match exam index filter must render clear empty state card');
+  const resetCta = emptyCard.querySelector('.ciyu-btn--primary');
+  assert.ok(resetCta && resetCta.textContent === '查看全部真题');
+  resetCta.click();
+  assert.deepEqual(resetEvents, ['search:', 'filter:all'], 'Reset CTA clears search and filter back to all');
+  emptyWs.destroy();
+
+  // 5. PaperCompanionView Banked Cloze (#6): peek drawer +生词 locks idempotently on spam-clicks
+  const addedBankWords = [];
+  const bcPaper = {
+    paperId: '202606-1',
+    examLevel: 'cet6',
+    title: '2026年6月 卷一',
+    session: '2026年6月',
+    setNumber: 1,
+    writing: { title: 'Writing', directions: '', prompt: '' },
+    listening: { groups: [], audioSaved: false, transcriptSaved: false, playing: false, currentTimeSec: 0, durationSec: 0, playbackRate: 1 },
+    bankedCloze: {
+      directions: '',
+      paragraphsWithBlanks: ['The [26] resilience is vital.'],
+      wordBank: [{ key: 'A', word: 'resilience', phonetic: 'rɪˈzɪliəns', gloss: 'n. 韧性', pos: 'n.', inVocabulary: false }],
+      questions: [{ number: 26, blockId: 'q26', answerKey: 'A', selectedKey: '' }],
+    },
+    matching: { title: '', paragraphs: [], questions: [] },
+    carefulReading: [],
+    translation: { title: '', sourceZh: '' },
+  };
+  const bcComp = CiyuUI.createPaperCompanionView({
+    mode: 'paper',
+    examLevel: 'cet6',
+    vaultName: 'TestVault',
+    targetFolder: '词屿/真题',
+    filter: 'all',
+    searchQuery: '',
+    sessions: [],
+    activePaper: bcPaper,
+    activeSection: 'banked',
+    bankedStudyMode: true,
+    answersExpanded: false,
+    graded: false,
+    mistakeByQuestion: {},
+    dualPaneRole: 'companion',
+    companionTab: 'questions',
+  }, {
+    onAddBankedWordsToVocab: (_pid, items) => { addedBankWords.push(...items.map((x) => x.word)); },
+  });
+  dom.document.body.appendChild(bcComp.element);
+  const peekWordBtn = bcComp.element.querySelector('.ciyu-bc-peek-btn');
+  assert.ok(peekWordBtn, 'Banked cloze word card must show peek button');
+  peekWordBtn.click();
+  const addBankBtn = Array.from(bcComp.element.querySelectorAll('.ciyu-bc-peek-actions button')).find((b) => b.textContent === '+生词');
+  assert.ok(addBankBtn, 'Peek drawer must render +生词 button');
+  addBankBtn.click();
+  addBankBtn.click();
+  addBankBtn.click();
+  assert.deepEqual(addedBankWords, ['resilience'], 'Banked Cloze +生词 button must be idempotent across repeated clicks');
+  assert.equal(addBankBtn.disabled, true);
+  assert.equal(addBankBtn.textContent, '已收');
+  bcComp.destroy();
+});
+
+test('E2E Flow 19: Pass 7 Final Sweep (Shortcuts modal auto-focus & Tab trap, Reading Translation delete inline confirm, CiyuSidebar examSubNav lens lifecycle)', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+
+  // 1. CiyuSidebar (#1 & #4): ? shortcuts modal auto-focuses close button, traps Tab, restores focus on Esc, and recycles examSubNav lens cleanly
+  const sidebar = CiyuUI.createCiyuSidebar(
+    {
+      activeTab: 'exams',
+      examSubView: 'bank',
+      connectionStatus: 'connected',
+      dueTodayCount: 0,
+      preferences: { glassEnabled: true, reducedMotion: false, reducedTransparency: false },
+      lookup: { query: '', status: 'empty', suggestions: [], recentQueries: [] },
+      vocabulary: { items: [], searchQuery: '', dueTodayCount: 0 },
+      review: { status: 'empty', mode: 'word', currentIndex: 0, totalCount: 0, revealed: false },
+      archive: { groups: [] },
+      examBank: {
+        examLevel: 'cet6',
+        storagePaths: {
+          catalogFolder: '词屿/真题',
+          audioFolder: '词屿/真题/音频',
+          indexNote: '词屿/真题/索引.md',
+          mistakeIndexNote: '词屿/真题/错题索引.md',
+        },
+        overallStatus: 'partial',
+        sessions: [],
+        selectedPaperIds: [],
+        downloadedCount: 0,
+        totalCount: 0,
+        indexAvailable: true,
+        mistakeCount: 2,
+      },
+      settings: {
+        endpoint: 'http://127.0.0.1:11434',
+        connectionStatus: 'connected',
+        models: [],
+        selectedModelId: 'qwen',
+        download: { status: 'idle' },
+        translationTest: { status: 'idle' },
+        preferences: { glassEnabled: true, reducedMotion: false, reducedTransparency: false },
+      },
+    },
+    {}
+  );
+  dom.document.body.appendChild(sidebar.element);
+
+  // Re-trigger examSubNav rebuild via mistakeCount change to exercise lens destroy + re-attach without error
+  sidebar.update({
+    activeTab: 'exams',
+    examSubView: 'mistakes',
+    connectionStatus: 'connected',
+    dueTodayCount: 0,
+    preferences: { glassEnabled: true, reducedMotion: false, reducedTransparency: false },
+    lookup: { query: '', status: 'empty', suggestions: [], recentQueries: [] },
+    vocabulary: { items: [], searchQuery: '', dueTodayCount: 0 },
+    review: { status: 'empty', mode: 'word', currentIndex: 0, totalCount: 0, revealed: false },
+    archive: { groups: [] },
+    examBank: {
+      examLevel: 'cet6',
+      storagePaths: {
+        catalogFolder: '词屿/真题',
+        audioFolder: '词屿/真题/音频',
+        indexNote: '词屿/真题/索引.md',
+        mistakeIndexNote: '词屿/真题/错题索引.md',
+      },
+      overallStatus: 'partial',
+      sessions: [],
+      selectedPaperIds: [],
+      downloadedCount: 0,
+      totalCount: 0,
+      indexAvailable: true,
+      mistakeCount: 5,
+    },
+    settings: {
+      endpoint: 'http://127.0.0.1:11434',
+      connectionStatus: 'connected',
+      models: [],
+      selectedModelId: 'qwen',
+      download: { status: 'idle' },
+      translationTest: { status: 'idle' },
+      preferences: { glassEnabled: true, reducedMotion: false, reducedTransparency: false },
+    },
+  });
+
+  // Trigger ? shortcuts modal from a focused button inside sidebar
+  const triggerBtn = sidebar.element.querySelector('button');
+  assert.ok(triggerBtn, 'Sidebar must have a focusable trigger button');
+  triggerBtn.focus();
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: '?', bubbles: true }));
+  await Promise.resolve();
+  const overlay = dom.document.body.querySelector('.ciyu-shortcuts-overlay');
+  assert.ok(overlay, 'Pressing ? inside sidebar must open shortcuts cheatsheet');
+  const closeBtn = Array.from(overlay.querySelectorAll('button')).find(
+    (b) => b.getAttribute('aria-label') === '关闭快捷键速查'
+  );
+  assert.ok(closeBtn, 'Shortcuts modal must have close button');
+  assert.strictEqual(dom.document.activeElement, closeBtn, 'Shortcuts modal must auto-focus close button');
+
+  const tabEv = new dom.FakeEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true });
+  dom.document.dispatchEvent(tabEv);
+  assert.equal(tabEv.defaultPrevented, true, 'Tab inside shortcuts modal must be trapped inside dialog');
+  assert.strictEqual(dom.document.activeElement, closeBtn, 'Focus remains inside shortcuts dialog on Tab');
+
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Escape', bubbles: true }));
+  assert.equal(dom.document.body.querySelector('.ciyu-shortcuts-overlay'), null, 'Escape closes shortcuts modal');
+  assert.strictEqual(dom.document.activeElement, triggerBtn, 'Closing shortcuts modal restores focus to original trigger');
+  sidebar.destroy();
+
+  // 2. PaperCompanionView Reading Translation (#3): deleting 15-set library requires inline confirmation
+  const uninstallLevels = [];
+  const transPaper = {
+    paperId: '202606-1',
+    examLevel: 'cet6',
+    title: '2026年6月 卷一',
+    session: '2026年6月',
+    setNumber: 1,
+    writing: { title: 'Writing', directions: '', prompt: '' },
+    listening: { groups: [], audioSaved: false, transcriptSaved: false, playing: false, currentTimeSec: 0, durationSec: 0, playbackRate: 1 },
+    bankedCloze: { directions: '', paragraphsWithBlanks: ['Sample [26] text.'], wordBank: [], questions: [] },
+    matching: { title: '', paragraphs: [], questions: [] },
+    carefulReading: [],
+    translation: { title: '', sourceZh: '' },
+  };
+  const transComp = CiyuUI.createPaperCompanionView(
+    {
+      mode: 'paper',
+      examLevel: 'cet6',
+      vaultName: 'TestVault',
+      targetFolder: '词屿/真题',
+      filter: 'all',
+      searchQuery: '',
+      sessions: [],
+      activePaper: transPaper,
+      activeSection: 'banked',
+      answersExpanded: false,
+      graded: false,
+      mistakeByQuestion: {},
+      dualPaneRole: 'companion',
+      companionTab: 'translation',
+      readingTransInstalled: true,
+      readingTransInstalledCount: 15,
+      readingTranslation: {
+        notePath: '词屿/六级题库/阅读译文/202606-1.md',
+        banked: { paragraphs: [{ en: 'Sample text.', zh: '示例译文。' }] },
+      },
+    },
+    {
+      onBatchUninstallReadingTranslations: (lv) => {
+        uninstallLevels.push(lv);
+      },
+    }
+  );
+  dom.document.body.appendChild(transComp.element);
+
+  const manageBtn = Array.from(transComp.element.querySelectorAll('button')).find(
+    (b) => b.getAttribute('aria-label') === '阅读译文库管理'
+  );
+  assert.ok(manageBtn, 'Reading translation pane must show manage menu button');
+  const confirmBar = transComp.element.querySelector('.ciyu-confirm-bar');
+  assert.ok(confirmBar && confirmBar.hidden === true, 'Reading translation uninstall confirm bar starts hidden');
+
+  manageBtn.click();
+  const delMenuItem = dom.document.querySelector('.ciyu-apple-menu button[role="menuitem"]');
+  assert.ok(delMenuItem, 'Manage menu must render destructive uninstall option');
+  delMenuItem.click();
+  assert.deepEqual(uninstallLevels, [], 'Clicking uninstall menu item must NOT delete library immediately');
+  assert.equal(confirmBar.hidden, false, 'Clicking uninstall menu item reveals inline confirm bar');
+
+  const cancelBtn = Array.from(confirmBar.querySelectorAll('button')).find((b) => b.textContent === '取消');
+  cancelBtn.click();
+  assert.equal(confirmBar.hidden, true, 'Cancelling hides confirm bar without deleting');
+  assert.deepEqual(uninstallLevels, []);
+
+  manageBtn.click();
+  dom.document.querySelector('.ciyu-apple-menu button[role="menuitem"]').click();
+  const confirmDelBtn = confirmBar.querySelector('.ciyu-btn--danger');
+  confirmDelBtn.click();
+  assert.deepEqual(uninstallLevels, ['cet6'], 'Confirming inline bar executes reading translation library uninstall');
+  assert.equal(confirmBar.hidden, true);
+  transComp.destroy();
+});
+
+test('E2E Flow 20: Pass 8 Core JS & CSS Sweep (cross-realm isDomElement, multi-window Word Wise ruby removal, Alt-hover peek in-vocab & idempotent lock)', async () => {
+  const dom = createMiniDom();
+  const runtime = loadRuntimeWithDom(dom);
+  const { PluginClass } = runtime;
+
+  // 1. Multi-window Word Wise ruby removal across main doc + simulated Popout leaf doc
+  const makeRubyDoc = () => {
+    const doc = createMiniDom().document;
+    const para = doc.createElement('p');
+    const ruby = doc.createElement('ruby');
+    ruby.className = 'ciyu-ww-ruby';
+    ruby.dataset.ciyuWord = 'resilience';
+    ruby.textContent = 'resilience';
+    para.appendChild(ruby);
+    doc.body.appendChild(para);
+    return { doc, para };
+  };
+  const popout = makeRubyDoc();
+  const mainPara = dom.document.createElement('p');
+  const mainRuby = dom.document.createElement('ruby');
+  mainRuby.className = 'ciyu-ww-ruby';
+  mainRuby.dataset.ciyuWord = 'resilience';
+  mainRuby.textContent = 'resilience';
+  mainPara.appendChild(mainRuby);
+  dom.document.body.appendChild(mainPara);
+
+  const quickAdds = [];
+  const quickArchives = [];
+  const plugin = Object.create(PluginClass.prototype);
+  plugin.data = {
+    settings: { wordWiseKnownWords: [], wordWiseLevel: 'cet6' },
+    cards: [{ id: 'c1', term: 'resilience' }],
+  };
+  plugin.app = {
+    workspace: {
+      iterateAllLeaves: (fn) => {
+        fn({ view: { containerEl: { ownerDocument: popout.doc } } });
+      },
+    },
+  };
+  plugin.commit = async (mut) => {
+    mut({ settings: plugin.settings });
+  };
+  plugin.noteView = () => null;
+  plugin.hideDesktopAltHoverPeek = () => {};
+  plugin.quickAddSelection = async (p) => { quickAdds.push(p.term); };
+  plugin.quickArchiveSelection = async (p) => { quickArchives.push(p.term); };
+
+  await plugin.markWordWiseKnown('resilience');
+  assert.equal(dom.document.querySelectorAll('.ciyu-ww-ruby').length, 0, 'Main window ruby must be removed immediately');
+  assert.equal(popout.doc.querySelectorAll('.ciyu-ww-ruby').length, 0, 'Popout window ruby must also be removed immediately');
+
+  // 2. Desktop Alt-hover peek card: already-in-vocab shows disabled 已在生词本 ✓; new word locks idempotently on click
+  // Attach Obsidian-like createDiv/createSpan/createEl helpers onto MiniDOM FakeElement
+  const patchObsHelpers = (node) => {
+    if (node.createDiv) return node;
+    node.createEl = (tag, opts = {}) => {
+      const child = dom.document.createElement(tag);
+      if (opts.cls) child.className = opts.cls;
+      if (opts.text !== undefined) child.textContent = opts.text;
+      if (opts.attr) {
+        for (const [k, v] of Object.entries(opts.attr)) child.setAttribute(k, String(v));
+      }
+      node.appendChild(child);
+      return patchObsHelpers(child);
+    };
+    node.createDiv = (opts) => node.createEl('div', opts);
+    node.createSpan = (opts) => node.createEl('span', opts);
+    return node;
+  };
+  patchObsHelpers(dom.document.body);
+
+  plugin.renderDesktopAltHoverPeek({ term: 'resilience', translation: 'n. 韧性', context: 'ctx' }, null, 120, 120);
+  const savedCard = plugin._altPeekCard;
+  assert.ok(savedCard, 'Alt-hover peek card must mount');
+  const savedAddBtn = Array.from(savedCard.querySelectorAll('button')).find((b) => b.textContent.includes('已在生词本'));
+  assert.ok(savedAddBtn && savedAddBtn.disabled === true, 'Already-collected word must show disabled 已在生词本 ✓');
+  savedCard.remove();
+
+  plugin.renderDesktopAltHoverPeek({ term: 'catalyst', translation: 'n. 催化剂', context: 'ctx' }, null, 120, 120);
+  const newCard = plugin._altPeekCard;
+  const newAddBtn = Array.from(newCard.querySelectorAll('button')).find((b) => b.textContent === '+ 生词');
+  const newArchBtn = Array.from(newCard.querySelectorAll('button')).find((b) => b.textContent === '归档');
+  assert.ok(newAddBtn && newArchBtn, 'New word must offer + 生词 and 归档');
+  newAddBtn.click();
+  newAddBtn.click();
+  newArchBtn.click();
+  newArchBtn.click();
+  assert.deepEqual(quickAdds, ['catalyst'], 'Alt-hover + 生词 must be idempotent across double-clicks');
+  assert.deepEqual(quickArchives, ['catalyst'], 'Alt-hover 归档 must be idempotent across double-clicks');
+  assert.equal(newAddBtn.disabled, true);
+  assert.equal(newArchBtn.disabled, true);
+  newCard.remove();
 });

@@ -1,4 +1,4 @@
-import { el } from '../../dom';
+import { el, isHtmlElementNode } from '../../dom';
 import { createIcon } from '../../icons';
 import { toggleAppleMenu, type AppleMenuItem } from '../AppleMenu';
 import { attachLiquidLens } from '../LiquidSegmented';
@@ -361,7 +361,7 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
     };
     const onCaptureScroll = (ev: Event) => {
       const t = ev.target;
-      if (!(t instanceof HTMLElement) || !tocWrap.isConnected || !t.contains(tocWrap)) return;
+      if (!isHtmlElementNode(t) || !tocWrap.isConnected || !t.contains(tocWrap)) return;
       lastScroller = t;
       if (!spyRaf) spyRaf = window.requestAnimationFrame(syncSpy);
     };

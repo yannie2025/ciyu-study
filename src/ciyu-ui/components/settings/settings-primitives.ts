@@ -102,7 +102,8 @@ export function createAppleSegmented<T extends string>(
   options: ReadonlyArray<{ id: T; label: string }>,
   activeId: T,
   onSelect: (id: T) => void,
-  ariaLabel: string
+  ariaLabel: string,
+  registerCleanup?: (fn: () => void) => void
 ): HTMLDivElement {
   const wrap = el('div', 'ciyu-apple-segmented');
   wrap.setAttribute('role', 'group');
@@ -123,7 +124,7 @@ export function createAppleSegmented<T extends string>(
     wrap.appendChild(btn);
   });
 
-  attachLiquidLens({
+  const lens = attachLiquidLens({
     container: wrap,
     buttons,
     activeIndex: activeIdx,
@@ -135,6 +136,7 @@ export function createAppleSegmented<T extends string>(
       }
     },
   });
+  registerCleanup?.(() => lens.destroy?.());
 
   return wrap;
 }
@@ -180,6 +182,7 @@ export interface CreateAppleSideNavOptions {
   onCategoryChange: (catId: AppleSettingsCategory, syncNarrow: boolean) => void;
   scheduleTimer: TimerScheduler;
   clearTrackedTimer: TimerClearer;
+  registerCleanup?: (fn: () => void) => void;
 }
 
 /**
@@ -194,6 +197,7 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
     onCategoryChange,
     scheduleTimer,
     clearTrackedTimer,
+    registerCleanup,
   } = options;
 
   const sideNav = el('nav', 'ciyu-glass ciyu-glass-refract ciyu-apple-settings-nav');
@@ -488,12 +492,13 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
     const idx = categories.findIndex((c) => c.id === getActiveCategory());
     positionNavLens(idx >= 0 ? idx : 0, true);
   };
-  window.requestAnimationFrame(syncLensNow);
+  const initRafId = window.requestAnimationFrame(syncLensNow);
+  let ro: ResizeObserver | null = null;
   if (typeof ResizeObserver !== 'undefined') {
     let roReady = false;
-    const ro = new ResizeObserver(() => {
+    ro = new ResizeObserver(() => {
       if (!sideNav.isConnected) {
-        ro.disconnect();
+        ro?.disconnect();
         return;
       }
       if (!roReady) {
@@ -504,6 +509,12 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
     });
     ro.observe(sideNav);
   }
+  registerCleanup?.(() => {
+    window.cancelAnimationFrame(initRafId);
+    cleanupNavDragListeners();
+    ro?.disconnect();
+    ro = null;
+  });
 
   return sideNav;
 }

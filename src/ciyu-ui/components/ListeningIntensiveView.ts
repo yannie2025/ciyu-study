@@ -1,10 +1,11 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, isHtmlElementNode } from '../dom';
 import { createIcon } from '../icons';
 import {
   hasBlockingOverlay,
   isEditableTarget,
   isFocusInScope,
   isImeComposing,
+  resolveTargetDocument,
 } from '../keyboard';
 import type { LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
@@ -156,6 +157,7 @@ export function createListeningIntensiveView(
   let audioBarResizeObs: ResizeObserver | null = null;
   let lastAudioBarHeight = -1;
   let scoreCalcOpen = false;
+  let confirmingRemoveAudio = false;
   const scoreCalcWrongs = new Set<number>();
 
   const getProps = (): ListeningIntensiveProps => props;
@@ -298,7 +300,7 @@ export function createListeningIntensiveView(
     let isCompact = false;
     const onCaptureScroll = (ev: Event) => {
       const t = ev.target;
-      if (!(t instanceof HTMLElement) || !barEl.isConnected || !t.contains(barEl)) return;
+      if (!isHtmlElementNode(t) || !barEl.isConnected || !t.contains(barEl)) return;
       const st = t.scrollTop || 0;
       const nextCompact = isCompact ? st > 45 : st > 90;
       if (nextCompact !== isCompact) {
@@ -373,6 +375,7 @@ export function createListeningIntensiveView(
     h = fnvNum(h, Boolean(p.isWideOpen));
     h = fnvFeed(h, p.companionRole ?? 'full');
     h = fnvNum(h, scoreCalcOpen);
+    h = fnvNum(h, confirmingRemoveAudio);
     h = fnvNum(h, scoreCalcWrongs.size);
     h = fnvFeed(h, p.transcriptDownloadStatus ?? '');
     h = fnvFeed(h, p.transcriptSavedPath ?? '');
@@ -427,6 +430,7 @@ export function createListeningIntensiveView(
     h = fnvNum(h, contentClozeOn);
     h = fnvNum(h, trainingDrawerOpen ? 1 : 0);
     h = fnvNum(h, preReadRemainingSec);
+    h = fnvNum(h, confirmingRemoveAudio);
     h = fnvFeed(h, p.loopSegmentId ?? '');
     h = fnvFeed(h, p.loopSentenceId ?? '');
     h = fnvNum(h, p.followHighlight !== false ? 1 : 0);
@@ -884,9 +888,42 @@ export function createListeningIntensiveView(
           },
           scoreCalcWrongs,
           openRingsDirect,
+          onRequestRemoveAudioOffline: () => {
+            confirmingRemoveAudio = true;
+            render();
+          },
           requestRender: render,
         })
       );
+
+      if (confirmingRemoveAudio && props.audioDownloadStatus === 'saved' && callbacks.onRemoveAudioOffline) {
+        const removeBar = el('div', 'ciyu-confirm-bar');
+        removeBar.setAttribute('role', 'alert');
+        removeBar.appendChild(
+          el(
+            'span',
+            'ciyu-confirm-bar-text',
+            `确认卸载「${props.paperTitle}」的本地离线 MP3 音频？（卸载后释放空间并自动切回在线播放）`
+          )
+        );
+        const removeActs = el('div', 'ciyu-confirm-bar-actions');
+        const cancelRm = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+        cancelRm.type = 'button';
+        cancelRm.addEventListener('click', () => {
+          confirmingRemoveAudio = false;
+          render();
+        });
+        const confirmRm = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '确认卸载');
+        confirmRm.type = 'button';
+        confirmRm.addEventListener('click', () => {
+          confirmingRemoveAudio = false;
+          callbacks.onRemoveAudioOffline?.(props.paperId);
+          render();
+        });
+        removeActs.append(cancelRm, confirmRm);
+        removeBar.appendChild(removeActs);
+        root.appendChild(removeBar);
+      }
 
       if (scoreCalcOpen) {
         root.appendChild(
@@ -1301,16 +1338,23 @@ export function createListeningIntensiveView(
       }
     }
   };
-  const keyDoc = root.ownerDocument;
-  if (keyDoc) {
-    keyDoc.addEventListener('keydown', onListeningKeydown, true);
-  }
+  let boundKeyDoc = resolveTargetDocument(root);
+  const syncKeyDocListener = () => {
+    const nextDoc = resolveTargetDocument(root);
+    if (nextDoc !== boundKeyDoc) {
+      boundKeyDoc.removeEventListener('keydown', onListeningKeydown, true);
+      boundKeyDoc = nextDoc;
+      boundKeyDoc.addEventListener('keydown', onListeningKeydown, true);
+    }
+  };
+  boundKeyDoc.addEventListener('keydown', onListeningKeydown, true);
 
   render();
 
   return {
     element: root,
     update(nextProps) {
+      syncKeyDocListener();
       if (nextProps.playing && preReadRemainingSec > 0) {
         stopPreReadCountdown(false);
       }
@@ -1319,6 +1363,9 @@ export function createListeningIntensiveView(
         revealedClozeKeys.clear();
         blindPeekedIds.clear();
         clearListeningReset();
+        confirmingRemoveAudio = false;
+      } else if (nextProps.audioDownloadStatus !== 'saved') {
+        confirmingRemoveAudio = false;
       }
       props = nextProps;
       const nextSig = structureSignature(props);
@@ -1334,9 +1381,7 @@ export function createListeningIntensiveView(
       scrollCompactCleanup?.();
       scrollCompactCleanup = null;
       stopPreReadCountdown(false);
-      if (keyDoc) {
-        keyDoc.removeEventListener('keydown', onListeningKeydown, true);
-      }
+      boundKeyDoc.removeEventListener('keydown', onListeningKeydown, true);
       secTabsLens?.destroy?.();
       secTabsLens = null;
       transcriptModeLens?.destroy?.();

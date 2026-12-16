@@ -1120,6 +1120,40 @@ class LookupSession {
     new Notice(`已将「${payload.term}」加入生词本。`);
   }
 
+  async quickAddReverseWordsBatch(words) {
+    const list = Array.isArray(words) ? words.map(w => clean(w, 120)).filter(Boolean) : [];
+    if (!list.length) return;
+    const existingKeys = new Set(this.plugin.cards.map(card => dictionaryKey(card.term || '')));
+    const batchItems = [];
+    for (const term of list) {
+      const norm = dictionaryKey(term);
+      if (existingKeys.has(norm)) continue;
+      existingKeys.add(norm);
+      const match = await this.plugin.dictionaries?.findAnyPack(term, '');
+      let payload = match?.entry;
+      if (!payload) {
+        const revHit = this.reverseResult?.items?.find(it => it.word.toLowerCase() === term.toLowerCase());
+        if (!revHit) continue;
+        payload = entryFields({
+          term: revHit.word,
+          pronunciation: revHit.phonetic || '',
+          partOfSpeech: revHit.pos || '',
+          translation: revHit.meaningZh || '',
+        });
+      }
+      batchItems.push({ entry: payload, source: this.source });
+    }
+    if (!batchItems.length) {
+      new Notice('所选词条均已在生词本中。');
+      return;
+    }
+    const res = await this.plugin.addCardsBatch(batchItems);
+    this.update();
+    if (res?.added > 0) {
+      new Notice(`已批量收入 ${res.added} 个反查生词至生词本`);
+    }
+  }
+
   currentArchiveAddonSig() {
     const morphIds = (this.morphemeAssist?.items || []).filter(i => i.selected).map(i => `m:${i.id}`);
     const cnIds = (this.nounCountability?.scenarios || []).filter(s => s.selected).map(s => `c:${s.id}`);
@@ -1480,6 +1514,7 @@ class LookupSession {
       onJumpWord: word => this.jumpToWord(word),
       onReturnToPreviousWord: () => this.returnToPreviousWord(),
       onQuickAddReverseWord: word => safeUi(() => this.quickAddReverseWord(word)),
+      onQuickAddReverseWordsBatch: words => safeUi(() => this.quickAddReverseWordsBatch(words)),
       onCancelSearch: () => this.cancel(),
       onRetrySearch: query => this.search(query, false, true),
       onQuickTranslate: query => this.search(query, false, true),
@@ -2245,6 +2280,8 @@ class SelectionPopup {
     const anchor = range?.width ? range : editorSelection;
     this.point = options.point || (anchor?.width
       ? { x: anchor.left, y: anchor.bottom } : { x: this.window.innerWidth / 2 - 170, y: this.window.innerHeight / 4 });
+    /** @type {number | null} */
+    this.placeRafId = null;
     this.session.onUpdate = () => this.render();
   }
 
@@ -2329,6 +2366,7 @@ class SelectionPopup {
       this.session.breakdownRequest?.abort();
     }
     this.session.onUpdate = null;
+    this.cancelPlaceRaf();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.handle?.destroy();
@@ -2414,18 +2452,29 @@ class SelectionPopup {
     header.addEventListener('pointercancel', stop);
   }
 
+  cancelPlaceRaf() {
+    if (this.placeRafId !== null) {
+      this.window?.cancelAnimationFrame?.(this.placeRafId);
+      this.placeRafId = null;
+    }
+  }
+
+  schedulePlaceRaf() {
+    if (this.placeRafId !== null || typeof this.window?.requestAnimationFrame !== 'function') return;
+    this.placeRafId = this.window.requestAnimationFrame(() => {
+      this.placeRafId = null;
+      this.place();
+    });
+  }
+
   observeHostSize() {
+    this.cancelPlaceRaf();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     if (!this.host || typeof ResizeObserver !== 'function') return;
-    let rafId = null;
     this.resizeObserver = new ResizeObserver(() => {
       if (this.host?.dataset?.dragging === 'true') return;
-      if (rafId !== null) return;
-      rafId = this.window.requestAnimationFrame(() => {
-        rafId = null;
-        this.place();
-      });
+      this.schedulePlaceRaf();
     });
     this.resizeObserver.observe(this.host);
   }
@@ -2471,9 +2520,7 @@ class SelectionPopup {
               draft.settings.miniPeekBar = Boolean(nextMini);
             }, [], 350);
             this.place();
-            if (typeof this.window?.requestAnimationFrame === 'function') {
-              this.window.requestAnimationFrame(() => this.place());
-            }
+            this.schedulePlaceRaf();
           },
         });
         this.host = this.handle.element;
@@ -3646,6 +3693,20 @@ class StudyView extends ItemView {
           this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry));
         }),
         onDeleteItem: id => safeUi(() => this.plugin.removeCard(id)),
+        onDeleteItemsBatch: ids => safeUi(() => this.plugin.removeCardsBatch(ids)),
+        onPromoteItemsDue: ids => safeUi(() => this.plugin.promoteCardsDueBatch(ids)),
+        onStartWarmupReview: () => safeUi(() => {
+          const picked = this.plugin.pickWarmupCards?.(5) || [];
+          if (!picked.length) {
+            new Notice('生词本里还没有词条，先去查词或收词吧。');
+            return;
+          }
+          this.startCustomReviewQueue(
+            picked,
+            `已开启抢先热身（按遗忘风险精选 ${picked.length} 词），随时保持语感！`
+          );
+          this.show('review');
+        }),
         onOpenSourceNote: openSource,
       onMarkWordWiseKnown: term => safeUi(() => this.plugin.markWordWiseKnown(term)),
         onStartReview: () => this.show('review'),
@@ -3686,13 +3747,13 @@ class StudyView extends ItemView {
           this.refresh();
           const modeBtn = this.handle.element
             .querySelector('[data-tab-panel="review"] .ciyu-review-mode-seg .ciyu-apple-seg-btn[aria-selected="true"], [data-tab-panel="review"] .ciyu-mode-btn[aria-pressed="true"]');
-          if (modeBtn instanceof HTMLElement) modeBtn.focus();
+          if (isDomElement(modeBtn)) modeBtn.focus();
         },
         onReveal: () => {
           this.revealed = true;
           this.refresh();
           const revealBtn = this.handle.element.querySelector('[data-tab-panel="review"] [role="toolbar"] button');
-          if (revealBtn instanceof HTMLElement) revealBtn.focus();
+          if (isDomElement(revealBtn)) revealBtn.focus();
         },
         onRate: (id, grade) => safeUi(async () => {
           const card = this.reviewCard;
@@ -3732,7 +3793,7 @@ class StudyView extends ItemView {
             this.refresh();
             this.plugin.maybeCelebrateDailyGoal?.();
             const nextBtn = this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-flashcard .ciyu-btn--primary, [data-tab-panel="review"] .ciyu-state-card button');
-            if (nextBtn instanceof HTMLElement) nextBtn.focus();
+            if (isDomElement(nextBtn)) nextBtn.focus();
           } finally {
             this.ratingPending = false;
           }

@@ -386,15 +386,41 @@ export function createExamWorkspaceView(
 
   const root = el('section', 'ciyu-exam-workspace');
 
-  const searchCapsule = el('div', 'ciyu-glass ciyu-search-capsule');
-  applyCssProps(searchCapsule, { 'min-height': '36px' });
+  const searchCapsule = el('div', 'ciyu-glass ciyu-search-capsule ciyu-bank-search-capsule');
+  searchCapsule.setAttribute('role', 'search');
   const sIcon = createIcon('search', 'sm');
   sIcon.classList.add('ciyu-search-icon');
   const searchInput = el('input', 'ciyu-search-input');
   searchInput.type = 'search';
   searchInput.placeholder = '按年份、月份或套卷筛选…';
-  searchInput.addEventListener('input', () => callbacks.onSearchChange?.(searchInput.value));
-  searchCapsule.append(sIcon, searchInput);
+  searchInput.setAttribute('aria-label', '按年份、月份或套卷筛选真题');
+  const searchClearBtn = el('button', 'ciyu-icon-btn');
+  searchClearBtn.type = 'button';
+  searchClearBtn.title = '清空筛选';
+  searchClearBtn.setAttribute('aria-label', '清空筛选');
+  searchClearBtn.hidden = !(initialProps.searchQuery ?? '').trim();
+  searchClearBtn.appendChild(createIcon('x', 'sm'));
+  let indexSearchTimer: number | null = null;
+  searchInput.addEventListener('input', () => {
+    const val = searchInput.value;
+    searchClearBtn.hidden = !val.trim();
+    if (indexSearchTimer !== null) window.clearTimeout(indexSearchTimer);
+    indexSearchTimer = window.setTimeout(() => {
+      indexSearchTimer = null;
+      callbacks.onSearchChange?.(val);
+    }, 120);
+  });
+  searchClearBtn.addEventListener('click', () => {
+    if (indexSearchTimer !== null) {
+      window.clearTimeout(indexSearchTimer);
+      indexSearchTimer = null;
+    }
+    searchInput.value = '';
+    searchClearBtn.hidden = true;
+    callbacks.onSearchChange?.('');
+    searchInput.focus();
+  });
+  searchCapsule.append(sIcon, searchInput, searchClearBtn);
 
   const host = el('div', 'ciyu-exam-workspace');
   root.appendChild(host);
@@ -427,8 +453,24 @@ export function createExamWorkspaceView(
     return buildChoiceQuestionItem({ root, props, callbacks, eliminatedOptions }, paperId, q, qType, twoColOptions);
   }
 
+  let indexFilterLensCleanup: (() => void) | null = null;
+
   function renderIndex(): void {
-    renderExamIndexView({ root, host, props, callbacks, searchCapsule, searchInput });
+    indexFilterLensCleanup?.();
+    indexFilterLensCleanup = null;
+    searchClearBtn.hidden = !(props.searchQuery ?? '').trim();
+    renderExamIndexView({
+      root,
+      host,
+      props,
+      callbacks,
+      searchCapsule,
+      searchInput,
+      registerFilterLens: (lens) => {
+        indexFilterLensCleanup?.();
+        indexFilterLensCleanup = () => lens.destroy?.();
+      },
+    });
   }
 
   function buildListeningSection(): HTMLElement {
@@ -955,6 +997,8 @@ export function createExamWorkspaceView(
     scrollSpyCleanup = null;
     tocLensCleanup?.();
     tocLensCleanup = null;
+    indexFilterLensCleanup?.();
+    indexFilterLensCleanup = null;
     embedAudioBarEl = null;
     embedPlayBtnEl = null;
     embedBarEl = null;
@@ -1131,6 +1175,10 @@ export function createExamWorkspaceView(
       render();
     },
     destroy() {
+      if (indexSearchTimer !== null) {
+        window.clearTimeout(indexSearchTimer);
+        indexSearchTimer = null;
+      }
       cancelEmbedScrub();
       clearArmedReset();
       clearAllTimers();
@@ -1139,6 +1187,8 @@ export function createExamWorkspaceView(
       scrollSpyCleanup = null;
       tocLensCleanup?.();
       tocLensCleanup = null;
+      indexFilterLensCleanup?.();
+      indexFilterLensCleanup = null;
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('ciyu:scroll-paper-anchor', onAnchorEvent);
       }

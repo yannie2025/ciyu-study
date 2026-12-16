@@ -90,6 +90,42 @@ export function createMistakeBookView(
 
   const root = el('section', 'ciyu-mistake-view');
 
+  // 持久浏览壳与重测壳分离：点错因/改状态/切「仅看今日」绝不销毁重建 LiquidSegmented 滑块
+  const retestHost = el('div', 'ciyu-mistake-retest-host');
+  retestHost.hidden = true;
+  const browseHost = el('div', 'ciyu-mistake-browse-host');
+  const topHost = el('div', 'ciyu-mistake-top-host');
+  const typeNav = el('div', 'ciyu-apple-segmented ciyu-apple-year-seg');
+  typeNav.setAttribute('role', 'tablist');
+  const typeBtns: HTMLButtonElement[] = [];
+  TYPE_OPTIONS.forEach((t, idx) => {
+    const active = initialProps.typeFilter === t.id;
+    const btn = el(
+      'button',
+      active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
+      t.label
+    );
+    btn.type = 'button';
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', String(active));
+    typeBtns.push(btn);
+    typeNav.appendChild(btn);
+  });
+  typeLensHandle = attachLiquidLens({
+    container: typeNav,
+    buttons: typeBtns,
+    activeIndex: Math.max(0, TYPE_OPTIONS.findIndex((t) => t.id === initialProps.typeFilter)),
+    cacheKey: 'cet6-mistake-type-filter',
+    onSelect: (idx) => {
+      const next = TYPE_OPTIONS[idx]?.id;
+      if (next && next !== props.typeFilter) callbacks.onTypeFilterChange?.(next);
+    },
+  });
+  const diagHost = el('div', 'ciyu-mistake-diag-host');
+  const listHost = el('div', 'ciyu-mistake-list-host');
+  browseHost.append(topHost, typeNav, diagHost, listHost);
+  root.append(retestHost, browseHost);
+
   function startRetestSession(): void {
     const now = Date.now();
     const reviewing = props.items.filter((i) => i.status === 'reviewing');
@@ -136,7 +172,7 @@ export function createMistakeBookView(
       )
     );
     topBar.append(left, right);
-    root.appendChild(topBar);
+    retestHost.appendChild(topBar);
 
     const itemMap = new Map(props.items.map((m) => [m.id, m]));
     const currentId = retestQueueIds[retestIndex];
@@ -162,7 +198,7 @@ export function createMistakeBookView(
         render();
       });
       doneCard.appendChild(backBtn);
-      root.appendChild(doneCard);
+      retestHost.appendChild(doneCard);
       return;
     }
 
@@ -296,26 +332,33 @@ export function createMistakeBookView(
       card.appendChild(feedback);
     }
 
-    root.appendChild(card);
+    retestHost.appendChild(card);
   }
 
   function render(): void {
-    typeLensHandle?.destroy?.();
-    typeLensHandle = null;
-    root.replaceChildren();
-
     if (retestActive) {
+      browseHost.hidden = true;
+      retestHost.hidden = false;
+      retestHost.replaceChildren();
       renderRetestMode();
       return;
     }
+
+    retestHost.hidden = true;
+    retestHost.replaceChildren();
+    browseHost.hidden = false;
+    topHost.replaceChildren();
+    diagHost.replaceChildren();
+    listHost.replaceChildren();
 
     const now = Date.now();
     const reviewingItems = props.items.filter((i) => i.status === 'reviewing');
     const reviewingCount = reviewingItems.length;
     const dueRetestCount = reviewingItems.filter((i) => !i.retestDue || i.retestDue <= now).length;
     const masteredCount = props.items.filter((i) => i.status === 'mastered').length;
+    const hasDueHero = dueRetestCount > 0 && Boolean(callbacks.onRecordMistakeRetest);
 
-    // 1. 苹果原生无框副顶栏：左统计，右错题重测入口 + 考次毛玻璃菜单 + 「•••」UIMenu
+    // 1. 苹果原生无框副顶栏：到期横幅存在时不在顶栏重复放主蓝重测按钮，严格单屏唯一主 CTA
     const topBar = el('div', 'ciyu-apple-subbar');
     const leftMeta = el('div', 'ciyu-apple-subbar-left');
     leftMeta.append(
@@ -326,11 +369,11 @@ export function createMistakeBookView(
 
     const rightMeta = el('div', 'ciyu-apple-subbar-right');
 
-    if (reviewingCount > 0 && callbacks.onRecordMistakeRetest) {
+    if (reviewingCount > 0 && !hasDueHero && callbacks.onRecordMistakeRetest) {
       const retestBtn = el(
         'button',
         'ciyu-btn ciyu-btn--primary ciyu-btn--sm ciyu-retest-start-btn',
-        dueRetestCount > 0 ? `错题重测 (${dueRetestCount})` : `错题重测`
+        '错题重测'
       );
       retestBtn.type = 'button';
       retestBtn.title = '遮蔽历史作答与正解，按 1天 → 4天 → 12天 间隔主动重做';
@@ -423,21 +466,21 @@ export function createMistakeBookView(
 
     rightMeta.appendChild(moreBtn);
     topBar.append(leftMeta, rightMeta);
-    root.appendChild(topBar);
+    topHost.appendChild(topBar);
 
-    // 1.5 今日到期错题一键重测直达横幅（避免在混合列表里大海捞针）
-    if (dueRetestCount > 0 && callbacks.onRecordMistakeRetest) {
+    // 1.5 今日到期错题唯一主 CTA 横幅
+    if (hasDueHero) {
       const dueHero = el('div', 'ciyu-surface ciyu-retest-due-hero');
       const heroInfo = el('div', 'ciyu-retest-due-hero-info');
       heroInfo.append(
-        el('strong', 'ciyu-retest-due-hero-title', `今日到期重测 · ${dueRetestCount} 题待攻克`),
+        el('strong', 'ciyu-retest-due-hero-title', `今日到期 · ${dueRetestCount} 题待攻克`),
         el('span', 'ciyu-retest-due-hero-sub', '优先排布高信心误判与蒙对预警，遮蔽原答案重做，连对 2 次自动掌握')
       );
       const heroActs = el('div', 'ciyu-retest-due-hero-actions');
       const dueOnlyBtn = el(
         'button',
         onlyDueFilter ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-        onlyDueFilter ? '查看全部' : `只看今日 (${dueRetestCount})`
+        onlyDueFilter ? '查看全部' : `仅看今日 (${dueRetestCount})`
       );
       dueOnlyBtn.type = 'button';
       dueOnlyBtn.addEventListener('click', () => {
@@ -447,45 +490,23 @@ export function createMistakeBookView(
       const goRetestBtn = el(
         'button',
         'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
-        `开始今日到期重测 (${dueRetestCount})`
+        `立即重测 (${dueRetestCount})`
       );
       goRetestBtn.type = 'button';
       goRetestBtn.addEventListener('click', () => startRetestSession());
       heroActs.append(dueOnlyBtn, goRetestBtn);
       dueHero.append(heroInfo, heroActs);
-      root.appendChild(dueHero);
+      topHost.appendChild(dueHero);
     }
 
-    // 2. 题型液态玻璃拖拽分段胶囊（iOS 26 真光学水滴）
-    const typeNav = el('div', 'ciyu-apple-segmented ciyu-apple-year-seg');
-    typeNav.setAttribute('role', 'tablist');
-    const typeBtns: HTMLButtonElement[] = [];
-    let activeTypeIdx = 0;
-    TYPE_OPTIONS.forEach((t, idx) => {
-      const active = props.typeFilter === t.id;
-      if (active) activeTypeIdx = idx;
-      const btn = el(
-        'button',
-        active ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
-        t.label
-      );
-      btn.type = 'button';
-      btn.setAttribute('role', 'tab');
+    // 2. 同步持久液态玻璃题型分段胶囊（零销毁重建，杜绝滑块闪跳）
+    const activeTypeIdx = Math.max(0, TYPE_OPTIONS.findIndex((t) => t.id === props.typeFilter));
+    typeBtns.forEach((btn, idx) => {
+      const active = idx === activeTypeIdx;
+      btn.classList.toggle('ciyu-apple-seg-btn--active', active);
       btn.setAttribute('aria-selected', String(active));
-      typeBtns.push(btn);
-      typeNav.appendChild(btn);
     });
-    typeLensHandle = attachLiquidLens({
-      container: typeNav,
-      buttons: typeBtns,
-      activeIndex: activeTypeIdx,
-      cacheKey: 'cet6-mistake-type-filter',
-      onSelect: (idx) => {
-        const next = TYPE_OPTIONS[idx]?.id;
-        if (next && next !== props.typeFilter) callbacks.onTypeFilterChange?.(next);
-      },
-    });
-    root.appendChild(typeNav);
+    typeLensHandle?.setActive(activeTypeIdx);
 
     // 2.5 高频失分主因诊断条（聚合所有错题的 1-tap 结构化错因标签）
     const causeCounts = new Map<string, number>();
@@ -512,7 +533,7 @@ export function createMistakeBookView(
         });
         diagBar.appendChild(chip);
       }
-      root.appendChild(diagBar);
+      diagHost.appendChild(diagBar);
     }
 
     // 3. 过滤后的错题列表
@@ -538,7 +559,7 @@ export function createMistakeBookView(
           '做题或听力自查时点击「加入错题」，或交卷后一键归集即可在此复盘。'
         )
       );
-      root.appendChild(empty);
+      listHost.appendChild(empty);
       return;
     }
 
@@ -753,7 +774,7 @@ export function createMistakeBookView(
       list.appendChild(row);
     }
 
-    root.appendChild(list);
+    listHost.appendChild(list);
 
     if (
       props.highlightedMistakeBlockId &&

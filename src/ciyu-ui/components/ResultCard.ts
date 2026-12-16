@@ -3,6 +3,7 @@ import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import { speechButton, updateSpeechButton } from './LookupTools';
 import { playTactileTick } from '../tactile';
+import { showCiyuToast } from '../toast';
 import { createIcon } from '../icons';
 import {
   buildCountabilityBadge,
@@ -540,6 +541,7 @@ export function createResultCard(
             } catch {
               // 忽略无剪贴板权限环境
             }
+            showCiyuToast('已复制中文译文', { tone: 'success', duration: 1800 });
           },
         });
       }
@@ -808,6 +810,8 @@ export function createResultCard(
       targetInput?.scrollIntoView?.({ block: 'nearest' });
     };
 
+    let heroEncounterRenderedSource = false;
+
     // 内联编辑模式
     if (editing) {
       const form = el('form', 'ciyu-inline-editor');
@@ -1004,7 +1008,7 @@ export function createResultCard(
         reading.appendChild(senseList);
       }
 
-      // Round 2 护城河：将「你的真实笔记 / 真题原句遭遇」升为一等公民，紧贴释义下方呈现并支持一键回跳原笔记
+      // Round 2 护城河：将「你的真实笔记 / 真题原句遭遇」升为一等公民，紧贴释义下方呈现并整合原声例句，彻底消灭下方重复来源句
       if (!isSentenceCard && !bilingualRows) {
         const encWithSentence = (entry.encounters ?? []).find((e) => Boolean(e.sentence && e.sentence.trim()));
         const heroSentence = (entry.sourceSentence || encWithSentence?.sentence || '').trim();
@@ -1014,6 +1018,9 @@ export function createResultCard(
           encWithSentence?.noteTitle ||
           (heroSourcePath ? heroSourcePath.split('/').pop()?.replace(/\.md$/iu, '') || heroSourcePath : '');
         if (heroSentence) {
+          if (entry.sourceSentence && heroSentence === entry.sourceSentence.trim()) {
+            heroEncounterRenderedSource = true;
+          }
           const heroEnc = el('section', 'ciyu-hero-encounter');
           const encHead = el('div', 'ciyu-hero-encounter-head');
           const encLabel = el('span', 'ciyu-hero-encounter-label');
@@ -1029,13 +1036,33 @@ export function createResultCard(
             )
           );
           encHead.appendChild(encLabel);
+          const encTools = el('div', 'ciyu-hero-encounter-tools');
+          if (entry.audioClip && callbacks.onPlayAudioClip) {
+            const clipBtn = el(
+              'button',
+              entry.isPlayingAudioClip
+                ? 'ciyu-audio-clip-pill ciyu-audio-clip-pill--playing'
+                : 'ciyu-audio-clip-pill'
+            );
+            clipBtn.type = 'button';
+            clipBtn.title = entry.audioClip.paperTitle
+              ? `播放真题原声片段 · ${entry.audioClip.paperTitle}`
+              : '播放真题原声例句片段';
+            clipBtn.append(
+              createIcon(entry.isPlayingAudioClip ? 'volume-2' : 'play', 'sm'),
+              el('span', undefined, entry.isPlayingAudioClip ? '原声中' : '原声')
+            );
+            clipBtn.addEventListener('click', () => callbacks.onPlayAudioClip?.(entry.audioClip!));
+            encTools.appendChild(clipBtn);
+          }
           if (heroSourcePath && callbacks.onOpenSourceNote) {
             const jumpNoteBtn = el('button', 'ciyu-hero-encounter-jump', '打开原笔记 ↗');
             jumpNoteBtn.type = 'button';
             jumpNoteBtn.title = `跳转到 ${heroSourcePath}`;
             jumpNoteBtn.addEventListener('click', () => callbacks.onOpenSourceNote?.(heroSourcePath));
-            encHead.appendChild(jumpNoteBtn);
+            encTools.appendChild(jumpNoteBtn);
           }
+          if (encTools.childElementCount > 0) encHead.appendChild(encTools);
           const quoteEl = el('p', 'ciyu-hero-encounter-quote');
           appendPeekableText(quoteEl, heroSentence, entry.term);
           heroEnc.append(encHead, quoteEl);
@@ -1089,8 +1116,8 @@ export function createResultCard(
       }
     }
 
-    // 来源句（带关键词高亮与来源跳转）
-    if (entry.sourceSentence) {
+    // 来源句（仅在整句/双语卡或上方未展示同一原句时渲染，彻底避免同屏双份来源句）
+    if (entry.sourceSentence && !heroEncounterRenderedSource) {
       const sourceBox = el('section', 'ciyu-source-box');
 
       const sourceTop = el('div', 'ciyu-target-file');

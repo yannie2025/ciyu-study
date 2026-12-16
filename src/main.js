@@ -1160,7 +1160,8 @@ module.exports = class CiyuPlugin extends Plugin {
       this.removeReadingButton();
       return;
     }
-    const targetEl = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const rawTarget = /** @type {any} */ (event.target);
+    const targetEl = isDomElement(rawTarget) ? rawTarget : (isDomElement(rawTarget?.parentElement) ? rawTarget.parentElement : null);
     if (!targetEl || !targetEl.isConnected) return;
     if (this.selectionButton?.contains(targetEl)) return;
     if (this.selectionPopup?.host?.contains(targetEl)) return;
@@ -1688,6 +1689,59 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     }).then(() => {
       new Notice(`已恢复生词「${card.term}」`);
+    });
+  }
+
+  removeCardsBatch(ids) {
+    const idSet = new Set((ids || []).filter(Boolean));
+    if (!idSet.size) return Promise.resolve();
+    const snapshots = [];
+    this.cards.forEach((card, index) => {
+      if (idSet.has(card.id)) snapshots.push({ index, card: structuredClone(card) });
+    });
+    if (!snapshots.length) return Promise.resolve();
+    return this.commit(draft => {
+      draft.cards = draft.cards.filter(card => !idSet.has(card.id));
+    }).then(() => {
+      new Notice(`已批量删除 ${snapshots.length} 个生词`, {
+        duration: 7000,
+        action: {
+          label: '撤销',
+          onClick: () => void this.commit(draft => {
+            const existingIds = new Set(draft.cards.map(item => item.id));
+            for (const snap of snapshots) {
+              if (existingIds.has(snap.card.id)) continue;
+              if (snap.index >= 0 && snap.index <= draft.cards.length) {
+                draft.cards.splice(snap.index, 0, snap.card);
+              } else {
+                draft.cards.push(snap.card);
+              }
+              existingIds.add(snap.card.id);
+            }
+          }).then(() => {
+            new Notice(`已恢复 ${snapshots.length} 个生词`);
+          }).catch(reportError),
+        },
+      });
+    });
+  }
+
+  promoteCardsDueBatch(ids) {
+    const idSet = new Set((ids || []).filter(Boolean));
+    if (!idSet.size) return Promise.resolve();
+    let promoted = 0;
+    const now = Date.now();
+    return this.commit(draft => {
+      for (const card of draft.cards) {
+        if (!idSet.has(card.id)) continue;
+        card.due = now;
+        card.updated = now;
+        promoted++;
+      }
+    }).then(() => {
+      if (promoted > 0) {
+        new Notice(`已将 ${promoted} 个生词提前送入今日复习队列`);
+      }
     });
   }
 
@@ -2385,14 +2439,23 @@ module.exports = class CiyuPlugin extends Plugin {
   async markWordWiseKnown(term) {
     const low = dictionaryKey(String(term || ''));
     if (!low || !/^[a-z]{3,32}$/u.test(low)) return false;
-    // 0ms 立即在所有已打开阅读视图中拆除该词的 <ruby> 注释，无需等待整页重排
+    // 0ms 立即在所有已打开阅读视图（含独立 Popout 窗口）中拆除该词的 <ruby> 注释，无需等待整页重排
     try {
-      const rubies = document.querySelectorAll('.ciyu-ww-ruby[data-ciyu-word]');
-      for (const ruby of rubies) {
-        if (!(ruby instanceof HTMLElement)) continue;
-        if (String(ruby.dataset?.ciyuWord || '').toLowerCase() === low) {
-          const text = document.createTextNode(ruby.dataset.ciyuWord || low);
-          ruby.parentNode?.replaceChild(text, ruby);
+      /** @type {Set<Document>} */
+      const openDocs = new Set();
+      if (typeof document !== 'undefined') openDocs.add(document);
+      this.app?.workspace?.iterateAllLeaves?.(leaf => {
+        const d = leaf?.view?.containerEl?.ownerDocument;
+        if (d) openDocs.add(d);
+      });
+      for (const doc of openDocs) {
+        const rubies = doc.querySelectorAll('.ciyu-ww-ruby[data-ciyu-word]');
+        for (const ruby of rubies) {
+          if (!isDomElement(ruby)) continue;
+          if (String(ruby.dataset?.ciyuWord || '').toLowerCase() === low) {
+            const text = doc.createTextNode(ruby.dataset.ciyuWord || low);
+            ruby.parentNode?.replaceChild(text, ruby);
+          }
         }
       }
     } catch (err) { ciyuDiagLog('wordWise:removeRubyDom', err); }
@@ -2842,7 +2905,7 @@ module.exports = class CiyuPlugin extends Plugin {
         if (this._altPeekCard) this.hideDesktopAltHoverPeek();
         return;
       }
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isDomElement(event.target) ? event.target : null;
       if (target && this._altPeekCard?.contains(target)) {
         this._altPeekPointerInCard = true;
         return;
@@ -2885,7 +2948,7 @@ module.exports = class CiyuPlugin extends Plugin {
       }
     });
     this.registerDomEvent(document, 'mousedown', event => {
-      const target = event.target instanceof Element ? event.target : null;
+      const target = isDomElement(event.target) ? event.target : null;
       if (!target || !this._altPeekCard?.contains(target)) {
         this.hideDesktopAltHoverPeek();
       }
@@ -2938,14 +3001,30 @@ module.exports = class CiyuPlugin extends Plugin {
       return btn;
     };
     const view = this.noteView();
-    makeBtn('归档', false, () => {
+    const normTerm = dictionaryKey(String(entry.term || ''));
+    const inVocab = Boolean(normTerm && this.cards?.some(c => dictionaryKey(c.term) === normTerm));
+    let archLocked = false;
+    const archBtn = makeBtn('归档', false, () => {
+      if (archLocked) return;
+      archLocked = true;
+      archBtn.disabled = true;
+      archBtn.textContent = '已归档 ✓';
       this.hideDesktopAltHoverPeek();
       void this.quickArchiveSelection({ term: entry.term, context: entry.context, view }).catch(reportError);
     });
-    makeBtn('+ 生词', false, () => {
+    let addLocked = inVocab;
+    const addBtn = makeBtn(inVocab ? '已在生词本 ✓' : '+ 生词', false, () => {
+      if (addLocked) return;
+      addLocked = true;
+      addBtn.disabled = true;
+      addBtn.textContent = '已在生词本 ✓';
       this.hideDesktopAltHoverPeek();
       void this.quickAddSelection({ term: entry.term, context: entry.context, view }).catch(reportError);
     });
+    if (inVocab) {
+      addBtn.disabled = true;
+      addBtn.setAttribute('aria-disabled', 'true');
+    }
     if ((this.settings?.wordWiseLevel || 'off') !== 'off') {
       makeBtn('已认识', false, () => {
         this.hideDesktopAltHoverPeek();
@@ -2965,9 +3044,10 @@ module.exports = class CiyuPlugin extends Plugin {
 
     const estW = 280;
     const estH = 112;
-    const left = Math.max(12, Math.min(window.innerWidth - estW - 12, Math.round(cx - estW / 2)));
+    const hostWin = card.ownerDocument?.defaultView || window;
+    const left = Math.max(12, Math.min(hostWin.innerWidth - estW - 12, Math.round(cx - estW / 2)));
     const preferTop = cy - estH - 14;
-    const topPos = preferTop >= 12 ? Math.round(preferTop) : Math.min(window.innerHeight - estH - 12, Math.round(cy + 16));
+    const topPos = preferTop >= 12 ? Math.round(preferTop) : Math.min(hostWin.innerHeight - estH - 12, Math.round(cy + 16));
     card.style.left = left + 'px';
     card.style.top = topPos + 'px';
     this._altPeekCard = card;

@@ -408,7 +408,7 @@ class IpadPencilController {
           this.globalTouchStart = null;
           return;
         }
-        if (target instanceof Element && target.closest('.workspace-drawer.mod-left')) {
+        if (isDomElement(target) && target.closest('.workspace-drawer.mod-left')) {
           this.globalTouchStart = null;
           return;
         }
@@ -477,9 +477,9 @@ class IpadPencilController {
     // 立即收起悬浮高亮框与速览微卡，防止它们静止漂浮在原位；同时不误清跨栏翻译时另一侧的 3.5 秒整句框
     on(window, 'scroll', e => {
       const target = e.target;
-      if (target instanceof Element && target.closest('.ciyu-pencil-peek, .ciyu-range-action-bar')) return;
+      if (isDomElement(target) && target.closest('.ciyu-pencil-peek, .ciyu-range-action-bar')) return;
       const origin = this.highlightOriginEl;
-      if (origin && target instanceof Node) {
+      if (origin && isDomNode(target)) {
         if (target.contains(origin) || !origin.isConnected) {
           this.hideWordHighlight();
           this.hidePeek();
@@ -487,7 +487,7 @@ class IpadPencilController {
         }
         return;
       }
-      if (target instanceof Element && target.closest('.ciyu-ui')) {
+      if (isDomElement(target) && target.closest('.ciyu-ui')) {
         if (this.peekEl?.isConnected || this.highlightEl?.isConnected || this.rangeBarEl?.isConnected) {
           this.hideWordHighlight();
           this.hidePeek();
@@ -703,7 +703,7 @@ class IpadPencilController {
 
   isInsideReadableArea(target, { allowOptionText = false } = {}) {
     const el = target?.nodeType === 3 ? target.parentElement : target;
-    if (!el || !(el instanceof Element)) return false;
+    if (!isDomElement(el)) return false;
     if (el.closest('.ciyu-pencil-peek, .ciyu-range-action-bar, .ciyu-ipad-dock-bar, .ciyu-apple-menu, .ciyu-modal-dialog, .ciyu-audio-bar')) {
       return false;
     }
@@ -741,7 +741,7 @@ class IpadPencilController {
   showRangeHighlight(range, { showHandles = false } = {}) {
     const anchor = range?.startContainer?.nodeType === 3
       ? range.startContainer.parentElement
-      : (range?.startContainer instanceof Element ? range.startContainer : null);
+      : (isDomElement(range?.startContainer) ? range.startContainer : null);
     if (anchor) this.highlightOriginEl = anchor;
     if (typeof document === 'undefined' || !range) {
       this.hideWordHighlight();
@@ -1182,7 +1182,7 @@ class IpadPencilController {
     if (e.pointerType !== 'pen' || e.buttons !== 0) return;
     // 正在按住拖动或处于长句框选 3.5 秒保留期内，绝不抢占识别其他单个单词
     if (this.tapStart || this.swipeActive || this.penTouchingReadable || Date.now() < this.highlightHoldUntil) return;
-    if (this.peekEl && e.target instanceof Element && this.peekEl.contains(e.target)) {
+    if (this.peekEl && isDomElement(e.target) && this.peekEl.contains(e.target)) {
       this.clearHoverTimer();
       return;
     }
@@ -1474,7 +1474,7 @@ class IpadPencilController {
       this.liveLookupTimer = null;
     }
     this.longPressTriggered = false;
-    const targetEl = e.target instanceof Element ? e.target : (e.target?.nodeType === 3 ? e.target.parentElement : null);
+    const targetEl = isDomElement(e.target) ? e.target : (e.target?.nodeType === 3 ? e.target.parentElement : null);
     if (targetEl && targetEl.closest('.ciyu-range-action-bar, .ciyu-range-handle')) {
       return;
     }
@@ -1683,7 +1683,7 @@ class IpadPencilController {
       // 双击笔记正文解锁编辑仅对「手指」生效，绝不因 Apple Pencil 连续点查两个相邻单词误切编辑弹键盘
       const tappedEditableNote = Boolean(
         !isPen
-        && start.target instanceof Element
+        && isDomElement(start.target)
         && start.target.closest('.cm-content, .markdown-preview-view, .markdown-reading-view')
         && !start.target.closest('.ciyu-segment-en, .ciyu-option-text, .ciyu-ui')
       );
@@ -1743,12 +1743,10 @@ class IpadPencilController {
   handleFocusIn(e) {
     if (!this.readingLock || this.penOnlyLock) return;
     const target = e.target;
-    if (!(target instanceof Element)) return;
+    if (!isDomElement(target)) return;
     if (target.closest('.ciyu-ui')) return;
     if (target.closest('.cm-content, .markdown-source-view, .inline-title')) {
-      if (target instanceof HTMLElement) {
-        try { target.blur?.(); } catch {}
-      }
+      try { target.blur?.(); } catch {}
     }
   }
 

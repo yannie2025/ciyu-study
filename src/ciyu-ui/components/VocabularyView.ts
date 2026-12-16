@@ -5,6 +5,7 @@ import {
   parseCountabilityLine,
 } from './CountabilityPopover';
 import { createIcon } from '../icons';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import {
   applyStudyTypographyVars,
   buildDocExchangePanel,
@@ -21,7 +22,7 @@ import type {
 
 /**
  * 视图 3：「生词本」列表
- * 提供搜索、手动添加、编辑、删除确认、来源笔记跳转、今日待复习数量及 Anki 导出入口。
+ * 提供搜索、手动添加、编辑、删除确认、批量管理、来源笔记跳转、今日待复习数量及 Anki 导出入口。
  */
 export function createVocabularyView(
   initialProps: VocabularyViewProps,
@@ -35,6 +36,10 @@ export function createVocabularyView(
   let compactDensity = true;
   let visibleLimit = 40;
   let loadMoreObserver: IntersectionObserver | null = null;
+  let filterLens: LiquidLensHandle | null = null;
+  let batchMode = false;
+  const selectedIds = new Set<string>();
+  let searchDebounceTimer: number | null = null;
   let confirmingDeleteId: string | null = null;
   let confirmDeleteTimer: number | null = null;
 
@@ -50,6 +55,9 @@ export function createVocabularyView(
       const word = btn.dataset.word || '';
       btn.title = '双击垃圾桶删除词条';
       btn.setAttribute('aria-label', word ? `删除 ${word}` : '删除词条');
+    });
+    listHost.querySelectorAll<HTMLElement>('.ciyu-vocab-confirm-bar').forEach((bar) => {
+      bar.hidden = true;
     });
     listHost.querySelectorAll<HTMLElement>('.ciyu-vocab-item.ciyu-actions-pinned').forEach((elItem) => {
       elItem.classList.remove('ciyu-actions-pinned');
@@ -75,6 +83,10 @@ export function createVocabularyView(
   clearBtn.appendChild(createIcon('x', 'sm'));
   clearBtn.hidden = initialProps.searchQuery.length === 0;
   clearBtn.addEventListener('click', () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     searchInput.value = '';
     clearBtn.hidden = true;
     callbacks.onSearchChange?.('');
@@ -83,7 +95,12 @@ export function createVocabularyView(
 
   searchInput.addEventListener('input', () => {
     clearBtn.hidden = searchInput.value.length === 0;
-    callbacks.onSearchChange?.(searchInput.value);
+    const nextVal = searchInput.value;
+    if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      callbacks.onSearchChange?.(nextVal);
+    }, 120);
   });
 
   searchWrap.append(sIcon, searchInput, clearBtn);
@@ -95,10 +112,16 @@ export function createVocabularyView(
   const filterHost = el('div', 'ciyu-vocab-filter-bar');
   const editorHost = el('div');
   const listHost = el('div');
+  const batchBarHost = el('div', 'ciyu-vocab-batch-host');
+  batchBarHost.hidden = true;
 
-  root.append(summaryHost, stickySearchHost, filterHost, editorHost, listHost);
+  root.append(summaryHost, stickySearchHost, filterHost, editorHost, listHost, batchBarHost);
+
+  let typoCleanup: (() => void) | null = null;
 
   function renderSummary(): void {
+    typoCleanup?.();
+    typoCleanup = null;
     summaryHost.replaceChildren();
     // 苹果原生极简单行工具栏：左「今日待复习 0 › · 共 N 词」，右「+」「•••」弹出带注释 UIMenu
     const subbar = el('div', 'ciyu-apple-subbar');
@@ -212,8 +235,12 @@ export function createVocabularyView(
 
     if (activeToolDrawer === 'typo' && callbacks.onChangeTypography) {
       summaryHost.appendChild(
-        buildTypographyPanel(resolveUiTypography(props.typography), (next) =>
-          callbacks.onChangeTypography?.(next)
+        buildTypographyPanel(
+          resolveUiTypography(props.typography),
+          (next) => callbacks.onChangeTypography?.(next),
+          (fn) => {
+            typoCleanup = fn;
+          }
         )
       );
     } else if (activeToolDrawer === 'doc') {
@@ -388,38 +415,151 @@ export function createVocabularyView(
     window.requestAnimationFrame(() => wordInput.focus());
   }
 
+  let currentFilteredIds: string[] = [];
+
+  function renderBatchBar(): void {
+    batchBarHost.replaceChildren();
+    if (!batchMode || props.items.length === 0) {
+      batchBarHost.hidden = true;
+      return;
+    }
+    const validSet = new Set(props.items.map((i) => i.id));
+    for (const id of Array.from(selectedIds)) {
+      if (!validSet.has(id)) selectedIds.delete(id);
+    }
+    batchBarHost.hidden = false;
+
+    const bar = el('div', 'ciyu-vocab-batch-bar');
+    const left = el('div', 'ciyu-vocab-batch-left');
+    const count = selectedIds.size;
+    left.appendChild(el('strong', 'ciyu-vocab-batch-count', `已选 ${count} 词`));
+
+    const allInViewSelected =
+      currentFilteredIds.length > 0 && currentFilteredIds.every((id) => selectedIds.has(id));
+    const toggleAllBtn = el(
+      'button',
+      'ciyu-mini-btn',
+      allInViewSelected ? '取消全选' : '全选当前'
+    );
+    toggleAllBtn.type = 'button';
+    toggleAllBtn.disabled = currentFilteredIds.length === 0;
+    toggleAllBtn.addEventListener('click', () => {
+      if (allInViewSelected) {
+        currentFilteredIds.forEach((id) => selectedIds.delete(id));
+      } else {
+        currentFilteredIds.forEach((id) => selectedIds.add(id));
+      }
+      listHost.querySelectorAll<HTMLButtonElement>('.ciyu-batch-check[data-vocab-id]').forEach((btn) => {
+        const on = selectedIds.has(btn.dataset.vocabId || '');
+        btn.classList.toggle('is-checked', on);
+        btn.setAttribute('aria-pressed', String(on));
+      });
+      renderBatchBar();
+    });
+    left.appendChild(toggleAllBtn);
+
+    const right = el('div', 'ciyu-vocab-batch-actions');
+    if (callbacks.onPromoteItemsDue) {
+      const dueBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent', '送入今日复习');
+      dueBtn.type = 'button';
+      dueBtn.disabled = count === 0;
+      dueBtn.addEventListener('click', () => {
+        const ids = Array.from(selectedIds);
+        if (!ids.length) return;
+        void callbacks.onPromoteItemsDue?.(ids);
+        selectedIds.clear();
+        batchMode = false;
+        renderFilterBar();
+        renderList();
+        renderBatchBar();
+      });
+      right.appendChild(dueBtn);
+    }
+    if (callbacks.onDeleteItemsBatch || callbacks.onDeleteItem) {
+      const delBatchBtn = el(
+        'button',
+        'ciyu-mini-btn ciyu-mini-btn--danger',
+        count > 0 ? `删除 (${count})` : '删除'
+      );
+      delBatchBtn.type = 'button';
+      delBatchBtn.disabled = count === 0;
+      delBatchBtn.addEventListener('click', () => {
+        const ids = Array.from(selectedIds);
+        if (!ids.length) return;
+        if (callbacks.onDeleteItemsBatch) {
+          void callbacks.onDeleteItemsBatch(ids);
+        } else {
+          ids.forEach((id) => callbacks.onDeleteItem?.(id));
+        }
+        selectedIds.clear();
+        batchMode = false;
+        renderFilterBar();
+        renderList();
+        renderBatchBar();
+      });
+      right.appendChild(delBatchBtn);
+    }
+
+    bar.append(left, right);
+    batchBarHost.appendChild(bar);
+  }
+
   function renderFilterBar(): void {
+    filterLens?.destroy?.();
+    filterLens = null;
     filterHost.replaceChildren();
     if (props.items.length === 0) {
       filterHost.hidden = true;
+      batchMode = false;
+      selectedIds.clear();
+      renderBatchBar();
       return;
     }
     filterHost.hidden = false;
     const dueCount = props.items.filter((i) => i.dueToday).length;
-    const learnedCount = props.items.length - dueCount;
 
-    const pills = el('div', 'ciyu-vocab-filter-pills');
+    const seg = el('div', 'ciyu-apple-segmented ciyu-vocab-seg');
+    seg.setAttribute('role', 'tablist');
     const filters: ReadonlyArray<{ id: 'all' | 'due' | 'learned'; label: string }> = [
       { id: 'all', label: `全部 ${props.items.length}` },
       { id: 'due', label: dueCount > 0 ? `待复习 ${dueCount}` : '待复习' },
-      { id: 'learned', label: `已排期 ${learnedCount}` },
+      { id: 'learned', label: '已排期' },
     ];
-    for (const f of filters) {
+    const segBtns: HTMLButtonElement[] = [];
+    let activeIdx = 0;
+    filters.forEach((f, idx) => {
+      const isAct = statusFilter === f.id;
+      if (isAct) activeIdx = idx;
       const btn = el(
         'button',
-        statusFilter === f.id ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        isAct ? 'ciyu-apple-seg-btn ciyu-apple-seg-btn--active' : 'ciyu-apple-seg-btn',
         f.label
       );
       btn.type = 'button';
-      btn.setAttribute('aria-pressed', String(statusFilter === f.id));
-      btn.addEventListener('click', () => {
-        if (statusFilter === f.id) return;
-        statusFilter = f.id;
-        renderFilterBar();
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(isAct));
+      segBtns.push(btn);
+      seg.appendChild(btn);
+    });
+    filterLens = attachLiquidLens({
+      container: seg,
+      buttons: segBtns,
+      activeIndex: activeIdx,
+      cacheKey: 'ciyu-vocab-status',
+      onSelect: (idx) => {
+        const picked = filters[idx];
+        if (!picked || statusFilter === picked.id) return;
+        statusFilter = picked.id;
+        visibleLimit = 40;
+        segBtns.forEach((b, i) => {
+          const on = i === idx;
+          b.classList.toggle('ciyu-apple-seg-btn--active', on);
+          b.setAttribute('aria-selected', String(on));
+        });
         renderList();
-      });
-      pills.appendChild(btn);
-    }
+        renderBatchBar();
+      },
+    });
 
     const sortLabels: Record<'recent' | 'due' | 'alpha', string> = {
       recent: '最近添加',
@@ -427,33 +567,95 @@ export function createVocabularyView(
       alpha: 'A–Z',
     };
     const rightTools = el('div', 'ciyu-vocab-filter-right');
-    const sortBtn = el('button', 'ciyu-mini-btn ciyu-vocab-sort-btn');
-    sortBtn.type = 'button';
-    sortBtn.title = '切换生词排序方式';
-    sortBtn.append(el('span', 'ciyu-sort-glyph', '⇅'), el('span', undefined, sortLabels[sortMode]));
-    sortBtn.addEventListener('click', () => {
-      const order: Array<'recent' | 'due' | 'alpha'> = ['recent', 'due', 'alpha'];
-      sortMode = order[(order.indexOf(sortMode) + 1) % order.length];
-      visibleLimit = 40;
-      renderFilterBar();
-      renderList();
+    const sortMenuBtn = el('button', 'ciyu-apple-circle-btn ciyu-vocab-sort-trigger');
+    sortMenuBtn.type = 'button';
+    sortMenuBtn.title = `排序：${sortLabels[sortMode]} · ${compactDensity ? '紧凑' : '舒适'}视图`;
+    sortMenuBtn.setAttribute('aria-label', '排序与视图密度');
+    sortMenuBtn.setAttribute('aria-haspopup', 'menu');
+    sortMenuBtn.appendChild(el('span', 'ciyu-sort-glyph', '⇅'));
+    sortMenuBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const menuItems: AppleMenuItem[] = [
+        {
+          label: '最近添加',
+          subtitle: '按加入生词本的先后顺序排列',
+          checked: sortMode === 'recent',
+          onSelect: () => {
+            sortMode = 'recent';
+            visibleLimit = 40;
+            renderFilterBar();
+            renderList();
+          },
+        },
+        {
+          label: '复习优先',
+          subtitle: '今日到期生词置顶，方便集中扫读',
+          checked: sortMode === 'due',
+          onSelect: () => {
+            sortMode = 'due';
+            visibleLimit = 40;
+            renderFilterBar();
+            renderList();
+          },
+        },
+        {
+          label: '字母顺序 A–Z',
+          subtitle: '按英文词头字母顺序浏览',
+          checked: sortMode === 'alpha',
+          onSelect: () => {
+            sortMode = 'alpha';
+            visibleLimit = 40;
+            renderFilterBar();
+            renderList();
+          },
+        },
+        { type: 'separator' },
+        {
+          label: '紧凑 3 行扫读',
+          subtitle: '一屏展示更多生词',
+          checked: compactDensity,
+          onSelect: () => {
+            compactDensity = true;
+            renderFilterBar();
+            renderList();
+          },
+        },
+        {
+          label: '舒适宽松视图',
+          subtitle: '更充裕的行距与例句呼吸感',
+          checked: !compactDensity,
+          onSelect: () => {
+            compactDensity = false;
+            renderFilterBar();
+            renderList();
+          },
+        },
+      ];
+      toggleAppleMenu(sortMenuBtn, menuItems, { align: 'right', minWidth: 224, ariaLabel: '排序与密度设置' });
     });
+    rightTools.appendChild(sortMenuBtn);
 
-    const densityBtn = el(
-      'button',
-      compactDensity ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
-      compactDensity ? '紧凑' : '舒适'
-    );
-    densityBtn.type = 'button';
-    densityBtn.title = compactDensity ? '当前为紧凑 3 行扫读视图（点击切舒适）' : '当前为舒适宽松视图（点击切紧凑）';
-    densityBtn.addEventListener('click', () => {
-      compactDensity = !compactDensity;
-      renderFilterBar();
-      renderList();
-    });
+    if (callbacks.onDeleteItemsBatch || callbacks.onPromoteItemsDue || callbacks.onDeleteItem) {
+      const batchBtn = el(
+        'button',
+        batchMode ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+        batchMode ? '完成' : '多选'
+      );
+      batchBtn.type = 'button';
+      batchBtn.title = batchMode ? '退出批量管理模式' : '精准勾选多个生词批量删除或提前复习';
+      batchBtn.setAttribute('aria-pressed', String(batchMode));
+      batchBtn.addEventListener('click', () => {
+        batchMode = !batchMode;
+        if (!batchMode) selectedIds.clear();
+        clearConfirmDelete();
+        renderFilterBar();
+        renderList();
+        renderBatchBar();
+      });
+      rightTools.appendChild(batchBtn);
+    }
 
-    rightTools.append(sortBtn, densityBtn);
-    filterHost.append(pills, rightTools);
+    filterHost.append(seg, rightTools);
   }
 
   function formatCleanSourceLabel(rawTitle?: string, rawPath?: string): string {
@@ -490,22 +692,40 @@ export function createVocabularyView(
       filtered.sort((a, b) => a.word.localeCompare(b.word));
     }
 
+    currentFilteredIds = filtered.map((i) => i.id);
+
     if (filtered.length === 0) {
       const empty = el('div', 'ciyu-surface ciyu-state-card');
-      const icon = el('div', 'ciyu-state-icon');
-      icon.appendChild(createIcon('book-open', 'lg'));
-      empty.append(
-        icon,
-        el('h3', 'ciyu-state-title', q ? '没有匹配的生词' : '生词本还是空的'),
-        el(
-          'p',
-          'ciyu-state-desc',
-          q
-            ? `未找到包含「${props.searchQuery}」的词条，可换个关键词或直接添加。`
-            : '支持批量粘贴单词单（自动补全释义）、导入 TXT / CSV / Anki 文件，或从库内笔记一键提取。'
-        )
+      const isTrulyEmpty = props.items.length === 0;
+      const isDueCleared = !isTrulyEmpty && !q && statusFilter === 'due';
+      const isLearnedEmpty = !isTrulyEmpty && !q && statusFilter === 'learned';
+
+      const icon = el(
+        'div',
+        isDueCleared ? 'ciyu-state-icon ciyu-state-icon--success' : 'ciyu-state-icon'
       );
-      if (!q && callbacks.onOpenQuickImport) {
+      icon.appendChild(createIcon(isDueCleared ? 'check' : 'book-open', 'lg'));
+
+      const title = isTrulyEmpty
+        ? '生词本还是空的'
+        : q
+          ? '没有匹配的生词'
+          : isDueCleared
+            ? '今日待复习已清零'
+            : '暂无已排期词条';
+
+      const desc = isTrulyEmpty
+        ? '支持批量粘贴单词单（自动补全释义）、导入 TXT / CSV / Anki 文件，或从库内笔记一键提取。'
+        : q
+          ? `未找到包含「${props.searchQuery}」的词条，可换个关键词或清空搜索。`
+          : isDueCleared
+            ? `生词本共 ${props.items.length} 词均在稳定记忆期，可切回全部词表或抢先热身。`
+            : '当前词条都在待复习队列中，完成首轮复习后会自动进入间隔排期。';
+
+      empty.append(icon, el('h3', 'ciyu-state-title', title), el('p', 'ciyu-state-desc', desc));
+
+      const emptyActions = el('div', 'ciyu-quick-picks');
+      if (isTrulyEmpty && callbacks.onOpenQuickImport) {
         const emptyImportBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
         emptyImportBtn.type = 'button';
         emptyImportBtn.append(
@@ -513,9 +733,48 @@ export function createVocabularyView(
           el('span', undefined, '快捷批量导入生词')
         );
         emptyImportBtn.addEventListener('click', () => callbacks.onOpenQuickImport?.());
-        empty.appendChild(emptyImportBtn);
+        emptyActions.appendChild(emptyImportBtn);
+      } else if (q) {
+        const clearSearchBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '清空搜索');
+        clearSearchBtn.type = 'button';
+        clearSearchBtn.addEventListener('click', () => {
+          searchInput.value = '';
+          clearBtn.hidden = true;
+          callbacks.onSearchChange?.('');
+          searchInput.focus();
+        });
+        emptyActions.appendChild(clearSearchBtn);
+      } else if (isDueCleared || isLearnedEmpty) {
+        const showAllBtn = el(
+          'button',
+          'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+          `查看全部 ${props.items.length} 词`
+        );
+        showAllBtn.type = 'button';
+        showAllBtn.addEventListener('click', () => {
+          statusFilter = 'all';
+          renderFilterBar();
+          renderList();
+        });
+        emptyActions.appendChild(showAllBtn);
+        if (isDueCleared && callbacks.onStartWarmupReview) {
+          const warmupBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
+          warmupBtn.type = 'button';
+          warmupBtn.append(createIcon('sparkles', 'sm'), el('span', undefined, '抢先热身 5 词'));
+          warmupBtn.addEventListener('click', () => callbacks.onStartWarmupReview?.());
+          emptyActions.appendChild(warmupBtn);
+        } else if (isLearnedEmpty && callbacks.onStartReview) {
+          const revBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '去开始复习');
+          revBtn.type = 'button';
+          revBtn.addEventListener('click', () => callbacks.onStartReview?.());
+          emptyActions.appendChild(revBtn);
+        }
+      }
+      if (emptyActions.childElementCount > 0) {
+        empty.appendChild(emptyActions);
       }
       listHost.appendChild(empty);
+      renderBatchBar();
       return;
     }
 
@@ -525,16 +784,54 @@ export function createVocabularyView(
     );
 
     const buildVocabRow = (item: VocabularyItem): HTMLLIElement => {
-      const li = el('li', 'ciyu-surface ciyu-vocab-item');
+      const li = el(
+        'li',
+        batchMode ? 'ciyu-surface ciyu-vocab-item ciyu-vocab-item--selectable' : 'ciyu-surface ciyu-vocab-item'
+      );
+      li.dataset.vocabId = item.id;
 
       const top = el('div', 'ciyu-vocab-top');
       const titleArea = el('div', 'ciyu-word-title-wrap');
 
+      if (batchMode) {
+        const isPicked = selectedIds.has(item.id);
+        const chkBtn = el('button', isPicked ? 'ciyu-batch-check is-checked' : 'ciyu-batch-check', '✓');
+        chkBtn.type = 'button';
+        chkBtn.dataset.vocabId = item.id;
+        chkBtn.setAttribute('aria-label', isPicked ? `取消选择 ${item.word}` : `选择 ${item.word}`);
+        chkBtn.setAttribute('aria-pressed', String(isPicked));
+        const togglePick = (e?: Event) => {
+          e?.stopPropagation();
+          if (selectedIds.has(item.id)) {
+            selectedIds.delete(item.id);
+          } else {
+            selectedIds.add(item.id);
+          }
+          const on = selectedIds.has(item.id);
+          chkBtn.classList.toggle('is-checked', on);
+          chkBtn.setAttribute('aria-pressed', String(on));
+          renderBatchBar();
+        };
+        chkBtn.addEventListener('click', togglePick);
+        li.addEventListener('click', (e) => {
+          if ((e.target as HTMLElement | null)?.closest('button, a, input')) return;
+          togglePick();
+        });
+        titleArea.appendChild(chkBtn);
+      }
+
       const wordBtn = el('button', 'ciyu-vocab-word', item.word);
       wordBtn.type = 'button';
       applyCssProps(wordBtn, { 'text-align': 'left' });
-      wordBtn.title = '在查词面板查看详情';
-      wordBtn.addEventListener('click', () => callbacks.onInspectWord?.(item.word, item.id));
+      wordBtn.title = batchMode ? `点选「${item.word}」` : '在查词面板查看详情';
+      wordBtn.addEventListener('click', () => {
+        if (batchMode) {
+          const chk = li.querySelector<HTMLButtonElement>('.ciyu-batch-check');
+          chk?.click();
+          return;
+        }
+        callbacks.onInspectWord?.(item.word, item.id);
+      });
       titleArea.appendChild(wordBtn);
 
       const metaBadges = el('div', 'ciyu-phonetic-row');
@@ -566,6 +863,8 @@ export function createVocabularyView(
           item.isSpeaking ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
         );
         speakIconBtn.type = 'button';
+        speakIconBtn.dataset.vocabSpeakId = item.id;
+        speakIconBtn.dataset.vocabWord = item.word;
         speakIconBtn.title = item.isSpeaking ? '停止朗读' : `朗读「${item.word}」`;
         speakIconBtn.setAttribute('aria-label', item.isSpeaking ? `停止朗读 ${item.word}` : `朗读 ${item.word}`);
         speakIconBtn.appendChild(createIcon('volume-2', 'sm'));
@@ -598,13 +897,25 @@ export function createVocabularyView(
       delBtn.setAttribute('aria-label', isArmed ? `再次点击确认删除 ${item.word}` : `删除 ${item.word}`);
       delBtn.setAttribute('aria-pressed', String(isArmed));
       delBtn.appendChild(createIcon('trash-2', 'sm'));
-      delBtn.addEventListener('click', () => {
-        if (confirmingDeleteId === item.id) {
-          clearConfirmDelete();
-          callbacks.onDeleteItem?.(item.id);
-          return;
-        }
-        // 原地切为红色待确认态（不重建 DOM），确保快速双击垃圾桶稳定命中第二次点击
+
+      const confirmBar = el('div', 'ciyu-confirm-bar ciyu-vocab-confirm-bar');
+      confirmBar.setAttribute('role', 'alertdialog');
+      confirmBar.hidden = !isArmed;
+      confirmBar.appendChild(el('span', undefined, `确认删除「${item.word}」？（支持 7 秒撤销）`));
+      const confirmActions = el('div', 'ciyu-form-actions');
+      const cancelDelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+      cancelDelBtn.type = 'button';
+      cancelDelBtn.addEventListener('click', () => clearConfirmDelete());
+      const okDelBtn = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '确认删除');
+      okDelBtn.type = 'button';
+      okDelBtn.addEventListener('click', () => {
+        clearConfirmDelete();
+        callbacks.onDeleteItem?.(item.id);
+      });
+      confirmActions.append(cancelDelBtn, okDelBtn);
+      confirmBar.appendChild(confirmActions);
+
+      const armDeleteRow = () => {
         clearConfirmDelete();
         confirmingDeleteId = item.id;
         li.classList.add('ciyu-actions-pinned');
@@ -612,9 +923,20 @@ export function createVocabularyView(
         delBtn.setAttribute('aria-pressed', 'true');
         delBtn.title = `再次点击确认删除「${item.word}」`;
         delBtn.setAttribute('aria-label', `再次点击确认删除 ${item.word}`);
+        confirmBar.hidden = false;
         confirmDeleteTimer = window.setTimeout(() => {
           if (confirmingDeleteId === item.id) clearConfirmDelete();
-        }, 3000);
+        }, 5000);
+      };
+
+      delBtn.addEventListener('click', () => {
+        if (confirmingDeleteId === item.id) {
+          clearConfirmDelete();
+          callbacks.onDeleteItem?.(item.id);
+          return;
+        }
+        // 原地切为红色待确认态（不重建 DOM），确保快速双击垃圾桶稳定命中第二次点击
+        armDeleteRow();
       });
 
       const touchMoreBtn = el('button', 'ciyu-icon-btn ciyu-touch-more-btn');
@@ -650,16 +972,18 @@ export function createVocabularyView(
           { type: 'separator' },
           {
             label: '删除该生词',
-            subtitle: '从生词本与 FSRS 复习队列移除',
+            subtitle: '展开确认条后再移除（支持 7 秒撤销）',
             icon: 'trash-2',
             destructive: true,
-            onSelect: () => callbacks.onDeleteItem?.(item.id),
+            onSelect: () => armDeleteRow(),
           }
         );
-        toggleAppleMenu(touchMoreBtn, menuItems, { align: 'right', minWidth: 210 });
+        toggleAppleMenu(touchMoreBtn, menuItems, { align: 'right', minWidth: 218 });
       });
 
-      tools.append(editBtn, delBtn, touchMoreBtn);
+      if (!batchMode) {
+        tools.append(editBtn, delBtn, touchMoreBtn);
+      }
       top.append(titleArea, tools);
 
       const meaning = el('p', 'ciyu-vocab-meaning', item.meaningZh);
@@ -695,6 +1019,7 @@ export function createVocabularyView(
             : 'ciyu-audio-clip-pill'
         );
         clipBtn.type = 'button';
+        clipBtn.dataset.vocabClipId = item.id;
         clipBtn.title = item.audioClip.paperTitle
           ? `播放原声例句 · ${item.audioClip.paperTitle}`
           : '播放真题原声例句片段';
@@ -733,9 +1058,9 @@ export function createVocabularyView(
       );
 
       if (cnListEl) {
-        li.append(top, metaBadges, meaning, cnListEl, footer);
+        li.append(top, confirmBar, metaBadges, meaning, cnListEl, footer);
       } else {
-        li.append(top, metaBadges, meaning, footer);
+        li.append(top, confirmBar, metaBadges, meaning, footer);
       }
 
       return li;
@@ -790,6 +1115,41 @@ export function createVocabularyView(
     }
   }
 
+  function computeStructuralSig(p: VocabularyViewProps): string {
+    const itemsSig = p.items
+      .map(
+        (i) =>
+          `${i.id}|${i.word}|${i.phonetic ?? ''}|${i.partOfSpeech}|${i.meaningZh}|${i.dueToday ? 1 : 0}|${i.nextReviewLabel}|${i.sourceNotePath ?? ''}|${(i.countability ?? []).length}|${i.audioClip?.paperId ?? ''}`
+      )
+      .join(';');
+    const typo = p.typography
+      ? `${p.typography.preset}|${p.typography.termSize}|${p.typography.bodySize}|${p.typography.lineHeight}`
+      : '';
+    return `${p.searchQuery}#${p.dueTodayCount}#${typo}#${itemsSig}`;
+  }
+
+  function patchAudioIndicatorsInPlace(nextProps: VocabularyViewProps): void {
+    const byId = new Map(nextProps.items.map((item) => [item.id, item]));
+    listHost.querySelectorAll<HTMLButtonElement>('[data-vocab-speak-id]').forEach((btn) => {
+      const item = byId.get(btn.dataset.vocabSpeakId || '');
+      if (!item) return;
+      const speaking = Boolean(item.isSpeaking);
+      btn.classList.toggle('ciyu-icon-btn--active', speaking);
+      btn.title = speaking ? '停止朗读' : `朗读「${item.word}」`;
+      btn.setAttribute('aria-label', speaking ? `停止朗读 ${item.word}` : `朗读 ${item.word}`);
+    });
+    listHost.querySelectorAll<HTMLButtonElement>('[data-vocab-clip-id]').forEach((btn) => {
+      const item = byId.get(btn.dataset.vocabClipId || '');
+      if (!item) return;
+      const playing = Boolean(item.isPlayingAudioClip);
+      btn.classList.toggle('ciyu-audio-clip-pill--playing', playing);
+      btn.replaceChildren(
+        createIcon(playing ? 'volume-2' : 'play', 'sm'),
+        el('span', undefined, playing ? '原声中' : '原声')
+      );
+    });
+  }
+
   function renderAll(): void {
     applyStudyTypographyVars(root, props.typography);
     if (document.activeElement !== searchInput && searchInput.value !== props.searchQuery) {
@@ -800,17 +1160,33 @@ export function createVocabularyView(
     renderFilterBar();
     if (!editorMode) renderEditor();
     renderList();
+    renderBatchBar();
   }
 
+  let lastStructuralSig = computeStructuralSig(props);
   renderAll();
 
   return {
     element: root,
     update(nextProps) {
+      const nextSig = computeStructuralSig(nextProps);
       props = nextProps;
+      if (nextSig === lastStructuralSig) {
+        patchAudioIndicatorsInPlace(nextProps);
+        return;
+      }
+      lastStructuralSig = nextSig;
       renderAll();
     },
     destroy() {
+      if (searchDebounceTimer !== null) {
+        window.clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      filterLens?.destroy?.();
+      filterLens = null;
+      typoCleanup?.();
+      typoCleanup = null;
       loadMoreObserver?.disconnect();
       loadMoreObserver = null;
       clearConfirmDelete();

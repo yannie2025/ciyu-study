@@ -398,15 +398,47 @@ export function createCountabilityPopover(
   });
 
   const targetDoc = resolveTargetDocument();
+  const lastTriggerEl = targetDoc.activeElement as HTMLElement | null;
+  let hasInitialFocused = false;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       consumeEscapeEvent(e);
       onClose();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = Array.from(
+        card.querySelectorAll<HTMLElement>('button, [tabindex]')
+      ).filter(
+        (node) =>
+          !(node as HTMLButtonElement).disabled &&
+          node.getAttribute('tabindex') !== '-1' &&
+          !node.closest('[hidden]')
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = targetDoc.activeElement;
+      if (!card.contains(activeEl)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && activeEl === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && activeEl === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   };
   targetDoc.addEventListener('keydown', onKeyDown, true);
 
   function render(): void {
+    const prevList = card.querySelector<HTMLElement>('.ciyu-cn-scenario-list');
+    const savedListScrollTop = prevList ? prevList.scrollTop : 0;
+    const activeEl = targetDoc.activeElement as HTMLElement | null;
+    const prevFocusScenarioId =
+      activeEl && card.contains(activeEl) ? activeEl.dataset?.scenarioId : undefined;
     card.replaceChildren();
     const state = entry.nounCountability;
     if (!state) return;
@@ -559,6 +591,7 @@ export function createCountabilityPopover(
           : 'ciyu-cn-scenario'
       );
       row.type = 'button';
+      row.dataset.scenarioId = sc.id;
       row.setAttribute('aria-pressed', String(sc.selected));
 
       const checkBox = el(
@@ -662,6 +695,17 @@ export function createCountabilityPopover(
 
     foot.append(footLeft, footRight);
     card.appendChild(foot);
+    if (savedListScrollTop > 0) {
+      list.scrollTop = savedListScrollTop;
+    }
+    if (!hasInitialFocused) {
+      hasInitialFocused = true;
+      queueMicrotask(() => {
+        if (backdrop.isConnected) closeBtn.focus();
+      });
+    } else if (prevFocusScenarioId) {
+      card.querySelector<HTMLElement>(`[data-scenario-id="${prevFocusScenarioId}"]`)?.focus();
+    }
   }
 
   render();
@@ -680,6 +724,9 @@ export function createCountabilityPopover(
     destroy() {
       targetDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
+      if (lastTriggerEl?.isConnected) {
+        lastTriggerEl.focus();
+      }
     },
   };
 }

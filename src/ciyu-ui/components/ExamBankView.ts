@@ -1,7 +1,7 @@
-import { el, applyCssProps, readVaultStorage, writeVaultStorage } from '../dom';
+import { el, applyCssProps } from '../dom';
 import { createIcon } from '../icons';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
-import { attachLiquidLens } from './LiquidSegmented';
+import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import type {
   Cet6AudioAvailability,
   Cet6PaperStatus,
@@ -39,7 +39,51 @@ export function createExamBankView(
   let yearFilter: string = 'all';
   let searchQuery = '';
   let searchExpanded = false;
-  let noticeDismissed = readVaultStorage('ciyu-exam-numbering-notice-dismissed') === '1';
+  let levelLensHandle: LiquidLensHandle | null = null;
+  let yearLensHandle: LiquidLensHandle | null = null;
+  let searchDebounceTimer: number | null = null;
+  let lastBankSig = '';
+
+  function examBankPropsSig(p: ExamBankViewProps): string {
+    const sessSig = p.sessions
+      .map(
+        (s) =>
+          `${s.sessionId}:${s.papers
+            .map((pp) => `${pp.id}:${pp.status}:${pp.audioStatus}:${pp.errorMessage ?? ''}`)
+            .join(',')}`
+      )
+      .join(';');
+    return [
+      p.examLevel ?? 'cet6',
+      p.vaultName,
+      p.targetFolder,
+      p.overallStatus,
+      p.downloadedCount,
+      p.totalCount,
+      p.indexAvailable ? 1 : 0,
+      p.indexNotePath ?? '',
+      p.selectedPaperIds.join(','),
+      p.progressText ?? '',
+      p.progressPercent ?? '',
+      p.errorMessage ?? '',
+      p.mistakeCount ?? 0,
+      p.offlineAudioCount ?? 0,
+      p.offlineAudioUniqueCount ?? 0,
+      p.offlineAudioUniqueTotal ?? 0,
+      p.audioBatchBusy ?? '',
+      p.audioBatchProgressText ?? '',
+      p.readingTransInstalledCount ?? 0,
+      p.readingTransTotalCount ?? 0,
+      p.readingTransBatchBusy ?? '',
+      p.readingTransBatchProgressText ?? '',
+      p.autoWideExam ? 1 : 0,
+      p.lastImportedPaperId ?? '',
+      p.justImported ? `${p.justImported.count}:${p.justImported.primaryPaperId}` : '',
+      p.duplicateClickNotice ? p.duplicateClickNotice.paperId : '',
+      p.justDeleted ? `${p.justDeleted.count}:${p.justDeleted.mode}:${p.justDeleted.canUndo ? 1 : 0}` : '',
+      sessSig,
+    ].join('|');
+  }
 
   const root = el('section', 'ciyu-exam-bank');
   const headHost = el('div', 'ciyu-bank-head-host');
@@ -66,9 +110,17 @@ export function createExamBankView(
   searchInput.addEventListener('input', () => {
     searchQuery = searchInput.value;
     searchClearBtn.hidden = !searchQuery.trim();
-    renderListOnly();
+    if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
+    searchDebounceTimer = window.setTimeout(() => {
+      searchDebounceTimer = null;
+      renderListOnly();
+    }, 120);
   });
   searchClearBtn.addEventListener('click', () => {
+    if (searchDebounceTimer !== null) {
+      window.clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     searchQuery = '';
     searchInput.value = '';
     searchClearBtn.hidden = true;
@@ -77,6 +129,10 @@ export function createExamBankView(
   });
 
   function render(): void {
+    levelLensHandle?.destroy?.();
+    levelLensHandle = null;
+    yearLensHandle?.destroy?.();
+    yearLensHandle = null;
     headHost.replaceChildren();
     listHost.replaceChildren();
     const isDownloading = props.overallStatus === 'downloading';
@@ -129,7 +185,7 @@ export function createExamBankView(
         levelBtns.push(btn);
         levelSwitch.appendChild(btn);
       });
-      attachLiquidLens({
+      levelLensHandle = attachLiquidLens({
         container: levelSwitch,
         buttons: levelBtns,
         activeIndex: isCet4 ? 1 : 0,
@@ -622,7 +678,7 @@ export function createExamBankView(
       yearBtns.push(btn);
       yearNav.appendChild(btn);
     });
-    attachLiquidLens({
+    yearLensHandle = attachLiquidLens({
       container: yearNav,
       buttons: yearBtns,
       activeIndex: activeYrIdx,
@@ -631,7 +687,13 @@ export function createExamBankView(
         const picked = yearOptions[idx]?.id;
         if (picked && picked !== yearFilter) {
           yearFilter = picked;
-          render();
+          yearBtns.forEach((b, bi) => {
+            const act = bi === idx;
+            b.classList.toggle('ciyu-apple-seg-btn--active', act);
+            b.setAttribute('aria-selected', String(act));
+          });
+          yearLensHandle?.setActive(idx);
+          renderListOnly();
         }
       },
     });
@@ -945,15 +1007,36 @@ export function createExamBankView(
     listHost.appendChild(groupsWrap);
   }
 
+  function renderWithScrollRestore(): void {
+    const scrollHost = root.closest<HTMLElement>('.ciyu-sidebar-body');
+    const savedTop = scrollHost ? scrollHost.scrollTop : -1;
+    render();
+    if (savedTop > 0 && scrollHost) {
+      scrollHost.scrollTop = savedTop;
+    }
+  }
+
   render();
+  lastBankSig = examBankPropsSig(props);
 
   return {
     element: root,
     update(nextProps) {
       props = nextProps;
-      render();
+      const nextSig = examBankPropsSig(props);
+      if (nextSig === lastBankSig) return;
+      lastBankSig = nextSig;
+      renderWithScrollRestore();
     },
     destroy() {
+      if (searchDebounceTimer !== null) {
+        window.clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = null;
+      }
+      levelLensHandle?.destroy?.();
+      levelLensHandle = null;
+      yearLensHandle?.destroy?.();
+      yearLensHandle = null;
       root.remove();
     },
   };

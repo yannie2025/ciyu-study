@@ -87,10 +87,34 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
     ? '在这里写下你的英文作文草稿，写完点「AI 考官批改」获取 15 分制评分、硬伤纠错与高分升级句…'
     : '在这里输入你的英文翻译草稿，点「AI 考官批改」逐句对照纠错并提取高分短语…';
   textarea.value = initialDraft;
+  const clearGuardSlot = el('div', 'ciyu-examiner-guard-slot');
+  clearGuardSlot.hidden = true;
+  let clearUndoTimer: number | null = null;
+  let clearUndoSnapshot = '';
+
+  const updateWordCountBadge = (text: string) => {
+    const wc = countEnglishWords(text);
+    wcBadge.textContent = `${wc} 词${isWriting ? ' / 建议 150–200 词' : ''}`;
+  };
+
+  const hideClearGuard = () => {
+    if (clearUndoTimer !== null) {
+      window.clearTimeout(clearUndoTimer);
+      clearUndoTimer = null;
+    }
+    clearGuardSlot.replaceChildren();
+    clearGuardSlot.hidden = true;
+  };
+
+  const clearBtn = el('button', 'ciyu-mini-btn', '清空草稿');
+  clearBtn.type = 'button';
+  clearBtn.hidden = initialDraft.trim().length === 0;
+
   textarea.addEventListener('input', () => {
     writePersistedDraftDebounced(cacheKey, textarea.value);
-    const wc = countEnglishWords(textarea.value);
-    wcBadge.textContent = `${wc} 词${isWriting ? ' / 建议 150–200 词' : ''}`;
+    updateWordCountBadge(textarea.value);
+    clearBtn.hidden = textarea.value.trim().length === 0;
+    if (!clearGuardSlot.hidden) hideClearGuard();
   });
   box.appendChild(textarea);
 
@@ -112,17 +136,54 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
   });
   actionRow.appendChild(gradeBtn);
 
-  if (initialDraft.trim().length > 0) {
-    const clearBtn = el('button', 'ciyu-mini-btn', '清空草稿');
-    clearBtn.type = 'button';
-    clearBtn.addEventListener('click', () => {
+  clearBtn.addEventListener('click', () => {
+    if (textarea.value.trim().length === 0) return;
+    hideClearGuard();
+    const wc = countEnglishWords(textarea.value);
+    const bar = el('div', 'ciyu-confirm-bar');
+    bar.setAttribute('role', 'alertdialog');
+    bar.appendChild(el('span', undefined, `确认清空当前 ${wc} 词草稿？（清空后 6 秒内可撤销）`));
+    const acts = el('div', 'ciyu-form-actions');
+    const cancelClearBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+    cancelClearBtn.type = 'button';
+    cancelClearBtn.addEventListener('click', () => hideClearGuard());
+    const confirmClearBtn = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '确认清空');
+    confirmClearBtn.type = 'button';
+    confirmClearBtn.addEventListener('click', () => {
+      clearUndoSnapshot = textarea.value;
       clearPersistedDraft(cacheKey);
       textarea.value = '';
-      wcBadge.textContent = `0 词${isWriting ? ' / 建议 150–200 词' : ''}`;
+      updateWordCountBadge('');
+      clearBtn.hidden = true;
+      const undoBar = el('div', 'ciyu-confirm-bar');
+      undoBar.setAttribute('role', 'status');
+      undoBar.appendChild(el('span', undefined, '已清空草稿（6 秒内可一键撤销恢复）'));
+      const undoBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '撤销恢复');
+      undoBtn.type = 'button';
+      undoBtn.addEventListener('click', () => {
+        textarea.value = clearUndoSnapshot;
+        writePersistedDraftDebounced(cacheKey, clearUndoSnapshot);
+        updateWordCountBadge(clearUndoSnapshot);
+        clearBtn.hidden = clearUndoSnapshot.trim().length === 0;
+        clearUndoSnapshot = '';
+        hideClearGuard();
+        textarea.focus();
+      });
+      undoBar.appendChild(undoBtn);
+      clearGuardSlot.replaceChildren(undoBar);
+      clearGuardSlot.hidden = false;
+      clearUndoTimer = window.setTimeout(() => {
+        clearUndoSnapshot = '';
+        hideClearGuard();
+      }, 6000);
     });
-    actionRow.appendChild(clearBtn);
-  }
-  box.appendChild(actionRow);
+    acts.append(cancelClearBtn, confirmClearBtn);
+    bar.appendChild(acts);
+    clearGuardSlot.replaceChildren(bar);
+    clearGuardSlot.hidden = false;
+  });
+  actionRow.appendChild(clearBtn);
+  box.append(clearGuardSlot, actionRow);
 
   if (grade?.status === 'error') {
     box.appendChild(
@@ -188,24 +249,28 @@ export function buildExamWritingGraderCard(opts: ExamWritingGraderOptions): HTML
       const chipList = el('div', 'ciyu-breakdown-kw-list');
       for (const exp of grade.expressions) {
         const keyLower = exp.phrase.toLowerCase();
-        const saved = Boolean(exp.inVocabulary || COLLECTED_PHRASE_KEYS.has(keyLower));
+        let isSaved = Boolean(exp.inVocabulary || COLLECTED_PHRASE_KEYS.has(keyLower));
         const btn = el(
           'button',
-          saved ? 'ciyu-breakdown-kw-chip ciyu-breakdown-kw-chip--saved' : 'ciyu-breakdown-kw-chip'
+          isSaved ? 'ciyu-breakdown-kw-chip ciyu-breakdown-kw-chip--saved' : 'ciyu-breakdown-kw-chip'
         );
         btn.type = 'button';
-        btn.setAttribute('aria-pressed', String(saved));
-        btn.title = saved ? `「${exp.phrase}」已收词` : `一键收进生词本：${exp.phrase}`;
+        btn.disabled = isSaved;
+        btn.setAttribute('aria-pressed', String(isSaved));
+        btn.title = isSaved ? `「${exp.phrase}」已收词` : `一键收进生词本：${exp.phrase}`;
         btn.append(
-          createIcon(saved ? 'check' : 'plus', 'sm'),
+          createIcon(isSaved ? 'check' : 'plus', 'sm'),
           el('strong', undefined, exp.phrase),
           el('span', 'ciyu-breakdown-kw-zh', exp.meaningZh)
         );
         btn.addEventListener('click', () => {
-          if (saved) return;
+          if (isSaved || COLLECTED_PHRASE_KEYS.has(keyLower)) return;
+          isSaved = true;
           COLLECTED_PHRASE_KEYS.add(keyLower);
+          btn.disabled = true;
           btn.classList.add('ciyu-breakdown-kw-chip--saved');
           btn.setAttribute('aria-pressed', 'true');
+          btn.title = `「${exp.phrase}」已收词`;
           btn.replaceChildren(
             createIcon('check', 'sm'),
             el('strong', undefined, exp.phrase),

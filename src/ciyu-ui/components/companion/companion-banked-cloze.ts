@@ -336,14 +336,20 @@ export function buildBankedQuestionsPane(ctx: CompanionBankedClozeContext): HTML
         acts.appendChild(sp);
       }
       if (callbacks.onAddBankedWordsToVocab) {
+        let collected = Boolean(item.inVocabulary);
         const addBtn = el(
           'button',
-          item.inVocabulary ? 'ciyu-mini-btn' : 'ciyu-mini-btn ciyu-mini-btn--accent',
-          item.inVocabulary ? '已收' : '+生词'
+          collected ? 'ciyu-mini-btn' : 'ciyu-mini-btn ciyu-mini-btn--accent',
+          collected ? '已收' : '+生词'
         );
         addBtn.type = 'button';
-        addBtn.disabled = Boolean(item.inVocabulary);
+        addBtn.disabled = collected;
         addBtn.addEventListener('click', () => {
+          if (collected) return;
+          collected = true;
+          addBtn.disabled = true;
+          addBtn.className = 'ciyu-mini-btn';
+          addBtn.textContent = '已收';
           const mq = bankedQs.find((q) => q.answerKey === item.key || q.selectedKey === item.key);
           const sent = mq ? sentenceByBlankNo.get(mq.number) : paper.bankedCloze.paragraphsWithBlanks[0];
           callbacks.onAddBankedWordsToVocab?.(paper.paperId, [{ word: item.word, sentence: sent }]);

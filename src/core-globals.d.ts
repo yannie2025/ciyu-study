@@ -253,6 +253,8 @@ declare function normalizeGithubRepo(raw: string): string;
 declare function appearance(settings: any): any;
 declare function pinRightSidebarOnIpad(app: any, leaf?: any): void;
 declare function ensureCetTimingsLoaded(plugin?: any): Promise<boolean>;
+declare function isDomNode(value: unknown): value is Node;
+declare function isDomElement(value: unknown): value is HTMLElement;
 
 // Model / AI / System lookup / OCR / Exam / Doc exchange
 declare function resolveCloudRoute(settings: any): any;

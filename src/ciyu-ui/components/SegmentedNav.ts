@@ -120,10 +120,12 @@ export function createSegmentedNav(
     const navRect = nav.getBoundingClientRect();
     const btnRect = targetBtn.getBoundingClientRect();
     if (navRect.width <= 0 || btnRect.width <= 0) {
-      // 未挂载或不可见时用百分比兜底
-      const pct = 100 / NAV_ITEMS.length;
+      // 未挂载或不可见时按实际可见页签数（兼容 4-Tab 极简模式）用百分比兜底
+      const visCount = Math.max(1, visibleCount());
+      const visPos = Math.min(visCount - 1, Math.max(0, index));
+      const pct = 100 / visCount;
       lens.style.width = `calc(${pct}% - 4px)`;
-      lens.style.transform = `translate3d(calc(${index * 100}% + ${index * 2}px), 0, 0) scale(1, 1)`;
+      lens.style.transform = `translate3d(calc(${visPos * 100}% + ${visPos * 2}px), 0, 0) scale(1, 1)`;
       return;
     }
     const left = btnRect.left - navRect.left;

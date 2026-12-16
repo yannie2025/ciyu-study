@@ -215,11 +215,6 @@ export function createSelectionPopover(
     const topRow = el('div', 'ciyu-mini-peek-top');
     const titleCluster = el('div', 'ciyu-mini-peek-word-wrap');
     titleCluster.appendChild(el('strong', 'ciyu-mini-peek-word', entry.term));
-    if (entry.phonetic || entry.phoneticUs) {
-      titleCluster.appendChild(
-        el('span', 'ciyu-mini-peek-phonetic', entry.phonetic || entry.phoneticUs || '')
-      );
-    }
     if (topSense?.isContextMatch) {
       titleCluster.appendChild(el('span', 'ciyu-context-sense-badge', '本句义'));
     }
@@ -235,16 +230,26 @@ export function createSelectionPopover(
     const isSaved = Boolean(entry.inVocabulary || miniCollectedId === entry.id);
     const collectBtn = el(
       'button',
-      isSaved ? 'ciyu-icon-btn ciyu-icon-btn--active' : 'ciyu-icon-btn'
+      isSaved
+        ? 'ciyu-mini-peek-collect-btn ciyu-mini-peek-collect-btn--saved'
+        : 'ciyu-mini-peek-collect-btn'
     );
     collectBtn.type = 'button';
+    collectBtn.disabled = isSaved;
     collectBtn.title = isSaved ? '已收词（生词本 + 今日归档）' : '一键收词（生词本 + 今日归档）';
     collectBtn.setAttribute('aria-label', isSaved ? '已收词' : '一键收词');
-    collectBtn.appendChild(createIcon(isSaved ? 'bookmark-check' : 'bookmark', 'sm'));
+    collectBtn.append(
+      createIcon(isSaved ? 'bookmark-check' : 'bookmark', 'sm'),
+      el('span', undefined, isSaved ? '已收' : '收词')
+    );
     collectBtn.addEventListener('click', () => {
+      if (collectBtn.disabled || entry.inVocabulary || miniCollectedId === entry.id) return;
       miniCollectedId = entry.id;
-      collectBtn.classList.add('ciyu-icon-btn--active');
-      collectBtn.replaceChildren(createIcon('bookmark-check', 'sm'));
+      collectBtn.disabled = true;
+      collectBtn.classList.add('ciyu-mini-peek-collect-btn--saved');
+      collectBtn.title = '已收词（生词本 + 今日归档）';
+      collectBtn.setAttribute('aria-label', '已收词');
+      collectBtn.replaceChildren(createIcon('bookmark-check', 'sm'), el('span', undefined, '已收'));
       if (callbacks.onQuickCollect) {
         callbacks.onQuickCollect(entry);
       } else {
@@ -262,12 +267,6 @@ export function createSelectionPopover(
       callbacks.onToggleMiniBarMode?.(false);
     });
 
-    const miniPinBtn = el('button', 'ciyu-icon-btn');
-    miniPinBtn.type = 'button';
-    miniPinBtn.title = '固定到右侧查词栏 (P)';
-    miniPinBtn.appendChild(createIcon('pin', 'sm'));
-    miniPinBtn.addEventListener('click', () => callbacks.onPinToSidebar?.(entry));
-
     const miniCloseBtn = el('button', 'ciyu-icon-btn');
     miniCloseBtn.type = 'button';
     miniCloseBtn.title = '关闭 (Esc)';
@@ -275,12 +274,16 @@ export function createSelectionPopover(
     miniCloseBtn.appendChild(createIcon('x', 'sm'));
     miniCloseBtn.addEventListener('click', () => callbacks.onClose?.());
 
-    actions.append(speakBtn, collectBtn, expandBtn, miniPinBtn, miniCloseBtn);
+    actions.append(speakBtn, collectBtn, expandBtn, miniCloseBtn);
     topRow.append(titleCluster, actions);
 
     const glossRow = el('div', 'ciyu-mini-peek-gloss');
     if (topSense?.partOfSpeech) {
       glossRow.appendChild(el('span', 'ciyu-mini-peek-pos', topSense.partOfSpeech));
+    }
+    const phoneticText = entry.phonetic || entry.phoneticUs || '';
+    if (phoneticText) {
+      glossRow.appendChild(el('span', 'ciyu-mini-peek-phonetic', phoneticText));
     }
     const briefMeaning =
       entry.senses
@@ -342,11 +345,19 @@ export function createSelectionPopover(
     update(nextProps) {
       if (nextProps.entry.id !== props.entry.id) {
         expandedOverride = false;
+        miniCollectedId = null;
       }
       props = nextProps;
       render();
     },
     destroy() {
+      if (dragState && dragState.rafId !== null) {
+        const win = shell.ownerDocument.defaultView ?? window;
+        win.cancelAnimationFrame(dragState.rafId);
+        dragState.rafId = null;
+      }
+      dragState = null;
+      dragHandleEl = null;
       for (const dragEl of [header, miniBarHost]) {
         dragEl.removeEventListener('pointerdown', onPointerDown);
         dragEl.removeEventListener('pointermove', onPointerMove);

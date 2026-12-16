@@ -653,10 +653,51 @@ export function createWordMindMapFullscreenOverlay(
   backdrop.appendChild(shell);
 
   const targetDoc = resolveTargetDocument();
+  const srcUiRoot =
+    typeof targetDoc?.querySelector === 'function'
+      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-sidebar, .ciyu-ui')
+      : null;
+  if (srcUiRoot) {
+    if (srcUiRoot.dataset?.reducedTransparency === 'true' || srcUiRoot.classList?.contains?.('ciyu-reduced-transparency')) {
+      backdrop.dataset.reducedTransparency = 'true';
+      backdrop.classList.add('ciyu-reduced-transparency');
+    }
+    if (srcUiRoot.dataset?.reducedMotion === 'true' || srcUiRoot.classList?.contains?.('ciyu-reduced-motion')) {
+      backdrop.dataset.reducedMotion = 'true';
+      backdrop.classList.add('ciyu-reduced-motion');
+    }
+  }
+  const lastTriggerEl = targetDoc.activeElement as HTMLElement | null;
+  let hasInitialFocused = false;
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       consumeEscapeEvent(e);
       onClose();
+      return;
+    }
+    if (e.key === 'Tab') {
+      const focusables = Array.from(
+        shell.querySelectorAll<HTMLElement>('button, [tabindex]')
+      ).filter(
+        (node) =>
+          !(node as HTMLButtonElement).disabled &&
+          node.getAttribute('tabindex') !== '-1' &&
+          !node.closest('[hidden]')
+      );
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const activeEl = targetDoc.activeElement;
+      if (!shell.contains(activeEl)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && activeEl === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && activeEl === last) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   };
   targetDoc.addEventListener('keydown', onKeyDown, true);
@@ -679,6 +720,8 @@ export function createWordMindMapFullscreenOverlay(
   }
 
   function render(): void {
+    const prevDrawer = shell.querySelector<HTMLElement>('.ciyu-og-drawer');
+    const savedDrawerScrollTop = prevDrawer ? prevDrawer.scrollTop : 0;
     shell.textContent = '';
 
     const visibleGroupsList = GROUP_ORDER.filter((g) => activeGroups.has(g));
@@ -1334,14 +1377,24 @@ export function createWordMindMapFullscreenOverlay(
       actions.appendChild(pickBtn);
 
       if (callbacks.onQuickAddMindMapWord) {
-        const isSaved = Boolean(inspectedNode.inVocabulary);
+        let isSaved = Boolean(inspectedNode.inVocabulary);
         const saveBtn = el('button', 'ciyu-og-act-btn');
         saveBtn.type = 'button';
+        saveBtn.disabled = isSaved;
+        saveBtn.setAttribute('aria-pressed', String(isSaved));
         saveBtn.append(
           createIcon(isSaved ? 'bookmark-check' : 'bookmark', 'sm'),
           el('span', undefined, isSaved ? '已收生词' : '收生词')
         );
         saveBtn.addEventListener('click', () => {
+          if (isSaved) return;
+          isSaved = true;
+          saveBtn.disabled = true;
+          saveBtn.setAttribute('aria-pressed', 'true');
+          saveBtn.replaceChildren(
+            createIcon('bookmark-check', 'sm'),
+            el('span', undefined, '已收生词')
+          );
           callbacks.onQuickAddMindMapWord?.(inspectedNode.word);
         });
         actions.appendChild(saveBtn);
@@ -1524,6 +1577,20 @@ export function createWordMindMapFullscreenOverlay(
     stage.appendChild(dockHost);
 
     shell.appendChild(stage);
+    if (savedDrawerScrollTop > 0) {
+      const nextDrawer = shell.querySelector<HTMLElement>('.ciyu-og-drawer');
+      if (nextDrawer) nextDrawer.scrollTop = savedDrawerScrollTop;
+    }
+    if (!hasInitialFocused) {
+      hasInitialFocused = true;
+      queueMicrotask(() => {
+        if (!backdrop.isConnected) return;
+        const closeOrFirst =
+          shell.querySelector<HTMLElement>('.ciyu-og-close-btn') ??
+          Array.from(shell.querySelectorAll<HTMLButtonElement>('button')).find((b) => !b.disabled);
+        closeOrFirst?.focus();
+      });
+    }
   }
 
   render();
@@ -1545,6 +1612,9 @@ export function createWordMindMapFullscreenOverlay(
     destroy() {
       targetDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
+      if (lastTriggerEl?.isConnected) {
+        lastTriggerEl.focus();
+      }
     },
   };
 }

@@ -1122,35 +1122,61 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-alt-peek-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin-top: 2px;
+  margin-top: 4px;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-alt-peek-btn {
-  flex: 1;
+  flex: 1 0 auto;
   height: 26px;
   min-height: 26px;
-  padding: 0 8px;
+  padding: 0 9px;
   border-radius: var(--ciyu-radius-xs);
   border: 0.5px solid var(--ciyu-border-outer);
   background: var(--ciyu-glass-pill-bg);
   color: var(--ciyu-text-primary);
   font-size: var(--ciyu-text-xs);
   font-weight: 500;
+  white-space: nowrap;
   box-shadow: none;
   cursor: pointer;
   transition: background-color 130ms ease, transform 120ms var(--ciyu-ease-snappy);
 }
 
-.ciyu-ui.ciyu-ui .ciyu-alt-peek-btn:active {
+.ciyu-ui.ciyu-ui .ciyu-alt-peek-btn:active:not(:disabled) {
   transform: scale(0.97);
+}
+
+.ciyu-ui.ciyu-ui .ciyu-alt-peek-btn:disabled {
+  background: rgba(22, 163, 74, 0.12);
+  border-color: rgba(22, 163, 74, 0.26);
+  color: #15803d;
+  font-weight: 600;
+  cursor: default;
+  opacity: 1;
+}
+
+:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-alt-peek-btn:disabled {
+  background: rgba(48, 209, 88, 0.18);
+  border-color: rgba(48, 209, 88, 0.34);
+  color: #5ee68a;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-alt-peek-btn--primary {
   background: var(--ciyu-accent);
   color: var(--ciyu-pure-white);
   border-color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui.ciyu-alt-peek-card {
+    animation: none;
+  }
+  .ciyu-ui.ciyu-ui .ciyu-alt-peek-btn {
+    transition: none;
+  }
 }
 
 /* 9. 窄侧栏（320px）四档复习模式紧凑排版，杜绝截断 */

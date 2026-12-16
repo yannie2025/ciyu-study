@@ -923,7 +923,7 @@ function parseCet6PaperStructured(paper, html) {
       const endSec = hasClipRange ? parsedEnd : undefined;
       const timeRangeLabel = hasClipRange ? `${formatClipClock(parsedStart)}–${formatClipClock(parsedEnd)}` : undefined;
       const heading = child.cloneNode(true);
-      if (heading instanceof Element) {
+      if (isDomElement(heading)) {
         heading.querySelectorAll('button').forEach(btn => btn.remove());
       }
       const rawName = cet6PlainText(heading);
@@ -1059,7 +1059,7 @@ function parseCet6PaperStructured(paper, html) {
   } else {
     matchingParagraphs = [...matching.querySelectorAll('.para')].map(para => {
       const letter = para.querySelector('.pkey')?.textContent.trim()
-        || (para instanceof HTMLElement ? para.dataset.key : para.getAttribute('data-key'))
+        || (isDomElement(para) ? para.dataset.key : para.getAttribute('data-key'))
         || '';
       const text = cet6PlainText(para).slice(letter.length).trim();
       if (!/^[A-Z]$/.test(letter) || !text) throw new Error('来源有段落编号缺失。');
@@ -1069,7 +1069,7 @@ function parseCet6PaperStructured(paper, html) {
     matchingQuestions = [...matching.querySelectorAll('.mstmt')].map(node => {
       const n = record(node, 36, 45, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
       const head = node.querySelector('.qhead')?.cloneNode(true);
-      if (head instanceof Element) head.querySelector('.qno')?.remove();
+      if (isDomElement(head)) head.querySelector('.qno')?.remove();
       const statement = cet6PlainText(head);
       if (!statement) throw new Error('来源缺少匹配题干。');
       return {

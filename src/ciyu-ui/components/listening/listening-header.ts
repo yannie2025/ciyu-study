@@ -15,6 +15,7 @@ export interface ListeningHeaderContext {
   setScoreCalcOpen: (open: boolean) => void;
   scoreCalcWrongs: Set<number>;
   openRingsDirect: () => void;
+  onRequestRemoveAudioOffline?: () => void;
   requestRender: () => void;
 }
 
@@ -269,7 +270,13 @@ export function buildListeningTopbar(ctx: ListeningHeaderContext): HTMLElement {
         subtitle: '释放存储空间，自动切回在线播放',
         icon: 'trash-2',
         destructive: true,
-        onSelect: () => callbacks.onRemoveAudioOffline?.(getProps().paperId),
+        onSelect: () => {
+          if (ctx.onRequestRemoveAudioOffline) {
+            ctx.onRequestRemoveAudioOffline();
+          } else {
+            callbacks.onRemoveAudioOffline?.(getProps().paperId);
+          }
+        },
       });
     }
 

@@ -1,5 +1,6 @@
 import { el } from '../dom';
 import { createIcon } from '../icons';
+import { resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
 import {
   buildMistakeControl,
@@ -461,8 +462,16 @@ export function createPaperCompanionView(
     },
     render,
   });
-  const compKeyDoc = root.ownerDocument;
-  compKeyDoc?.addEventListener('keydown', onCompanionKeydown, true);
+  let compKeyDoc = resolveTargetDocument(root);
+  const syncCompKeyDoc = () => {
+    const nextDoc = resolveTargetDocument(root);
+    if (nextDoc !== compKeyDoc) {
+      compKeyDoc.removeEventListener('keydown', onCompanionKeydown, true);
+      compKeyDoc = nextDoc;
+      compKeyDoc.addEventListener('keydown', onCompanionKeydown, true);
+    }
+  };
+  compKeyDoc.addEventListener('keydown', onCompanionKeydown, true);
 
   // 接收左侧宽屏原卷的滚动/点击实时聚焦事件：自动将右侧伴侣栏对齐到当前正在做的题型与子段落
   const onLeftFocusSync = (ev: Event) => {
@@ -511,13 +520,71 @@ export function createPaperCompanionView(
     window.addEventListener('ciyu:paper-focus-sync', onLeftFocusSync);
   }
 
+  let lastCompanionSig = '';
+
+  function companionPropsSig(p: ExamWorkspaceProps): string {
+    const paper = p.activePaper;
+    if (!paper) return 'empty';
+    const sec = activeCompanionSection;
+    const tab = p.companionTab ?? 'questions';
+    const base = [
+      paper.paperId,
+      p.examLevel ?? '',
+      sec,
+      tab,
+      p.graded ? 1 : 0,
+      p.isWideOpen ? 1 : 0,
+      p.activeBankedNo ?? '',
+      p.bankedStudyMode ? 1 : 0,
+      (p.checkedSections ?? []).join(','),
+      (p.uncertainQuestions ?? []).join(','),
+      p.highlightedQuestionBlockId ?? '',
+      p.readingTransInstalled ? 1 : 0,
+      p.readingTransInstalledCount ?? 0,
+      p.readingTransBatchBusy ?? '',
+      p.readingTransBatchProgressText ?? '',
+      p.readingTranslation?.paperId ?? '',
+      Object.keys(p.mistakeByQuestion ?? {}).join(','),
+    ];
+    if (sec === 'writing' || sec === 'translation') {
+      const g = p.writingGrades?.[`${paper.paperId}:${sec}`];
+      base.push(
+        g ? `${g.status}:${g.score ?? ''}:${g.issues.length}:${g.upgrades.length}:${g.expressions.length}:${g.errorMessage ?? ''}` : ''
+      );
+      return base.join('|');
+    }
+    if (sec === 'banked') {
+      base.push(
+        paper.bankedCloze.questions.map((q) => `${q.number}:${q.selectedKey ?? ''}`).join(','),
+        paper.bankedCloze.wordBank.map((w) => (w.inVocabulary ? '1' : '0')).join('')
+      );
+    } else if (sec === 'matching') {
+      base.push(
+        paper.matching.questions.map((q) => `${q.number}:${q.selectedKey ?? ''}`).join(',')
+      );
+    } else if (sec === 'careful') {
+      const qs = paper.carefulReading.passages.flatMap((ps) => ps.questions);
+      const qTrans = p.questionTranslations ?? {};
+      base.push(
+        qs.map((q) => {
+          const qt = qTrans[q.blockId];
+          return `${q.number}:${q.selectedKey ?? ''}:${qt ? `${qt.status}:${qt.visible ? 1 : 0}` : ''}`;
+        }).join(',')
+      );
+    }
+    return base.join('|');
+  }
+
   render();
+  lastCompanionSig = companionPropsSig(props);
 
   return {
     element: root,
     update(nextProps) {
+      syncCompKeyDoc();
       const nextPaperId = nextProps.activePaper?.paperId ?? null;
-      if (nextPaperId !== lastPaperId) {
+      const paperChanged = nextPaperId !== lastPaperId;
+      if (paperChanged) {
         lastPaperId = nextPaperId;
         bankedState.bankedPosFilter = 'all';
         bankedState.peekedBankWordKey = null;
@@ -546,11 +613,16 @@ export function createPaperCompanionView(
         }
       }
       props = nextProps;
+      const nextSig = companionPropsSig(props);
+      if (!paperChanged && nextSig === lastCompanionSig) {
+        return;
+      }
+      lastCompanionSig = nextSig;
       render();
     },
     destroy() {
       clearArmedReset();
-      compKeyDoc?.removeEventListener('keydown', onCompanionKeydown, true);
+      compKeyDoc.removeEventListener('keydown', onCompanionKeydown, true);
       if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
         window.removeEventListener('ciyu:paper-focus-sync', onLeftFocusSync);
       }

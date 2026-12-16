@@ -57,13 +57,14 @@ export function createExamDeleteConfirmModal(
       if (!focusables.length) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (!dialog.contains(document.activeElement)) {
+      const activeEl = boundDoc.activeElement;
+      if (!dialog.contains(activeEl)) {
         e.preventDefault();
         first.focus();
-      } else if (e.shiftKey && document.activeElement === first) {
+      } else if (e.shiftKey && activeEl === first) {
         e.preventDefault();
         last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
+      } else if (!e.shiftKey && activeEl === last) {
         e.preventDefault();
         first.focus();
       }
@@ -102,12 +103,15 @@ export function createExamDeleteConfirmModal(
       wasOpen = false;
       return;
     }
+    const activeEl = boundDoc.activeElement as HTMLElement | null;
     if (!wasOpen) {
-      lastTriggerEl = document.activeElement as HTMLElement | null;
+      lastTriggerEl = activeEl;
     }
-    const previousFocusKey = dialog.contains(document.activeElement)
-      ? (document.activeElement as HTMLElement | null)?.dataset?.focusKey
+    const previousFocusKey = dialog.contains(activeEl)
+      ? activeEl?.dataset?.focusKey
       : undefined;
+    const prevBody = dialog.querySelector<HTMLElement>('.ciyu-modal-body');
+    const savedBodyScrollTop = wasOpen && prevBody ? prevBody.scrollTop : 0;
 
     dialog.replaceChildren();
     const count = props.targets.length;
@@ -308,6 +312,9 @@ export function createExamDeleteConfirmModal(
     }
 
     dialog.appendChild(body);
+    if (savedBodyScrollTop > 0) {
+      body.scrollTop = savedBodyScrollTop;
+    }
 
     // 3. 底部操作栏（默认焦点在取消按钮，防止误按回车直接删库）
     const footer = el('footer', 'ciyu-modal-footer');

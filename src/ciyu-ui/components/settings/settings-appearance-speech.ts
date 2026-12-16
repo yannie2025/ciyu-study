@@ -634,7 +634,8 @@ export function buildAppearancePane(options: AppearancePaneOptions): AppearanceP
  */
 export function buildSpeechPane(
   props: SettingsViewProps,
-  callbacks: SettingsViewCallbacks
+  callbacks: SettingsViewCallbacks,
+  registerCleanup?: (fn: () => void) => void
 ): HTMLElement {
   const speechPane = el('div', 'ciyu-apple-pane');
   speechPane.dataset.applePane = 'speech';
@@ -665,7 +666,8 @@ export function buildSpeechPane(
       ],
       speechEngine,
       (id) => callbacks.onSpeechEngineChange?.(id),
-      '朗读发音来源'
+      '朗读发音来源',
+      registerCleanup
     )
   );
 
@@ -691,7 +693,8 @@ export function buildSpeechPane(
       ],
       speechAccent,
       (id) => callbacks.onSpeechAccentChange?.(id),
-      '英语口音偏好'
+      '英语口音偏好',
+      registerCleanup
     )
   );
 

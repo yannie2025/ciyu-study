@@ -41,6 +41,22 @@ export function createSettingsView(
   let hotkeyCaptureCleanup: (() => void) | null = null;
   let settingsSearchQuery = '';
   const disposableTimers = new Set<number>();
+  const renderCleanups: Array<() => void> = [];
+
+  function registerRenderCleanup(fn: () => void): void {
+    renderCleanups.push(fn);
+  }
+
+  function flushRenderCleanups(): void {
+    while (renderCleanups.length > 0) {
+      const fn = renderCleanups.pop();
+      try {
+        fn?.();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
 
   function scheduleTimer(fn: () => void, ms: number): number {
     const id = window.setTimeout(() => {
@@ -295,11 +311,22 @@ export function createSettingsView(
     searchEmptyState.hidden = matchRows > 0;
   }
 
+  let searchDebounceTimer: number | null = null;
   searchInput.addEventListener('input', () => {
-    settingsSearchQuery = searchInput.value;
-    applySettingsSearchFilter();
+    const val = searchInput.value;
+    searchClearBtn.hidden = val.trim().length === 0;
+    if (searchDebounceTimer !== null) clearTrackedTimer(searchDebounceTimer);
+    searchDebounceTimer = scheduleTimer(() => {
+      searchDebounceTimer = null;
+      settingsSearchQuery = val;
+      applySettingsSearchFilter();
+    }, 100);
   });
   searchClearBtn.addEventListener('click', () => {
+    if (searchDebounceTimer !== null) {
+      clearTrackedTimer(searchDebounceTimer);
+      searchDebounceTimer = null;
+    }
     settingsSearchQuery = '';
     searchInput.value = '';
     applySettingsSearchFilter();
@@ -459,6 +486,7 @@ export function createSettingsView(
   }
 
   function render(): void {
+    flushRenderCleanups();
     settingsBodyHost.replaceChildren();
 
     const categories: SettingsCategoryDef[] = [
@@ -524,6 +552,7 @@ export function createSettingsView(
       },
       scheduleTimer,
       clearTrackedTimer,
+      registerCleanup: registerRenderCleanup,
     });
 
     const hotkeysPane = buildHotkeysPane();
@@ -550,9 +579,9 @@ export function createSettingsView(
       );
     }
 
-    const speechPane = buildSpeechPane(props, callbacks);
+    const speechPane = buildSpeechPane(props, callbacks, registerRenderCleanup);
     const modelPane = buildModelPane(props, callbacks, scheduleTimer);
-    const vaultPane = buildVaultPane(props, callbacks);
+    const vaultPane = buildVaultPane(props, callbacks, registerRenderCleanup);
     const aboutPane = buildAboutPane({
       props,
       callbacks,
@@ -605,11 +634,16 @@ export function createSettingsView(
   return {
     element: root,
     update(nextProps) {
+      const scrollHost = root.closest<HTMLElement>('.ciyu-sidebar-body');
+      const prevScrollTop = scrollHost ? scrollHost.scrollTop : 0;
       const focused = root.ownerDocument.activeElement;
       const inputs = Array.from(root.querySelectorAll('input'));
       const edited = inputs
-        .filter((input) => input.value !== input.defaultValue)
-        .map((input) => [input.getAttribute('aria-label'), input.value] as const);
+        .filter((input) => {
+          const label = input.getAttribute('aria-label');
+          return Boolean(label) && input.value !== input.defaultValue;
+        })
+        .map((input) => [input.getAttribute('aria-label')!, input.value] as const);
       const focusLabel = root.contains(focused) ? focused?.getAttribute('aria-label') : null;
       const old = props;
       props = nextProps;
@@ -618,6 +652,9 @@ export function createSettingsView(
         narrowFilter = nextProps.requestedCategory;
       }
       render();
+      if (scrollHost && prevScrollTop > 0) {
+        scrollHost.scrollTop = prevScrollTop;
+      }
       for (const input of root.querySelectorAll('input')) {
         const label = input.getAttribute('aria-label');
         if (
@@ -641,6 +678,7 @@ export function createSettingsView(
       }
     },
     destroy() {
+      flushRenderCleanups();
       clearAllTimers();
       stopHotkeyRecording();
       unsubProMotion();

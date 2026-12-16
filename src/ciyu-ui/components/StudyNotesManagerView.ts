@@ -17,11 +17,18 @@ export function createStudyNotesManagerView(
 ): UIComponentHandle<StudyNotesManagerProps> {
   let props = initialProps;
   let creating = false;
+  let submittingCreate = false;
   let draftName = '';
   let createError = '';
   let confirmingPath: string | null = null;
   let confirmingEmptyTrash = false;
   let emptyingTrash = false;
+
+  const notesPropsSig = (p: StudyNotesManagerProps): string =>
+    `${p.trashCount ?? 0}|${p.canUndo ? 1 : 0}|${p.undoHint ?? ''}|${p.notes
+      .map((n) => `${n.path}:${n.basename}:${n.group}`)
+      .join(';')}`;
+  let lastNotesSig = notesPropsSig(props);
 
   const root = el('section', 'ciyu-surface ciyu-inset-group ciyu-notes-manager-card');
 
@@ -155,26 +162,36 @@ export function createStudyNotesManagerView(
         }
       });
 
-      const submitBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '创建');
+      const submitBtn = el(
+        'button',
+        'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+        submittingCreate ? '创建中…' : '创建'
+      );
       submitBtn.type = 'submit';
+      submitBtn.disabled = submittingCreate;
 
       form.append(input, submitBtn);
       form.addEventListener('submit', runAsync(async (e) => {
         e.preventDefault();
+        if (submittingCreate) return;
         const trimmed = draftName.trim();
         if (!trimmed) {
           createError = '请输入有效的笔记名称。';
           render();
           return;
         }
+        submittingCreate = true;
+        submitBtn.disabled = true;
+        submitBtn.textContent = '创建中…';
         try {
           await callbacks.onCreateNote?.(trimmed);
           draftName = '';
           createError = '';
           creating = false;
-          render();
         } catch (err) {
           createError = (err as Error)?.message || '创建失败，请检查名称。';
+        } finally {
+          submittingCreate = false;
           render();
         }
       }));
@@ -239,13 +256,6 @@ export function createStudyNotesManagerView(
         });
         right.append(cancelBtn, confirmTrashBtn);
       } else {
-        const openIconBtn = el('button', 'ciyu-icon-btn');
-        openIconBtn.type = 'button';
-        openIconBtn.title = '打开笔记';
-        openIconBtn.setAttribute('aria-label', `打开 ${note.basename}`);
-        openIconBtn.appendChild(createIcon('arrow-up-right', 'sm'));
-        openIconBtn.addEventListener('click', () => callbacks.onOpenNote?.(note.path));
-
         const delIconBtn = el('button', 'ciyu-icon-btn ciyu-icon-btn--danger-hover');
         delIconBtn.type = 'button';
         delIconBtn.title = '移入词屿回收站（可撤销）';
@@ -255,7 +265,7 @@ export function createStudyNotesManagerView(
           confirmingPath = note.path;
           render();
         });
-        right.append(openIconBtn, delIconBtn);
+        right.appendChild(delIconBtn);
       }
 
       row.append(openRowBtn, right);
@@ -269,7 +279,12 @@ export function createStudyNotesManagerView(
   return {
     element: root,
     update(nextProps) {
+      const nextSig = notesPropsSig(nextProps);
       props = nextProps;
+      if (nextSig === lastNotesSig) return;
+      lastNotesSig = nextSig;
+      // 正在输入新笔记名或等待确认时，避免后台同步瞬间重置输入框失焦
+      if (creating && !submittingCreate) return;
       render();
     },
     destroy() {

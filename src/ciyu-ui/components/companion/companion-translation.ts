@@ -279,8 +279,35 @@ export function buildReadingTranslationPane(
     noteBtn.addEventListener('click', () => callbacks.onOpenLocalNote?.(rTrans.notePath!));
     rightActs.appendChild(noteBtn);
   }
+  let uninstallConfirmBar: HTMLElement | null = null;
   if (callbacks.onBatchUninstallReadingTranslations) {
-    // 破坏性「一键删除库」收纳进 ••• 菜单，彻底杜绝紧挨「译文笔记」误触
+    const confirmBar = el('div', 'ciyu-confirm-bar');
+    confirmBar.setAttribute('role', 'alert');
+    confirmBar.hidden = true;
+    confirmBar.appendChild(
+      el(
+        'span',
+        'ciyu-confirm-bar-text',
+        `确认删除全部 ${installedCount} 套${levelLabel}本地阅读译文？（可随时重新离线下载）`
+      )
+    );
+    const confirmActs = el('div', 'ciyu-confirm-bar-actions');
+    const cancelDelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+    cancelDelBtn.type = 'button';
+    cancelDelBtn.addEventListener('click', () => {
+      confirmBar.hidden = true;
+    });
+    const okDelBtn = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '确认删除');
+    okDelBtn.type = 'button';
+    okDelBtn.addEventListener('click', () => {
+      confirmBar.hidden = true;
+      callbacks.onBatchUninstallReadingTranslations?.(isCet4 ? 'cet4' : 'cet6');
+    });
+    confirmActs.append(cancelDelBtn, okDelBtn);
+    confirmBar.appendChild(confirmActs);
+    uninstallConfirmBar = confirmBar;
+
+    // 破坏性「一键删除库」收纳进 ••• 菜单并串联内联二次确认条，彻底杜绝误触秒删
     const moreTransBtn = el('button', 'ciyu-icon-btn');
     moreTransBtn.type = 'button';
     moreTransBtn.disabled = Boolean(busy);
@@ -296,8 +323,9 @@ export function buildReadingTranslationPane(
           subtitle: `移除全部 ${installedCount} 套本地译文文件（可随时重新离线下载）`,
           icon: 'trash-2',
           destructive: true,
-          onSelect: () =>
-            callbacks.onBatchUninstallReadingTranslations?.(isCet4 ? 'cet4' : 'cet6'),
+          onSelect: () => {
+            confirmBar.hidden = false;
+          },
         },
       ];
       toggleAppleMenu(moreTransBtn, mItems, { align: 'right', minWidth: 232, ariaLabel: '阅读译文库管理' });
@@ -306,6 +334,7 @@ export function buildReadingTranslationPane(
   }
   ctrlBar.append(dispSeg, rightActs);
   wrap.appendChild(ctrlBar);
+  if (uninstallConfirmBar) wrap.appendChild(uninstallConfirmBar);
 
   const list = el('div', 'ciyu-pc-trans-list');
 

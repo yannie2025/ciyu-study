@@ -100,7 +100,7 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
     }
     const list = el('ul', 'ciyu-audio-help-list');
     list.append(
-      el('li', undefined, '请先关闭代理 / VPN，或将 eol.nju.edu.cn 设为「直连（DIRECT）」：南京大学校园网会拦截走海外节点的连接，开着全局代理时在线播放与离线下载都会失败。'),
+      el('li', undefined, '若开启了代理 / VPN，请暂时关闭或将音频源域名（eol.nju.edu.cn）设为「直连（DIRECT）」，避免连接被服务器拦截导致在线播放或离线下载失败。'),
       el('li', undefined, '直连下点一次「下载离线音频」保存到本地库后，以后再开代理或断网均可永久离线秒播。')
     );
     const bar = el('div', 'ciyu-toolbar-actions');

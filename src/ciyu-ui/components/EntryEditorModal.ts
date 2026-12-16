@@ -1,6 +1,6 @@
 import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
-import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
+import { consumeEscapeEvent, isImeComposing, resolveTargetDocument } from '../keyboard';
 import type {
   EntryEditorFieldValues,
   EntryEditorModalCallbacks,
@@ -17,9 +17,33 @@ export function createEntryEditorModal(
 ): UIComponentHandle<EntryEditorModalProps> {
   let props = initialProps;
   let draft: EntryEditorFieldValues = { ...initialProps.values };
+  let initialSnapshot: EntryEditorFieldValues = { ...initialProps.values };
   let localError = '';
+  let confirmingDiscard = false;
   let wasOpen = false;
   let lastTriggerEl: HTMLElement | null = null;
+
+  const hasUnsavedChanges = (): boolean =>
+    (Object.keys(draft) as Array<keyof EntryEditorFieldValues>).some(
+      (k) => String(draft[k] ?? '') !== String(initialSnapshot[k] ?? '')
+    );
+
+  const submitDraft = runAsync(async () => {
+    if (props.busy) return;
+    if (!draft.term.trim() || !draft.translation.trim()) {
+      localError = '请填写原词和中文释义。';
+      render();
+      return;
+    }
+    localError = '';
+    confirmingDiscard = false;
+    try {
+      await callbacks.onSave?.({ ...draft });
+    } catch (err) {
+      localError = (err as Error)?.message || '保存失败，请重试。';
+      render();
+    }
+  });
 
   const backdrop = el('div', 'ciyu-ui ciyu-modal-backdrop');
   backdrop.hidden = !props.open;
@@ -31,20 +55,39 @@ export function createEntryEditorModal(
   dialog.setAttribute('aria-labelledby', titleId);
   backdrop.appendChild(dialog);
 
-  function closeModal(): void {
+  function closeModal(force = false): void {
     if (props.busy) return;
+    if (!force && hasUnsavedChanges()) {
+      if (!confirmingDiscard) {
+        confirmingDiscard = true;
+        render();
+      }
+      return;
+    }
+    confirmingDiscard = false;
     callbacks.onClose?.();
   }
 
   backdrop.addEventListener('mousedown', (e) => {
-    if (e.target === backdrop) closeModal();
+    if (e.target === backdrop) closeModal(false);
   });
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (!props.open) return;
+    if (!props.open || isImeComposing(e)) return;
+    if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+      e.preventDefault();
+      e.stopPropagation();
+      void submitDraft();
+      return;
+    }
     if (e.key === 'Escape') {
       consumeEscapeEvent(e);
-      closeModal();
+      if (confirmingDiscard) {
+        confirmingDiscard = false;
+        render();
+        return;
+      }
+      closeModal(false);
     }
   };
   let boundDoc = resolveTargetDocument(backdrop);
@@ -111,7 +154,9 @@ export function createEntryEditorModal(
     if (!wasOpen) {
       lastTriggerEl = document.activeElement as HTMLElement | null;
       draft = { ...props.values };
+      initialSnapshot = { ...props.values };
       localError = '';
+      confirmingDiscard = false;
     }
 
     dialog.replaceChildren();
@@ -130,7 +175,7 @@ export function createEntryEditorModal(
     closeBtn.disabled = Boolean(props.busy);
     closeBtn.setAttribute('aria-label', '关闭编辑弹窗');
     closeBtn.appendChild(createIcon('x', 'sm'));
-    closeBtn.addEventListener('click', closeModal);
+    closeBtn.addEventListener('click', () => closeModal(false));
 
     titleRow.append(titleGroup, closeBtn);
     header.appendChild(titleRow);
@@ -139,7 +184,26 @@ export function createEntryEditorModal(
     const form = el('form', 'ciyu-entry-editor-form');
     const body = el('div', 'ciyu-modal-body');
 
-    // 分组 1：核心词义
+    if (confirmingDiscard) {
+      const discardBar = el('div', 'ciyu-confirm-bar');
+      discardBar.setAttribute('role', 'alertdialog');
+      discardBar.appendChild(el('span', undefined, '当前词条有未保存的修改，确认放弃吗？'));
+      const dActs = el('div', 'ciyu-form-actions');
+      const keepBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '继续编辑');
+      keepBtn.type = 'button';
+      keepBtn.addEventListener('click', () => {
+        confirmingDiscard = false;
+        render();
+      });
+      const dropBtn = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '放弃更改');
+      dropBtn.type = 'button';
+      dropBtn.addEventListener('click', () => closeModal(true));
+      dActs.append(keepBtn, dropBtn);
+      discardBar.appendChild(dActs);
+      body.appendChild(discardBar);
+    }
+
+    // 分组 1：核心词义（默认常驻，首屏直达必填项）
     const coreGroup = el('section', 'ciyu-surface ciyu-inset-group');
     coreGroup.appendChild(el('span', 'ciyu-section-label', '核心词义'));
     const twoCol = el('div', 'ciyu-form-two-col');
@@ -164,7 +228,25 @@ export function createEntryEditorModal(
         rows: 2,
         required: true,
         placeholder: '填写核心中文释义',
-      }),
+      })
+    );
+    body.appendChild(coreGroup);
+
+    // 分组 2：补充义、搭配与词源拓展（有内容默认展开，空白时默认折叠减负）
+    const hasLexContent = Boolean(
+      (draft.otherMeanings || '').trim() ||
+        (draft.countability || '').trim() ||
+        (draft.phrases || '').trim() ||
+        (draft.derivatives || '').trim() ||
+        (draft.roots || '').trim()
+    );
+    const lexDetails = el('details', 'ciyu-surface ciyu-editor-fold');
+    lexDetails.open = hasLexContent;
+    lexDetails.appendChild(
+      el('summary', 'ciyu-editor-fold-summary', '搭配、词根、可数性与补充义（选填）')
+    );
+    const lexBody = el('div', 'ciyu-inset-group ciyu-editor-fold-body');
+    lexBody.append(
       makeField('otherMeanings', '其他常用义', {
         multiline: true,
         rows: 2,
@@ -176,14 +258,7 @@ export function createEntryEditorModal(
         rows: 2,
         placeholder: '每行一条，例如 un · 经验（抽象总称）或 cn · 经历（具体某次）',
         maxLength: 6011,
-      })
-    );
-    body.appendChild(coreGroup);
-
-    // 分组 2：搭配与词源拓展
-    const lexGroup = el('section', 'ciyu-surface ciyu-inset-group');
-    lexGroup.appendChild(el('span', 'ciyu-section-label', '搭配与词根词缀（可选）'));
-    lexGroup.append(
+      }),
       makeField('phrases', '常用搭配', {
         multiline: true,
         rows: 2,
@@ -203,12 +278,18 @@ export function createEntryEditorModal(
         maxLength: 6011,
       })
     );
-    body.appendChild(lexGroup);
+    lexDetails.appendChild(lexBody);
+    body.appendChild(lexDetails);
 
-    // 分组 3：例句、来源与个人备注
-    const ctxGroup = el('section', 'ciyu-surface ciyu-inset-group');
-    ctxGroup.appendChild(el('span', 'ciyu-section-label', '语境与个人备注（可选）'));
-    ctxGroup.append(
+    // 分组 3：例句、来源与个人备注（有内容默认展开，空白时默认折叠）
+    const hasCtxContent = Boolean(
+      (draft.examples || '').trim() || (draft.context || '').trim() || (draft.note || '').trim()
+    );
+    const ctxDetails = el('details', 'ciyu-surface ciyu-editor-fold');
+    ctxDetails.open = hasCtxContent;
+    ctxDetails.appendChild(el('summary', 'ciyu-editor-fold-summary', '双语例句、来源原句与备注（选填）'));
+    const ctxBody = el('div', 'ciyu-inset-group ciyu-editor-fold-body');
+    ctxBody.append(
       makeField('examples', '双语例句', {
         multiline: true,
         rows: 2,
@@ -226,7 +307,8 @@ export function createEntryEditorModal(
         placeholder: '记录易混辨析或记忆线索',
       })
     );
-    body.appendChild(ctxGroup);
+    ctxDetails.appendChild(ctxBody);
+    body.appendChild(ctxDetails);
 
     const errText = localError || props.errorMessage;
     if (errText) {
@@ -238,13 +320,13 @@ export function createEntryEditorModal(
 
     const footer = el('footer', 'ciyu-modal-footer');
     footer.appendChild(
-      el('span', 'ciyu-toggle-desc', '带 * 为必填项，按 Esc 可随时取消关闭。')
+      el('span', 'ciyu-toggle-desc', '带 * 为必填项 · ⌘↵ / Ctrl+↵ 快捷保存 · Esc 取消')
     );
     const actions = el('div', 'ciyu-toolbar-actions');
     const cancelBtn = el('button', 'ciyu-btn ciyu-btn--secondary ciyu-btn--sm', '取消');
     cancelBtn.type = 'button';
     cancelBtn.disabled = Boolean(props.busy);
-    cancelBtn.addEventListener('click', closeModal);
+    cancelBtn.addEventListener('click', () => closeModal(false));
 
     const saveBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm');
     saveBtn.type = 'submit';
@@ -258,22 +340,10 @@ export function createEntryEditorModal(
     footer.appendChild(actions);
 
     form.append(body, footer);
-    form.addEventListener('submit', runAsync(async (e) => {
+    form.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (props.busy) return;
-      if (!draft.term.trim() || !draft.translation.trim()) {
-        localError = '请填写原词和中文释义。';
-        render();
-        return;
-      }
-      localError = '';
-      try {
-        await callbacks.onSave?.({ ...draft });
-      } catch (err) {
-        localError = (err as Error)?.message || '保存失败，请重试。';
-        render();
-      }
-    }));
+      void submitDraft();
+    });
 
     dialog.appendChild(form);
 
@@ -295,7 +365,9 @@ export function createEntryEditorModal(
       props = nextProps;
       if (reopening) {
         draft = { ...nextProps.values };
+        initialSnapshot = { ...nextProps.values };
         localError = '';
+        confirmingDiscard = false;
       }
       render();
     },

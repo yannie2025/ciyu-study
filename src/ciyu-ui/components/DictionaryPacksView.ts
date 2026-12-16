@@ -48,15 +48,19 @@ export function createDictionaryPacksView(
   callbacks: DictionaryPacksViewCallbacks = {}
 ): UIComponentHandle<DictionaryPacksViewProps> {
   let props = initialProps;
+  let confirmingDeleteId: string | null = null;
+  let deletingId: string | null = null;
 
   const root = el('section', 'ciyu-dict-packs-view');
 
-  function renderPackRow(pack: DictionaryPackItem): HTMLDivElement {
+  function renderPackRow(pack: DictionaryPackItem): HTMLElement {
     const defaultMeta: { group: 'base' | 'domestic' | 'abroad' | 'domain' | 'custom'; tone: SquircleTone; icon: IconName } =
       pack.isCustom
         ? { group: 'custom', tone: 'purple', icon: 'file-text' }
         : { group: 'base', tone: 'blue', icon: 'book-open' };
     const metaInfo = pack.isCustom ? defaultMeta : (PACK_META[pack.id] ?? defaultMeta);
+    const isConfirming = pack.isCustom && confirmingDeleteId === pack.id;
+    const isDeleting = deletingId === pack.id;
     const row = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
 
     const lead = el('div', 'ciyu-apple-row-lead');
@@ -99,20 +103,28 @@ export function createDictionaryPacksView(
       actions.appendChild(primaryBtn);
     }
     if (pack.isCustom && callbacks.onDeleteCustomPack) {
-      const delBtn = el('button', 'ciyu-icon-btn');
+      const delBtn = el(
+        'button',
+        isConfirming ? 'ciyu-icon-btn ciyu-icon-btn--armed' : 'ciyu-icon-btn'
+      );
       delBtn.type = 'button';
-      delBtn.title = `删除自定义词库「${pack.label}」`;
+      delBtn.disabled = isDeleting;
+      delBtn.title = isConfirming
+        ? `取消删除「${pack.label}」`
+        : `删除自定义词库「${pack.label}」（需二次确认）`;
       delBtn.setAttribute('aria-label', `删除自定义词库 ${pack.label}`);
+      delBtn.setAttribute('aria-pressed', String(isConfirming));
       delBtn.appendChild(createIcon('trash-2', 'sm'));
       delBtn.addEventListener('click', () => {
-        void callbacks.onDeleteCustomPack?.(pack.id);
+        confirmingDeleteId = isConfirming ? null : pack.id;
+        render();
       });
       actions.appendChild(delBtn);
     }
 
     const sw = el('button', 'ciyu-switch');
     sw.type = 'button';
-    sw.disabled = Boolean(pack.downloading);
+    sw.disabled = Boolean(pack.downloading) || isDeleting;
     sw.setAttribute('role', 'switch');
     sw.setAttribute('aria-checked', String(pack.enabled));
     sw.setAttribute('aria-label', `${pack.enabled ? '停用' : '启用'} ${pack.label}`);
@@ -124,7 +136,45 @@ export function createDictionaryPacksView(
     actions.appendChild(sw);
 
     row.append(lead, actions);
-    return row;
+    if (!isConfirming) return row;
+
+    const wrap = el('div', 'ciyu-dict-row-wrap');
+    const confirmBar = el('div', 'ciyu-confirm-bar ciyu-dict-confirm-bar');
+    confirmBar.setAttribute('role', 'alertdialog');
+    confirmBar.appendChild(
+      el('span', undefined, `确认永久移除「${pack.label}」本地词库文件？（此操作不可撤销）`)
+    );
+    const barActs = el('div', 'ciyu-form-actions');
+    const cancelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+    cancelBtn.type = 'button';
+    cancelBtn.disabled = isDeleting;
+    cancelBtn.addEventListener('click', () => {
+      confirmingDeleteId = null;
+      render();
+    });
+    const okBtn = el(
+      'button',
+      'ciyu-btn ciyu-btn--danger ciyu-btn--sm',
+      isDeleting ? '移除中…' : '确认移除'
+    );
+    okBtn.type = 'button';
+    okBtn.disabled = isDeleting;
+    okBtn.addEventListener('click', async () => {
+      if (deletingId) return;
+      deletingId = pack.id;
+      render();
+      try {
+        await callbacks.onDeleteCustomPack?.(pack.id);
+      } finally {
+        deletingId = null;
+        confirmingDeleteId = null;
+        render();
+      }
+    });
+    barActs.append(cancelBtn, okBtn);
+    confirmBar.appendChild(barActs);
+    wrap.append(row, confirmBar);
+    return wrap;
   }
 
   function render(): void {

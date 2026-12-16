@@ -1,7 +1,7 @@
 import { el } from '../../dom';
 import { createIcon } from '../../icons';
 import { toggleAppleMenu, type AppleMenuItem } from '../AppleMenu';
-import { attachLiquidLens } from '../LiquidSegmented';
+import { attachLiquidLens, type LiquidLensHandle } from '../LiquidSegmented';
 import { audioTag, statusTag } from './exam-helpers';
 import type {
   ExamIndexFilter,
@@ -16,6 +16,7 @@ export interface ExamIndexRenderParams {
   callbacks: ExamWorkspaceCallbacks;
   searchCapsule: HTMLElement;
   searchInput: HTMLInputElement;
+  registerFilterLens?: (lens: LiquidLensHandle) => void;
 }
 
 export function renderExamIndexView(params: ExamIndexRenderParams): void {
@@ -122,7 +123,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
     filterBtns.push(btn);
     filterNav.appendChild(btn);
   });
-  attachLiquidLens({
+  const filterLens = attachLiquidLens({
     container: filterNav,
     buttons: filterBtns,
     activeIndex: activeFilterIdx,
@@ -132,6 +133,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
       if (next && next !== props.filter) callbacks.onFilterChange?.(next);
     },
   });
+  params.registerFilterLens?.(filterLens);
 
   if (root.ownerDocument.activeElement !== searchInput && searchInput.value !== props.searchQuery) {
     searchInput.value = props.searchQuery;
@@ -192,7 +194,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
     host.appendChild(hero);
   }
 
-  const q = props.searchQuery.trim().toLowerCase();
+  const q = (props.searchQuery ?? '').trim().toLowerCase();
   const filtered = allPapers.filter((p) => {
     if (props.filter === 'downloaded' && p.status !== 'downloaded') return false;
     if (
@@ -208,6 +210,36 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
     }
     return true;
   });
+
+  if (filtered.length === 0) {
+    const emptyCard = el('div', 'ciyu-surface ciyu-state-card');
+    emptyCard.append(
+      el(
+        'h4',
+        'ciyu-state-title',
+        q ? `未找到包含「${(props.searchQuery ?? '').trim()}」的真题` : '当前筛选下暂无真题'
+      ),
+      el(
+        'p',
+        'ciyu-state-desc',
+        q
+          ? '请尝试更换年份或卷次关键词，或重置筛选查看全部历年真题。'
+          : '可切换「全部」浏览全部历年真题，或返回题库批量导入新套卷。'
+      )
+    );
+    if (props.filter !== 'all' || Boolean(q)) {
+      const resetBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '查看全部真题');
+      resetBtn.type = 'button';
+      resetBtn.addEventListener('click', () => {
+        searchInput.value = '';
+        if (q) callbacks.onSearchChange?.('');
+        if (props.filter !== 'all') callbacks.onFilterChange?.('all');
+      });
+      emptyCard.appendChild(resetBtn);
+    }
+    host.appendChild(emptyCard);
+    return;
+  }
 
   // 按年份拆成 Apple Inset Grouped 分组卡，提升扫视节奏
   const yearGroups = new Map<string, typeof filtered>();

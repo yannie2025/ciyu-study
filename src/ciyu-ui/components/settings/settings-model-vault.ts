@@ -1,6 +1,7 @@
 import { applyCssProps, el, runAsync } from '../../dom';
 import { createIcon } from '../../icons';
 import { playTactileTick, setTactileSoundEnabled } from '../../tactile';
+import { showCiyuToast } from '../../toast';
 import { attachLiquidLens } from '../LiquidSegmented';
 import type { SettingsViewCallbacks, SettingsViewProps } from '../../types';
 import {
@@ -97,20 +98,35 @@ export function buildModelPane(
     presetRow.appendChild(presetPills);
 
     const cloudFormRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
+    const keyRow = el('div', 'ciyu-endpoint-row');
     const keyInput = el('input', 'ciyu-input');
     keyInput.type = 'password';
     keyInput.defaultValue = cloud.apiKey || '';
     keyInput.placeholder = '粘贴 API Key（如 sk-...）';
+    keyInput.setAttribute('aria-label', '云端 API Key');
+    const keyEyeBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '显示');
+    keyEyeBtn.type = 'button';
+    keyEyeBtn.setAttribute('aria-pressed', 'false');
+    keyEyeBtn.setAttribute('aria-label', '显示或隐藏云端 API Key');
+    keyEyeBtn.addEventListener('click', () => {
+      const reveal = keyInput.type === 'password';
+      keyInput.type = reveal ? 'text' : 'password';
+      keyEyeBtn.textContent = reveal ? '隐藏' : '显示';
+      keyEyeBtn.setAttribute('aria-pressed', String(reveal));
+    });
+    keyRow.append(keyInput, keyEyeBtn);
 
     const modelInput = el('input', 'ciyu-input');
     modelInput.type = 'text';
     modelInput.defaultValue = cloud.model || '';
     modelInput.placeholder = '模型名（如 Qwen/Qwen2.5-7B-Instruct）';
+    modelInput.setAttribute('aria-label', '云端模型名称');
 
     const urlInput = el('input', 'ciyu-input');
     urlInput.type = 'url';
     urlInput.defaultValue = cloud.baseUrl || '';
     urlInput.placeholder = '接口地址（如 https://api.siliconflow.cn/v1）';
+    urlInput.setAttribute('aria-label', '云端接口地址');
 
     const cloudBtnRow = el('div', 'ciyu-toolbar-actions');
     if (activePreset.keyUrl) {
@@ -160,6 +176,7 @@ export function buildModelPane(
         model: modelInput.value.trim(),
         baseUrl: urlInput.value.trim(),
       });
+      showCiyuToast('已保存云端 API 配置', { tone: 'success' });
     });
 
     const testCloudBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '保存并测试连接');
@@ -177,7 +194,7 @@ export function buildModelPane(
       })
     );
     cloudBtnRow.append(pasteKeyBtn, saveCloudBtn, testCloudBtn);
-    cloudFormRow.append(keyInput, modelInput, urlInput, cloudBtnRow);
+    cloudFormRow.append(keyRow, modelInput, urlInput, cloudBtnRow);
 
     modelPane.appendChild(
       createAppleGroup('云端 API 模型（免 Ollama · 支持免费额度）', [
@@ -206,6 +223,7 @@ export function buildModelPane(
   epInput.type = 'url';
   epInput.defaultValue = props.endpoint;
   epInput.placeholder = 'http://127.0.0.1:11434';
+  epInput.setAttribute('aria-label', 'Ollama 服务地址');
 
   const checkBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm');
   checkBtn.type = 'button';
@@ -345,6 +363,7 @@ export function buildModelPane(
       useBtn.addEventListener('click', () => callbacks.onSelectModel?.(model.id));
       const actions = el('div', 'ciyu-model-actions');
       actions.appendChild(useBtn);
+      let confirmBar: HTMLElement | null = null;
       if (callbacks.onDeleteModel) {
         const deleting = props.deletingModelId === model.id;
         const remove = el(
@@ -358,10 +377,39 @@ export function buildModelPane(
           Boolean(props.deletingModelId) ||
           props.download.status === 'downloading' ||
           props.connectionStatus !== 'connected';
-        remove.addEventListener('click', () => callbacks.onDeleteModel?.(model.id));
+        const cBar = el('div', 'ciyu-confirm-bar ciyu-dict-confirm-bar');
+        cBar.setAttribute('role', 'alertdialog');
+        cBar.hidden = true;
+        cBar.appendChild(
+          el('span', undefined, `确认永久删除本地模型「${model.name}」（${model.sizeLabel}）？`)
+        );
+        const cActs = el('div', 'ciyu-form-actions');
+        const cCancel = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
+        cCancel.type = 'button';
+        cCancel.addEventListener('click', () => {
+          cBar.hidden = true;
+        });
+        const cOk = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '确认删除');
+        cOk.type = 'button';
+        cOk.addEventListener('click', () => {
+          cBar.hidden = true;
+          callbacks.onDeleteModel?.(model.id);
+        });
+        cActs.append(cCancel, cOk);
+        cBar.appendChild(cActs);
+        confirmBar = cBar;
+        remove.addEventListener('click', () => {
+          cBar.hidden = !cBar.hidden;
+        });
         actions.appendChild(remove);
       }
       row.append(info, actions);
+      if (confirmBar) {
+        const wrap = el('div', 'ciyu-dict-row-wrap');
+        wrap.append(row, confirmBar);
+        modelRows.push(wrap);
+        continue;
+      }
     } else {
       const isDownloadingThis =
         props.download.status === 'downloading' && props.download.modelId === model.id;
@@ -383,6 +431,7 @@ export function buildModelPane(
     const form = el('form', 'ciyu-endpoint-row');
     const custom = el('input', 'ciyu-input');
     custom.placeholder = '输入本地模型名称（如 qwen2.5:1.5b）';
+    custom.setAttribute('aria-label', '本地模型名称');
     custom.required = true;
     custom.maxLength = 200;
     const add = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '选择');
@@ -520,7 +569,8 @@ export function buildModelPane(
  */
 export function buildVaultPane(
   props: SettingsViewProps,
-  callbacks: SettingsViewCallbacks
+  callbacks: SettingsViewCallbacks,
+  registerCleanup?: (fn: () => void) => void
 ): HTMLElement {
   const vaultPane = el('div', 'ciyu-apple-pane');
   vaultPane.dataset.applePane = 'vault';
@@ -543,6 +593,7 @@ export function buildVaultPane(
     const form = el('form', 'ciyu-endpoint-row');
     const folder = el('input', 'ciyu-input');
     folder.defaultValue = props.archiveFolder;
+    folder.setAttribute('aria-label', '每日归档目录');
     folder.required = true;
     const save = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '保存目录');
     save.type = 'submit';
@@ -550,6 +601,7 @@ export function buildVaultPane(
     form.addEventListener('submit', (event) => {
       event.preventDefault();
       callbacks.onArchiveFolderChange?.(folder.value.trim());
+      showCiyuToast('已保存每日词汇归档目录', { tone: 'success' });
     });
     dirRow.append(dirLead, form);
 
@@ -582,7 +634,8 @@ export function buildVaultPane(
         goalPresets,
         activeGoalId,
         (id) => callbacks.onDailyGoalWordsChange?.(Number(id)),
-        '每日学习目标'
+        '每日学习目标',
+        registerCleanup
       )
     );
 
@@ -706,13 +759,14 @@ export function buildVaultPane(
     );
     classicBtn.type = 'button';
     schedSeg.append(fsrsBtn, classicBtn);
-    attachLiquidLens({
+    const schedLens = attachLiquidLens({
       container: schedSeg,
       buttons: [fsrsBtn, classicBtn],
       activeIndex: schedulerMode === 'classic' ? 1 : 0,
       cacheKey: 'ciyu-settings-scheduler',
       onSelect: (idx) => callbacks.onReviewSchedulerChange?.(idx === 1 ? 'classic' : 'fsrs'),
     });
+    registerCleanup?.(() => schedLens.destroy?.());
     schedulerRow.append(schedulerLead, schedSeg);
 
     const fsrsRows: HTMLElement[] = [schedulerRow];
@@ -816,7 +870,8 @@ export function buildVaultPane(
       wwOptions,
       wwLevel,
       (next) => callbacks.onWordWiseLevelChange?.(next),
-      '行间伴读难度级别'
+      '行间伴读难度级别',
+      registerCleanup
     );
     wwRow.append(wwLead, wwSeg);
 

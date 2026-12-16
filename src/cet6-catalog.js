@@ -3957,10 +3957,36 @@ class Cet6StudyController {
         }
       }),
       onRemoveMistake: id => safeUi(async () => {
+        const currentList = this.plugin.mistakes || [];
+        const snapshotIndex = currentList.findIndex(m => m.id === id);
+        const snapshot = snapshotIndex >= 0 ? structuredClone(currentList[snapshotIndex]) : null;
         await this.plugin.commit(draft => {
           draft.mistakes = (draft.mistakes || []).filter(m => m.id !== id);
         }, ['exams']);
         await this.saveMistakeIndex();
+        if (snapshot) {
+          const label = `${snapshot.session || ''} 第 ${snapshot.questionNumber || ''} 题`.trim();
+          new Notice(`已移除错题「${label}」`, {
+            duration: 7000,
+            action: {
+              label: '撤销',
+              onClick: () => safeUi(async () => {
+                await this.plugin.commit(draft => {
+                  const list = draft.mistakes || [];
+                  if (list.some(m => m.id === snapshot.id)) return;
+                  if (snapshotIndex >= 0 && snapshotIndex <= list.length) {
+                    list.splice(snapshotIndex, 0, snapshot);
+                  } else {
+                    list.push(snapshot);
+                  }
+                  draft.mistakes = list;
+                }, ['exams']);
+                await this.saveMistakeIndex();
+                new Notice(`已恢复错题「${label}」`);
+              }),
+            },
+          });
+        }
       }),
     };
   }

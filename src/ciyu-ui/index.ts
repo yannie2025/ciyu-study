@@ -48,6 +48,7 @@ export { createExamBankView } from './components/ExamBankView';
 export { createExamDownloadImportModal } from './components/ExamDownloadImportModal';
 export { createExamDeleteConfirmModal } from './components/ExamDeleteConfirmModal';
 export { createListeningIntensiveView } from './components/ListeningIntensiveView';
+export { createListeningScoreCalculator } from './components/ListeningScoreCalculator';
 export { createExamWorkspaceView } from './components/ExamWorkspaceView';
 export { createPaperCompanionView } from './components/PaperCompanionView';
 export { createMistakeBookView } from './components/MistakeBookView';
