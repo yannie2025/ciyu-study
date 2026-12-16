@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.3.1';
+export const CIYU_VERSION = '2.3.4';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,36 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~82 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.3.4',
+    date: '2026-12-16',
+    title: '离线 160 词根库、AI 词源防幻觉与 Apple 编辑级词源卡片 🌿✨',
+    highlights: [
+      '【0ms 离线词源库（13.6 KB）】内置 160 组四六级 / 考研 / GRE 高频拉丁与古希腊词根 + 18 组文化典故与防强拆样本（resilience / salary / disaster / window / candidate 等），支持长词根安全扫描、真实构词公式与 LRU-128 秒回缓存',
+      '【AI 词源防幻觉 + 4 道客户端硬校验】升级结构化 System Prompt（允许古英语/复合词不可拆退路、严禁谐音梗）与离线事实锚定，客户端执行词素覆盖校验、ECDICT 实词过滤、离线优先与低置信度降级',
+      '【Apple 编辑级「去套娃」词源卡片】单层边界 + 角色色点 + 320px 标准侧栏 3 列齐平 + iPad 可见音变体；无框同源词抽屉支持点词跳查、就地圆形 + 收词、单次原子「收齐剩余」、新词 6 秒撤销与熟词 FSRS 复习史防误删保护，底栏支持词源一键入笔记/归档与 Etymonline 原文直达',
+    ],
+  },
+  {
+    version: '2.3.3',
+    date: '2026-12-16',
+    title: '底层构建体积直降 169 KB、离线检索 3.7× 提速与错题持久化修复 ⚡🛡️',
+    highlights: [
+      '【产物体积与构建提速】main.js 启用 UTF-8 编码输出，体积由 1.56 MB 降至 1.40 MB（-10.3%）；增量构建引入 mtime 校验提速 ~12.9×',
+      '【离线检索与主循环提速】中文反查改用按需懒解析冷启动提速 3.7×；拼音反查改为单趟 Int32Array 计数与索引缓存提速 2–5×；词包并行 I/O、发散词网 LRU-64 与 computeTodayHub() 快照缓存全面消除热路径重复开销',
+      '【错题听力答案持久化修复】修复同步校准历史听力错题标准答案时误调不存在的 persist() 导致重启回滚的隐性缺陷，改为 commit() 原子持久化',
+    ],
+  },
+  {
+    version: '2.3.2',
+    date: '2026-12-16',
+    title: 'iOS 27 Liquid Glass 液态玻璃拖动透镜与克制切页过渡 🫧',
+    highlights: [
+      '【液态玻璃透镜连续跟手】按住或拖动胶囊分段栏（鼠标 & 触屏指针）时，透镜连续跟手移动并略微放大（1.045–1.06×），边缘施加 0.2 系数柔和橡皮筋阻尼，松手沿临界阻尼曲线弹性吸附',
+      '【流动高光与跨项微反馈】内部高光中心（--lens-x / --lens-y）随位移实时流动，跨过 Tab 边界触发轻量触感/微脉冲反馈并即时更新高亮',
+      '【无闪切微过渡与无障碍】切换主视图增加 260ms 淡入 + 6px 微上浮，完整尊重「降低透明度」与「减弱动态效果」无障碍设置',
+    ],
+  },
   {
     version: '2.3.1',
     date: '2026-12-14',

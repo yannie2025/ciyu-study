@@ -29,6 +29,8 @@ export function createResultCard(
   let activeDetailTab: 'senses' | 'examples' | 'roots' = 'senses';
   let copiedFeedback = false;
   let copiedTimer: number | null = null;
+  let etymSavedFeedback: { entryId: string; target: 'note' | 'archive' } | null = null;
+  let etymSavedTimer: number | null = null;
   let activeCompactMindMapNodeId: string | null = null;
   let countabilityPopover: CountabilityPopoverHandle | null = null;
   let lastRenderedSig = '';
@@ -63,6 +65,9 @@ export function createResultCard(
     const morphSel = (e.morphemeAssist?.items ?? [])
       .map((it) => `${it.id}:${it.selected ? 1 : 0}`)
       .join(',');
+    const etymSig = e.morphemeAssist?.etymology
+      ? `${e.morphemeAssist.etymology.word}:${e.morphemeAssist.etymology.source}:${e.morphemeAssist.etymology.morphemes.length}:${e.morphemeAssist.etymology.morphemes.reduce((acc, m) => acc + (m.cognates?.filter((c) => c.inVocabulary).length ?? 0), 0)}:${e.morphemeAssist.etymology.chain.length}:${fnv1aStr(e.morphemeAssist.etymology.memoryHook ?? '')}`
+      : '';
     const cnSel = (e.nounCountability?.scenarios ?? [])
       .map((sc) => `${sc.id}:${sc.selected ? 1 : 0}`)
       .join(',');
@@ -99,6 +104,7 @@ export function createResultCard(
       e.confusableGroup ? `${e.confusableGroup.title}:${e.confusableGroup.matchedWord}` : '',
       senseSig,
       morphSel,
+      etymSig,
       cnSel,
       mmSig,
       sbSig,
@@ -1317,6 +1323,231 @@ export function createResultCard(
       rootsBadgeCount += entry.knownAnchors.length;
     }
 
+    // 词源溯源与词素积木（Apple 编辑级去套娃排版：单层边界 + 角色色点 + 发丝分隔同源词 + 引文式演变记忆）
+    const etymDetail = entry.morphemeAssist?.etymology;
+    const isSingleEngWord = !isSentenceCard && !bilingualRows && /^[a-zA-Z][a-zA-Z'-]{1,39}$/.test(entry.term.trim());
+    if (!isSentenceCard && !bilingualRows && etymDetail && (etymDetail.morphemes.length > 0 || etymDetail.chain.length > 0 || etymDetail.memoryHook)) {
+      const etymCard = el('section', 'ciyu-etym-card');
+
+      // 1. 极简安静页头：左「词源拆解」，右「绿点 + 语源」（完整校验信息放 tooltip）
+      const etymHead = el('div', 'ciyu-etym-head');
+      etymHead.appendChild(el('span', 'ciyu-etym-head-title', '词源拆解'));
+      const headMeta = el('span', 'ciyu-etym-head-meta');
+      headMeta.title = etymDetail.guardLabel || (etymDetail.verified ? '已通过词素与实词校验' : '参考词源');
+      headMeta.append(
+        el('span', etymDetail.verified ? 'ciyu-etym-dot ciyu-etym-dot--ok' : 'ciyu-etym-dot ciyu-etym-dot--warn'),
+        document.createTextNode(etymDetail.originLang || '英语词源')
+      );
+      etymHead.appendChild(headMeta);
+      etymCard.appendChild(etymHead);
+
+      // 2. 克制单色词素卡片：纯净中性底 + 5px 角色色点，仅核心词根带微淡琥珀底与同色系描边
+      if (etymDetail.morphemes.length > 0) {
+        const roleLabels: Record<string, string> = {
+          prefix: '前缀',
+          root: '核心词根',
+          suffix: '后缀',
+          stem: '词干',
+          compound: '复合',
+        };
+        const strip = el('div', 'ciyu-etym-strip');
+        strip.dataset.cols = String(Math.min(etymDetail.morphemes.length, 3));
+        strip.style?.setProperty?.('--ciyu-etym-cols', String(Math.min(etymDetail.morphemes.length, 3)));
+        const drawer = el('div', 'ciyu-etym-drawer');
+        let activeIdx = etymDetail.morphemes.findIndex((m) => m.role === 'root' && (m.cognates?.length ?? 0) > 0);
+        if (activeIdx < 0) activeIdx = etymDetail.morphemes.findIndex((m) => (m.cognates?.length ?? 0) > 0);
+
+        const brickEls: HTMLButtonElement[] = [];
+        const renderCognateDrawer = (idx: number) => {
+          drawer.innerHTML = '';
+          const m = idx >= 0 ? etymDetail.morphemes[idx] : null;
+          if (!m || !m.cognates || m.cognates.length === 0) {
+            drawer.hidden = true;
+            return;
+          }
+          drawer.hidden = false;
+          const dHead = el('div', 'ciyu-etym-drawer-head');
+          dHead.appendChild(el('span', 'ciyu-etym-drawer-title', `同源词 · ${m.form}`));
+          const unsavedCogs = m.cognates.filter((c) => !c.inVocabulary);
+          if (unsavedCogs.length > 1 && callbacks.onBatchCollectCognates) {
+            const batchBtn = el('button', 'ciyu-etym-text-btn', `收齐剩余 (${unsavedCogs.length})`);
+            batchBtn.type = 'button';
+            batchBtn.title = `将尚未收录的 ${unsavedCogs.length} 个同源词一键收入生词本`;
+            batchBtn.addEventListener('click', () =>
+              callbacks.onBatchCollectCognates?.(
+                unsavedCogs.map((c) => ({ word: c.word, meaningZh: c.meaningZh }))
+              )
+            );
+            dHead.appendChild(batchBtn);
+          } else {
+            dHead.appendChild(el('span', 'ciyu-etym-drawer-sub', '点词跳查'));
+          }
+          const list = el('div', 'ciyu-etym-cognate-list');
+          for (const cog of m.cognates) {
+            const row = el('div', 'ciyu-etym-cognate-row');
+            const jumpBtn = el('button', 'ciyu-etym-cognate-jump');
+            jumpBtn.type = 'button';
+            jumpBtn.title = `点击查词：${cog.word}`;
+            const topLine = el('span', 'ciyu-etym-cognate-top');
+            topLine.appendChild(el('span', 'ciyu-etym-cognate-word', cog.word));
+            if (cog.tag) {
+              topLine.appendChild(el('span', 'ciyu-etym-cognate-tag', cog.tag));
+            }
+            jumpBtn.append(topLine, el('span', 'ciyu-etym-cognate-gloss', cog.meaningZh));
+            jumpBtn.addEventListener('click', () => callbacks.onJumpWord?.(cog.word));
+
+            // 极简圆形「+ / ✓」就地收词按钮，已收时再次点击可撤销移出生词本
+            const addBtn = el(
+              'button',
+              cog.inVocabulary ? 'ciyu-etym-cognate-add is-saved' : 'ciyu-etym-cognate-add',
+              cog.inVocabulary ? '✓' : '+'
+            );
+            addBtn.type = 'button';
+            addBtn.setAttribute('aria-label', cog.inVocabulary ? `将 ${cog.word} 移出生词本` : `将 ${cog.word} 收入生词本`);
+            addBtn.title = cog.inVocabulary ? `已在生词本中 · 点击撤回移出` : `将 ${cog.word} 直接收入生词本`;
+            addBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              if (cog.inVocabulary) {
+                callbacks.onRemoveCognate?.(cog.word);
+              } else {
+                callbacks.onQuickCollectCognate?.(cog.word, cog.meaningZh);
+              }
+            });
+
+            row.append(jumpBtn, addBtn);
+            list.appendChild(row);
+          }
+          drawer.append(dHead, list);
+        };
+
+        etymDetail.morphemes.forEach((m, idx) => {
+          const hasCogs = Boolean(m.cognates && m.cognates.length > 0);
+          const brick = el(
+            'button',
+            `ciyu-etym-brick ciyu-etym-brick--${m.role}${idx === activeIdx ? ' is-selected' : ''}${hasCogs ? ' has-cognates' : ''}`
+          );
+          brick.type = 'button';
+          brick.title = hasCogs
+            ? `${m.meaningZh}${m.variants?.length ? `（变体：${m.variants.join(' / ')}）` : ''} · 点击展开同源词`
+            : m.meaningZh;
+          const roleRow = el('div', 'ciyu-etym-brick-role');
+          const roleLead = el('span', 'ciyu-etym-brick-role-lead');
+          roleLead.append(
+            el('span', `ciyu-etym-role-dot ciyu-etym-role-dot--${m.role}`),
+            document.createTextNode(roleLabels[m.role] || '词素')
+          );
+          roleRow.appendChild(roleLead);
+          brick.append(
+            roleRow,
+            el('div', 'ciyu-etym-brick-form', m.form)
+          );
+          // iPad 触控端同样可见的极轻音变体副标
+          if (m.variants && m.variants.length > 0) {
+            brick.appendChild(
+              el('div', 'ciyu-etym-brick-variants', `变体 ${m.variants.slice(0, 2).join(' / ')}`)
+            );
+          }
+          brick.appendChild(el('div', 'ciyu-etym-brick-gloss', m.meaningZh));
+          brick.addEventListener('click', () => {
+            if (!hasCogs) return;
+            activeIdx = activeIdx === idx ? -1 : idx;
+            brickEls.forEach((b, bi) => b.classList.toggle('is-selected', bi === activeIdx));
+            renderCognateDrawer(activeIdx);
+          });
+          brickEls.push(brick);
+          strip.appendChild(brick);
+        });
+
+        etymCard.appendChild(strip);
+        renderCognateDrawer(activeIdx);
+        etymCard.appendChild(drawer);
+        rootsBadgeCount += etymDetail.morphemes.length;
+      }
+
+      // 3. 无框编辑级引文区块：左侧 2px 琥珀细竖线引出演变链 + 记忆钩子
+      if (etymDetail.chain.length > 0 || etymDetail.memoryHook) {
+        const originBlock = el('div', 'ciyu-etym-origin-block');
+        if (etymDetail.chain.length > 0) {
+          const tl = el('div', 'ciyu-etym-timeline');
+          etymDetail.chain.forEach((step, idx) => {
+            if (idx > 0) tl.appendChild(el('span', 'ciyu-etym-arrow', '→'));
+            const chip = el('span', idx === etymDetail.chain.length - 1 ? 'ciyu-etym-tl-chip is-current' : 'ciyu-etym-tl-chip');
+            const prefix = step.lang && step.lang !== '现代英语' ? `${step.lang.replace(/语$/u, '')} ` : '';
+            chip.appendChild(el('span', 'ciyu-etym-tl-term', `${prefix}${step.term}`));
+            if (step.glossZh && step.glossZh !== step.term) {
+              chip.appendChild(el('span', 'ciyu-etym-tl-gloss', `（${step.glossZh}）`));
+            }
+            tl.appendChild(chip);
+          });
+          originBlock.appendChild(tl);
+        }
+        if (etymDetail.memoryHook) {
+          originBlock.appendChild(el('p', 'ciyu-etym-hook', etymDetail.memoryHook));
+        }
+        etymCard.appendChild(originBlock);
+      }
+
+      // 4. 极简发丝底栏：纯文字操作按钮 + Etymonline ↗
+      const foot = el('div', 'ciyu-etym-foot');
+      const saveBar = el('div', 'ciyu-etym-save-bar');
+      if (callbacks.onSaveEtymologyToNote) {
+        const noteDone = etymSavedFeedback?.entryId === entry.id && etymSavedFeedback.target === 'note';
+        const archDone = etymSavedFeedback?.entryId === entry.id && etymSavedFeedback.target === 'archive';
+        const flashEtymSaved = (target: 'note' | 'archive') => {
+          etymSavedFeedback = { entryId: entry.id, target };
+          if (etymSavedTimer !== null) window.clearTimeout(etymSavedTimer);
+          etymSavedTimer = window.setTimeout(() => {
+            etymSavedTimer = null;
+            etymSavedFeedback = null;
+            render();
+          }, 1800);
+          render();
+        };
+        const saveNoteBtn = el(
+          'button',
+          noteDone ? 'ciyu-etym-text-btn is-done' : 'ciyu-etym-text-btn',
+          noteDone ? '✓ 已写入' : '写入笔记'
+        );
+        saveNoteBtn.type = 'button';
+        saveNoteBtn.title = '将词素拆解、演变链与记忆钩子写入目标笔记';
+        saveNoteBtn.addEventListener('click', () => {
+          callbacks.onSaveEtymologyToNote?.(entry, 'note');
+          if (props.targetNotePath) flashEtymSaved('note');
+        });
+        const saveArchBtn = el(
+          'button',
+          archDone ? 'ciyu-etym-text-btn is-done' : 'ciyu-etym-text-btn',
+          archDone ? '✓ 已存入' : '存入归档'
+        );
+        saveArchBtn.type = 'button';
+        saveArchBtn.title = '将词素拆解、演变链与记忆钩子存入今日归档';
+        saveArchBtn.addEventListener('click', () => {
+          callbacks.onSaveEtymologyToNote?.(entry, 'archive');
+          flashEtymSaved('archive');
+        });
+        saveBar.append(saveNoteBtn, saveArchBtn);
+      }
+      const extLink = el('a', 'ciyu-etym-ext-link', 'Etymonline ↗');
+      extLink.href = `https://www.etymonline.com/word/${encodeURIComponent(etymDetail.word || entry.term)}`;
+      extLink.target = '_blank';
+      extLink.rel = 'noopener noreferrer';
+      extLink.title = '在权威英文词源词典 Etymonline 查看完整历史考据';
+      foot.append(saveBar, extLink);
+      etymCard.appendChild(foot);
+
+      rootsPane.appendChild(etymCard);
+    } else if (isSingleEngWord && (!entry.morphemeAssist || entry.morphemeAssist.status !== 'loading')) {
+      // 实用 4：冷门词未命中离线词根时，保留极简 Etymonline 兜底入口
+      const fallbackBar = el('div', 'ciyu-etym-fallback');
+      fallbackBar.appendChild(el('span', 'ciyu-etym-fallback-text', '暂未收录离线词根'));
+      const extLink = el('a', 'ciyu-etym-ext-link', '在 Etymonline 查原文 ↗');
+      extLink.href = `https://www.etymonline.com/word/${encodeURIComponent(entry.term.trim())}`;
+      extLink.target = '_blank';
+      extLink.rel = 'noopener noreferrer';
+      fallbackBar.appendChild(extLink);
+      rootsPane.appendChild(fallbackBar);
+    }
+
     // 本地模型自动解析：词根词尾与派生词可勾选模块（点击勾选后一键写入目标笔记或今日归档）
     if (entry.morphemeAssist && entry.morphemeAssist.status !== 'idle') {
       const assist = entry.morphemeAssist;
@@ -1470,7 +1701,22 @@ export function createResultCard(
         assistBox.appendChild(actionRow);
       }
 
-      rootsPane.appendChild(assistBox);
+      // 美观 4：当上方已渲染结构化词源卡时，将下方旧「词根词尾与派生词模块」默认折叠去重，消除 60% 视觉重复
+      if (etymDetail && assist.status === 'ready' && assist.items.length > 0) {
+        const hasSelected = assist.items.some((it) => it.selected);
+        const collapse = document.createElement('details');
+        collapse.className = 'ciyu-etym-legacy-collapse';
+        if (hasSelected) collapse.open = true;
+        const summary = document.createElement('summary');
+        summary.className = 'ciyu-etym-legacy-summary';
+        summary.textContent = hasSelected
+          ? `勾选词根与派生词写入笔记（已选 ${assist.items.filter((it) => it.selected).length} / ${assist.items.length}）`
+          : `选择词根与派生词写入笔记（${assist.items.length} 项）`;
+        collapse.append(summary, assistBox);
+        rootsPane.appendChild(collapse);
+      } else {
+        rootsPane.appendChild(assistBox);
+      }
       rootsBadgeCount += Math.max(1, assist.items.length);
     }
 
@@ -1553,7 +1799,15 @@ export function createResultCard(
       examplesBadgeCount += entry.collocations.length;
     }
 
-    if (!editing && entry.etymology) {
+    const etymAlreadyShown = Boolean(
+      etymDetail
+      && entry.etymology
+      && (
+        (entry.etymology.explanation || '').includes('词源演变：')
+        || (etymDetail.morphemes[0]?.form && (entry.etymology.explanation || '').includes(etymDetail.morphemes[0].form))
+      )
+    );
+    if (!editing && entry.etymology && !etymAlreadyShown) {
       const block = el('section', 'ciyu-detail-block');
       block.appendChild(el('span', 'ciyu-section-label', '词根词缀'));
       const box = el('div', 'ciyu-etymology-box');
@@ -1784,6 +2038,10 @@ export function createResultCard(
       if (copiedTimer !== null) {
         window.clearTimeout(copiedTimer);
         copiedTimer = null;
+      }
+      if (etymSavedTimer !== null) {
+        window.clearTimeout(etymSavedTimer);
+        etymSavedTimer = null;
       }
       closeInlinePeek();
       closeCountabilityPopover();

@@ -810,17 +810,23 @@ class LookupSession {
 
     const settings = this.plugin.settings;
     const modelName = settings.inference?.model || settings.model || '本地模型';
+    const cacheKey = JSON.stringify([settings.port, settings.model, settings.inference, term.toLowerCase()]);
+    this.plugin.morphemeCache ??= new Map();
+
+    // 0ms 离线核心词根库（roots-core.json.gz）优先查出结构化词素积木、演变链与同源词
+    const offlineEtymology = await this.plugin.dictionaries?.analyzeWordEtymologyOffline?.(term).catch(() => null) || null;
+    if (this.id !== entryId || req.signal.aborted || this.plugin.lifecycle?.signal.aborted) return;
+
     if (!forceRefresh && this.entry?.roots?.length > 0 && this.entry?.derivatives?.length > 0) {
       this.morphemeAssist = {
         status: 'ready',
-        modelName,
+        modelName: offlineEtymology ? '离线核心词根库' : modelName,
         items: this.buildMorphemeItems(this.entry.roots, this.entry.derivatives),
+        etymology: offlineEtymology,
       };
       this.update();
       return;
     }
-    const cacheKey = JSON.stringify([settings.port, settings.model, settings.inference, term.toLowerCase()]);
-    this.plugin.morphemeCache ??= new Map();
 
     if (!forceRefresh && this.plugin.morphemeCache.has(cacheKey)) {
       const cached = this.plugin.morphemeCache.get(cacheKey);
@@ -829,15 +835,18 @@ class LookupSession {
         status: 'ready',
         modelName,
         items: this.buildMorphemeItems(cached.roots, cached.derivatives),
+        etymology: cached.etymology || offlineEtymology,
       };
       this.update();
       return;
     }
 
+    // 0ms 立即挂载离线词源卡片，同时保持 AI 模块处于 loading 态直到模型返回或回退
     this.morphemeAssist = {
       status: 'loading',
       modelName,
       items: [],
+      etymology: offlineEtymology,
     };
     this.update();
 
@@ -845,14 +854,23 @@ class LookupSession {
       || { roots: [], derivatives: [] };
     if (this.id !== entryId || req.signal.aborted || this.plugin.lifecycle?.signal.aborted) return;
 
+    const offlineRootsCombined = offlineEtymology
+      ? offlineEtymology.morphemes.map(m => `${m.form}（${m.meaningZh}）`)
+      : offline.roots;
+    const offlineDerivsCombined = offline.derivatives.length > 0
+      ? offline.derivatives
+      : (offlineEtymology?.morphemes.flatMap(m => m.cognates || []) || []).slice(0, 6).map(c => `${c.word} — ${c.meaningZh}`);
+
     // 移动端（iOS / iPadOS）若当前为本机回环 Ollama，跳过必定不可达的 127.0.0.1 请求，0ms 立即展示离线词库构词分析
     const provider = settings.inference?.provider || 'ollama';
     if (detectPlatform().isMobile && provider === 'ollama') {
-      this.plugin.morphemeCache.set(cacheKey, offline);
+      const mobilePack = { roots: offlineRootsCombined, derivatives: offlineDerivsCombined, etymology: offlineEtymology };
+      this.plugin.morphemeCache.set(cacheKey, mobilePack);
       this.morphemeAssist = {
         status: 'ready',
-        modelName: '离线词库构词分析',
-        items: this.buildMorphemeItems(offline.roots, offline.derivatives),
+        modelName: offlineEtymology ? '离线核心词根库' : '离线词库构词分析',
+        items: this.buildMorphemeItems(mobilePack.roots, mobilePack.derivatives),
+        etymology: offlineEtymology,
       };
       this.update();
       return;
@@ -875,16 +893,36 @@ class LookupSession {
     };
 
     try {
-      const fetchMorphemes = /** @type {(settings: any, term: string, signal?: AbortSignal) => Promise<any>} */ (/** @type {unknown} */ (fetchWordMorphemesWithModel));
-      const data = await fetchMorphemes(settings, term, req.signal);
+      // 构建离线事实锚定上下文（Grounding Payload），供 AI 防幻觉引擎与客户端 4 道硬校验使用
+      const dictLoaded = this.plugin.dictionaries?.loaded;
+      const lookupWord = w => {
+        if (!dictLoaded) return null;
+        for (const maybePromise of dictLoaded.values()) {
+          if (maybePromise && typeof maybePromise.then !== 'function' && Object.hasOwn(maybePromise, w)) {
+            const rec = maybePromise[w];
+            if (rec?.[1]) return { meaningZh: compactDictGloss(rec[1]) };
+          }
+        }
+        return null;
+      };
+      const groundContext = {
+        dictGloss: this.entry?.translation || '',
+        offlineDetail: offlineEtymology,
+        offlineRootHint: offlineEtymology?.morphemes?.find(m => m.role === 'root') || null,
+        knownFamily: offline.derivatives.map(d => d.split(/\s+(?:—|–|\||-)\s+/u)[0].trim()).filter(Boolean),
+        lookupWord: dictLoaded && dictLoaded.size > 0 ? lookupWord : null,
+      };
+      const fetchMorphemes = /** @type {(settings: any, term: string, signal?: AbortSignal, groundContext?: any) => Promise<any>} */ (/** @type {unknown} */ (fetchWordMorphemesWithModel));
+      const data = await fetchMorphemes(settings, term, req.signal, groundContext);
       if (this.id !== entryId || req.signal.aborted || this.plugin.lifecycle?.signal.aborted) return;
       const merged = {
-        roots: data.roots.length > 0 ? data.roots : offline.roots,
+        roots: data.roots.length > 0 ? data.roots : offlineRootsCombined,
         derivatives: data.derivatives.length > 0
-          ? (data.derivatives.length < 2 && offline.derivatives.length > 0
-            ? mergeUnique(data.derivatives, offline.derivatives, 6)
+          ? (data.derivatives.length < 2 && offlineDerivsCombined.length > 0
+            ? mergeUnique(data.derivatives, offlineDerivsCombined, 6)
             : data.derivatives)
-          : offline.derivatives,
+          : offlineDerivsCombined,
+        etymology: data.etymology || offlineEtymology,
       };
       this.plugin.morphemeCache.set(cacheKey, merged);
       if (this.plugin.morphemeCache.size > 128) {
@@ -892,19 +930,21 @@ class LookupSession {
       }
       this.morphemeAssist = {
         status: 'ready',
-        modelName: data.roots.length === 0 && data.derivatives.length === 0 && (offline.roots.length > 0 || offline.derivatives.length > 0)
-          ? '离线词库构词分析'
+        modelName: data.roots.length === 0 && data.derivatives.length === 0 && (offlineRootsCombined.length > 0 || offlineDerivsCombined.length > 0)
+          ? (offlineEtymology ? '离线核心词根库' : '离线词库构词分析')
           : modelName,
         items: this.buildMorphemeItems(merged.roots, merged.derivatives),
+        etymology: merged.etymology,
       };
       this.update();
     } catch (err) {
       if (this.id !== entryId || req.signal.aborted || this.plugin.lifecycle?.signal.aborted) return;
-      if (offline.roots.length > 0 || offline.derivatives.length > 0) {
+      if (offlineRootsCombined.length > 0 || offlineDerivsCombined.length > 0 || offlineEtymology) {
         this.morphemeAssist = {
           status: 'ready',
-          modelName: '离线词库构词分析',
-          items: this.buildMorphemeItems(offline.roots, offline.derivatives),
+          modelName: offlineEtymology ? '离线核心词根库' : '离线词库构词分析',
+          items: this.buildMorphemeItems(offlineRootsCombined, offlineDerivsCombined),
+          etymology: offlineEtymology,
         };
         this.update();
         return;
@@ -914,6 +954,7 @@ class LookupSession {
         modelName,
         errorMessage: err?.message || '本地模型暂未连接，启动 Ollama 后可点击「重析」。',
         items: [],
+        etymology: null,
       };
       this.update();
     }
@@ -1617,6 +1658,198 @@ class LookupSession {
         } else {
           new Notice(`已将「${enriched.term}」及选中的 ${pickedCount} 个模块插入 ${target.file.name}`);
         }
+      }),
+      onQuickCollectCognate: (word, meaningZh) => safeUi(async () => {
+        const cleanWord = String(word || '').trim();
+        if (!cleanWord) return;
+        const key = dictionaryKey(cleanWord);
+        if (this.plugin.cards.some(c => dictionaryKey(c.term || '') === key)) {
+          new Notice(`「${cleanWord}」已在生词本中`);
+          return;
+        }
+        const hit = await this.plugin.dictionaries?.findAnyPack?.(cleanWord, '');
+        const entry = hit?.entry
+          ? entryFields({ ...hit.entry, term: cleanWord })
+          : entryFields({ term: cleanWord, translation: String(meaningZh || cleanWord) });
+        await this.plugin.addCard(entry, this.source);
+        // 同步更新同源词抽屉里的「✓ 已收」状态
+        if (this.morphemeAssist?.etymology?.morphemes) {
+          this.morphemeAssist = {
+            ...this.morphemeAssist,
+            etymology: {
+              ...this.morphemeAssist.etymology,
+              morphemes: this.morphemeAssist.etymology.morphemes.map(m => ({
+                ...m,
+                cognates: m.cognates?.map(c =>
+                  dictionaryKey(c.word) === key ? { ...c, inVocabulary: true } : c
+                ),
+              })),
+            },
+          };
+        }
+        this.update();
+        new Notice(`已将同源词「${cleanWord}」收入生词本`);
+      }),
+      onRemoveCognate: word => safeUi(async () => {
+        const cleanWord = String(word || '').trim();
+        if (!cleanWord) return;
+        const key = dictionaryKey(cleanWord);
+        const targetCard = this.plugin.cards.find(c => dictionaryKey(c.term || '') === key);
+        if (!targetCard) return;
+        // 熟词防误删保护：已有复习历史（reviews / reps / step >= 0）的卡片拒绝静默删除，保护长期 FSRS 记忆曲线
+        const hasReviewHistory =
+          (Array.isArray(targetCard.reviews) && targetCard.reviews.length > 0)
+          || Number(targetCard.reps || 0) > 0
+          || (typeof targetCard.step === 'number' && targetCard.step >= 0);
+        if (hasReviewHistory) {
+          new Notice(`「${cleanWord}」已有复习记录，请前往生词本管理，避免误删记忆曲线。`, 4500);
+          return;
+        }
+        const removedSnapshot = { ...targetCard };
+        await this.plugin.commit(draft => {
+          draft.cards = draft.cards.filter(c => c.id !== targetCard.id);
+        }, ['vocabulary', 'review', 'lookup']);
+        const syncCognateState = saved => {
+          if (this.morphemeAssist?.etymology?.morphemes) {
+            this.morphemeAssist = {
+              ...this.morphemeAssist,
+              etymology: {
+                ...this.morphemeAssist.etymology,
+                morphemes: this.morphemeAssist.etymology.morphemes.map(m => ({
+                  ...m,
+                  cognates: m.cognates?.map(c =>
+                    dictionaryKey(c.word) === key ? { ...c, inVocabulary: saved } : c
+                  ),
+                })),
+              },
+            };
+          }
+          this.update();
+        };
+        syncCognateState(false);
+        if (typeof document === 'undefined') {
+          new Notice(`已移出新收词「${cleanWord}」`);
+          return;
+        }
+        const frag = document.createDocumentFragment();
+        const wrap = document.createElement('div');
+        wrap.className = 'ciyu-notice-jump-wrap';
+        const textEl = document.createElement('span');
+        textEl.textContent = `已移出新收词「${cleanWord}」`;
+        const undoBtn = document.createElement('button');
+        undoBtn.type = 'button';
+        undoBtn.className = 'ciyu-notice-jump-btn';
+        undoBtn.textContent = '撤销';
+        let notice;
+        undoBtn.addEventListener('click', () => {
+          notice?.hide?.();
+          void safeUi(async () => {
+            await this.plugin.commit(draft => {
+              if (!draft.cards.some(c => c.id === removedSnapshot.id || dictionaryKey(c.term || '') === key)) {
+                draft.cards.push(removedSnapshot);
+              }
+            }, ['vocabulary', 'review', 'lookup']);
+            syncCognateState(true);
+            new Notice(`已撤销，恢复「${cleanWord}」到生词本`);
+          });
+        });
+        wrap.append(textEl, undoBtn);
+        frag.appendChild(wrap);
+        notice = new Notice(frag, 6000);
+      }),
+      onBatchCollectCognates: cognates => safeUi(async () => {
+        const list = Array.isArray(cognates) ? cognates : [];
+        const existingKeys = new Set(this.plugin.cards.map(c => dictionaryKey(c.term || '')));
+        const toAdd = [];
+        for (const item of list) {
+          const w = String(item?.word || '').trim();
+          const k = dictionaryKey(w);
+          if (!w || !k || existingKeys.has(k)) continue;
+          existingKeys.add(k);
+          toAdd.push({ word: w, key: k, meaningZh: String(item?.meaningZh || '') });
+        }
+        if (!toAdd.length) {
+          new Notice('当前同源词均已在生词本中');
+          return;
+        }
+        const batch = await Promise.all(toAdd.map(async item => {
+          const hit = await this.plugin.dictionaries?.findAnyPack?.(item.word, '');
+          const entry = hit?.entry
+            ? entryFields({ ...hit.entry, term: item.word })
+            : entryFields({ term: item.word, translation: item.meaningZh || item.word });
+          return { entry, source: this.source };
+        }));
+        const res = await this.plugin.addCardsBatch(batch);
+        const addedCount = Number(res?.added ?? batch.length);
+        const addedKeys = new Set(toAdd.map(item => item.key));
+        if (this.morphemeAssist?.etymology?.morphemes) {
+          this.morphemeAssist = {
+            ...this.morphemeAssist,
+            etymology: {
+              ...this.morphemeAssist.etymology,
+              morphemes: this.morphemeAssist.etymology.morphemes.map(m => ({
+                ...m,
+                cognates: m.cognates?.map(c =>
+                  addedKeys.has(dictionaryKey(c.word)) ? { ...c, inVocabulary: true } : c
+                ),
+              })),
+            },
+          };
+        }
+        this.update();
+        new Notice(addedCount > 0 ? `已批量收入 ${addedCount} 个同源词到生词本` : '当前同源词均已在生词本中');
+      }),
+      onSaveEtymologyToNote: (displayed, targetKind) => this.runAction('etym-' + targetKind, displayed, async (entry, id) => {
+        const etym = this.morphemeAssist?.etymology;
+        if (!etym) return;
+        const morphLine = (etym.morphemes || []).map(m => `${m.form}（${m.meaningZh}）`).join(' + ');
+        const chainLine = (etym.chain || []).length > 0
+          ? `词源演变：${etym.chain.map(s => `${s.lang} ${s.term}${s.glossZh ? `（${s.glossZh}）` : ''}`).join(' → ')}`
+          : '';
+        const hookLine = etym.memoryHook ? `词源记忆：${etym.memoryHook}` : '';
+        const nextRoots = [...(Array.isArray(entry.roots) ? entry.roots : [])];
+        if (morphLine && !nextRoots.includes(morphLine)) nextRoots.push(morphLine);
+        if (chainLine && !nextRoots.includes(chainLine)) nextRoots.push(chainLine);
+        const existingNote = String(entry.note || '').trim();
+        const nextNote = hookLine && !existingNote.includes(hookLine)
+          ? (existingNote ? `${existingNote}\n${hookLine}` : hookLine)
+          : existingNote;
+        const enriched = entryFields({ ...entry, roots: nextRoots, note: nextNote });
+        this.entry = enriched;
+        if (targetKind === 'archive') {
+          const date = localDay();
+          const folder = this.plugin.settings.archiveFolder;
+          const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
+          await this.plugin.archive(enriched, this.source);
+          const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
+          this.saved = { id, date, folder };
+          if (currentHit) {
+            this.archivedMatch = {
+              date: currentHit.date,
+              notePath: currentHit.notePath,
+              term: currentHit.term,
+              blockId: currentHit.blockId,
+              line: currentHit.line,
+              isToday: currentHit.isToday,
+            };
+          }
+          this.update();
+          this.plugin.notifyArchiveWithJump(
+            existingBefore
+              ? `已将「${enriched.term}」的词源演变与记忆钩子合并写入归档。`
+              : `已将「${enriched.term}」的词源与记忆钩子写入今日归档。`,
+            currentHit || existingBefore
+          );
+          return;
+        }
+        if (!this.target) {
+          this.chooseTarget();
+          return;
+        }
+        const target = this.target;
+        await this.plugin.insert(enriched, target);
+        this.update();
+        new Notice(`已将「${enriched.term}」的词源拆解与记忆钩子写入 ${target.file.name}`);
       }),
       onJumpMindMapWord: word => this.jumpMindMapWord(word),
       onToggleMindMapDerivative: (entryId, nodeId) => {

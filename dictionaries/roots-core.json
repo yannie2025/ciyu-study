@@ -1,0 +1,419 @@
+{
+  "version": 1,
+  "license": "Curated public linguistic facts for Ciyu Study",
+  "specials": {
+    "resilience": {
+      "etymologyType": "affixed",
+      "originLang": "拉丁语借词",
+      "morphemes": [
+        { "role": "prefix", "form": "re-", "meaningZh": "回、向后" },
+        { "role": "root", "form": "sil-", "variants": ["sal-", "sult-"], "meaningZh": "跳跃（拉丁 salīre）", "rootId": "sal_leap" },
+        { "role": "suffix", "form": "-ience", "meaningZh": "名词后缀，表性质" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "salīre", "glossZh": "跳跃" },
+        { "lang": "拉丁语", "term": "resilīre", "glossZh": "弹回、缩回" },
+        { "lang": "现代英语", "term": "resilience", "glossZh": "弹性 → 恢复力、韧性" }
+      ],
+      "memoryHook": "字面即「向后弹回（re- 回 + sil- 跳）」——受压后立刻弹回原状，引申为心理韧性与系统恢复力。"
+    },
+    "resilient": {
+      "etymologyType": "affixed",
+      "originLang": "拉丁语借词",
+      "morphemes": [
+        { "role": "prefix", "form": "re-", "meaningZh": "回、向后" },
+        { "role": "root", "form": "sil-", "variants": ["sal-", "sult-"], "meaningZh": "跳跃（拉丁 salīre）", "rootId": "sal_leap" },
+        { "role": "suffix", "form": "-ient", "meaningZh": "形容词后缀，表……的" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "salīre", "glossZh": "跳跃" },
+        { "lang": "拉丁语", "term": "resiliēns", "glossZh": "能弹回的" },
+        { "lang": "现代英语", "term": "resilient", "glossZh": "有韧性的、能迅速恢复的" }
+      ],
+      "memoryHook": "re-（回）+ sil-（跳）+ -ient（的）：像弹簧一样压下去就能弹回来的。"
+    },
+    "salary": {
+      "etymologyType": "single_root",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "root", "form": "sal-", "meaningZh": "盐（拉丁 sāl）", "rootId": "sal_salt" },
+        { "role": "suffix", "form": "-ary", "meaningZh": "名词后缀，表津贴/相关物" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "sāl", "glossZh": "盐" },
+        { "lang": "拉丁语", "term": "salārium", "glossZh": "买盐津贴、军饷" },
+        { "lang": "盎格鲁-法语", "term": "salarie", "glossZh": "薪俸" },
+        { "lang": "现代英语", "term": "salary", "glossZh": "薪水、工资" }
+      ],
+      "memoryHook": "源自古罗马士兵领取的「买盐津贴（sal 盐 + -arium 津贴）」——古代食盐极其珍贵，后来泛指固定薪水。"
+    },
+    "disaster": {
+      "etymologyType": "affixed",
+      "originLang": "古希腊语借词",
+      "morphemes": [
+        { "role": "prefix", "form": "dis-", "meaningZh": "坏的、不利的" },
+        { "role": "root", "form": "aster", "variants": ["astr-"], "meaningZh": "星辰（希腊 astēr）", "rootId": "astr" }
+      ],
+      "chain": [
+        { "lang": "古希腊语", "term": "astēr", "glossZh": "星星" },
+        { "lang": "意大利语", "term": "disastro", "glossZh": "恶星、星象不吉" },
+        { "lang": "法语", "term": "désastre", "glossZh": "灾难" },
+        { "lang": "现代英语", "term": "disaster", "glossZh": "灾难、灾祸" }
+      ],
+      "memoryHook": "字面即「坏星象（dis- 不利 + aster 星辰）」——文艺复兴星象学认为灾祸源于星辰错位。"
+    },
+    "window": {
+      "etymologyType": "compound",
+      "originLang": "古诺斯语复合词",
+      "morphemes": [
+        { "role": "compound", "form": "wind", "meaningZh": "风（古诺斯 vindr）", "cognates": ["windy", "windshield", "windmill"] },
+        { "role": "compound", "form": "-ow", "variants": ["auga"], "meaningZh": "眼睛（古诺斯 auga）", "cognates": ["eye", "daisy", "eyewitness"] }
+      ],
+      "chain": [
+        { "lang": "古诺斯语", "term": "vindauga", "glossZh": "风之眼（vindr + auga）" },
+        { "lang": "中古英语", "term": "windoge", "glossZh": "墙上通风采光口" },
+        { "lang": "现代英语", "term": "window", "glossZh": "窗户" }
+      ],
+      "memoryHook": "北欧维京人称墙上通风采光的洞为「风之眼（vindr 风 + auga 眼）」，中古英语演变为 window。"
+    },
+    "candidate": {
+      "etymologyType": "single_root",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "root", "form": "cand-", "meaningZh": "洁白、发光（拉丁 candidus）", "rootId": "cand" },
+        { "role": "suffix", "form": "-ate", "meaningZh": "名词后缀，表人" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "candidus", "glossZh": "洁白的、光亮的" },
+        { "lang": "拉丁语", "term": "candidātus", "glossZh": "穿白袍的竞选者" },
+        { "lang": "现代英语", "term": "candidate", "glossZh": "候选人、考生" }
+      ],
+      "memoryHook": "古罗马公职竞选者必须身穿洁白长袍（candidus）以示清白坦荡，因此得名 candidate。"
+    },
+    "companion": {
+      "etymologyType": "affixed",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "prefix", "form": "com-", "meaningZh": "共同、一起" },
+        { "role": "root", "form": "pan-", "meaningZh": "面包（拉丁 pānis）", "cognates": ["company", "accompany", "pantry"] },
+        { "role": "suffix", "form": "-ion", "meaningZh": "名词后缀，表人" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "com- + pānis", "glossZh": "一起吃面包" },
+        { "lang": "古法语", "term": "compaignon", "glossZh": "同伴" },
+        { "lang": "现代英语", "term": "companion", "glossZh": "伙伴、同伴" }
+      ],
+      "memoryHook": "字面即「一起分食面包的人（com- 共同 + pānis 面包）」，同源词 company 最初也指一起吃饭的伙伴。"
+    },
+    "budget": {
+      "etymologyType": "single_root",
+      "originLang": "古法语借词",
+      "morphemes": [
+        { "role": "stem", "form": "budget", "variants": ["bougette"], "meaningZh": "小皮袋（古法语 bougette）", "cognates": ["budgetary", "bulge"] }
+      ],
+      "chain": [
+        { "lang": "高卢-拉丁语", "term": "bulga", "glossZh": "皮囊、袋子" },
+        { "lang": "古法语", "term": "bougette", "glossZh": "小皮包" },
+        { "lang": "18世纪英语", "term": "budget", "glossZh": "财政大臣皮包里的收支案 → 预算" }
+      ],
+      "memoryHook": "原指英国财政大臣向议会提交财政计划时打开的「小皮包（bougette）」，后指代包里的年度预算。"
+    },
+    "quarantine": {
+      "etymologyType": "single_root",
+      "originLang": "意大利语典故",
+      "morphemes": [
+        { "role": "root", "form": "quarant-", "variants": ["quadr-"], "meaningZh": "四十（意大利语 quaranta）", "cognates": ["quarter", "square", "quadruple"] },
+        { "role": "suffix", "form": "-ine", "meaningZh": "名词后缀" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "quadrāgintā", "glossZh": "四十" },
+        { "lang": "威尼斯方言", "term": "quarantena", "glossZh": "停泊四十天" },
+        { "lang": "现代英语", "term": "quarantine", "glossZh": "隔离检疫" }
+      ],
+      "memoryHook": "黑死病时期，威尼斯港规定外来船只必须先在港外停泊 40 天（quaranta）确认无疫才可登岸。"
+    },
+    "trivial": {
+      "etymologyType": "affixed",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "prefix", "form": "tri-", "meaningZh": "三" },
+        { "role": "root", "form": "vi-", "variants": ["via"], "meaningZh": "道路（拉丁 via）", "rootId": "via" },
+        { "role": "suffix", "form": "-al", "meaningZh": "形容词后缀" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "trivium", "glossZh": "三岔路口" },
+        { "lang": "拉丁语", "term": "triviālis", "glossZh": "街头巷尾常见的" },
+        { "lang": "现代英语", "term": "trivial", "glossZh": "琐碎的、微不足道的" }
+      ],
+      "memoryHook": "字面是「三岔路口（tri- 三 + via 路）」——街头巷尾人人都在聊的家长里短，引申为琐碎、不重要。"
+    },
+    "muscle": {
+      "etymologyType": "single_root",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "root", "form": "mus-", "meaningZh": "老鼠（拉丁 mūs）", "cognates": ["mouse", "muscular"] },
+        { "role": "suffix", "form": "-cle", "meaningZh": "指小后缀（小的）" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "mūs", "glossZh": "老鼠" },
+        { "lang": "拉丁语", "term": "mūsculus", "glossZh": "小老鼠 → 肌肉" },
+        { "lang": "现代英语", "term": "muscle", "glossZh": "肌肉、力量" }
+      ],
+      "memoryHook": "古罗马人觉得弯曲手臂时皮下隆起鼓动的肱二头肌很像一只「小老鼠（mūsculus）」在爬行。"
+    },
+    "mortgage": {
+      "etymologyType": "compound",
+      "originLang": "古法语复合词",
+      "morphemes": [
+        { "role": "root", "form": "mort-", "meaningZh": "死亡（拉丁 mors）", "rootId": "mort" },
+        { "role": "compound", "form": "gage", "meaningZh": "抵押、誓约（古法语 gage）", "cognates": ["engage", "wage"] }
+      ],
+      "chain": [
+        { "lang": "古法语", "term": "mort + gage", "glossZh": "死契、死押" },
+        { "lang": "现代英语", "term": "mortgage", "glossZh": "抵押贷款、按揭" }
+      ],
+      "memoryHook": "字面是「死押（mort 死 + gage 抵押）」——还清或违约时该契约即告“死亡”终止。"
+    },
+    "nostalgia": {
+      "etymologyType": "compound",
+      "originLang": "古希腊语构词",
+      "morphemes": [
+        { "role": "compound", "form": "nost-", "meaningZh": "归家（希腊 nostos）" },
+        { "role": "compound", "form": "-algia", "meaningZh": "疼痛（希腊 algos）", "cognates": ["analgesic", "neuralgia"] }
+      ],
+      "chain": [
+        { "lang": "古希腊语", "term": "nostos + algos", "glossZh": "回家 + 疼痛" },
+        { "lang": "17世纪医学拉丁语", "term": "nostalgia", "glossZh": "思乡病 → 怀旧" }
+      ],
+      "memoryHook": "原是 17 世纪医生造的医学词：「想家想得痛（nostos 归家 + algos 痛）」，后泛指怀旧之情。"
+    },
+    "ambition": {
+      "etymologyType": "affixed",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "prefix", "form": "amb-", "meaningZh": "四处、周围" },
+        { "role": "root", "form": "it-", "meaningZh": "走（拉丁 īre）", "cognates": ["exit", "transit", "initial", "circuit"] },
+        { "role": "suffix", "form": "-ion", "meaningZh": "名词后缀" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "ambīre", "glossZh": "四处走动（拉票）" },
+        { "lang": "拉丁语", "term": "ambitiō", "glossZh": "竞选拉票 → 进取心" },
+        { "lang": "现代英语", "term": "ambition", "glossZh": "雄心、抱负" }
+      ],
+      "memoryHook": "古罗马政客为了竞选「四处走动拉票（amb- 周围 + it- 走）」，引申为强烈的抱负与野心。"
+    },
+    "calculate": {
+      "etymologyType": "single_root",
+      "originLang": "拉丁语典故",
+      "morphemes": [
+        { "role": "root", "form": "calcul-", "meaningZh": "小石子（拉丁 calculus）", "cognates": ["calculus", "calculator", "calcium", "chalk"] },
+        { "role": "suffix", "form": "-ate", "meaningZh": "动词后缀，表做……" }
+      ],
+      "chain": [
+        { "lang": "拉丁语", "term": "calx / calculus", "glossZh": "石灰石 / 计数小石子" },
+        { "lang": "拉丁语", "term": "calculāre", "glossZh": "用小石子计数" },
+        { "lang": "现代英语", "term": "calculate", "glossZh": "计算、估算" }
+      ],
+      "memoryHook": "古罗马人用算盘上的「小石子（calculus）」加减计数，微积分 calculus 也源于此。"
+    },
+    "daisy": {
+      "etymologyType": "compound",
+      "originLang": "古英语复合词",
+      "morphemes": [
+        { "role": "compound", "form": "dais-", "variants": ["day's"], "meaningZh": "白昼的（古英语 dæges）", "cognates": ["day", "daily"] },
+        { "role": "compound", "form": "-y", "variants": ["eye"], "meaningZh": "眼睛（古英语 ēage）", "cognates": ["eye", "window"] }
+      ],
+      "chain": [
+        { "lang": "古英语", "term": "dæges ēage", "glossZh": "白昼之眼" },
+        { "lang": "现代英语", "term": "daisy", "glossZh": "雏菊" }
+      ],
+      "memoryHook": "雏菊在清晨太阳升起时舒展花瓣、夜晚闭合，古英语诗意地称它为「白昼之眼（day's eye）」。"
+    },
+    "boycott": {
+      "etymologyType": "proper_noun",
+      "originLang": "人名借词",
+      "morphemes": [
+        { "role": "stem", "form": "boycott", "meaningZh": "源自 19 世纪爱尔兰土地管家 Charles Boycott" }
+      ],
+      "chain": [
+        { "lang": "1880年爱尔兰", "term": "Charles Boycott", "glossZh": "遭佃农集体孤立的庄园管家" },
+        { "lang": "现代英语", "term": "boycott", "glossZh": "联合抵制" }
+      ],
+      "memoryHook": "源自 1880 年爱尔兰拒绝减租的管家 Boycott，当地人集体不与他往来、不替他干活，遂成「抵制」代名词。"
+    },
+    "robot": {
+      "etymologyType": "single_root",
+      "originLang": "捷克语借词",
+      "morphemes": [
+        { "role": "root", "form": "robot-", "meaningZh": "苦役、强制劳动（捷克语 robota）", "cognates": ["robotic", "robotics"] }
+      ],
+      "chain": [
+        { "lang": "捷克语", "term": "robota", "glossZh": "农奴劳役" },
+        { "lang": "1920年科幻剧", "term": "R.U.R. (robot)", "glossZh": "人造劳工 → 机器人" }
+      ],
+      "memoryHook": "由捷克作家恰佩克在 1920 年戏剧中创造，取自斯拉夫语 robota（苦役），原指替人类做苦工的人造人。"
+    }
+  },
+  "roots": [
+    { "id": "vis", "forms": ["vis", "vid", "view"], "lang": "拉丁语", "etymon": "vidēre", "meaningZh": "看见、观察", "cognates": ["visible", "vision", "visual", "visit", "supervise", "provide", "evidence", "evident", "revise", "advise", "invisible", "television", "interview", "review"] },
+    { "id": "spect", "forms": ["spect", "spic", "spec"], "lang": "拉丁语", "etymon": "specere", "meaningZh": "看、审视", "cognates": ["inspect", "respect", "expect", "aspect", "prospect", "perspective", "suspect", "suspicious", "spectacle", "spectator", "conspicuous", "specific", "species", "specimen", "despise"] },
+    { "id": "dict", "forms": ["dict", "dic"], "lang": "拉丁语", "etymon": "dīcere", "meaningZh": "说、宣告", "cognates": ["predict", "dictionary", "dictate", "contradict", "verdict", "indicate", "dedicate", "addict", "benediction", "jurisdiction"] },
+    { "id": "duc", "forms": ["duc", "duct"], "lang": "拉丁语", "etymon": "dūcere", "meaningZh": "引导、带来", "cognates": ["produce", "reduce", "introduce", "educate", "conduct", "deduce", "induce", "seduce", "productive", "conductor", "aqueduct"] },
+    { "id": "fer", "forms": ["fer"], "lang": "拉丁语", "etymon": "ferre", "meaningZh": "携带、带来、承受", "cognates": ["transfer", "refer", "prefer", "differ", "offer", "suffer", "confer", "infer", "defer", "fertile", "circumference", "reference"] },
+    { "id": "port", "forms": ["port"], "lang": "拉丁语", "etymon": "portāre", "meaningZh": "搬运、携带", "cognates": ["transport", "import", "export", "support", "report", "portable", "portfolio", "deport", "important", "opportunity"] },
+    { "id": "tract", "forms": ["tract"], "lang": "拉丁语", "etymon": "trahere", "meaningZh": "拉、拽、吸引", "cognates": ["attract", "contract", "extract", "abstract", "distract", "subtract", "retract", "tractor", "traction", "intractable"] },
+    { "id": "ject", "forms": ["ject"], "lang": "拉丁语", "etymon": "iacere", "meaningZh": "投掷、抛出", "cognates": ["project", "reject", "inject", "object", "subject", "eject", "deject", "conjecture", "trajectory", "adjective"] },
+    { "id": "struct", "forms": ["struct", "stru"], "lang": "拉丁语", "etymon": "struere", "meaningZh": "建造、堆叠", "cognates": ["structure", "construct", "destruct", "instruct", "obstruct", "infrastructure", "reconstruct", "instrument", "destroy"] },
+    { "id": "ced", "forms": ["ced", "ceed", "cess"], "lang": "拉丁语", "etymon": "cēdere", "meaningZh": "走、让步", "cognates": ["proceed", "succeed", "exceed", "precede", "recede", "concede", "access", "process", "excess", "necessary", "ancestor", "succession"] },
+    { "id": "cap", "forms": ["cept", "ceive", "cip", "capt", "cap"], "lang": "拉丁语", "etymon": "capere", "meaningZh": "抓、拿、容纳", "cognates": ["accept", "concept", "except", "intercept", "receive", "perceive", "deceive", "conceive", "participate", "anticipate", "capture", "capable", "capacity", "principle"] },
+    { "id": "mit", "forms": ["mit", "miss"], "lang": "拉丁语", "etymon": "mittere", "meaningZh": "发送、放出", "cognates": ["submit", "admit", "permit", "commit", "transmit", "omit", "emit", "dismiss", "mission", "commission", "permission", "compromise", "promise"] },
+    { "id": "fac", "forms": ["fact", "fect", "fic", "fac"], "lang": "拉丁语", "etymon": "facere", "meaningZh": "做、制造", "cognates": ["factory", "manufacture", "affect", "effect", "defect", "infect", "perfect", "efficient", "sufficient", "artificial", "beneficial", "facility", "facilitate", "fiction"] },
+    { "id": "scrib", "forms": ["scrib", "script"], "lang": "拉丁语", "etymon": "scrībere", "meaningZh": "书写、刻画", "cognates": ["describe", "subscribe", "prescribe", "inscribe", "transcribe", "script", "manuscript", "transcript", "postscript", "description"] },
+    { "id": "vert", "forms": ["vert", "vers"], "lang": "拉丁语", "etymon": "vertere", "meaningZh": "旋转、转向", "cognates": ["convert", "divert", "invert", "revert", "advertise", "reverse", "diverse", "universe", "controversy", "conversation", "version", "versus", "adverse", "versatile"] },
+    { "id": "pend", "forms": ["pend", "pens"], "lang": "拉丁语", "etymon": "pendere", "meaningZh": "悬挂、称重、花费", "cognates": ["depend", "independent", "suspend", "expend", "spend", "pending", "appendix", "compensate", "dispense", "expense", "expensive", "pension", "indispensable"] },
+    { "id": "grad", "forms": ["grad", "gress"], "lang": "拉丁语", "etymon": "gradī", "meaningZh": "步、走、级", "cognates": ["grade", "gradual", "graduate", "degrade", "upgrade", "progress", "congress", "aggressive", "regress", "digress", "ingredient"] },
+    { "id": "pos", "forms": ["pos", "pon"], "lang": "拉丁语", "etymon": "pōnere", "meaningZh": "放置、摆设", "cognates": ["position", "compose", "expose", "impose", "oppose", "propose", "suppose", "dispose", "deposit", "postpone", "component", "opponent", "positive"] },
+    { "id": "ven", "forms": ["ven", "vent"], "lang": "拉丁语", "etymon": "venīre", "meaningZh": "来、到达", "cognates": ["event", "invent", "prevent", "adventure", "convention", "convenient", "intervene", "revenue", "avenue", "souvenir", "venture"] },
+    { "id": "ten", "forms": ["tain", "ten", "tin"], "lang": "拉丁语", "etymon": "tenēre", "meaningZh": "握住、保持", "cognates": ["contain", "maintain", "obtain", "retain", "sustain", "attain", "entertain", "detain", "content", "tenant", "tenacious", "continue", "continent", "abstinence"] },
+    { "id": "tend", "forms": ["tend", "tens", "tent"], "lang": "拉丁语", "etymon": "tendere", "meaningZh": "伸展、趋向", "cognates": ["extend", "intend", "attend", "pretend", "contend", "tendency", "tension", "intense", "extensive", "attention", "intention", "patent"] },
+    { "id": "sta", "forms": ["stat", "sist", "stant", "stitut"], "lang": "拉丁语", "etymon": "stāre", "meaningZh": "站立、稳定", "cognates": ["state", "status", "station", "statue", "static", "stable", "assist", "consist", "exist", "insist", "persist", "resist", "constant", "instant", "distant", "substance", "constitute", "institute", "substitute"] },
+    { "id": "cred", "forms": ["cred"], "lang": "拉丁语", "etymon": "crēdere", "meaningZh": "相信、信任", "cognates": ["credit", "credible", "incredible", "credential", "creed", "discredit", "accredit"] },
+    { "id": "cur", "forms": ["curr", "curs", "cour"], "lang": "拉丁语", "etymon": "currere", "meaningZh": "跑、流动", "cognates": ["current", "currency", "occur", "recur", "concur", "incur", "excursion", "precursor", "course", "corridor", "curriculum"] },
+    { "id": "flu", "forms": ["flu", "flux"], "lang": "拉丁语", "etymon": "fluere", "meaningZh": "流动", "cognates": ["fluent", "fluid", "influence", "affluent", "superfluous", "fluctuate", "influx", "confluence"] },
+    { "id": "gen", "forms": ["gen"], "lang": "希腊/拉丁语", "etymon": "gignere / genos", "meaningZh": "产生、出生、种类", "cognates": ["gene", "genetic", "generate", "generation", "general", "generous", "genius", "genuine", "gender", "indigenous", "homogeneous", "oxygen", "hydrogen"] },
+    { "id": "rupt", "forms": ["rupt"], "lang": "拉丁语", "etymon": "rumpere", "meaningZh": "断裂、爆发", "cognates": ["interrupt", "corrupt", "bankrupt", "erupt", "disrupt", "abrupt", "rupture"] },
+    { "id": "press", "forms": ["press"], "lang": "拉丁语", "etymon": "premere", "meaningZh": "按压、挤压", "cognates": ["express", "impress", "depress", "compress", "suppress", "oppress", "pressure", "repress"] },
+    { "id": "pel", "forms": ["pel", "puls"], "lang": "拉丁语", "etymon": "pellere", "meaningZh": "推、驱赶", "cognates": ["compel", "expel", "impel", "propel", "repel", "dispel", "impulse", "compulsory", "pulse", "repulsive"] },
+    { "id": "plic", "forms": ["plic", "plex", "ply"], "lang": "拉丁语", "etymon": "plicāre", "meaningZh": "折叠、交织", "cognates": ["complicate", "implicate", "explicit", "implicit", "duplicate", "replicate", "complex", "perplex", "apply", "imply", "reply", "multiply", "comply"] },
+    { "id": "sens", "forms": ["sens", "sent"], "lang": "拉丁语", "etymon": "sentīre", "meaningZh": "感觉、判断", "cognates": ["sense", "sensitive", "sensible", "sensation", "consensus", "nonsense", "sentiment", "consent", "dissent", "resent"] },
+    { "id": "seq", "forms": ["seq", "secut", "sue"], "lang": "拉丁语", "etymon": "sequī", "meaningZh": "跟随、继续", "cognates": ["sequence", "consequence", "subsequent", "execute", "persecute", "prosecute", "consecutive", "pursue", "ensue", "suit", "suite"] },
+    { "id": "serv", "forms": ["serv"], "lang": "拉丁语", "etymon": "servāre / servīre", "meaningZh": "保持、服务", "cognates": ["serve", "service", "conserve", "preserve", "reserve", "observe", "deserve", "conservative", "reservoir"] },
+    { "id": "solv", "forms": ["solv", "solut"], "lang": "拉丁语", "etymon": "solvere", "meaningZh": "松开、解开", "cognates": ["solve", "resolve", "dissolve", "absolve", "solution", "resolution", "absolute", "solvent", "insolvent"] },
+    { "id": "spir", "forms": ["spir"], "lang": "拉丁语", "etymon": "spīrāre", "meaningZh": "呼吸、气息", "cognates": ["spirit", "inspire", "aspire", "expire", "conspire", "perspire", "respire", "respiration"] },
+    { "id": "tact", "forms": ["tact", "tang", "tig", "tag"], "lang": "拉丁语", "etymon": "tangere", "meaningZh": "触碰、接触", "cognates": ["contact", "intact", "tact", "tactile", "tangible", "intangible", "tangent", "contagious", "contiguous"] },
+    { "id": "voc", "forms": ["voc", "vok"], "lang": "拉丁语", "etymon": "vocāre", "meaningZh": "呼喊、声音", "cognates": ["voice", "vocal", "vocabulary", "vocation", "advocate", "evoke", "invoke", "provoke", "revoke", "equivocal"] },
+    { "id": "volv", "forms": ["volv", "volut"], "lang": "拉丁语", "etymon": "volvere", "meaningZh": "滚动、旋转", "cognates": ["evolve", "involve", "revolve", "devolve", "evolution", "revolution", "volume", "convoluted"] },
+    { "id": "viv", "forms": ["viv", "vit"], "lang": "拉丁语", "etymon": "vīvere / vīta", "meaningZh": "生命、活着", "cognates": ["vivid", "survive", "revive", "vital", "vitamin", "vitality", "revitalize", "convivial"] },
+    { "id": "vict", "forms": ["vict", "vinc"], "lang": "拉丁语", "etymon": "vincere", "meaningZh": "征服、战胜", "cognates": ["victory", "victim", "convict", "evict", "convince", "invincible", "province"] },
+    { "id": "val", "forms": ["val", "vail"], "lang": "拉丁语", "etymon": "valēre", "meaningZh": "强壮、有价值", "cognates": ["value", "valid", "invalid", "evaluate", "equivalent", "prevalent", "prevail", "available", "valiant"] },
+    { "id": "vac", "forms": ["vac", "van", "void"], "lang": "拉丁语", "etymon": "vacāre", "meaningZh": "空、空闲", "cognates": ["vacant", "vacation", "vacuum", "evacuate", "vanish", "vain", "vanity", "avoid", "void", "devoid"] },
+    { "id": "ver", "forms": ["ver"], "lang": "拉丁语", "etymon": "vērus", "meaningZh": "真实", "cognates": ["verify", "verdict", "very", "veracity", "aver", "veritable"] },
+    { "id": "via", "forms": ["via", "vey", "voy"], "lang": "拉丁语", "etymon": "via", "meaningZh": "道路", "cognates": ["via", "obvious", "previous", "deviate", "trivial", "viaduct", "convey", "voyage", "convoy"] },
+    { "id": "sal_leap", "forms": ["sal", "sil", "sult"], "lang": "拉丁语", "etymon": "salīre", "meaningZh": "跳跃、弹起", "cognates": ["resilience", "resilient", "salient", "result", "assault", "insult", "exult", "somersault"] },
+    { "id": "sal_salt", "forms": ["sal"], "lang": "拉丁语", "etymon": "sāl", "meaningZh": "盐", "cognates": ["salary", "salad", "sauce", "sausage", "saline", "salty"] },
+    { "id": "cand", "forms": ["cand"], "lang": "拉丁语", "etymon": "candēre", "meaningZh": "洁白、发光", "cognates": ["candidate", "candid", "candle", "incandescent", "candor"] },
+    { "id": "mort", "forms": ["mort"], "lang": "拉丁语", "etymon": "mors", "meaningZh": "死亡", "cognates": ["mortal", "immortal", "mortality", "mortgage", "mortify", "postmortem"] },
+    { "id": "fin", "forms": ["fin"], "lang": "拉丁语", "etymon": "fīnis", "meaningZh": "边界、结束", "cognates": ["final", "finish", "define", "definite", "infinite", "confine", "refine", "finance", "affinity"] },
+    { "id": "leg", "forms": ["leg", "lect", "lig"], "lang": "拉丁语", "etymon": "legere", "meaningZh": "挑选、阅读、法律", "cognates": ["legal", "legislation", "legitimate", "privilege", "collect", "elect", "select", "neglect", "lecture", "intellect", "intelligent", "eligible", "diligent"] },
+    { "id": "loc", "forms": ["loc"], "lang": "拉丁语", "etymon": "locus", "meaningZh": "地点、位置", "cognates": ["local", "locate", "location", "allocate", "dislocate", "relocate", "locomotive"] },
+    { "id": "luc", "forms": ["luc", "lum", "lustr"], "lang": "拉丁语", "etymon": "lūx / lūmen", "meaningZh": "光、明亮", "cognates": ["lucid", "translucent", "elucidate", "illuminate", "luminous", "illustrate", "luster"] },
+    { "id": "man", "forms": ["man", "manu"], "lang": "拉丁语", "etymon": "manus", "meaningZh": "手", "cognates": ["manual", "manufacture", "manuscript", "manipulate", "manage", "maintain", "emancipate", "manifest"] },
+    { "id": "mem", "forms": ["mem", "memor"], "lang": "拉丁语", "etymon": "memor", "meaningZh": "记忆", "cognates": ["memory", "memorial", "memorize", "memoir", "commemorate", "remember"] },
+    { "id": "mob", "forms": ["mob", "mot", "mov"], "lang": "拉丁语", "etymon": "movēre", "meaningZh": "移动、推动", "cognates": ["mobile", "mobilize", "automobile", "motion", "motive", "motivate", "emotion", "promote", "remote", "demote", "move", "remove"] },
+    { "id": "mut", "forms": ["mut"], "lang": "拉丁语", "etymon": "mūtāre", "meaningZh": "改变、交换", "cognates": ["mutate", "mutation", "mutual", "commute", "immutable", "permute"] },
+    { "id": "nat", "forms": ["nat", "nasc"], "lang": "拉丁语", "etymon": "nāscī", "meaningZh": "出生、天然", "cognates": ["nature", "native", "nation", "innate", "renaissance", "nascent", "prenatal", "cognate"] },
+    { "id": "nov", "forms": ["nov"], "lang": "拉丁语", "etymon": "novus", "meaningZh": "新", "cognates": ["novel", "novelty", "novice", "innovate", "innovation", "renovate", "supernova"] },
+    { "id": "path", "forms": ["path"], "lang": "古希腊语", "etymon": "pathos", "meaningZh": "感受、痛苦、疾病", "cognates": ["empathy", "sympathy", "apathy", "pathetic", "pathology", "telepathy", "antipathy"] },
+    { "id": "phil", "forms": ["phil"], "lang": "古希腊语", "etymon": "philos", "meaningZh": "爱、喜好", "cognates": ["philosophy", "philanthropy", "bibliophile", "anglophile", "philharmonic"] },
+    { "id": "phon", "forms": ["phon"], "lang": "古希腊语", "etymon": "phōnē", "meaningZh": "声音", "cognates": ["phone", "telephone", "symphony", "microphone", "phonetic", "cacophony", "euphony"] },
+    { "id": "bio", "forms": ["bio"], "lang": "古希腊语", "etymon": "bios", "meaningZh": "生命", "cognates": ["biology", "biography", "antibiotic", "symbiosis", "biodegradable", "biopsy"] },
+    { "id": "chron", "forms": ["chron"], "lang": "古希腊语", "etymon": "khronos", "meaningZh": "时间", "cognates": ["chronic", "chronicle", "chronology", "synchronize", "anachronism"] },
+    { "id": "geo", "forms": ["geo"], "lang": "古希腊语", "etymon": "gē", "meaningZh": "地球、土地", "cognates": ["geography", "geology", "geometry", "geopolitical", "geothermal"] },
+    { "id": "graph", "forms": ["graph", "gram"], "lang": "古希腊语", "etymon": "graphein", "meaningZh": "写、画、记录", "cognates": ["graph", "graphic", "biography", "autograph", "photograph", "telegraph", "paragraph", "grammar", "diagram", "program", "telegram"] },
+    { "id": "log", "forms": ["log", "loqu", "locut"], "lang": "希腊/拉丁语", "etymon": "logos / loquī", "meaningZh": "言说、理性、学科", "cognates": ["logic", "dialogue", "monologue", "prologue", "epilogue", "apology", "analogy", "catalog", "eloquent", "colloquial", "soliloquy"] },
+    { "id": "astr", "forms": ["astr", "aster"], "lang": "古希腊语", "etymon": "astēr", "meaningZh": "星辰", "cognates": ["disaster", "disastrous", "astronomy", "astronaut", "asterisk", "asteroid", "astrology"] },
+    { "id": "psych", "forms": ["psych"], "lang": "古希腊语", "etymon": "psūkhē", "meaningZh": "心灵、精神", "cognates": ["psychology", "psychiatrist", "psychic", "psychoanalysis", "psychosomatic"] },
+    { "id": "therm", "forms": ["therm"], "lang": "古希腊语", "etymon": "thermos", "meaningZh": "热、温度", "cognates": ["thermal", "thermometer", "thermostat", "hypothermia", "geothermal", "thermodynamics"] },
+    { "id": "hydr", "forms": ["hydr"], "lang": "古希腊语", "etymon": "hudōr", "meaningZh": "水", "cognates": ["hydrate", "dehydrate", "hydrogen", "hydraulic", "hydroelectric", "hydrant"] },
+    { "id": "bene", "forms": ["bene", "bon"], "lang": "拉丁语", "etymon": "bene / bonus", "meaningZh": "好、善", "cognates": ["benefit", "beneficial", "benevolent", "benefactor", "benign", "bonus", "bonanza"] },
+    { "id": "mal", "forms": ["mal"], "lang": "拉丁语", "etymon": "malus", "meaningZh": "坏、恶", "cognates": ["malice", "malicious", "malignant", "malfunction", "malnutrition", "dismal", "malpractice"] },
+    { "id": "rect", "forms": ["rect", "reg"], "lang": "拉丁语", "etymon": "regere", "meaningZh": "直、引导、统治", "cognates": ["direct", "correct", "erect", "rectangle", "rectify", "regular", "regulate", "regime", "region", "reign", "royal"] },
+    { "id": "sci", "forms": ["sci"], "lang": "拉丁语", "etymon": "scīre", "meaningZh": "知道、认知", "cognates": ["science", "scientific", "conscious", "subconscious", "conscience", "omniscient", "prescient"] },
+    { "id": "sect", "forms": ["sect", "seg"], "lang": "拉丁语", "etymon": "secāre", "meaningZh": "切割", "cognates": ["section", "sector", "intersect", "dissect", "bisect", "insect", "segment"] },
+    { "id": "sed", "forms": ["sed", "sid", "sess"], "lang": "拉丁语", "etymon": "sedēre", "meaningZh": "坐、安放", "cognates": ["sedentary", "sediment", "preside", "president", "reside", "resident", "subside", "subsidy", "session", "assess", "obsess", "possess"] },
+    { "id": "sign", "forms": ["sign"], "lang": "拉丁语", "etymon": "signum", "meaningZh": "记号、标记", "cognates": ["sign", "signal", "signature", "significant", "assign", "design", "designate", "resign", "insignia"] },
+    { "id": "string", "forms": ["string", "strict", "strain"], "lang": "拉丁语", "etymon": "stringere", "meaningZh": "拉紧、束缚", "cognates": ["strict", "restrict", "district", "constrict", "stringent", "strain", "constrain", "restrain", "prestige"] },
+    { "id": "temp", "forms": ["temp", "tempor"], "lang": "拉丁语", "etymon": "tempus", "meaningZh": "时间", "cognates": ["temporary", "contemporary", "tempo", "temporal", "extemporaneous", "temper"] },
+    { "id": "terr", "forms": ["terr"], "lang": "拉丁语", "etymon": "terra", "meaningZh": "土地、大地", "cognates": ["territory", "terrain", "terrestrial", "extraterrestrial", "subterranean", "mediterranean", "terrace"] },
+    { "id": "tort", "forms": ["tort"], "lang": "拉丁语", "etymon": "torquēre", "meaningZh": "扭曲、拧转", "cognates": ["distort", "extort", "retort", "torture", "contort", "tortuous", "torque"] },
+    { "id": "trib", "forms": ["trib"], "lang": "拉丁语", "etymon": "tribuere", "meaningZh": "给予、分配", "cognates": ["contribute", "distribute", "attribute", "tribute", "retribution", "tribune"] },
+    { "id": "urb", "forms": ["urb"], "lang": "拉丁语", "etymon": "urbs", "meaningZh": "城市", "cognates": ["urban", "suburb", "suburban", "urbanize", "urbane", "exurban"] },
+    { "id": "ped", "forms": ["ped", "pod"], "lang": "拉丁/希腊语", "etymon": "pēs / pous", "meaningZh": "脚、步", "cognates": ["pedal", "pedestrian", "expedition", "impede", "centipede", "podium", "tripod", "antipodes"] },
+    { "id": "rupt_act", "forms": ["act", "ag"], "lang": "拉丁语", "etymon": "agere", "meaningZh": "做、驱动", "cognates": ["act", "active", "react", "interact", "transact", "exact", "agent", "agency", "agenda", "agile", "agitate", "navigate"] },
+    { "id": "aud", "forms": ["aud", "audit"], "lang": "拉丁语", "etymon": "audīre", "meaningZh": "听", "cognates": ["audio", "audible", "audience", "audition", "auditorium", "audit", "obey"] },
+    { "id": "corp", "forms": ["corp", "corpor"], "lang": "拉丁语", "etymon": "corpus", "meaningZh": "身体、团体", "cognates": ["corps", "corpse", "corporate", "corporation", "incorporate", "corporeal"] },
+    { "id": "dem", "forms": ["dem", "demo"], "lang": "古希腊语", "etymon": "dēmos", "meaningZh": "人民、大众", "cognates": ["democracy", "democratic", "demographics", "epidemic", "pandemic", "endemic", "demagogue"] },
+    { "id": "equ", "forms": ["equ", "equi"], "lang": "拉丁语", "etymon": "aequus", "meaningZh": "平等、均等", "cognates": ["equal", "equation", "equator", "adequate", "equivalent", "equilibrium", "equity", "equivocal"] },
+    { "id": "fid", "forms": ["fid"], "lang": "拉丁语", "etymon": "fidēs", "meaningZh": "信任、忠实", "cognates": ["confident", "confidence", "confide", "confidential", "fidelity", "infidel", "defy", "perfidy"] },
+    { "id": "fort", "forms": ["fort"], "lang": "拉丁语", "etymon": "fortis", "meaningZh": "强壮、坚固", "cognates": ["fort", "fortress", "fortify", "effort", "comfort", "reinforce", "fortitude"] },
+    { "id": "grav", "forms": ["grav", "griev"], "lang": "拉丁语", "etymon": "gravis", "meaningZh": "重、严肃", "cognates": ["gravity", "grave", "aggravate", "gravitate", "grief", "grieve", "grievous"] },
+    { "id": "jur", "forms": ["jur", "jus", "jud"], "lang": "拉丁语", "etymon": "iūs", "meaningZh": "法律、公正", "cognates": ["jury", "jurisdiction", "injure", "perjury", "just", "justice", "justify", "adjust", "judge", "prejudice", "judicial"] },
+    { "id": "liber", "forms": ["liber", "liver"], "lang": "拉丁语", "etymon": "līber", "meaningZh": "自由", "cognates": ["liberty", "liberal", "liberate", "deliberate", "deliver"] },
+    { "id": "magn", "forms": ["magn", "maj", "max"], "lang": "拉丁语", "etymon": "magnus", "meaningZh": "大、宏伟", "cognates": ["magnify", "magnitude", "magnificent", "magnate", "major", "majority", "majesty", "maximum", "maximize"] },
+    { "id": "min", "forms": ["min"], "lang": "拉丁语", "etymon": "minor / minuere", "meaningZh": "小、减少", "cognates": ["minor", "minority", "minus", "minute", "minimum", "minimize", "diminish", "miniature", "minister", "administer"] },
+    { "id": "norm", "forms": ["norm"], "lang": "拉丁语", "etymon": "norma", "meaningZh": "规范、标准", "cognates": ["norm", "normal", "abnormal", "enormous", "normalize"] },
+    { "id": "pac", "forms": ["pac", "peac"], "lang": "拉丁语", "etymon": "pāx", "meaningZh": "和平、平息", "cognates": ["pacific", "pacify", "pact", "peace", "appease"] },
+    { "id": "patr", "forms": ["patr", "pater"], "lang": "拉丁/希腊语", "etymon": "pater", "meaningZh": "父、祖国", "cognates": ["patriot", "patriotic", "patron", "patronize", "paternal", "patriarch", "expatriate", "compatible"] },
+    { "id": "pop", "forms": ["pop", "publ"], "lang": "拉丁语", "etymon": "populus", "meaningZh": "人民、大众", "cognates": ["popular", "population", "populous", "populate", "public", "publish", "republic", "publicity"] },
+    { "id": "pot", "forms": ["pot", "poss"], "lang": "拉丁语", "etymon": "posse / potēns", "meaningZh": "能力、力量", "cognates": ["potent", "potential", "impotent", "omnipotent", "possible", "impossible", "possess"] },
+    { "id": "prim", "forms": ["prim", "prin"], "lang": "拉丁语", "etymon": "prīmus", "meaningZh": "第一、最初", "cognates": ["prime", "primary", "primitive", "premier", "principle", "principal", "prince"] },
+    { "id": "prob", "forms": ["prob", "prov"], "lang": "拉丁语", "etymon": "probāre", "meaningZh": "测试、证明", "cognates": ["probe", "probable", "probability", "probation", "approve", "disapprove", "prove", "improve", "reprove"] },
+    { "id": "quer", "forms": ["quer", "quir", "ques", "quis"], "lang": "拉丁语", "etymon": "quaerere", "meaningZh": "询问、寻求", "cognates": ["query", "acquire", "inquire", "require", "question", "quest", "request", "conquer", "exquisite", "prerequisite"] },
+    { "id": "sim", "forms": ["sim", "simul", "sembl"], "lang": "拉丁语", "etymon": "similis", "meaningZh": "相似、同一", "cognates": ["similar", "similitude", "simulate", "simultaneous", "assimilate", "resemble", "assemble", "semblance"] },
+    { "id": "sol", "forms": ["sol"], "lang": "拉丁语", "etymon": "sōlus", "meaningZh": "单独、唯一", "cognates": ["sole", "solo", "solitary", "solitude", "isolate", "desolate", "console"] },
+    { "id": "son", "forms": ["son"], "lang": "拉丁语", "etymon": "sonus", "meaningZh": "声音", "cognates": ["sonic", "supersonic", "resonate", "resonance", "consonant", "dissonant", "unison", "sonata"] },
+    { "id": "spond", "forms": ["spond", "spons"], "lang": "拉丁语", "etymon": "spondēre", "meaningZh": "承诺、回应", "cognates": ["respond", "response", "responsible", "responsibility", "correspond", "sponsor", "spontaneous", "despondent"] },
+    { "id": "sum", "forms": ["sum", "sumpt"], "lang": "拉丁语", "etymon": "sūmere", "meaningZh": "取用、承担", "cognates": ["assume", "consume", "presume", "resume", "assumption", "consumption", "presumptuous"] },
+    { "id": "termin", "forms": ["termin", "term"], "lang": "拉丁语", "etymon": "terminus", "meaningZh": "界限、终点", "cognates": ["term", "terminal", "terminate", "determine", "exterminate", "interminable"] },
+    { "id": "test", "forms": ["test"], "lang": "拉丁语", "etymon": "testis", "meaningZh": "见证、证明", "cognates": ["test", "testify", "testimony", "attest", "contest", "detest", "protest", "testament"] },
+    { "id": "text", "forms": ["text"], "lang": "拉丁语", "etymon": "texere", "meaningZh": "编织", "cognates": ["text", "textile", "texture", "context", "pretext", "subtext"] },
+    { "id": "turb", "forms": ["turb"], "lang": "拉丁语", "etymon": "turbāre", "meaningZh": "搅动、混乱", "cognates": ["disturb", "perturb", "turbulent", "turbulence", "turbine", "imperturbable"] },
+    { "id": "uni", "forms": ["uni", "un"], "lang": "拉丁语", "etymon": "ūnus", "meaningZh": "一、统一", "cognates": ["unit", "unite", "unity", "union", "unique", "uniform", "universe", "unanimous", "unify"] },
+    { "id": "var", "forms": ["var", "vari"], "lang": "拉丁语", "etymon": "varius", "meaningZh": "变化、多样", "cognates": ["vary", "various", "variety", "variable", "variant", "variation", "invariable"] },
+    { "id": "vor", "forms": ["vor"], "lang": "拉丁语", "etymon": "vorāre", "meaningZh": "吞食", "cognates": ["devour", "voracious", "carnivore", "herbivore", "omnivore"] },
+    { "id": "ann", "forms": ["ann", "enn"], "lang": "拉丁语", "etymon": "annus", "meaningZh": "年", "cognates": ["annual", "anniversary", "perennial", "millennium", "biennial", "annuity"] },
+    { "id": "arch", "forms": ["arch"], "lang": "古希腊语", "etymon": "arkhē", "meaningZh": "统治、首要、古老", "cognates": ["monarch", "anarchy", "hierarchy", "architect", "archive", "archaeology", "patriarch"] },
+    { "id": "capit", "forms": ["capit", "capt", "chief"], "lang": "拉丁语", "etymon": "caput", "meaningZh": "头、首要", "cognates": ["capital", "captain", "chapter", "decapitate", "recapitulate", "chief", "achieve"] },
+    { "id": "cid", "forms": ["cid", "cis"], "lang": "拉丁语", "etymon": "caedere / cadere", "meaningZh": "切割、落下、发生", "cognates": ["decide", "decision", "precise", "concise", "incision", "suicide", "incident", "accident", "coincide"] },
+    { "id": "claim", "forms": ["claim", "clam"], "lang": "拉丁语", "etymon": "clāmāre", "meaningZh": "呼喊、宣称", "cognates": ["claim", "proclaim", "exclaim", "reclaim", "acclaim", "disclaim", "clamor", "exclamation"] },
+    { "id": "clud", "forms": ["clud", "clus", "clos"], "lang": "拉丁语", "etymon": "claudere", "meaningZh": "关闭、包含", "cognates": ["conclude", "include", "exclude", "preclude", "seclude", "conclusion", "exclusive", "close", "disclose", "enclose"] },
+    { "id": "cogn", "forms": ["cogn", "gnos", "not"], "lang": "拉丁/希腊语", "etymon": "cognōscere / gnōsis", "meaningZh": "认识、知晓", "cognates": ["recognize", "cognition", "cognitive", "incognito", "diagnose", "prognosis", "ignore", "ignorant", "notorious"] },
+    { "id": "cord", "forms": ["cord", "cour"], "lang": "拉丁语", "etymon": "cor", "meaningZh": "心、核心", "cognates": ["cordial", "accord", "discord", "concord", "record", "courage", "encourage", "discourage", "core"] },
+    { "id": "flect", "forms": ["flect", "flex"], "lang": "拉丁语", "etymon": "flectere", "meaningZh": "弯曲、折返", "cognates": ["reflect", "reflection", "deflect", "inflect", "flexible", "flexibility", "reflex"] },
+    { "id": "frag", "forms": ["frag", "fract"], "lang": "拉丁语", "etymon": "frangere", "meaningZh": "打碎、断裂", "cognates": ["fragile", "fragment", "fraction", "fracture", "refract", "infraction", "frail"] },
+    { "id": "fus", "forms": ["fus", "found"], "lang": "拉丁语", "etymon": "fundere", "meaningZh": "倾倒、熔化、融合", "cognates": ["confuse", "refuse", "diffuse", "infuse", "transfuse", "profuse", "fusion", "refund", "confound"] },
+    { "id": "grat", "forms": ["grat", "grac"], "lang": "拉丁语", "etymon": "grātus", "meaningZh": "感激、令人愉悦", "cognates": ["grateful", "gratitude", "congratulate", "gratify", "ingrate", "grace", "gracious", "disgrace"] },
+    { "id": "hab", "forms": ["hab", "hib"], "lang": "拉丁语", "etymon": "habēre", "meaningZh": "拥有、居住、保持", "cognates": ["habit", "habitat", "inhabit", "cohabit", "rehabilitate", "exhibit", "inhibit", "prohibit"] },
+    { "id": "her", "forms": ["her", "hes"], "lang": "拉丁语", "etymon": "haerēre", "meaningZh": "粘附、坚持", "cognates": ["adhere", "cohere", "inherent", "coherent", "adhesion", "cohesion", "hesitate"] },
+    { "id": "hum", "forms": ["hum"], "lang": "拉丁语", "etymon": "humus / homō", "meaningZh": "土地、谦卑、人", "cognates": ["human", "humane", "humanity", "humble", "humiliate", "humility", "exhume"] },
+    { "id": "junct", "forms": ["junct", "join"], "lang": "拉丁语", "etymon": "iungere", "meaningZh": "连接、结合", "cognates": ["junction", "conjunction", "adjunct", "injunction", "join", "joint", "adjoin", "rejoin", "enjoin"] },
+    { "id": "lev", "forms": ["lev"], "lang": "拉丁语", "etymon": "levis / levāre", "meaningZh": "轻、举起、减轻", "cognates": ["elevate", "elevator", "alleviate", "relevant", "irrelevant", "lever", "leverage", "levy", "relieve"] },
+    { "id": "ling", "forms": ["ling", "lang"], "lang": "拉丁语", "etymon": "lingua", "meaningZh": "舌头、语言", "cognates": ["language", "linguist", "linguistic", "bilingual", "multilingual", "lingo"] },
+    { "id": "med", "forms": ["med", "medi"], "lang": "拉丁语", "etymon": "medius", "meaningZh": "中间、调解", "cognates": ["medium", "media", "mediate", "mediator", "intermediate", "immediate", "medieval", "mediocre"] },
+    { "id": "migr", "forms": ["migr"], "lang": "拉丁语", "etymon": "migrāre", "meaningZh": "迁移、移动", "cognates": ["migrate", "migration", "immigrate", "emigrate", "migrant", "migratory"] },
+    { "id": "mir", "forms": ["mir"], "lang": "拉丁语", "etymon": "mīrārī", "meaningZh": "惊奇、赞叹", "cognates": ["miracle", "miraculous", "admire", "mirage", "mirror", "marvel"] },
+    { "id": "mod", "forms": ["mod"], "lang": "拉丁语", "etymon": "modus", "meaningZh": "方式、尺度、适度", "cognates": ["mode", "model", "modern", "modify", "moderate", "modest", "accommodate", "commodity", "module"] },
+    { "id": "mon", "forms": ["mon", "monit"], "lang": "拉丁语", "etymon": "monēre", "meaningZh": "提醒、警告", "cognates": ["monitor", "monument", "admonish", "summon", "demonstrate", "monster", "premonition"] },
+    { "id": "neg", "forms": ["neg"], "lang": "拉丁语", "etymon": "negāre", "meaningZh": "否认、拒绝", "cognates": ["negative", "negate", "neglect", "negligible", "negotiate", "renegade", "deny"] },
+    { "id": "nom", "forms": ["nom", "nomin", "nym"], "lang": "拉丁/希腊语", "etymon": "nōmen / onoma", "meaningZh": "名字、名称", "cognates": ["nominate", "nominal", "denominator", "renown", "synonym", "antonym", "anonymous", "acronym", "pseudonym"] },
+    { "id": "numer", "forms": ["numer"], "lang": "拉丁语", "etymon": "numerus", "meaningZh": "数字、计数", "cognates": ["number", "numerous", "numerical", "enumerate", "innumerable", "numeral"] },
+    { "id": "oper", "forms": ["oper"], "lang": "拉丁语", "etymon": "opus / operārī", "meaningZh": "工作、运作", "cognates": ["operate", "operation", "cooperate", "operator", "opera", "operative"] },
+    { "id": "opt", "forms": ["opt"], "lang": "拉丁/希腊语", "etymon": "optāre / opsis", "meaningZh": "选择、希望、视觉", "cognates": ["option", "optional", "adopt", "optimism", "optimistic", "optimal", "optical", "optics"] },
+    { "id": "ord", "forms": ["ord", "ordin"], "lang": "拉丁语", "etymon": "ōrdō", "meaningZh": "顺序、秩序", "cognates": ["order", "ordinary", "extraordinary", "coordinate", "subordinate", "disorder", "ordinal"] },
+    { "id": "ori", "forms": ["ori", "ort"], "lang": "拉丁语", "etymon": "orīrī", "meaningZh": "升起、起源", "cognates": ["origin", "original", "originate", "orient", "orientation", "disorient", "abort"] },
+    { "id": "par", "forms": ["par", "pair"], "lang": "拉丁语", "etymon": "par / parāre", "meaningZh": "平等、准备、显现", "cognates": ["compare", "prepare", "repair", "separate", "apparent", "transparent", "parity", "disparity", "apparatus"] },
+    { "id": "pass", "forms": ["pass", "pat", "pati"], "lang": "拉丁语", "etymon": "patī", "meaningZh": "承受、感受、忍耐", "cognates": ["passion", "passive", "compassion", "patient", "patience", "impatient", "compatible"] },
+    { "id": "pet", "forms": ["pet", "peat"], "lang": "拉丁语", "etymon": "petere", "meaningZh": "追求、冲向、请求", "cognates": ["compete", "competent", "competition", "petition", "appetite", "repeat", "impetus", "perpetual"] },
+    { "id": "ple", "forms": ["ple", "plen", "plet"], "lang": "拉丁语", "etymon": "plēre / plēnus", "meaningZh": "装满、完整", "cognates": ["complete", "deplete", "complement", "supplement", "implement", "plenty", "plentiful", "accomplish", "supply"] },
+    { "id": "pol", "forms": ["pol", "polit", "polis"], "lang": "古希腊语", "etymon": "polis", "meaningZh": "城邦、政治、市民", "cognates": ["policy", "politics", "political", "police", "polite", "metropolis", "cosmopolitan"] },
+    { "id": "prehend", "forms": ["prehend", "prehens", "pris"], "lang": "拉丁语", "etymon": "prehendere", "meaningZh": "抓住、理解", "cognates": ["comprehend", "comprehensive", "apprehend", "apprehensive", "reprehend", "prison", "enterprise", "surprise", "comprise"] },
+    { "id": "priv", "forms": ["priv"], "lang": "拉丁语", "etymon": "prīvus", "meaningZh": "私人、剥夺", "cognates": ["private", "privacy", "privilege", "deprive", "deprivation", "privatize"] },
+    { "id": "punct", "forms": ["punct", "pung", "point"], "lang": "拉丁语", "etymon": "pungere", "meaningZh": "刺、点、尖锐", "cognates": ["punctual", "punctuate", "puncture", "acupuncture", "pungent", "point", "appoint", "disappoint"] },
+    { "id": "put", "forms": ["put"], "lang": "拉丁语", "etymon": "putāre", "meaningZh": "思考、计算、认为", "cognates": ["compute", "computer", "dispute", "repute", "reputation", "deputy", "impute", "putative"] },
+    { "id": "rad", "forms": ["rad", "radic"], "lang": "拉丁语", "etymon": "rādīx / radius", "meaningZh": "根、光线、辐射", "cognates": ["radical", "eradicate", "radio", "radiate", "radiation", "radius", "radiant"] },
+    { "id": "rog", "forms": ["rog"], "lang": "拉丁语", "etymon": "rogāre", "meaningZh": "询问、要求", "cognates": ["interrogate", "arrogant", "prerogative", "derogatory", "surrogate", "abrogate"] },
+    { "id": "sacr", "forms": ["sacr", "sanct", "secr"], "lang": "拉丁语", "etymon": "sacer / sānctus", "meaningZh": "神圣、敬畏", "cognates": ["sacred", "sacrifice", "sanction", "sanctuary", "consecrate", "desecrate", "saint"] },
+    { "id": "sat", "forms": ["sat", "satis"], "lang": "拉丁语", "etymon": "satis", "meaningZh": "足够、满足", "cognates": ["satisfy", "satisfaction", "satisfactory", "dissatisfy", "saturate", "insatiable", "asset"] },
+    { "id": "surg", "forms": ["surg", "surrect", "sourc"], "lang": "拉丁语", "etymon": "surgere", "meaningZh": "升起、涌起", "cognates": ["surge", "resurge", "insurgent", "resurrection", "source", "resource"] }
+  ]
+}

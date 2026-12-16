@@ -38,7 +38,7 @@ function loadRuntime() {
       extractWordBankPosTags, analyzeBankedBlankCue, splitBankedParagraphSentences, Cet6StudyController,
       parseCustomDictionaryText, decodeWordMetaRecord, Dictionaries, initialData, localDay,
       compactWordWiseGloss, shouldAnnotateWordWise, analyzeEnglishNoteReadability,
-      computeVocabMilestone, computeWeeklyInsightReport, findConfusableGroup,
+      computeVocabMilestone, computeWeeklyInsightReport, findConfusableGroup, verifyMorphemeCoverage, LookupSession,
     };
   `)(requireMock, module, { platform: process.platform });
 }
@@ -243,15 +243,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.3.1 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.3.4 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.3.1');
-  assert.equal(pkg.version, '2.3.1');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.3.1');
+  assert.equal(manifest.version, '2.3.4');
+  assert.equal(pkg.version, '2.3.4');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.3.4');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -260,13 +260,13 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.3.1 and matches manifes
     '2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4', '2.1.5',
     '2.1.6', '2.1.7', '2.1.8', '2.1.9', '2.1.10',
     '2.2.0', '2.2.1', '2.2.2', '2.2.3', '2.2.4', '2.2.5', '2.2.6', '2.2.7', '2.2.8', '2.2.9', '2.2.10',
-    '2.3.0', '2.3.1',
+    '2.3.0', '2.3.1', '2.3.2', '2.3.3', '2.3.4',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.3.1');
+  assert.equal(parsed[0].version, '2.3.4');
 });
 
 test('Obsidian native theme preset exists and compiled CSS meets Apple 120Hz zero-violation bar', () => {
@@ -1008,4 +1008,150 @@ test('Daily Ergonomics + 120Hz Smooth Listening Scrubber: 1-4 reorder, Space flo
   const examSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/ExamWorkspaceView.ts'), 'utf8');
   assert.ok(examSrc.includes('syncEmbedScrubGlide') && examSrc.includes('stopEmbedScrubGlide') && examSrc.includes('requestAnimationFrame'), 'ExamWorkspaceView must use 120Hz rAF glide for smooth embedded scrubber animation');
   assert.ok(examSrc.includes('onAudioFocusOrPlaying') && examSrc.includes("callbacks.onToggleEmbeddedPlay?.()"), 'ExamWorkspaceView must support Space/ArrowLeft/ArrowRight keyboard control for embedded listening');
+});
+
+test('Offline Etymology Engine (roots-core.json.gz) & Anti-Hallucination Guards: resilience/salary/window/supervise + morpheme coverage', async () => {
+  const distDir = path.join(__dirname, '../dist/ciyu-study');
+  const rootsGzPath = path.join(distDir, 'dictionaries', 'roots-core.json.gz');
+  assert.ok(existsSync(rootsGzPath), 'roots-core.json.gz must be bundled in dist/ciyu-study/dictionaries/');
+
+  const mockPlugin = {
+    manifest: { id: 'ciyu-study', dir: distDir },
+    settings: { dictionaryPacks: ['common', 'cet6'] },
+    app: {
+      vault: {
+        configDir: '.obsidian',
+        adapter: {
+          readBinary: async (p) => {
+            const rel = p.replace(/^.*?dictionaries\//, 'dictionaries/');
+            return readFileSync(path.join(distDir, rel));
+          },
+          read: async (p) => {
+            const rel = p.replace(/^.*?dictionaries\//, 'dictionaries/');
+            return readFileSync(path.join(distDir, rel), 'utf8');
+          },
+          exists: async (p) => {
+            const rel = p.replace(/^.*?dictionaries\//, 'dictionaries/');
+            return existsSync(path.join(distDir, rel));
+          },
+        },
+      },
+    },
+  };
+
+  const dm = new runtime.Dictionaries(mockPlugin);
+
+  // 1. Curated Latin root with allomorphs: resilience
+  const res = await dm.analyzeWordEtymologyOffline('resilience');
+  assert.ok(res && res.source === 'offline-curated' && res.verified === true, 'resilience must hit curated offline etymology');
+  assert.equal(res.morphemes.length, 3);
+  assert.equal(res.morphemes[1].form, 'sil-');
+  assert.ok(res.morphemes[1].cognates && res.morphemes[1].cognates.some(c => c.word === 'salient' || c.word === 'result'), 'resilience root must hydrate real ECDICT cognates');
+  assert.ok(res.chain.length >= 2 && res.memoryHook.includes('弹回'));
+
+  // 2. Cultural etymology: salary
+  const sal = await dm.analyzeWordEtymologyOffline('salary');
+  assert.ok(sal && sal.etymologyType === 'single_root' && sal.morphemes[0].form === 'sal-');
+  assert.ok(sal.morphemes[0].cognates.some(c => c.word === 'salad' || c.word === 'sauce'));
+
+  // 3. Anti-forced-split compound guard: window (Old Norse vindr + auga, never Latin prefix)
+  const win = await dm.analyzeWordEtymologyOffline('window');
+  assert.ok(win && win.etymologyType === 'compound' && win.originLang.includes('古诺斯'));
+  assert.equal(win.morphemes.some(m => m.role === 'prefix'), false, 'window must never be split with a fake Latin prefix');
+
+  // 4. Core Latin root table lookup: supervise (super- + vis + -e)
+  const sup = await dm.analyzeWordEtymologyOffline('supervise');
+  assert.ok(sup && sup.source === 'offline-root' && sup.verified === true);
+  assert.ok(sup.morphemes.some(m => m.role === 'root' && m.form === 'vis'));
+  const visRoot = sup.morphemes.find(m => m.role === 'root');
+  assert.ok(visRoot.cognates && visRoot.cognates.some(c => c.word === 'visible' || c.word === 'vision'));
+
+  // 4b. Step 2.5 long-root & stem-recovery scanner + expanded 160-root table + formula memoryHook + LRU cache
+  const con = await dm.analyzeWordEtymologyOffline('constructive');
+  assert.ok(con && con.source === 'offline-root' && con.morphemes.some(m => m.role === 'root' && m.form === 'struct'), 'constructive must match struct root via long-root scanner');
+  assert.equal(con.memoryHook.includes('点击词根积木'), false, 'memoryHook must use real morpheme formula instead of UI instructions');
+  assert.ok(con.memoryHook.includes('→'), 'memoryHook must show formula arrow');
+  const ctv = await dm.analyzeWordEtymologyOffline('controversial');
+  assert.ok(ctv && ctv.source === 'offline-root' && ctv.morphemes.some(m => m.role === 'root' && m.form === 'vers'), 'controversial must match vert/vers root via stem recovery');
+  const clud = await dm.analyzeWordEtymologyOffline('conclude');
+  assert.ok(clud && clud.morphemes.some(m => m.role === 'root' && m.form === 'clud'), 'conclude must match newly added clud root');
+  const ann = await dm.analyzeWordEtymologyOffline('annual');
+  assert.ok(ann && ann.morphemes.some(m => m.role === 'root' && m.form === 'ann'), 'annual must match newly added ann root');
+  const refl = await dm.analyzeWordEtymologyOffline('reflect');
+  assert.ok(refl && refl.morphemes.some(m => m.role === 'root' && m.form === 'flect'), 'reflect must match newly added flect root');
+  const conCached = await dm.analyzeWordEtymologyOffline('constructive');
+  assert.equal(conCached.word, 'constructive', 'LRU cache hit must return identical word result');
+  assert.equal(res.morphemes[1].meaningZh.includes('拉丁'), false, 'morpheme meaningZh must strip redundant parenthetical origin');
+
+  // 5. Client-side anti-hallucination guard #1: verifyMorphemeCoverage
+  assert.equal(
+    runtime.verifyMorphemeCoverage('resilience', [{ form: 're-' }, { form: 'sil-' }, { form: '-ience' }]),
+    true,
+    'Valid morpheme breakdown must pass coverage check'
+  );
+  assert.equal(
+    runtime.verifyMorphemeCoverage('window', [{ form: 'pro-' }, { form: 'spect-' }, { form: '-ion' }]),
+    false,
+    'Hallucinated unrelated morphemes must fail coverage check'
+  );
+
+  // 6. Compiled CSS includes all 9-upgrade .ciyu-etym-* classes
+  const compiledCss = readFileSync(path.join(distDir, 'styles.css'), 'utf8');
+  assert.ok(
+    compiledCss.includes('.ciyu-etym-card')
+    && compiledCss.includes('.ciyu-etym-brick--root')
+    && compiledCss.includes('.ciyu-etym-tl-chip')
+    && compiledCss.includes('.ciyu-etym-cognate-add')
+    && compiledCss.includes('.ciyu-etym-legacy-collapse')
+    && compiledCss.includes('.ciyu-etym-fallback'),
+    'Compiled CSS must include upgraded etymology brick, cognate quick-add, timeline chip, collapse, and fallback styles'
+  );
+
+  // 7. End-to-end cognate quick-collect, atomic batch-collect, FSRS review protection, and zero dead persist/addVocabulary calls
+  const uiSrc = readFileSync(path.join(__dirname, '../src/ui.js'), 'utf8');
+  assert.equal(uiSrc.includes('addVocabulary('), false, 'src/ui.js must never call nonexistent addVocabulary()');
+  const cet6Src = readFileSync(path.join(__dirname, '../src/cet6-catalog.js'), 'utf8');
+  assert.equal(cet6Src.includes('this.plugin.persist('), false, 'src/cet6-catalog.js must use commit() instead of nonexistent persist()');
+
+  const plugin = new runtime.Plugin();
+  plugin.app = mockPlugin.app;
+  plugin.manifest = mockPlugin.manifest;
+  plugin.data = runtime.initialData({});
+  plugin.pending = Promise.resolve();
+  let commitCount = 0;
+  plugin.loadData = async () => plugin.data;
+  plugin.saveData = async () => { commitCount++; };
+  plugin.refresh = () => {};
+  plugin.updateStatusBar = () => {};
+  plugin.maybeCelebrateDailyGoal = () => false;
+  plugin.dictionaries = dm;
+
+  const session = new runtime.LookupSession(plugin);
+  session.morphemeAssist = { status: 'ready', items: [], etymology: res };
+  const cbs = session.callbacks();
+
+  // Single quick-collect via real plugin.addCard()
+  await cbs.onQuickCollectCognate('salient', 'adj. 显著的');
+  assert.equal(plugin.cards.length, 1, 'onQuickCollectCognate must add card to plugin.cards');
+  assert.equal(plugin.cards[0].term, 'salient');
+
+  // Atomic batch collect via real plugin.addCardsBatch() — must execute in 1 commit
+  const commitsBeforeBatch = commitCount;
+  await cbs.onBatchCollectCognates([
+    { word: 'assault', meaningZh: 'n. 攻击' },
+    { word: 'insult', meaningZh: 'n. 侮辱' },
+    { word: 'salient', meaningZh: 'adj. 显著的' }, // duplicate must be skipped
+  ]);
+  assert.equal(plugin.cards.length, 3, 'onBatchCollectCognates must add 2 unique cognates');
+  assert.equal(commitCount - commitsBeforeBatch, 1, 'onBatchCollectCognates must persist in a single atomic commit');
+
+  // Newly collected card (zero reviews) can be removed via onRemoveCognate
+  await cbs.onRemoveCognate('assault');
+  assert.equal(plugin.cards.some(c => c.term === 'assault'), false, 'Newly collected cognate without reviews should be removable');
+
+  // Card WITH FSRS review history must be protected against accidental deletion
+  const salientCard = plugin.cards.find(c => c.term === 'salient');
+  salientCard.reviews = [{ at: Date.now(), rating: 'good' }];
+  await cbs.onRemoveCognate('salient');
+  assert.equal(plugin.cards.some(c => c.term === 'salient'), true, 'Card with FSRS review history must NOT be silently deleted by cognate click');
 });

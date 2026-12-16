@@ -686,30 +686,58 @@ module.exports = class CiyuPlugin extends Plugin {
 
     let todayCollectedCount = 0;
     let todayReviewedCount = 0;
-    const activeDaySet = new Set();
-    for (const c of cards) {
-      const createdTs = Number(c.created || c.createdAt || 0);
-      if (createdTs) {
-        const d = localDay(new Date(createdTs));
-        activeDaySet.add(d);
-        if (d === todayStr) todayCollectedCount++;
-      }
-      for (const r of (c.reviews || [])) {
-        if (r?.at) {
-          const d = localDay(new Date(r.at));
-          activeDaySet.add(d);
-          if (d === todayStr) todayReviewedCount++;
-        }
+    let streakDays = 0;
+    let totalReviews = 0;
+    let latestActivityTs = 0;
+    for (let i = 0; i < cards.length; i++) {
+      const c = cards[i];
+      const ct = Number(c.created || c.createdAt || 0);
+      if (ct > latestActivityTs) latestActivityTs = ct;
+      const revs = c.reviews;
+      if (Array.isArray(revs) && revs.length) {
+        totalReviews += revs.length;
+        const lastRevAt = Number(revs[revs.length - 1]?.at || 0);
+        if (lastRevAt > latestActivityTs) latestActivityTs = lastRevAt;
       }
     }
-    let streakDays = 0;
-    const base = new Date();
-    base.setHours(12, 0, 0, 0);
-    for (let offset = 0; offset < 365; offset++) {
-      const iso = localDay(new Date(base.getTime() - offset * 86_400_000));
-      if (activeDaySet.has(iso)) streakDays++;
-      else if (offset === 0) continue;
-      else break;
+    const histKey = `${todayStr}|${cards.length}|${totalReviews}|${latestActivityTs}`;
+    const histCache = this._todayHubHistoryCache;
+    if (histCache && histCache.key === histKey) {
+      todayCollectedCount = histCache.todayCollectedCount;
+      todayReviewedCount = histCache.todayReviewedCount;
+      streakDays = histCache.streakDays;
+    } else {
+      const activeDaySet = new Set();
+      for (let i = 0; i < cards.length; i++) {
+        const c = cards[i];
+        const createdTs = Number(c.created || c.createdAt || 0);
+        if (createdTs) {
+          const d = localDay(new Date(createdTs));
+          activeDaySet.add(d);
+          if (d === todayStr) todayCollectedCount++;
+        }
+        const revs = c.reviews;
+        if (Array.isArray(revs)) {
+          for (let j = 0; j < revs.length; j++) {
+            const at = revs[j]?.at;
+            if (at) {
+              const d = localDay(new Date(at));
+              activeDaySet.add(d);
+              if (d === todayStr) todayReviewedCount++;
+            }
+          }
+        }
+      }
+      const base = new Date();
+      base.setHours(12, 0, 0, 0);
+      const baseMs = base.getTime();
+      for (let offset = 0; offset < 365; offset++) {
+        const iso = localDay(new Date(baseMs - offset * 86_400_000));
+        if (activeDaySet.has(iso)) streakDays++;
+        else if (offset === 0) continue;
+        else break;
+      }
+      this._todayHubHistoryCache = { key: histKey, todayCollectedCount, todayReviewedCount, streakDays };
     }
 
     const mistakes = Array.isArray(this.data?.mistakes) ? this.data.mistakes : [];

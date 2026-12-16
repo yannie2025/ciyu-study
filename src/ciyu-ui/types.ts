@@ -176,11 +176,46 @@ export interface WordMorphemeModuleItem {
   selected: boolean;
 }
 
+export interface WordEtymologyCognate {
+  word: string;
+  meaningZh: string;
+  tag?: string;
+  inVocabulary?: boolean;
+}
+
+export interface WordEtymologyMorpheme {
+  role: 'prefix' | 'root' | 'suffix' | 'stem' | 'compound';
+  form: string;
+  variants?: string[];
+  meaningZh: string;
+  cognates?: WordEtymologyCognate[];
+}
+
+export interface WordEtymologyChainStep {
+  lang: string;
+  term: string;
+  glossZh: string;
+}
+
+export interface WordEtymologyDetail {
+  word: string;
+  etymologyType: 'affixed' | 'compound' | 'single_root' | 'proper_noun' | 'onomatopoeia' | 'unknown';
+  originLang: string;
+  confidence: 'high' | 'medium' | 'low';
+  source: 'offline-curated' | 'offline-root' | 'ai-grounded' | 'ai-unverified';
+  verified: boolean;
+  guardLabel?: string;
+  morphemes: WordEtymologyMorpheme[];
+  chain: WordEtymologyChainStep[];
+  memoryHook?: string;
+}
+
 export interface WordMorphemeAssistState {
   status: 'idle' | 'loading' | 'ready' | 'error';
   modelName?: string;
   errorMessage?: string;
   items: WordMorphemeModuleItem[];
+  etymology?: WordEtymologyDetail | null;
 }
 
 export type WordMindMapGroup = 'syn' | 'ant' | 'fam' | 'assoc';
@@ -406,6 +441,10 @@ export interface ResultCardCallbacks {
   onToggleAllMorphemeModules?: (entryId: string, selected: boolean) => void;
   onRetryMorphemeAssist?: (entry: WordEntry) => void;
   onAddSelectedMorphemes?: (entry: WordEntry, target: 'note' | 'archive') => void;
+  onQuickCollectCognate?: (word: string, meaningZh?: string) => void;
+  onRemoveCognate?: (word: string) => void;
+  onBatchCollectCognates?: (cognates: Array<{ word: string; meaningZh?: string }>) => void;
+  onSaveEtymologyToNote?: (entry: WordEntry, target: 'note' | 'archive') => void;
   onJumpWord?: (word: string) => void;
   onJumpMindMapWord?: (word: string) => void;
   onToggleMindMapNode?: (entryId: string, nodeId: string) => void;

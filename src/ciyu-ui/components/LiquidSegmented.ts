@@ -21,6 +21,37 @@ export interface LiquidLensHandle {
   destroy?: () => void;
 }
 
+/** 检测当前宿主是否处于「减弱动态效果」无障碍模式 */
+export function isReducedMotionActive(host: HTMLElement): boolean {
+  if (host.closest('.ciyu-reduced-motion, [data-reduced-motion="true"]')) return true;
+  return Boolean(
+    typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  );
+}
+
+/** 跨 Tab 边界轻量触感与光学微脉冲反馈（零重排、自动尊重减弱动态） */
+export function triggerLensBoundaryFeedback(
+  lensEl: HTMLElement,
+  reducedMotion: boolean,
+  timerRef: { id: number | null }
+): void {
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      navigator.vibrate(6);
+    }
+  } catch {
+    // 忽略部分 WebView 的 vibrate 权限限制
+  }
+  if (reducedMotion) return;
+  lensEl.dataset.pulse = 'true';
+  if (timerRef.id !== null) window.clearTimeout(timerRef.id);
+  timerRef.id = window.setTimeout(() => {
+    delete lensEl.dataset.pulse;
+    timerRef.id = null;
+  }, 130);
+}
+
 /**
  * 为任意横向分段栏挂载 iOS 27 悬浮液态玻璃透镜（纯白银亮高光边、零重排 rAF 合帧、全局 window 防丢追踪）
  */
@@ -89,14 +120,17 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
   let startX = 0;
   let startY = 0;
   let lastX = 0;
+  let lastY = 0;
   let hoveredIdx = currentActive;
   let downIdx = currentActive;
   let holdTimer: number | null = null;
   let glideTimer: number | null = null;
   let dragRaf: number | null = null;
+  const pulseTimerRef: { id: number | null } = { id: null };
   let cachedRect: DOMRect | null = null;
   let cachedStageW = 0;
   let cachedReducedTransparency = false;
+  let cachedReducedMotion = false;
   let cachedBtns: Array<{ left: number; width: number; center: number }> = [];
 
   function syncRefractLayout(): void {
@@ -149,6 +183,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     cachedReducedTransparency = Boolean(
       container.closest('.ciyu-reduced-transparency, [data-reduced-transparency="true"]')
     );
+    cachedReducedMotion = isReducedMotionActive(container);
     cachedBtns = buttons.map((b) => ({
       left: b.offsetLeft,
       width: b.offsetWidth,
@@ -208,20 +243,22 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     return best;
   }
 
-  function updateDragLens(clientX: number, vx: number): void {
+  function updateDragLens(clientX: number, clientY: number, vx: number): void {
     const rect = cachedRect ?? container.getBoundingClientRect();
     const ref = cachedBtns[hoveredIdx] ?? cachedBtns[0];
     if (!ref || rect.width <= 0) return;
     const stageW = Math.max(rect.width, cachedStageW || container.scrollWidth || rect.width);
     const speed = Math.min(28, Math.abs(vx));
-    const stretchDelta = speed / 28;
+    const stretchDelta = cachedReducedMotion ? 0 : speed / 28;
     // 饱满凸透镜水滴宽度：略宽于当前胶囊，拖动跨项时左右曲壁同时捕获邻项色散折射
     const isBinarySwitch = buttons.length <= 2;
-    const widthFactor = isBinarySwitch ? 1.32 : 1.36;
+    const widthFactor = cachedReducedMotion ? 1 : isBinarySwitch ? 1.32 : 1.36;
     const maxStageRatio = isBinarySwitch ? 0.68 : 0.48;
-    const edgePad = isBinarySwitch ? 6 : 5;
+    const edgePad = cachedReducedMotion ? 0 : isBinarySwitch ? 6 : 5;
     const targetW = ref.width * (widthFactor + stretchDelta * 0.08);
-    const bubbleW = Math.min(stageW * maxStageRatio, Math.max(ref.width + 14, targetW));
+    const bubbleW = cachedReducedMotion
+      ? ref.width
+      : Math.min(stageW * maxStageRatio, Math.max(ref.width + 14, targetW));
     const firstBtn = cachedBtns[0];
     const lastBtn = cachedBtns[cachedBtns.length - 1];
     const minLeft = (firstBtn?.left ?? 3) - edgePad;
@@ -229,18 +266,28 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     const maxLeft = Math.max(minLeft, maxRight - bubbleW + edgePad);
     const pointerX = clientX - rect.left + (container.scrollLeft || 0);
     let rawLeft = pointerX - bubbleW / 2;
-    if (rawLeft < minLeft) rawLeft = minLeft - Math.min(8, (minLeft - rawLeft) * 0.22);
-    else if (rawLeft > maxLeft) rawLeft = maxLeft + Math.min(8, (rawLeft - maxLeft) * 0.22);
+    // 两端柔和橡皮筋阻尼（0.2 系数）
+    if (rawLeft < minLeft) rawLeft = minLeft - Math.min(8, (minLeft - rawLeft) * 0.2);
+    else if (rawLeft > maxLeft) rawLeft = maxLeft + Math.min(8, (rawLeft - maxLeft) * 0.2);
 
-    const sheenPct = Math.max(15, Math.min(85, (pointerX / Math.max(1, stageW)) * 100));
+    const sheenPct = Math.max(12, Math.min(88, (pointerX / Math.max(1, stageW)) * 100));
+    const localLensX = Math.max(12, Math.min(88, ((pointerX - rawLeft) / Math.max(1, bubbleW)) * 100));
+    const localLensY =
+      rect.height > 0
+        ? Math.max(10, Math.min(90, ((clientY - rect.top) / rect.height) * 100))
+        : 22;
+    const dragScale = cachedReducedMotion ? 1 : 1.045 + stretchDelta * 0.015;
     lens.style.width = `${bubbleW.toFixed(1)}px`;
     lens.style.setProperty('--ciyu-lens-sheen-x', `${sheenPct.toFixed(1)}%`);
-    lens.style.transform = `translate3d(${rawLeft.toFixed(1)}px, 0, 0)`;
-    syncRefractStages(rawLeft, bubbleW, stretchDelta);
+    lens.style.setProperty('--lens-x', `${localLensX.toFixed(1)}%`);
+    lens.style.setProperty('--lens-y', `${localLensY.toFixed(1)}%`);
+    lens.style.transform = `translate3d(${rawLeft.toFixed(1)}px, 0, 0) scale(${dragScale.toFixed(3)})`;
+    if (!cachedReducedMotion) syncRefractStages(rawLeft, bubbleW, stretchDelta);
 
     const idx = indexFromClientX(clientX);
     if (idx !== hoveredIdx) {
       hoveredIdx = idx;
+      triggerLensBoundaryFeedback(lens, cachedReducedMotion, pulseTimerRef);
       buttons.forEach((b, i) => {
         if (i === hoveredIdx) b.dataset.dragHover = 'true';
         else delete b.dataset.dragHover;
@@ -248,7 +295,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     }
   }
 
-  function enterDrag(clientX: number): void {
+  function enterDrag(clientX: number, clientY: number): void {
     if (isDragging) return;
     isDragging = true;
     lastMoveTime = 0;
@@ -257,7 +304,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     const overflowsX = (container.scrollWidth || 0) > (container.clientWidth || 0) + 2;
     container.dataset.dragOverflow = overflowsX ? 'scroll' : 'visible';
     hoveredIdx = indexFromClientX(clientX);
-    updateDragLens(clientX, 0);
+    updateDragLens(clientX, clientY, 0);
   }
 
   let lastMoveTime = 0;
@@ -278,23 +325,25 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     const vx = normalizeDragVelocity(e.clientX - lastX, dt);
     lastVelocity = vx;
     lastX = e.clientX;
+    lastY = e.clientY;
     if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 3) {
       if (holdTimer) {
         window.clearTimeout(holdTimer);
         holdTimer = null;
       }
-      enterDrag(e.clientX);
+      enterDrag(e.clientX, e.clientY);
     }
     if (isDragging) {
       if (dragRaf) cancelAnimationFrame(dragRaf);
       const cx = e.clientX;
+      const cy = e.clientY;
       dragRaf = window.requestAnimationFrame(() => {
         dragRaf = null;
         if (!container.isConnected) {
           cleanupLens();
           return;
         }
-        if (isDragging) updateDragLens(cx, vx);
+        if (isDragging) updateDragLens(cx, cy, vx);
       });
     }
   };
@@ -433,6 +482,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     startX = e.clientX;
     startY = e.clientY;
     lastX = e.clientX;
+    lastY = e.clientY;
     downIdx = indexFromClientX(e.clientX);
     hoveredIdx = downIdx;
     try {
@@ -446,7 +496,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
         cleanupLens();
         return;
       }
-      if (pointerDown && !isDragging) enterDrag(lastX);
+      if (pointerDown && !isDragging) enterDrag(lastX, lastY);
     }, 90);
   });
 
@@ -562,6 +612,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     isDragging = false;
     if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
     if (glideTimer) { window.clearTimeout(glideTimer); glideTimer = null; }
+    if (pulseTimerRef.id !== null) { window.clearTimeout(pulseTimerRef.id); pulseTimerRef.id = null; }
     if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
     ro?.disconnect();
     ro = null;

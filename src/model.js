@@ -694,9 +694,43 @@ function isSingleEnglishWord(term) {
   return /^[A-Za-z][A-Za-z'-]{1,36}$/u.test(cleaned) && !/\s/u.test(cleaned);
 }
 
-async function fetchWordMorphemesWithModel(settings, term, signal) {
+/**
+ * 客户端防幻觉硬校验 #1：词素字符骨架覆盖度校验
+ * 检查拆解出的词素字母是否按序对齐原词（允许拉丁/希腊标准音变与辅音同化），防止模型生造无关词根
+ */
+function verifyMorphemeCoverage(word, morphemes) {
+  const cleanWord = String(word || '').toLowerCase().replace(/[^a-z]/g, '');
+  if (!cleanWord || !Array.isArray(morphemes) || morphemes.length === 0) return false;
+  let joined = '';
+  for (let i = 0; i < morphemes.length; i++) {
+    const form = String(morphemes[i]?.form || '').toLowerCase().replace(/[^a-z]/g, '');
+    if (form) joined += form;
+  }
+  if (!joined) return false;
+  let wi = 0;
+  let matched = 0;
+  for (let ji = 0; ji < joined.length && wi < cleanWord.length; ji++) {
+    const ch = joined[ji];
+    const found = cleanWord.indexOf(ch, wi);
+    if (found >= 0 && found - wi <= 3) {
+      matched++;
+      wi = found + 1;
+    }
+  }
+  const wordCoverage = matched / cleanWord.length;
+  const morphemePrecision = matched / joined.length;
+  return wordCoverage >= 0.55 && morphemePrecision >= 0.50;
+}
+
+/**
+ * @param {any} settings
+ * @param {string} term
+ * @param {AbortSignal} [signal]
+ * @param {any} [groundContext]
+ */
+async function fetchWordMorphemesWithModel(settings, term, signal, groundContext = null) {
   const cleanWord = clean(term, 80).replace(/^[^A-Za-z]+|[^A-Za-z]+$/gu, '');
-  if (!isSingleEnglishWord(cleanWord)) return { roots: [], derivatives: [] };
+  if (!isSingleEnglishWord(cleanWord)) return { roots: [], derivatives: [], etymology: null };
 
   const format = {
     type: 'object',
@@ -705,16 +739,75 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
     properties: {
       roots: { type: 'array', items: { type: 'string' } },
       derivatives: { type: 'array', items: { type: 'string' } },
+      etymologyType: {
+        type: 'string',
+        enum: ['affixed', 'compound', 'single_root', 'proper_noun', 'onomatopoeia', 'unknown'],
+      },
+      originLang: { type: 'string' },
+      confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+      morphemes: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['role', 'form', 'meaningZh'],
+          additionalProperties: false,
+          properties: {
+            role: { type: 'string', enum: ['prefix', 'root', 'suffix', 'stem', 'compound'] },
+            form: { type: 'string' },
+            variants: { type: 'array', items: { type: 'string' } },
+            meaningZh: { type: 'string' },
+          },
+        },
+      },
+      chain: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['lang', 'term', 'glossZh'],
+          additionalProperties: false,
+          properties: {
+            lang: { type: 'string' },
+            term: { type: 'string' },
+            glossZh: { type: 'string' },
+          },
+        },
+      },
+      memoryHook: { type: 'string' },
+      cognates: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['word', 'meaningZh', 'sharedRoot'],
+          additionalProperties: false,
+          properties: {
+            word: { type: 'string' },
+            meaningZh: { type: 'string' },
+            sharedRoot: { type: 'string' },
+          },
+        },
+      },
     },
   };
   const instruction =
-    '你是英语构词法专家。给定一个英文单词，只返回严格 JSON 对象，包含 roots 和 derivatives 两个字符串数组：' +
-    '1) roots：拆解该词的前缀、词根、后缀/词尾（每项格式为“词素（简明中文含义）”，如 ["re-（回、再）", "sil-（跳跃）", "-ience（名词后缀，表性质）"]，最多5项）；' +
-    '2) derivatives：列出该词最常用的同根派生词（每项格式为“英文词 — 词性. 中文释义”，如 ["resilient — adj. 有韧性的", "resiliently — adv. 有弹性地"]，最多5项，不要重复原词本身）。' +
-    '不要输出多余解释。';
+    '你是严谨的英语词源学（Etymology）与构词法专家。结合给定的离线词典事实，输出该英文单词真实可考证的词源拆解与同源词，严格返回 JSON 对象。\n' +
+    '【防幻觉铁律】\n' +
+    '1. 严禁强行拆词：若该词属于原生古英语单根词、拟声词、人名地名借词或古诺斯/日耳曼复合词（如 window, dog, budget, boycott），必须将 etymologyType 设为 single_root / compound / proper_noun，绝不编造拉丁/希腊词缀。\n' +
+    '2. 严禁民间词源与谐音梗：不得出现谐音记忆或未经语言学考证的联想。\n' +
+    '3. 严禁生造英文单词：cognates 与 derivatives 必须是真实存在的常用英文词，优先参考输入中的 knownFamily。\n' +
+    '4. 诚实降级：若不确定历史演变链，将 confidence 设为 "low" 并将 chain 置为 []，绝不猜测印欧语词根。\n' +
+    '5. morphemes 最多 5 项，role 仅限 prefix/root/suffix/stem/compound，form 必须忠实对应原词字符；chain 最多 4 项；memoryHook 用 1-2 句凝练中文串联「原始字面意象 → 现代义」（≤65字）。\n' +
+    '6. 同时填充向后兼容字段：roots（每项“词素（中文义）”，最多5项）与 derivatives（每项“英文词 — 词性. 中文释义”，最多5项，不重复原词）。只输出合法 JSON。';
+
+  /** @type {Record<string, any>} */
+  const userPayload = { word: cleanWord };
+  if (groundContext?.dictGloss) userPayload.dictGloss = clean(groundContext.dictGloss, 120);
+  if (groundContext?.offlineRootHint) userPayload.offlineRootHint = groundContext.offlineRootHint;
+  if (Array.isArray(groundContext?.knownFamily) && groundContext.knownFamily.length) {
+    userPayload.knownFamily = groundContext.knownFamily.slice(0, 8);
+  }
   const messages = [
     { role: 'system', content: instruction },
-    { role: 'user', content: JSON.stringify({ word: cleanWord }) },
+    { role: 'user', content: JSON.stringify(userPayload) },
   ];
   const timeout = createTimeoutSignal(18_000);
   const combinedSignal = combineAbortSignals(signal, timeout);
@@ -724,17 +817,17 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
   const usingCompatible = usingCloud || route?.provider === 'openai';
   const reply = usingCloud
     ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
-      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 260,
+      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 520,
       response_format: { type: 'json_object' },
     }, { signal: combinedSignal })
     : usingCompatible
     ? await serviceRequest(route, '/v1/chat/completions', {
-      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 260,
+      model: route.model, messages, stream: false, temperature: 0.1, max_tokens: 520,
       response_format: { type: 'json_schema', json_schema: { name: 'word_morphemes', strict: true, schema: format } },
     }, { signal: combinedSignal })
     : await serviceRequest(settings, '/api/chat', {
       model: settings.model, stream: false, format, keep_alive: '15m',
-      options: { temperature: 0.1, num_ctx: 1536, num_predict: 260 }, messages,
+      options: { temperature: 0.1, num_ctx: 2048, num_predict: 520 }, messages,
     }, { signal: combinedSignal });
   const output = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
   let parsed;
@@ -764,9 +857,118 @@ async function fetchWordMorphemesWithModel(settings, term, signal) {
     return out;
   };
 
+  // 客户端 4 道 0ms 硬校验
+  const validRoles = new Set(['prefix', 'root', 'suffix', 'stem', 'compound']);
+  const validTypes = new Set(['affixed', 'compound', 'single_root', 'proper_noun', 'onomatopoeia', 'unknown']);
+  const validConf = new Set(['high', 'medium', 'low']);
+
+  const etymologyType = validTypes.has(parsed?.etymologyType) ? parsed.etymologyType : 'unknown';
+  const originLang = clean(parsed?.originLang || '', 40) || '英语词源';
+  let confidence = validConf.has(parsed?.confidence) ? parsed.confidence : 'medium';
+
+  const rawMorphemes = Array.isArray(parsed?.morphemes) ? parsed.morphemes : [];
+  let morphemes = rawMorphemes
+    .map(m => ({
+      role: validRoles.has(m?.role) ? m.role : 'root',
+      form: clean(String(m?.form || ''), 28),
+      variants: Array.isArray(m?.variants)
+        ? m.variants.map(v => clean(String(v || ''), 20)).filter(Boolean).slice(0, 4)
+        : undefined,
+      meaningZh: clean(String(m?.meaningZh || ''), 60),
+    }))
+    .filter(m => m.form && m.meaningZh)
+    .slice(0, 5);
+
+  const skipCoverage = etymologyType === 'proper_noun' || (morphemes.length === 1 && morphemes[0].role === 'stem');
+  const coverageOk = skipCoverage || verifyMorphemeCoverage(cleanWord, morphemes);
+  if (!coverageOk) {
+    morphemes = [];
+    confidence = 'low';
+  }
+
+  const lookupWord = typeof groundContext?.lookupWord === 'function' ? groundContext.lookupWord : null;
+  const rawCognates = Array.isArray(parsed?.cognates) ? parsed.cognates : [];
+  const verifiedCognates = [];
+  const seenCog = new Set([cleanWord.toLowerCase()]);
+  for (const c of rawCognates) {
+    const w = clean(String(c?.word || ''), 40).toLowerCase();
+    if (!w || !/^[a-z][a-z'-]{1,36}$/u.test(w) || seenCog.has(w)) continue;
+    const dictHit = lookupWord ? lookupWord(w) : null;
+    if (lookupWord && !dictHit) continue;
+    seenCog.add(w);
+    verifiedCognates.push({
+      word: w,
+      meaningZh: dictHit?.meaningZh || clean(String(c?.meaningZh || ''), 60),
+      tag: dictHit?.tag || undefined,
+      sharedRoot: clean(String(c?.sharedRoot || ''), 24),
+    });
+    if (verifiedCognates.length >= 6) break;
+  }
+
+  if (verifiedCognates.length && morphemes.length) {
+    const rootIdx = morphemes.findIndex(m => m.role === 'root');
+    const targetIdx = rootIdx >= 0 ? rootIdx : 0;
+    morphemes[targetIdx].cognates = verifiedCognates.map(({ word, meaningZh, tag }) => ({ word, meaningZh, tag }));
+  }
+
+  const rawChain = confidence === 'low' ? [] : (Array.isArray(parsed?.chain) ? parsed.chain : []);
+  const chain = rawChain
+    .map(step => ({
+      lang: clean(String(step?.lang || ''), 24),
+      term: clean(String(step?.term || ''), 40),
+      glossZh: clean(String(step?.glossZh || ''), 40),
+    }))
+    .filter(s => s.lang && s.term)
+    .slice(0, 4);
+
+  const memoryHook = clean(String(parsed?.memoryHook || ''), 120);
+
+  const compatRoots = normalizeList(
+    parsed?.roots?.length
+      ? parsed.roots
+      : morphemes.map(m => `${m.form}（${m.meaningZh}）`),
+    6,
+  );
+  const compatDerivs = normalizeList(
+    parsed?.derivatives?.length
+      ? parsed.derivatives
+      : verifiedCognates.map(c => `${c.word} — ${c.meaningZh}`),
+    6,
+    cleanWord,
+  );
+
+  let etymology = (morphemes.length > 0 || chain.length > 0 || memoryHook)
+    ? {
+      word: cleanWord.toLowerCase(),
+      etymologyType,
+      originLang,
+      confidence,
+      source: coverageOk && confidence !== 'low' ? 'ai-grounded' : 'ai-unverified',
+      verified: Boolean(coverageOk && confidence !== 'low'),
+      guardLabel: coverageOk && confidence !== 'low'
+        ? (lookupWord ? 'AI 溯源 · 词素与实词校验' : 'AI 词源对齐校验')
+        : 'AI 推测参考 · 建议核对原文',
+      morphemes,
+      chain,
+      memoryHook,
+    }
+    : null;
+
+  const offlineDetail = groundContext?.offlineDetail;
+  if (offlineDetail && (offlineDetail.source === 'offline-curated' || offlineDetail.source === 'offline-root')) {
+    etymology = {
+      ...offlineDetail,
+      memoryHook: memoryHook && memoryHook.length >= 8 ? memoryHook : offlineDetail.memoryHook,
+      guardLabel: memoryHook && memoryHook.length >= 8
+        ? '离线权威词源 · AI 润色记忆'
+        : offlineDetail.guardLabel,
+    };
+  }
+
   return {
-    roots: normalizeList(parsed?.roots, 6),
-    derivatives: normalizeList(parsed?.derivatives, 6, cleanWord),
+    roots: compatRoots,
+    derivatives: compatDerivs,
+    etymology,
   };
 }
 

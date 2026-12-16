@@ -722,18 +722,26 @@ class Cet6StudyController {
     this.savedFiles = await savedCet6Papers(this.plugin, p.papersFolder);
     // 若历史错题记录中包含受上游盲猜影响而写错的听力标准答案，自动校准其 correctAnswer（保留用户作答）
     if (typeof verifiedListeningAnswerFor === 'function' && Array.isArray(this.plugin.data?.mistakes)) {
-      let mistakeFixed = false;
+      const patches = [];
       for (const item of this.plugin.data.mistakes) {
         const num = Number(item?.questionNumber);
         if (!item?.paperId || !Number.isInteger(num) || num < 1 || num > 25) continue;
         const verified = verifiedListeningAnswerFor(item.paperId, num);
         if (verified && item.correctAnswer !== verified) {
           item.correctAnswer = verified;
-          mistakeFixed = true;
+          patches.push({ paperId: item.paperId, questionNumber: num, verified });
         }
       }
-      if (mistakeFixed && typeof this.plugin.persist === 'function') {
-        try { await this.plugin.persist(); } catch (err) { ciyuDiagLog('cet6Sync:persistMistakeFix', err); }
+      if (patches.length > 0 && typeof this.plugin.commit === 'function') {
+        try {
+          await this.plugin.commit(draft => {
+            if (!Array.isArray(draft.mistakes)) return;
+            for (const m of draft.mistakes) {
+              const p = patches.find(x => x.paperId === m?.paperId && Number(m?.questionNumber) === x.questionNumber);
+              if (p) m.correctAnswer = p.verified;
+            }
+          }, ['exam']);
+        } catch (err) { ciyuDiagLog('cet6Sync:persistMistakeFix', err); }
       }
     }
     this.recomputeOverallStatus();

@@ -1,6 +1,7 @@
 import { el, applyCssProps } from '../dom';
 import { createIcon, type IconName } from '../icons';
 import { normalizeDragVelocity } from '../promotion';
+import { isReducedMotionActive, triggerLensBoundaryFeedback } from './LiquidSegmented';
 import type { CiyuTabId, UIComponentHandle } from '../types';
 
 export interface SegmentedNavProps {
@@ -175,10 +176,12 @@ export function createSegmentedNav(
   let startX = 0;
   let startY = 0;
   let lastX = 0;
+  let lastY = 0;
   let hoveredIdx = -1;
   let settleRaf: number | null = null;
   let holdTimer: number | null = null;
   let glideTimer: number | null = null;
+  const pulseTimerRef: { id: number | null } = { id: null };
   let suppressNextClick = false;
 
   function triggerGlideHighlight(): void {
@@ -194,6 +197,7 @@ export function createSegmentedNav(
   let cachedBtnRects: Array<{ left: number; width: number }> = [];
   let cachedStageW = '';
   let cachedReducedTransparency = false;
+  let cachedReducedMotion = false;
 
   function cacheNavGeometry(): void {
     cachedNavRect = nav.getBoundingClientRect();
@@ -204,6 +208,7 @@ export function createSegmentedNav(
     cachedReducedTransparency = Boolean(
       nav.closest('.ciyu-reduced-transparency, [data-reduced-transparency="true"]')
     );
+    cachedReducedMotion = isReducedMotionActive(nav);
     if (cachedNavRect.width > 0) {
       const wPx = `${cachedNavRect.width.toFixed(1)}px`;
       if (wPx !== cachedStageW) {
@@ -215,13 +220,13 @@ export function createSegmentedNav(
     }
   }
 
-  function enterDragMode(clientX: number): void {
+  function enterDragMode(clientX: number, clientY: number): void {
     if (isDragging) return;
     isDragging = true;
     applyCssProps(lens, { 'opacity': '' });
     nav.dataset.dragging = 'true';
     delete nav.dataset.gliding;
-    updateDragLens(clientX, 0);
+    updateDragLens(clientX, clientY, 0);
   }
 
   function indexFromClientX(clientX: number): number {
@@ -262,38 +267,50 @@ export function createSegmentedNav(
     stageCyan.style.transform = `translate3d(${(-bubbleLeft).toFixed(1)}px, -0.35px, 0) scale(${cyanSx.toFixed(3)}, ${cyanSy.toFixed(3)})`;
   }
 
-  function updateDragLens(clientX: number, velocityX: number): void {
+  function updateDragLens(clientX: number, clientY: number, velocityX: number): void {
     const navRect = cachedNavRect ?? nav.getBoundingClientRect();
     if (navRect.width <= 0) return;
     const pad = 4;
     const firstCached = cachedBtnRects[0];
     const baseBtnW = firstCached ? firstCached.width : (navRect.width - pad * 2) / NAV_ITEMS.length;
-    // iOS 26 饱满水滴尺寸：横向略宽于单个页签，滑过两图标之间时左右曲壁同时捕获双侧图标色散折射
+    // iOS 27 饱满水滴尺寸：横向略宽于单个页签，滑过两图标之间时左右曲壁同时捕获双侧图标色散折射
     const speed = Math.min(28, Math.abs(velocityX));
-    const stretchDelta = speed / 28;
-    const bubbleW = Math.min(navRect.width * 0.44, baseBtnW * (1.38 + stretchDelta * 0.08));
-    const minLeft = -4;
-    const maxLeft = Math.max(minLeft, navRect.width - bubbleW + 4);
-    const rawLeft = clientX - navRect.left - bubbleW / 2;
+    const stretchDelta = cachedReducedMotion ? 0 : speed / 28;
+    const bubbleW = cachedReducedMotion
+      ? baseBtnW
+      : Math.min(navRect.width * 0.44, baseBtnW * (1.38 + stretchDelta * 0.08));
+    const minLeft = cachedReducedMotion ? 0 : -4;
+    const maxLeft = Math.max(minLeft, navRect.width - bubbleW + (cachedReducedMotion ? 0 : 4));
+    const pointerX = clientX - navRect.left;
+    const rawLeft = pointerX - bubbleW / 2;
 
-    // 边缘橡皮筋弹性阻尼
+    // 边缘柔和橡皮筋阻尼（0.2 系数）
     let clampedLeft = rawLeft;
     if (rawLeft < minLeft) {
-      clampedLeft = minLeft - Math.min(8, (minLeft - rawLeft) * 0.22);
+      clampedLeft = minLeft - Math.min(8, (minLeft - rawLeft) * 0.2);
     } else if (rawLeft > maxLeft) {
-      clampedLeft = maxLeft + Math.min(8, (rawLeft - maxLeft) * 0.22);
+      clampedLeft = maxLeft + Math.min(8, (rawLeft - maxLeft) * 0.2);
     }
 
-    const sheenPct = Math.max(15, Math.min(85, ((clientX - navRect.left) / navRect.width) * 100));
+    const sheenPct = Math.max(12, Math.min(88, (pointerX / navRect.width) * 100));
+    const localLensX = Math.max(12, Math.min(88, ((pointerX - clampedLeft) / Math.max(1, bubbleW)) * 100));
+    const localLensY =
+      navRect.height > 0
+        ? Math.max(10, Math.min(90, ((clientY - navRect.top) / navRect.height) * 100))
+        : 20;
+    const dragScale = cachedReducedMotion ? 1 : 1.045 + stretchDelta * 0.015;
 
     lens.style.width = `${bubbleW.toFixed(1)}px`;
     lens.style.setProperty('--ciyu-lens-sheen-x', `${sheenPct.toFixed(1)}%`);
-    lens.style.transform = `translate3d(${clampedLeft.toFixed(1)}px, 0, 0)`;
-    syncRefractStages(clampedLeft, bubbleW, navRect.width, stretchDelta);
+    lens.style.setProperty('--lens-x', `${localLensX.toFixed(1)}%`);
+    lens.style.setProperty('--lens-y', `${localLensY.toFixed(1)}%`);
+    lens.style.transform = `translate3d(${clampedLeft.toFixed(1)}px, 0, 0) scale(${dragScale.toFixed(3)})`;
+    if (!cachedReducedMotion) syncRefractStages(clampedLeft, bubbleW, navRect.width, stretchDelta);
 
     const nextHover = indexFromClientX(clientX);
     if (nextHover !== hoveredIdx) {
       hoveredIdx = nextHover;
+      triggerLensBoundaryFeedback(lens, cachedReducedMotion, pulseTimerRef);
       buttons.forEach((btn, i) => {
         if (i === hoveredIdx) btn.dataset.dragHover = 'true';
         else delete btn.dataset.dragHover;
@@ -314,20 +331,22 @@ export function createSegmentedNav(
     lastMoveTime = now;
     const vx = normalizeDragVelocity(e.clientX - lastX, dt);
     lastX = e.clientX;
+    lastY = e.clientY;
     if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 5) {
       if (holdTimer) {
         window.clearTimeout(holdTimer);
         holdTimer = null;
       }
-      enterDragMode(e.clientX);
+      enterDragMode(e.clientX, e.clientY);
       return;
     }
     if (!isDragging) return;
     if (settleRaf) cancelAnimationFrame(settleRaf);
     const cx = e.clientX;
+    const cy = e.clientY;
     settleRaf = window.requestAnimationFrame(() => {
       if (!isDragging) return;
-      updateDragLens(cx, vx);
+      updateDragLens(cx, cy, vx);
     });
   };
 
@@ -385,6 +404,7 @@ export function createSegmentedNav(
     startX = e.clientX;
     startY = e.clientY;
     lastX = e.clientX;
+    lastY = e.clientY;
     lastMoveTime = 0;
     hoveredIdx = -1;
     try { nav.setPointerCapture(e.pointerId); } catch (err) { void err; }
@@ -393,10 +413,11 @@ export function createSegmentedNav(
     // 长按 160ms（不移动）也进入液态玻璃水滴隆起态；快速单击则保持在原位置，松手后完整滑移
     if (holdTimer) window.clearTimeout(holdTimer);
     const downX = e.clientX;
+    const downY = e.clientY;
     holdTimer = window.setTimeout(() => {
       holdTimer = null;
       if (pointerDown && !isDragging) {
-        enterDragMode(downX);
+        enterDragMode(downX, downY);
       }
     }, 160);
   });
@@ -491,6 +512,7 @@ export function createSegmentedNav(
       detachGlobalPointerListeners();
       if (holdTimer) window.clearTimeout(holdTimer);
       if (glideTimer) window.clearTimeout(glideTimer);
+      if (pulseTimerRef.id !== null) window.clearTimeout(pulseTimerRef.id);
       if (settleRaf) cancelAnimationFrame(settleRaf);
       resizeObs?.disconnect();
       resizeObs = null;
