@@ -1,3 +1,4 @@
+import { scheduleFrame, scrollBehaviorFor } from '../../dom';
 import {
   hasBlockingOverlay,
   isEditableTarget,
@@ -91,10 +92,10 @@ export function createCompanionKeydownHandler(
           e.stopPropagation();
           setFocusedMatchNo(matchQs[nextIdx].number);
           render();
-          window.requestAnimationFrame(() => {
+          scheduleFrame(bodyHost, () => {
             bodyHost
               .querySelector<HTMLElement>(`[data-q-no="${getFocusedMatchNo()}"]`)
-              ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              ?.scrollIntoView({ behavior: scrollBehaviorFor(bodyHost), block: 'nearest' });
           });
         }
         return;
@@ -127,10 +128,10 @@ export function createCompanionKeydownHandler(
           (curIdx + 1 < matchQs.length ? matchQs[curIdx + 1] : null);
         if (nextEmpty) setFocusedMatchNo(nextEmpty.number);
         callbacks.onAnswerObjective?.(curNo, letter);
-        window.requestAnimationFrame(() => {
+        scheduleFrame(bodyHost, () => {
           bodyHost
             .querySelector<HTMLElement>(`[data-q-no="${getFocusedMatchNo()}"]`)
-            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            ?.scrollIntoView({ behavior: scrollBehaviorFor(bodyHost), block: 'nearest' });
         });
       }
       return;
@@ -153,10 +154,10 @@ export function createCompanionKeydownHandler(
           e.stopPropagation();
           setFocusedCarefulNo(carefulQs[nextIdx].number);
           render();
-          window.requestAnimationFrame(() => {
+          scheduleFrame(bodyHost, () => {
             bodyHost
               .querySelector<HTMLElement>(`[data-q-no="${getFocusedCarefulNo()}"]`)
-              ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              ?.scrollIntoView({ behavior: scrollBehaviorFor(bodyHost), block: 'nearest' });
           });
         }
         return;
@@ -192,10 +193,10 @@ export function createCompanionKeydownHandler(
           (curIdx + 1 < carefulQs.length ? carefulQs[curIdx + 1] : null);
         if (nextEmpty) setFocusedCarefulNo(nextEmpty.number);
         callbacks.onAnswerObjective?.(curNo, picked);
-        window.requestAnimationFrame(() => {
+        scheduleFrame(bodyHost, () => {
           bodyHost
             .querySelector<HTMLElement>(`[data-q-no="${getFocusedCarefulNo()}"]`)
-            ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            ?.scrollIntoView({ behavior: scrollBehaviorFor(bodyHost), block: 'nearest' });
         });
       }
       return;

@@ -1,4 +1,4 @@
-import { el, syncPortalAccessibility } from '../dom';
+import { el, observePortalAccessibility } from '../dom';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { showCiyuToast } from '../toast';
@@ -258,10 +258,10 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
   targetDoc.querySelectorAll('.ciyu-rings-modal-backdrop').forEach((n) => n.remove());
 
   const backdrop = el('div', 'ciyu-ui ciyu-rings-modal-backdrop');
-  syncPortalAccessibility(
+  const stopPortalSync = observePortalAccessibility(
     backdrop,
     typeof targetDoc.querySelector === 'function'
-      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
+      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-sidebar, .ciyu-ui.ciyu-wide-study-shell, .ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
       : null
   );
   backdrop.setAttribute('role', 'dialog');
@@ -614,6 +614,7 @@ export function openListeningRingsModal(options: ListeningRingsModalOptions): ()
       caf(rafId);
       rafId = 0;
     }
+    stopPortalSync();
     targetDoc.removeEventListener('keydown', onKeyDown, true);
     backdrop.classList.remove('is-open');
     backdrop.classList.add('is-closing');

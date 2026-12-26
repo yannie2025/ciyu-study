@@ -35,9 +35,7 @@
   gap: 10px;
   padding: 11px 18px;
   border-bottom: 1px solid var(--ciyu-border-subtle);
-  background: var(--ciyu-glass-bg);
-  backdrop-filter: blur(var(--ciyu-glass-blur)) saturate(var(--ciyu-glass-saturate));
-  -webkit-backdrop-filter: blur(var(--ciyu-glass-blur)) saturate(var(--ciyu-glass-saturate));
+  background: var(--ciyu-reading-bg-solid);
 }
 
 .ciyu-ui .ciyu-wide-study-body {
@@ -49,8 +47,6 @@
   width: 100%;
   margin: 0 auto;
 }
-
-.ciyu-ui.ciyu-ui[hidden], .ciyu-ui.ciyu-ui [hidden] { display: none; }
 
 .ciyu-ui.ciyu-ui.ciyu-selection-host {
   position: fixed;
@@ -211,4 +207,12 @@
 
 .ciyu-notice-jump-btn.ciyu-notice-jump-btn.ciyu-notice-jump-btn:hover {
   background: #0066d6;
+}
+
+/* Only floating controls sample the backdrop. Solid mode never enters this rule. */
+.ciyu-ui.ciyu-ui[data-liquid-glass="true"]:not(.ciyu-reduced-transparency).ciyu-selection-button,
+.ciyu-ui.ciyu-ui[data-liquid-glass="true"]:not(.ciyu-reduced-transparency) :is(.ciyu-audio-bar, .ciyu-palette-card) {
+  background: color-mix(in srgb, var(--ciyu-reading-bg-solid) 90%, transparent);
+  -webkit-backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(160%);
+  backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(160%);
 }

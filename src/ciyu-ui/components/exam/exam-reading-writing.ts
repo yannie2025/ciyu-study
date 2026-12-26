@@ -1,4 +1,4 @@
-import { el } from '../../dom';
+import { el, scheduleFrame } from '../../dom';
 import { createIcon } from '../../icons';
 import { toggleAppleMenu, type AppleMenuItem } from '../AppleMenu';
 import { buildExamWritingGraderCard } from '../ExamWritingGrader';
@@ -178,7 +178,7 @@ export function buildMatchingSection(ctx: ReadingWritingContext): HTMLElement {
         setPendingGradeConfirm(null);
         setFocusedStandaloneQNo(no);
         render();
-        window.requestAnimationFrame(() => scrollToQuestionNumber(no));
+        scheduleFrame(lb, () => scrollToQuestionNumber(no));
       });
       ca.appendChild(lb);
     }
@@ -468,7 +468,7 @@ export function buildCarefulReadingSection(ctx: ReadingWritingContext): HTMLElem
         setPendingGradeConfirm(null);
         setFocusedStandaloneQNo(no);
         render();
-        window.requestAnimationFrame(() => scrollToQuestionNumber(no));
+        scheduleFrame(lb, () => scrollToQuestionNumber(no));
       });
       ca.appendChild(lb);
     }

@@ -102,8 +102,6 @@
   justify-content: center;
   padding: 16px;
   background: rgba(15, 18, 26, 0.42);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .ciyu-ui .ciyu-shortcuts-card {
@@ -245,11 +243,6 @@
 }
 
 /* 11. 词头永不在英文单词中间强拆断行（极长单词时工具栏优雅右对齐折行） */
-.ciyu-ui .ciyu-word-header {
-  flex-wrap: wrap;
-  row-gap: 6px;
-}
-
 .ciyu-ui .ciyu-word-header .ciyu-card-tools {
   margin-left: auto;
 }
@@ -579,7 +572,9 @@
   transition: transform 150ms var(--ciyu-ease-snappy);
 }
 
-/* ---------- 8. 无障碍减弱动态效果完整降级 ---------- */
+/* ---------- 8. 无障碍减弱动态效果完整降级（同时覆盖根 portal 如划词胶囊与所有后代） ---------- */
+.ciyu-ui.ciyu-ui.ciyu-reduced-motion,
+.ciyu-ui.ciyu-ui[data-reduced-motion="true"],
 .ciyu-ui.ciyu-ui.ciyu-reduced-motion *,
 .ciyu-ui.ciyu-ui.ciyu-reduced-motion *::before,
 .ciyu-ui.ciyu-ui.ciyu-reduced-motion *::after,
@@ -592,6 +587,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .ciyu-ui.ciyu-ui,
   .ciyu-ui.ciyu-ui *,
   .ciyu-ui.ciyu-ui *::before,
   .ciyu-ui.ciyu-ui *::after {
@@ -687,8 +683,8 @@
   white-space: nowrap;
   border-radius: var(--ciyu-radius-pill);
   border: 0.5px solid var(--ciyu-accent-border);
-  background: var(--ciyu-accent-soft);
-  color: var(--ciyu-accent);
+  background: transparent;
+  color: var(--ciyu-accent-text);
   font-size: var(--ciyu-text-xs);
   font-weight: 600;
   box-shadow: none;
@@ -696,18 +692,13 @@
   transition: transform 130ms var(--ciyu-ease-snappy), background-color 150ms ease;
 }
 
-.ciyu-ui .ciyu-audio-clip-pill:hover {
-  background: color-mix(in srgb, var(--ciyu-accent) 18%, transparent);
-}
-
 .ciyu-ui .ciyu-audio-clip-pill:active {
   transform: scale(0.97);
 }
 
-.ciyu-ui .ciyu-audio-clip-pill--playing {
-  background: var(--ciyu-accent);
-  color: var(--ciyu-pure-white);
-  border-color: transparent;
+.ciyu-ui .ciyu-audio-clip-pill:is(:hover, .ciyu-audio-clip-pill--playing) {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .ciyu-ui .ciyu-review-clip-row {
@@ -720,7 +711,21 @@
 
 .ciyu-ui .ciyu-review-clip-src {
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
+}
+
+.ciyu-ui .ciyu-sound-link-mark {
+  background: none;
+  color: inherit;
+  border-bottom: 1.5px dashed #8b5700;
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sound-link-mark {
+  border-bottom-color: #f9c46b;
+}
+
+.ciyu-ui .ciyu-sound-misheard {
+  color: var(--ciyu-danger);
 }
 
 /* 4. LookUp 风格「今日一词」极简卡 + 笔记体检一行胶囊 */
@@ -1400,16 +1405,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-variant-numeric: tabular-nums;
 }
 
-.ciyu-ui.ciyu-ui .ciyu-rate-btn[data-recommended="true"] {
-  border-color: var(--ciyu-accent-border);
-  background: color-mix(in srgb, var(--ciyu-accent-soft) 55%, var(--ciyu-reading-bg-solid));
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-rate-btn[data-recommended="true"] {
-  border-color: var(--ciyu-accent-border);
-  background: color-mix(in srgb, var(--ciyu-accent-soft) 68%, rgba(255, 255, 255, 0.05));
-}
-
+/* C6 复习四档评分平等可操作：移除推荐蓝底诱导，保持四档严格等权 */
 .ciyu-ui .ciyu-sprint-pill {
   color: var(--ciyu-accent-text);
   background: var(--ciyu-accent-soft);
@@ -1528,8 +1524,6 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   justify-content: center;
   padding: 12vh 16px 16px;
   background: rgba(0, 0, 0, 0.28);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
 }
 
 .ciyu-ui.ciyu-reduced-transparency.ciyu-shortcuts-overlay,
@@ -1541,11 +1535,18 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-palette-card {
   width: min(440px, 100%);
-  border-radius: var(--ciyu-radius-md);
+  border-radius: var(--ciyu-radius-palette);
   overflow: hidden;
   background: var(--ciyu-reading-bg-solid);
   border: 1px solid var(--ciyu-border-outer);
   box-shadow: var(--ciyu-shadow-popover);
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-palette-card {
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.12),
+    0 24px 56px rgba(0, 0, 0, 0.56);
 }
 
 .ciyu-ui .ciyu-palette-search {
@@ -1570,7 +1571,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 .ciyu-ui .ciyu-palette-list {
   max-height: 340px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -1583,7 +1584,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   justify-content: space-between;
   gap: 10px;
   padding: 8px 10px;
-  border-radius: var(--ciyu-radius-sm);
+  border-radius: var(--ciyu-radius-palette-inner);
   text-align: left;
   background: transparent;
   transition: background-color 110ms ease;
@@ -1646,22 +1647,19 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-sort-glyph {
   font-size: var(--ciyu-text-xs);
-  opacity: 0.78;
+  color: var(--ciyu-text-secondary);
 }
 
 .ciyu-ui .ciyu-vocab-list--compact {
-  gap: 6px;
+  gap: 0;
 }
 
 .ciyu-ui .ciyu-vocab-list--compact .ciyu-vocab-item {
-  padding: 9px 11px;
-  gap: 3px;
-  border-radius: var(--ciyu-radius-sm);
+  padding-block: 10px;
 }
 
+/* 紧凑模式只收紧行间留白并限制预览行数，字号与行高沿用用户设置。 */
 .ciyu-ui .ciyu-vocab-list--compact .ciyu-vocab-meaning {
-  font-size: var(--ciyu-text-xs);
-  line-height: 1.42;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -1742,7 +1740,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   gap: 5px 8px;
   padding-top: 4px;
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-rating-grid .ciyu-kbd {
@@ -1790,11 +1788,14 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui .ciyu-sense-item--context {
-  padding: 7px 10px;
-  margin: 0 -4px 4px;
-  border-radius: var(--ciyu-radius-sm);
-  background: color-mix(in srgb, var(--ciyu-accent) 9%, transparent);
-  border: 1px solid color-mix(in srgb, var(--ciyu-accent) 22%, transparent);
+  padding: 4px 0 4px 11px;
+  margin: 0 0 6px;
+  border-radius: 0;
+  background: color-mix(in srgb, var(--ciyu-accent) 4%, transparent);
+  border: none;
+  border-left: 2.5px solid var(--ciyu-accent);
+  flex-wrap: wrap;
+  row-gap: 3px;
 }
 
 .ciyu-ui .ciyu-context-sense-badge {
@@ -1807,15 +1808,15 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-size: var(--ciyu-text-xs);
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: var(--ciyu-pure-white);
-  background: var(--ciyu-accent);
+  color: var(--ciyu-on-accent);
+  background: var(--ciyu-cta-bg);
 }
 
 .ciyu-ui .ciyu-context-sense-reason {
-  display: inline-block;
-  margin-left: 6px;
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
+  flex: 1 0 100%;
+  overflow-wrap: anywhere;
 }
 
 /* iOS 26 紧凑液态玻璃胶囊分段控件（左对齐包裹内容 + 全圆角 999px + 物理弹簧滑动透镜 + 去圆框计数） */
@@ -1827,16 +1828,9 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   width: fit-content;
   max-width: 100%;
   gap: 2px;
-  margin-top: 14px;
+  margin-top: 4px;
   padding: 3px;
   border-radius: var(--ciyu-radius-pill);
-  background: rgba(118, 118, 128, 0.085);
-  box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.05);
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-result-tabbar {
-  background: rgba(255, 255, 255, 0.085);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
 }
 
 .ciyu-ui .ciyu-result-tabbar > .ciyu-liquid-lens {
@@ -1853,7 +1847,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   min-width: 0;
   height: 28px;
   min-height: 28px;
-  padding: 0 14px;
+  padding: 0 13px;
   border: 0;
   border-radius: var(--ciyu-radius-pill);
   background: transparent;
@@ -1873,6 +1867,11 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   text-overflow: ellipsis;
 }
 
+.ciyu-ui.ciyu-ui .ciyu-result-tab-short {
+  display: none;
+  white-space: nowrap;
+}
+
 .ciyu-ui.ciyu-ui .ciyu-result-tab-count {
   display: inline-flex;
   align-items: center;
@@ -1882,7 +1881,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   padding: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
   font-size: var(--ciyu-text-xs);
   font-weight: 550;
   font-variant-numeric: tabular-nums;
@@ -1931,13 +1930,17 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-result-tab-count {
   background: transparent;
-  color: rgba(235, 235, 245, 0.56);
+  color: var(--ciyu-text-meta);
+}
+
+@media (pointer: coarse) {
+  .ciyu-ui.ciyu-ui .ciyu-result-tab-btn { min-height: 40px; }
 }
 
 @container ciyu-root (max-width: 340px) {
   .ciyu-ui.ciyu-ui .ciyu-result-tab-btn {
-    padding: 0 11px;
-    gap: 4px;
+    padding: 0 9px;
+    gap: 3px;
     font-size: var(--ciyu-text-xs);
   }
 
@@ -1945,6 +1948,28 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
     min-width: auto;
     height: auto;
     padding: 0;
+  }
+}
+
+@container ciyu-root (max-width: 299px) {
+  .ciyu-ui.ciyu-ui .ciyu-result-tab-btn {
+    padding: 0 6px;
+    gap: 2px;
+    font-size: var(--ciyu-text-xs);
+  }
+
+  .ciyu-ui.ciyu-ui .ciyu-result-tab-count {
+    display: none;
+  }
+}
+
+@container ciyu-root (max-width: 259px) {
+  .ciyu-ui.ciyu-ui .ciyu-result-tab-label {
+    display: none;
+  }
+
+  .ciyu-ui.ciyu-ui .ciyu-result-tab-short {
+    display: inline;
   }
 }
 
@@ -2956,7 +2981,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 /* 3. 深色模式 OLED 统一 1px 顶部镜面内高光与 4 档海拔对齐 */
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-surface, .ciyu-today-hub, .ciyu-wotd-card, .ciyu-onboarding-card, .ciyu-paper-score-banner) {
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-surface:not(.ciyu-palette-card), .ciyu-today-hub, .ciyu-wotd-card, .ciyu-onboarding-card, .ciyu-paper-score-banner) {
   box-shadow: var(--ciyu-elev-1);
 }
 
@@ -2969,12 +2994,12 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-size: var(--ciyu-text-xs);
 }
 
-/* 5. 查词结果卡黄金三层减负：星级/考纲优雅并入音标单行 + 释义区 14px 呼吸留白 */
+/* 词频与考纲 */
 .ciyu-ui .ciyu-word-meta-strip--inline {
   display: inline-flex;
   align-items: center;
   margin: 0;
-  padding-left: 2px;
+  padding-left: 0;
 }
 
 /* 6. Apple 柔和骨架微光（Shimmer Skeleton） */
@@ -3325,8 +3350,8 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   color: var(--ciyu-warning);
 }
 
-/* 4. 真题正文、写作题干、选词填空、阅读段落与精听英文统一两端对齐（复刻官方印刷真题卷面） */
-.ciyu-ui :is(.ciyu-paper-prose, .ciyu-bc-para, .ciyu-directions-box, .ciyu-segment-en) {
+/* 试卷正文两端对齐，精听短句左对齐。 */
+.ciyu-ui :is(.ciyu-paper-prose, .ciyu-bc-para, .ciyu-directions-box) {
   text-align: justify;
   text-align-last: left;
 }
@@ -3338,22 +3363,32 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
    3. 渐进式显露：桌面端次级动作默认退居幕后，悬停/聚焦轻柔浮现；触屏端保持常显
    ========================================================================== */
 
-/* 1. 统一主卡片与控件圆角秩序 */
-.ciyu-ui :is(.ciyu-surface, .ciyu-flashcard, .ciyu-today-hub, .ciyu-wotd-card, .ciyu-onboarding-card, .ciyu-heatmap-card) {
+/* 1. 统一主卡片与控件圆角秩序（保留 24px 命令面板与 20px 复习大卡同心圆角） */
+.ciyu-ui :is(.ciyu-surface:not(.ciyu-palette-card):not(.ciyu-flashcard), .ciyu-today-hub, .ciyu-wotd-card, .ciyu-onboarding-card, .ciyu-heatmap-card) {
   border-radius: var(--ciyu-radius-md);
 }
 
-/* 2. 查词结果卡（Apple Dictionary 瑞士平面编辑级排版 + 慷慨呼吸留白） */
+.ciyu-ui .ciyu-surface.ciyu-flashcard,
+.ciyu-ui .ciyu-flashcard {
+  border-radius: var(--ciyu-radius-sheet);
+  background: var(--ciyu-reading-bg-solid);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  box-shadow: none;
+}
+
+/* 查词结果卡，31 / 23 / 20px 词头 */
 .ciyu-ui .ciyu-result-reading--apple-paper {
-  padding: 10px 4px 14px;
+  padding: 22px 19px 19px;
   gap: 18px;
 }
 
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword {
-  font-size: var(--ciyu-text-xl);
+  font-size: var(--ciyu-text-entry);
   font-weight: 700;
-  letter-spacing: -0.032em;
-  line-height: 1.14;
+  letter-spacing: -.032em;
+  line-height: 1.26;
+  overflow-wrap: anywhere;
+  word-break: normal;
 }
 
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword--sentence {
@@ -3367,16 +3402,14 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
-  margin-top: -8px;
-  font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  gap: 2px;
+  margin-top: 0;
 }
 
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-phonetic {
-  font-size: var(--ciyu-text-xs);
+  font-size: var(--ciyu-text-phonetic);
   color: var(--ciyu-text-secondary);
-  padding: 1px 3px;
+  padding: 1px 2px;
   border-radius: var(--ciyu-radius-xs);
 }
 
@@ -3387,28 +3420,36 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 .ciyu-ui .ciyu-word-meta-strip--inline {
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-secondary);
   gap: 6px;
 }
 
-/* 去盒化词性标（查词卡、复习卡、生词本、归档统一为克制编辑排版，告别灰胶囊） */
+/* 去盒化词性标（查词卡、复习卡、生词本、归档统一为克制辞书等宽斜体排版，R13 / B1） */
 .ciyu-ui :is(.ciyu-pos-tag, .ciyu-sense-pos) {
   background: transparent;
-  border: none;
+  border: 0;
   border-radius: 0;
   padding: 0;
-  margin-right: 4px;
+  margin-right: 5px;
   font-family: var(--ciyu-font-mono);
   font-size: var(--ciyu-text-xs);
-  font-weight: 600;
+  font-weight: 560;
   font-style: italic;
-  color: var(--ciyu-text-tertiary);
+  color: #5c5c62;
   letter-spacing: 0.01em;
 }
 
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-pos-tag, .ciyu-sense-pos) {
+  background: transparent;
+  border: 0;
+  color: #b6b6be;
+}
+
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-sense-list {
-  margin-top: 16px;
-  gap: 10px;
+  margin-top: 2px;
+  gap: 16px;
+  padding-top: 18px;
+  border-top: .5px solid var(--ciyu-border-subtle);
 }
 
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-sense-item {
@@ -3458,38 +3499,28 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-size: var(--ciyu-text-xs);
   font-weight: 500;
   letter-spacing: 0;
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
-.ciyu-ui .ciyu-review-pill + .ciyu-review-pill::before {
-  content: '·';
-  margin-right: 6px;
-  color: var(--ciyu-text-tertiary);
-  opacity: 0.42;
+.ciyu-ui :is(.ciyu-review-pill--ok, .ciyu-review-pill--warn, .ciyu-review-pill--relearn, .ciyu-review-pill--sleep, .ciyu-review-pill--accent) {
+  background: transparent;
+  border: none;
 }
 
 .ciyu-ui .ciyu-review-pill--ok {
-  background: transparent;
-  border: none;
   color: var(--ciyu-success);
 }
 
 .ciyu-ui .ciyu-review-pill--warn,
 .ciyu-ui .ciyu-review-pill--relearn {
-  background: transparent;
-  border: none;
   color: var(--ciyu-warning);
 }
 
 .ciyu-ui .ciyu-review-pill--sleep {
-  background: transparent;
-  border: none;
   color: var(--ciyu-sleep-indigo);
 }
 
 .ciyu-ui .ciyu-review-pill--accent {
-  background: transparent;
-  border: none;
   color: var(--ciyu-accent-text, var(--ciyu-accent));
 }
 
@@ -3497,30 +3528,34 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   color: var(--ciyu-sleep-indigo);
 }
 
-/* 4. 渐进式显露（仅在精确指针桌面端生效；iPad / 触屏保持 100% 常显零阻碍） */
+/* 4. 渐进式显露（仅在精确指针桌面端生效；低特异性默认弱化，键盘聚焦/悬停完整恢复 opacity: 1，R09 / B5） */
 @media (hover: hover) and (pointer: fine) {
-  /* 查词卡：主动作「归档今日」常亮，次级图标安静退隐，悬停或聚焦整卡时丝滑浮现 */
-  .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools > :is(.ciyu-icon-btn, .ciyu-speech-btn):not([aria-pressed="true"]):not(.ciyu-icon-btn--active):not(.ciyu-icon-btn--accent) {
-    opacity: 0.42;
+  .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools > :where(.ciyu-icon-btn:not([aria-pressed="true"], .ciyu-icon-btn--active, .ciyu-icon-btn--accent)) {
+    opacity: 0.8;
     transition: opacity 180ms ease, background-color 140ms ease, color 140ms ease, transform 120ms ease;
   }
 
-  .ciyu-ui .ciyu-result-reading--apple-paper:is(:hover, :focus-within) .ciyu-card-tools > :is(.ciyu-icon-btn, .ciyu-speech-btn) {
+  .ciyu-ui .ciyu-result-reading--apple-paper:is(:hover, :focus-within) .ciyu-card-tools > .ciyu-icon-btn,
+  .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools > .ciyu-icon-btn:is(:hover, :focus, :focus-visible) {
     opacity: 1;
   }
 
   /* 复习卡右上角撤销 / 编辑图标：静默退隐，悬停卡片或聚焦时浮现 */
   .ciyu-ui .ciyu-flashcard .ciyu-review-quick-btn {
-    opacity: 0.34;
+    opacity: 0.82;
     transition: opacity 180ms ease, background-color 140ms ease, color 140ms ease;
   }
 
-  .ciyu-ui .ciyu-flashcard:is(:hover, :focus-within) .ciyu-review-quick-btn {
+  .ciyu-ui .ciyu-flashcard:is(:hover, :focus-within) .ciyu-review-quick-btn,
+  .ciyu-ui .ciyu-flashcard .ciyu-review-quick-btn:is(:hover, :focus, :focus-visible) {
     opacity: 1;
   }
 
   /* 生词本与每日归档行内次级工具栏：默认轻隐保持页面干净，悬停/聚焦/菜单钉住时满显 */
-  .ciyu-ui .ciyu-vocab-item .ciyu-card-tools,
+  .ciyu-ui .ciyu-vocab-item .ciyu-card-tools {
+    opacity: .9;
+  }
+
   .ciyu-ui .ciyu-archive-block .ciyu-archive-block-actions {
     opacity: 0.38;
     transition: opacity 180ms ease;
@@ -3532,10 +3567,171 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   }
 }
 
-/* 窄栏适配保持优雅不折行拥挤 */
+/* 自定义主题实时对比度预警行（R04 / B3） */
+.ciyu-ui .ciyu-contrast-audit-row--warn .ciyu-toggle-title {
+  color: var(--ciyu-warning);
+}
+
+/* C9 可选英文辞书衬线排版（默认关闭；全视图覆盖英文词头、例句、生词、归档与真题原文，中文/音标/控件保持无衬线） */
+.ciyu-ui .ciyu-serif-specimen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  margin-top: 4px;
+  padding: 5px 9px;
+  border-radius: var(--ciyu-radius-xs);
+  background: var(--ciyu-reading-subtle);
+  font-size: var(--ciyu-text-xs);
+  line-height: 1.5;
+}
+
+.ciyu-ui .ciyu-serif-specimen-en {
+  font-size: var(--ciyu-text-sm);
+  font-weight: 600;
+  color: var(--ciyu-text-primary);
+}
+
+.ciyu-ui .ciyu-serif-specimen-zh {
+  color: var(--ciyu-text-secondary);
+}
+
+.ciyu-ui:not([data-ciyu-serif="false"]) :is(
+  .ciyu-headword:not(.ciyu-headword--bilingual-title),
+  .ciyu-wotd-word,
+  .ciyu-suggest-word,
+  .ciyu-flashcard-word,
+  .ciyu-flashcard-answer .ciyu-vocab-word,
+  .ciyu-vocab-view:not([data-study-preset="mono-focus"]) .ciyu-vocab-word,
+  .ciyu-archive-view:not([data-study-preset="mono-focus"]) .ciyu-archive-word,
+  .ciyu-example-en,
+  .ciyu-hero-encounter-quote,
+  .ciyu-collocation-phrase,
+  .ciyu-etym-brick-form,
+  .ciyu-etym-cognate-word,
+  .ciyu-confusable-word,
+  .ciyu-form-jump-btn,
+  .ciyu-cloze-sentence,
+  .ciyu-encounter-sentence,
+  .ciyu-paper-prose,
+  .ciyu-bc-para,
+  .ciyu-bc-word-text,
+  .ciyu-bc-peek-word,
+  .ciyu-directions-box,
+  .ciyu-directions-toggle,
+  .ciyu-directions-body,
+  .ciyu-question-stem,
+  .ciyu-option-key,
+  .ciyu-option-en,
+  .ciyu-apple-mistake-stem,
+  .ciyu-retest-opt-text,
+  .ciyu-segment-en,
+  .ciyu-pc-trans-en,
+  .ciyu-pc-ref-body,
+  .ciyu-sound-misheard,
+  .ciyu-ocr-preview,
+  .ciyu-inline-peek-word,
+  .ciyu-pencil-peek-word,
+  .ciyu-incidental-word,
+  .ciyu-alt-peek-word,
+  .ciyu-serif-specimen-en
+) {
+  font-family: var(--ciyu-font-serif);
+}
+
+/* B4 (R08) 减弱动态效果末位兜底：禁止结果页签与交互控件的残余缩放及过渡时长 */
+:is(.ciyu-ui.ciyu-ui.ciyu-reduced-motion, .ciyu-ui.ciyu-ui[data-reduced-motion="true"]) :is(
+  .ciyu-result-tab-btn,
+  .ciyu-btn,
+  .ciyu-mini-btn,
+  .ciyu-icon-btn,
+  .ciyu-play-btn:not(:disabled),
+  .ciyu-audio-clip-pill,
+  .ciyu-cn-badge,
+  .ciyu-group-pill,
+  .ciyu-apple-row-pill,
+  .ciyu-apple-circle-btn,
+  .ciyu-head-archive-btn,
+  .ciyu-seg-btn,
+  .ciyu-rate-btn,
+  .ciyu-etym-brick,
+  .ciyu-etym-cognate-add
+) {
+  transition: none;
+}
+
+:is(.ciyu-ui.ciyu-ui.ciyu-reduced-motion, .ciyu-ui.ciyu-ui[data-reduced-motion="true"]) :is(
+  .ciyu-result-tab-btn,
+  .ciyu-btn,
+  .ciyu-mini-btn,
+  .ciyu-icon-btn,
+  .ciyu-play-btn:not(:disabled),
+  .ciyu-audio-clip-pill,
+  .ciyu-cn-badge,
+  .ciyu-group-pill,
+  .ciyu-apple-row-pill,
+  .ciyu-apple-circle-btn,
+  .ciyu-head-archive-btn,
+  .ciyu-seg-btn,
+  .ciyu-rate-btn,
+  .ciyu-etym-brick,
+  .ciyu-etym-cognate-add
+):is(:hover, :active),
+:is(.ciyu-ui.ciyu-ui.ciyu-reduced-motion, .ciyu-ui.ciyu-ui[data-reduced-motion="true"]).ciyu-selection-button:active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui.ciyu-ui :is(
+    .ciyu-result-tab-btn,
+    .ciyu-btn,
+    .ciyu-mini-btn,
+    .ciyu-icon-btn,
+    .ciyu-play-btn:not(:disabled),
+    .ciyu-audio-clip-pill,
+    .ciyu-cn-badge,
+    .ciyu-group-pill,
+    .ciyu-apple-row-pill,
+    .ciyu-apple-circle-btn,
+    .ciyu-head-archive-btn,
+    .ciyu-seg-btn,
+    .ciyu-rate-btn,
+    .ciyu-etym-brick,
+    .ciyu-etym-cognate-add
+  ) {
+    transition: none;
+  }
+
+  .ciyu-ui.ciyu-ui :is(
+    .ciyu-result-tab-btn,
+    .ciyu-btn,
+    .ciyu-mini-btn,
+    .ciyu-icon-btn,
+    .ciyu-play-btn:not(:disabled),
+    .ciyu-audio-clip-pill,
+    .ciyu-cn-badge,
+    .ciyu-group-pill,
+    .ciyu-apple-row-pill,
+    .ciyu-apple-circle-btn,
+    .ciyu-head-archive-btn,
+    .ciyu-seg-btn,
+    .ciyu-rate-btn,
+    .ciyu-etym-brick,
+    .ciyu-etym-cognate-add
+  ):is(:hover, :active),
+  .ciyu-ui.ciyu-ui.ciyu-selection-button:active {
+    transform: none;
+  }
+}
+
+/* 窄栏适配保持优雅不折行拥挤（C2 词头阶梯：宽栏 28px → 中窄 23px → 极窄 20px） */
 @container ciyu-root (max-width: 340px) {
+  .ciyu-ui .ciyu-result-reading--apple-paper {
+    padding: 14px 14px 14px;
+  }
+
   .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword {
-    font-size: var(--ciyu-text-lg);
+    font-size: var(--ciyu-text-hw-mid);
   }
 
   .ciyu-ui .ciyu-flashcard {
@@ -3543,6 +3739,16 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   }
 
   .ciyu-ui .ciyu-flashcard-word {
+    font-size: var(--ciyu-text-lg);
+  }
+}
+
+@container ciyu-root (max-width: 280px) {
+  .ciyu-ui .ciyu-result-reading--apple-paper {
+    padding: 12px 11px 12px;
+  }
+
+  .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-headword {
     font-size: var(--ciyu-text-lg);
   }
 }
@@ -3577,8 +3783,8 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   padding: 0 14px;
   border: 0;
   border-radius: var(--ciyu-radius-pill);
-  background: var(--ciyu-accent);
-  color: var(--ciyu-pure-white);
+  background: var(--ciyu-cta-bg);
+  color: var(--ciyu-on-accent);
   font-size: var(--ciyu-text-xs);
   font-weight: 600;
   white-space: nowrap;
@@ -3589,7 +3795,7 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 }
 
 .ciyu-ui.ciyu-ui .ciyu-hub-flow-cta:hover {
-  background: var(--ciyu-accent-hover);
+  background: var(--ciyu-cta-bg-hover);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-hub-flow-cta:active {
@@ -3602,12 +3808,12 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 
 /* 2. Readwise 式「真实笔记 / 真题原句遭遇」一等公民 */
 .ciyu-ui .ciyu-hero-encounter {
-  margin-top: 16px;
-  padding: 10px 0 10px 13px;
-  border-left: 2px solid color-mix(in srgb, var(--ciyu-accent) 42%, transparent);
+  margin-top: 2px;
+  padding: 17px 0 0;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 10px;
+  border-top: .5px solid var(--ciyu-border-subtle);
 }
 
 .ciyu-ui .ciyu-hero-encounter--review {
@@ -3628,8 +3834,10 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   align-items: center;
   gap: 5px;
   font-size: var(--ciyu-text-xs);
-  font-weight: 550;
-  color: var(--ciyu-text-tertiary);
+  font-weight: 500;
+  color: var(--ciyu-text-meta);
+  overflow-wrap: anywhere;
+  min-width: 0;
 }
 
 .ciyu-ui .ciyu-hero-encounter-label .ciyu-icon {
@@ -3659,9 +3867,11 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
 .ciyu-ui .ciyu-hero-encounter-quote {
   margin: 0;
   font-family: var(--ciyu-font-reading);
-  font-size: var(--ciyu-text-sm);
-  line-height: 1.65;
-  color: var(--ciyu-text-secondary);
+  font-size: var(--ciyu-text-prose);
+  line-height: 1.6;
+  color: var(--ciyu-text-primary);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 /* 3. 复习通关「Things 3 克制仪式卡」 */
@@ -3732,14 +3942,14 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   font-size: var(--ciyu-text-xs);
   font-weight: 600;
   letter-spacing: 0.01em;
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
-.ciyu-ui :is(.ciyu-vocab-item, .ciyu-archive-block, .ciyu-note-audit-pill, .ciyu-wotd-card) {
+.ciyu-ui :is(.ciyu-archive-block, .ciyu-note-audit-pill, .ciyu-wotd-card) {
   border-radius: var(--ciyu-radius-md);
 }
 
-.ciyu-ui :is(.ciyu-vocab-item, .ciyu-archive-block) {
+.ciyu-ui .ciyu-archive-block {
   border-color: var(--ciyu-border-subtle);
 }
 
@@ -3753,4 +3963,76 @@ ruby.ciyu-ww-ruby > rt.ciyu-ww-rt {
   border: 0.5px solid var(--ciyu-border-subtle);
   border-radius: var(--ciyu-radius-sm);
   box-shadow: none;
+}
+
+/* Reserve the hit area in layout; keep icon artwork at desktop scale. */
+@media (pointer: coarse) {
+  .ciyu-ui.ciyu-ui :is(.ciyu-nav-kbd-btn, .ciyu-nav-more-btn, .ciyu-search-submit, .ciyu-speech-btn, .ciyu-head-archive-btn, .ciyu-audio-clip-pill, .ciyu-cn-badge, button.ciyu-phonetic, .ciyu-apple-text-btn, .ciyu-search-capsule .ciyu-icon-btn, .ciyu-vocab-meta .ciyu-note-link, .ciyu-batch-check) {
+    min-height: 36px;
+    min-width: 36px;
+  }
+  .ciyu-ui.ciyu-ui .ciyu-search-capsule {
+    min-height: 42px;
+  }
+}
+
+.ciyu-ui.ciyu-ui .ciyu-rate-btn:focus-visible {
+  outline: 2px solid var(--ciyu-accent-text);
+  outline-offset: 1px;
+}
+
+/* 辞书层次随六级考卷英文字体开关变化，音标、等宽拼写和自定义词头大小保持独立。 */
+.ciyu-ui:not([data-ciyu-serif="false"]) :is(.ciyu-sense-meaning-text i, .ciyu-recall .ciyu-pos-tag, .ciyu-vocab-item .ciyu-pos-tag) {
+  font: italic var(--ciyu-text-morpheme)/1.5 var(--ciyu-font-serif);
+  color: var(--ciyu-text-meta);
+}
+
+.ciyu-ui:not([data-ciyu-serif="false"]) .ciyu-sense-pos {
+  font-family: var(--ciyu-font-serif);
+}
+
+.ciyu-ui .ciyu-cloze-sentence :is(mark, .ciyu-cloze-revealed),
+.ciyu-ui .ciyu-hero-encounter-quote mark,
+.ciyu-ui .ciyu-sentence-pair[data-active="true"] .ciyu-kw-option {
+  color: #8b5700;
+  background: color-mix(in srgb, #f4aa28 16%, transparent);
+  border-radius: calc(var(--ciyu-radius-xs) / 2);
+  padding: 0 2px;
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-cloze-sentence :is(mark, .ciyu-cloze-revealed), .ciyu-hero-encounter-quote mark, .ciyu-sentence-pair[data-active="true"] .ciyu-kw-option) {
+  color: #f9c46b;
+}
+
+/* Dark paper shares a tint with the host. Keep the sticky transcript heading opaque. */
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) :is(.ciyu-vocab-view .ciyu-vocab-list, .ciyu-review-view .ciyu-flashcard, .ciyu-listening-view .ciyu-transcript-sticky-head) {
+  background-color: color-mix(in srgb, var(--ciyu-dark-surface) 84%, var(--ciyu-reading-bg-solid));
+}
+
+.ciyu-ui :is(.ciyu-vocab-meta, .ciyu-hero-encounter) .ciyu-audio-clip-pill {
+  background: transparent;
+  border: none;
+  color: var(--ciyu-accent-text);
+  padding: 0;
+}
+
+.ciyu-ui .ciyu-vocab-item .ciyu-phonetic-row {
+  margin: 0;
+}
+
+.ciyu-ui .ciyu-sense-item--context .ciyu-sense-meaning-text {
+  flex: 1 1 9em;
+}
+
+.ciyu-ui .ciyu-sense-meaning-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (forced-colors: active) {
+  .ciyu-ui.ciyu-ui :is(.ciyu-seg-btn, .ciyu-apple-seg-btn):focus-visible,
+  .ciyu-ui.ciyu-ui .ciyu-search-capsule input.ciyu-search-input:focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: -3px;
+  }
 }

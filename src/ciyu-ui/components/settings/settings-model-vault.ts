@@ -205,6 +205,19 @@ export function buildModelPane(
     );
   }
 
+  if (callbacks.onTogglePublicFallbackTranslate) {
+    const publicFallbackRow = createToggleRow({
+      title: '允许公共在线翻译兜底（默认关闭）',
+      description:
+        '仅在本机模型不可用且未启用云端 API 时，将当前选文（最多 500 字）发送至第三方公开翻译服务（MyMemory / Google）',
+      icon: 'alert-circle',
+      tone: 'orange',
+      checked: props.allowPublicFallbackTranslate === true,
+      onChange: (next) => callbacks.onTogglePublicFallbackTranslate?.(next === true),
+    });
+    modelPane.appendChild(createAppleGroup('公共在线兜底与隐私授权', [publicFallbackRow]));
+  }
+
   // Ollama 连接状态分组
   const connStatusRow = el('div', 'ciyu-apple-row ciyu-apple-row--with-icon');
   const connLead = el('div', 'ciyu-apple-row-lead');

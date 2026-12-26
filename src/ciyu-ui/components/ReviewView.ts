@@ -1,12 +1,13 @@
-import { appendClozeSentence, appendHighlightedText, applyCssProps, el, formatPhonetic } from '../dom';
+import { appendClozeSentence, appendHighlightedText, applyCssProps, bindDocumentKeydown, cancelFrame, el, formatPhonetic, scheduleFrame } from '../dom';
 import { parseCountabilityLine } from './CountabilityPopover';
 import { speechButton, updateSpeechButton } from './LookupTools';
-import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
+import { attachLiquidLens, syncStudyTabs, type LiquidLensHandle } from './LiquidSegmented';
 import { createIcon } from '../icons';
 import {
   hasBlockingOverlay,
   isEditableTarget,
   isFocusInScope,
+  isVisiblePeerPresent,
   isImeComposing,
 } from '../keyboard';
 import { buildRetentionTrendCard } from './RetentionTrendCard';
@@ -70,8 +71,8 @@ function buildCompletionRing(masteryPct: number): HTMLElement {
   );
   wrap.append(svg, center);
 
-  window.requestAnimationFrame(() => {
-    window.requestAnimationFrame(() => {
+  scheduleFrame(arc, () => {
+    scheduleFrame(arc, () => {
       arc.setAttribute('stroke-dashoffset', targetOffset.toFixed(2));
     });
   });
@@ -159,6 +160,12 @@ export function createReviewView(
   const persistentTopbar = el('div', 'ciyu-review-topbar');
   const persistentModeSwitch = el('div', 'ciyu-apple-segmented ciyu-review-mode-seg');
   persistentModeSwitch.setAttribute('role', 'tablist');
+  // Arrow navigation stays in the tablist. A pointer pick still opens spell input.
+  let navigatingModes = false;
+  persistentModeSwitch.addEventListener('keydown', (event) => {
+    navigatingModes = ['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key);
+  });
+  persistentModeSwitch.addEventListener('pointerdown', () => { navigatingModes = false; });
   const persistentModeBtns: HTMLButtonElement[] = reviewModes.map((m) => {
     const isAct = props.mode === m.id;
     const btn = el(
@@ -200,8 +207,125 @@ export function createReviewView(
   let activeListenHint: HTMLElement | null = null;
   let activeClipBtn: HTMLButtonElement | null = null;
   let completionAnalyticsOpen = false;
+  let soundClipRate = 1;
+  const SOUND_CLIP_RATES: ReadonlyArray<number> = [1, 0.8, 1.2];
+
+  const formatClipTime = (sec: number): string => {
+    const s = Math.max(0, Math.floor(sec));
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  const appendHighlightedSoundSentence = (
+    container: HTMLElement,
+    sentence: string,
+    tips?: ReadonlyArray<{ chunk: string }>
+  ): void => {
+    const doc = container.ownerDocument;
+    if (!tips?.length) {
+      container.textContent = sentence;
+      return;
+    }
+    const ranges: Array<[number, number]> = [];
+    const lower = sentence.toLowerCase();
+    for (const t of tips) {
+      const phrase = String(t.chunk || '').replace(/‿/gu, ' ').trim().toLowerCase();
+      if (phrase.length < 2) continue;
+      const idx = lower.indexOf(phrase);
+      if (idx >= 0) ranges.push([idx, idx + phrase.length]);
+    }
+    if (!ranges.length) {
+      container.textContent = sentence;
+      return;
+    }
+    ranges.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [];
+    for (const [s, e] of ranges) {
+      if (!merged.length || s > merged[merged.length - 1][1]) merged.push([s, e]);
+      else merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], e);
+    }
+    let pos = 0;
+    for (const [s, e] of merged) {
+      if (s > pos) container.appendChild(doc.createTextNode(sentence.slice(pos, s)));
+      container.appendChild(el('mark', 'ciyu-sound-link-mark', sentence.slice(s, e)));
+      pos = e;
+    }
+    if (pos < sentence.length) container.appendChild(doc.createTextNode(sentence.slice(pos)));
+  };
+
+  // Only watch the owning window while a rating button has native focus.
+  let focusGuard: MutationObserver | undefined;
+  function stopFocusGuard(): void {
+    focusGuard?.disconnect();
+    focusGuard = undefined;
+  }
+  function guardRatingFocus(btn: HTMLButtonElement): void {
+    stopFocusGuard();
+    const doc = btn.ownerDocument;
+    const Observer = doc.defaultView?.MutationObserver;
+    const check = () => {
+      if (!btn.isConnected || btn.ownerDocument !== doc || doc.activeElement !== btn) stopFocusGuard();
+      else if (hasBlockingOverlay(doc)) {
+        stopFocusGuard();
+        btn.blur();
+      }
+    };
+    if (Observer && doc.body) {
+      focusGuard = new Observer(check);
+      focusGuard.observe(doc.body, {
+        subtree: true, childList: true, attributes: true,
+        attributeFilter: ['hidden', 'class', 'role', 'aria-modal'],
+      });
+    }
+    check();
+  }
+
+  // A sticky rating group can cover the answer even after native focus succeeds.
+  // Move only the local scrollport, and only on reveal or a genuine resize.
+  let answerResize: ResizeObserver | undefined;
+  let answerFrame: number | undefined;
+  function stopAnswerLayout(): void {
+    answerResize?.disconnect();
+    answerResize = undefined;
+    if (answerFrame !== undefined) cancelFrame(root, answerFrame);
+    answerFrame = undefined;
+  }
+  function watchAnswer(answer: HTMLElement, ratings: HTMLElement): void {
+    let observedScroller: HTMLElement | null = null;
+    const target = answer.querySelector<HTMLElement>('.ciyu-vocab-meaning') ?? answer;
+    const fit = () => {
+      if (answerFrame !== undefined) return;
+      answerFrame = scheduleFrame(root, () => {
+        answerFrame = undefined;
+        if (!ratings.isConnected || !root.contains(ratings) || !props.revealed) return;
+        const scroller = root.closest?.<HTMLElement>('.ciyu-sidebar-body, .ciyu-wide-study-body');
+        if (!scroller) return;
+        if (scroller !== observedScroller) {
+          if (observedScroller) answerResize?.unobserve(observedScroller);
+          observedScroller = scroller;
+          answerResize?.observe(scroller);
+        }
+        const frame = scroller.getBoundingClientRect();
+        const bar = ratings.getBoundingClientRect();
+        const text = target.getBoundingClientRect();
+        if (!bar.height || !text.height || !frame.height) return;
+        const limit = Math.min(bar.top, frame.bottom) - 12;
+        const excess = Math.ceil(text.bottom - limit);
+        const room = Math.floor(text.top - frame.top - 10);
+        if (excess > 0 && room > 0) scroller.scrollTop += Math.min(excess, room);
+      });
+    };
+    const Observer = root.ownerDocument?.defaultView?.ResizeObserver;
+    if (Observer) {
+      answerResize = new Observer(fit);
+      answerResize.observe(ratings);
+      answerResize.observe(answer.parentElement ?? answer);
+    }
+    fit();
+  }
 
   function render(): void {
+    stopAnswerLayout();
+    stopFocusGuard();
     activeSpeakBtns = [];
     activeListenDisc = null;
     activeListenHint = null;
@@ -588,6 +712,7 @@ export function createReviewView(
       b.classList.toggle('ciyu-apple-seg-btn--active', isAct);
       b.setAttribute('aria-selected', String(isAct));
     });
+    syncStudyTabs(persistentModeSwitch, bodyHost, activeModeIdx, '复习模式');
     modeLensHandle?.setActive(activeModeIdx);
 
     persistentProgressWrap.replaceChildren();
@@ -625,11 +750,16 @@ export function createReviewView(
       .filter(Boolean)
       .join(' ');
     const flashcard = el('article', flashcardCls);
+    const isSoundCard = Boolean(cardData.soundCard && cardData.audioClip);
     flashcard.setAttribute(
       'aria-label',
-      props.revealed ? `复习卡片：${cardData.word}，已揭晓释义` : `复习卡片：${cardData.word}，按空格或点击揭晓释义`
+      props.revealed ? `复习卡片：${cardData.word}，已揭晓释义`
+        : isSoundCard ? '原声声音卡，先听原声再按空格或点击揭晓原文'
+        : props.mode === 'word' ? `复习卡片：${cardData.word}，按空格或点击揭晓释义`
+        : props.mode === 'spell' ? '拼写复习卡，请输入单词'
+        : `${reviewModes[activeModeIdx].label}复习卡，按空格或点击揭晓释义`
     );
-    if (!props.revealed && props.mode !== 'spell') {
+    if (!props.revealed && (isSoundCard || props.mode !== 'spell')) {
       flashcard.addEventListener('click', (e) => {
         const target = e.target as HTMLElement | null;
         if (target?.closest('button, a, input, textarea, select')) return;
@@ -709,14 +839,14 @@ export function createReviewView(
         if (swipe.locked !== 'x') return;
         swipe.dx = dx;
         if (swipe.rafId === null) {
-          swipe.rafId = window.requestAnimationFrame(applySwipeFrame);
+          swipe.rafId = scheduleFrame(root, applySwipeFrame);
         }
       });
 
       const finishSwipe = (e: PointerEvent, cancelled = false) => {
         if (!swipe || e.pointerId !== swipe.pointerId) return;
         if (swipe.rafId !== null) {
-          window.cancelAnimationFrame(swipe.rafId);
+          cancelFrame(root, swipe.rafId);
           swipe.rafId = null;
         }
         const wasHorizontal = swipe.locked === 'x';
@@ -769,6 +899,12 @@ export function createReviewView(
     // FSRS-6 透明元认知状态条（当前可提取性 / 本轮回炉 / 跨夜巩固 / 考期收敛）
     const metaRow = el('div', 'ciyu-review-meta-row');
     const metaLeft = el('div', 'ciyu-review-meta-group');
+    if (isSoundCard) {
+      metaLeft.appendChild(el('span', 'ciyu-review-pill ciyu-review-pill--accent', '原声声音卡'));
+      for (const cTag of (cardData.soundCard?.causes ?? []).slice(0, 2)) {
+        metaLeft.appendChild(el('span', 'ciyu-review-pill ciyu-review-pill--warn', cTag));
+      }
+    }
     if (cardData.isRelearn) {
       metaLeft.appendChild(
         el('span', 'ciyu-review-pill ciyu-review-pill--relearn', '本轮回炉 · 再提取 1 次')
@@ -809,7 +945,7 @@ export function createReviewView(
       }
       metaRight.appendChild(rPill);
     } else {
-      metaRight.appendChild(el('span', 'ciyu-review-pill', '新词初学'));
+      metaLeft.appendChild(el('span', 'ciyu-review-pill ciyu-due', '新词初学'));
     }
     if (props.examCountdownLabel) {
       metaRight.appendChild(el('span', 'ciyu-review-pill ciyu-review-pill--accent', props.examCountdownLabel));
@@ -842,7 +978,75 @@ export function createReviewView(
     flashcard.appendChild(metaRow);
 
     const front = el('div', 'ciyu-flashcard-front');
-    if (props.mode === 'word') {
+    if (isSoundCard && cardData.audioClip) {
+      const clip = cardData.audioClip;
+      const clipDur = Math.max(0.1, clip.endSec - clip.startSec);
+      front.appendChild(
+        el(
+          'span',
+          'ciyu-section-label',
+          props.revealed ? '对照文本再听原声，巩固连读与弱读' : '先盲听真题原声片段，在脑中还原句子'
+        )
+      );
+      const listenStage = el('div', 'ciyu-listen-stage');
+      const clipPlaying = Boolean(props.isPlayingAudioClip);
+      const playDisc = el(
+        'button',
+        clipPlaying
+          ? 'ciyu-listen-play-disc ciyu-listen-play-disc--playing'
+          : 'ciyu-listen-play-disc'
+      );
+      playDisc.type = 'button';
+      playDisc.setAttribute('aria-label', clipPlaying ? '停止播放原声片段' : '播放原声片段');
+      playDisc.title = '播放/暂停真题原声片段（快捷键 R）';
+      playDisc.appendChild(createIcon(clipPlaying ? 'volume-2' : 'play-solid', 'lg'));
+      playDisc.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        callbacks.onPlayAudioClip?.(clip, soundClipRate);
+      });
+      activeListenDisc = playDisc;
+      listenStage.appendChild(playDisc);
+
+      const hintRow = el('div', 'ciyu-phonetic-row');
+      const listenHintEl = el(
+        'span',
+        'ciyu-toggle-desc',
+        clipPlaying ? '正在播放真题原声…' : '点按圆盘或按 R 重听'
+      );
+      activeListenHint = listenHintEl;
+      const rangeSpan = el(
+        'span',
+        'ciyu-review-clip-src',
+        `${formatClipTime(clip.startSec)}–${formatClipTime(clip.endSec)} · ${clipDur.toFixed(1)}s`
+      );
+      const rateBtn = el('button', 'ciyu-mini-btn ciyu-sound-rate-btn', `${soundClipRate.toFixed(1)}×`);
+      rateBtn.type = 'button';
+      rateBtn.setAttribute('aria-label', '切换原声播放倍速');
+      rateBtn.title = '切换声音卡原声播放倍速（1.0× / 0.8× / 1.2×）';
+      rateBtn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        const curIdx = SOUND_CLIP_RATES.indexOf(soundClipRate);
+        soundClipRate = SOUND_CLIP_RATES[(curIdx + 1) % SOUND_CLIP_RATES.length] ?? 1;
+        rateBtn.textContent = `${soundClipRate.toFixed(1)}×`;
+        if (props.isPlayingAudioClip) {
+          callbacks.onPlayAudioClip?.(clip, soundClipRate);
+        }
+      });
+      hintRow.append(listenHintEl, rangeSpan, rateBtn);
+      listenStage.appendChild(hintRow);
+      front.appendChild(listenStage);
+
+      const soundAutoKey = `sound:${cardData.id}:${props.currentIndex}`;
+      if (!props.revealed && lastAutoSpokenKey !== soundAutoKey && callbacks.onPlayAudioClip) {
+        lastAutoSpokenKey = soundAutoKey;
+        scheduleFrame(root, () => {
+          if (!playDisc.isConnected || root.hidden || props.revealed) return;
+          const rect = root.getBoundingClientRect();
+          if (rect.width <= 0 || rect.height <= 0) return;
+          callbacks.onPlayAudioClip?.(clip, soundClipRate);
+        });
+      }
+    } else if (props.mode === 'word') {
       front.appendChild(el('h3', 'ciyu-flashcard-word', cardData.word));
       const meta = el('div', 'ciyu-phonetic-row');
       if (cardData.partOfSpeech) {
@@ -892,8 +1096,8 @@ export function createReviewView(
       const speakKey = `${cardData.id}:${props.currentIndex}:${props.mode}`;
       if (!props.revealed && lastAutoSpokenKey !== speakKey) {
         lastAutoSpokenKey = speakKey;
-        window.requestAnimationFrame(() => {
-          if (!root.isConnected || root.hidden) return;
+        scheduleFrame(root, () => {
+          if (!playDisc.isConnected || root.hidden || props.mode !== 'listen' || props.revealed) return;
           const rect = root.getBoundingClientRect();
           if (rect.width <= 0 || rect.height <= 0) return;
           callbacks.onSpeak?.(cardData.word);
@@ -920,7 +1124,7 @@ export function createReviewView(
         spellHead.appendChild(el('span', 'ciyu-pos-tag', cardData.partOfSpeech));
       }
       spellHead.appendChild(el('span', 'ciyu-spell-prompt-zh', promptGloss));
-      const speakSpellBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () =>
+      const speakSpellBtn = speechButton(props.revealed ? cardData.word : '', Boolean(props.isSpeaking), () =>
         callbacks.onSpeak?.(cardData.word)
       );
       activeSpeakBtns.push(speakSpellBtn);
@@ -1069,20 +1273,22 @@ export function createReviewView(
 
         front.append(spellInput, spellControls);
 
-        window.requestAnimationFrame(() => {
-          if (!root.isConnected || root.hidden) return;
+        scheduleFrame(root, () => {
+          if (!spellInput.isConnected || root.hidden || (navigatingModes && persistentModeSwitch.contains(root.ownerDocument.activeElement))) return;
           const r = root.getBoundingClientRect();
           if (r.width > 0 && r.height > 0) spellInput.focus();
         });
       }
       }
     } else {
-      front.appendChild(el('span', 'ciyu-section-label', '根据上下文回忆挖空词汇'));
+      front.classList.add('ciyu-recall');
+      if (props.revealed) front.classList.add('ciyu-recall--open');
+      front.appendChild(el('span', 'ciyu-section-label', '根据语境，回忆缺失的单词'));
       const clozeP = el('p', 'ciyu-cloze-sentence');
       if (cardData.maskedSentence === undefined) {
         appendClozeSentence(clozeP, cardData.sourceSentence, cardData.word, props.revealed);
       } else if (!cardData.maskedSentence) {
-        clozeP.textContent = cardData.word;
+        clozeP.textContent = props.revealed ? cardData.word : '_____';
         front.appendChild(el('span', 'ciyu-toggle-desc', '这张卡没有可挖空的原句或例句。'));
       } else if (props.revealed) {
         appendHighlightedText(clozeP, cardData.sourceSentence, cardData.word);
@@ -1125,7 +1331,7 @@ export function createReviewView(
       revealBtn.type = 'button';
       revealBtn.append(
         createIcon('eye', 'sm'),
-        el('span', undefined, '揭晓释义'),
+        el('span', undefined, isSoundCard ? '揭晓原文与误听对照' : '揭晓释义'),
         el('kbd', 'ciyu-kbd', 'Space')
       );
       revealBtn.addEventListener('click', () => {
@@ -1141,47 +1347,89 @@ export function createReviewView(
           ? 'ciyu-flashcard-answer ciyu-flashcard-answer--entering'
           : 'ciyu-flashcard-answer'
       );
-      if (props.mode === 'cloze' || props.mode === 'listen' || props.mode === 'spell') {
-        const wordRow = el('div', 'ciyu-word-header');
-        wordRow.appendChild(el('strong', 'ciyu-vocab-word', cardData.word));
-        if (cardData.phonetic) {
-          const formattedPh = formatPhonetic(cardData.phonetic);
-          if (formattedPh) wordRow.appendChild(el('span', 'ciyu-phonetic', formattedPh));
+      if (isSoundCard) {
+        const sentP = el('p', 'ciyu-segment-en ciyu-sound-review-en');
+        appendHighlightedSoundSentence(sentP, cardData.word, cardData.soundCard?.phoneticTips);
+        answer.appendChild(sentP);
+        if (cardData.meaningZh) {
+          answer.appendChild(el('p', 'ciyu-vocab-meaning', cardData.meaningZh));
         }
+        const misheard = cardData.soundCard?.misheard?.trim();
+        const phonTips = cardData.soundCard?.phoneticTips ?? [];
+        if (misheard || phonTips.length > 0) {
+          const cmp = el('div', 'ciyu-answer-box');
+          if (misheard) {
+            const mRow = el('div', 'ciyu-phonetic-row');
+            mRow.append(
+              el('span', 'ciyu-section-label', '上次误听'),
+              el('span', 'ciyu-sound-misheard', misheard)
+            );
+            cmp.appendChild(mRow);
+          }
+          if (phonTips.length > 0) {
+            const pList = el('div', 'ciyu-delete-target-box');
+            for (const tipItem of phonTips.slice(0, 4)) {
+              const pRow = el('div', 'ciyu-phonetic-row');
+              pRow.appendChild(el('strong', 'ciyu-segment-en', tipItem.chunk));
+              if (tipItem.ipa) pRow.appendChild(el('span', 'ciyu-phonetic', tipItem.ipa));
+              pRow.appendChild(el('span', 'ciyu-toggle-desc', tipItem.tip));
+              pList.appendChild(pRow);
+            }
+            cmp.appendChild(pList);
+          }
+          answer.appendChild(cmp);
+        }
+        if (cardData.audioClip?.paperTitle) {
+          answer.appendChild(el('div', 'ciyu-review-clip-src', `真题原声 · ${cardData.audioClip.paperTitle}`));
+        }
+      } else {
+        if (props.mode === 'cloze' || props.mode === 'listen' || props.mode === 'spell') {
+          const wordRow = el('div', 'ciyu-phonetic-row ciyu-answer-word');
+          wordRow.appendChild(el('strong', 'ciyu-vocab-word', cardData.word));
+          if (cardData.phonetic) {
+            const formattedPh = formatPhonetic(cardData.phonetic);
+            if (formattedPh) wordRow.appendChild(el('span', 'ciyu-phonetic', formattedPh));
+          }
+          if (props.mode !== 'spell') {
+            const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));
+            activeSpeakBtns.push(speakBtn);
+            wordRow.appendChild(speakBtn);
+          }
+          answer.appendChild(wordRow);
+        }
+
         if (props.mode !== 'spell') {
-          const speakBtn = speechButton(cardData.word, Boolean(props.isSpeaking), () => callbacks.onSpeak?.(cardData.word));
-          activeSpeakBtns.push(speakBtn);
-          wordRow.appendChild(speakBtn);
+          answer.appendChild(el('p', 'ciyu-vocab-meaning', cardData.meaningZh));
         }
-        answer.appendChild(wordRow);
-      }
 
-      if (props.mode !== 'spell') {
-        answer.appendChild(el('p', 'ciyu-vocab-meaning', cardData.meaningZh));
-      }
-
-      if (cardData.audioClip && callbacks.onPlayAudioClip) {
-        const clipRow = el('div', 'ciyu-review-clip-row');
-        const clipBtn = el(
-          'button',
-          props.isPlayingAudioClip
-            ? 'ciyu-audio-clip-pill ciyu-audio-clip-pill--playing'
-            : 'ciyu-audio-clip-pill'
-        );
-        clipBtn.type = 'button';
-        clipBtn.title = `播放原声例句切片（快捷键 Shift+R）${cardData.audioClip.paperTitle ? ` · ${cardData.audioClip.paperTitle}` : ''}`;
-        clipBtn.append(
-          createIcon(props.isPlayingAudioClip ? 'volume-2' : 'play', 'sm'),
-          el('span', undefined, props.isPlayingAudioClip ? '原声例句播放中…' : '原声例句'),
-          el('kbd', 'ciyu-kbd', '⇧R')
-        );
-        clipBtn.addEventListener('click', () => callbacks.onPlayAudioClip?.(cardData.audioClip!));
-        activeClipBtn = clipBtn;
-        clipRow.appendChild(clipBtn);
-        if (cardData.audioClip.paperTitle) {
-          clipRow.appendChild(el('span', 'ciyu-review-clip-src', cardData.audioClip.paperTitle));
+        if (cardData.audioClip && callbacks.onPlayAudioClip) {
+          const clipRow = el('div', 'ciyu-review-clip-row');
+          const clipBtn = el(
+            'button',
+            props.isPlayingAudioClip
+              ? 'ciyu-audio-clip-pill ciyu-audio-clip-pill--playing'
+              : 'ciyu-audio-clip-pill'
+          );
+          clipBtn.type = 'button';
+          clipBtn.title = `播放原声例句切片（快捷键 Shift+R）${cardData.audioClip.paperTitle ? ` · ${cardData.audioClip.paperTitle}` : ''}`;
+          clipBtn.append(
+            createIcon(props.isPlayingAudioClip ? 'volume-2' : 'play', 'sm'),
+            el('span', undefined, props.isPlayingAudioClip ? '原声例句播放中…' : '原声例句'),
+            el('kbd', 'ciyu-kbd', '⇧R')
+          );
+          clipBtn.addEventListener('click', () => {
+            const current = props.currentCard;
+            if (current?.id === cardData.id && current.audioClip && activeClipBtn === clipBtn) {
+              callbacks.onPlayAudioClip?.(current.audioClip);
+            }
+          });
+          activeClipBtn = clipBtn;
+          clipRow.appendChild(clipBtn);
+          if (cardData.audioClip.paperTitle) {
+            clipRow.appendChild(el('span', 'ciyu-review-clip-src', cardData.audioClip.paperTitle));
+          }
+          answer.appendChild(clipRow);
         }
-        answer.appendChild(clipRow);
       }
 
       if (cardData.countability && cardData.countability.length > 0) {
@@ -1209,7 +1457,7 @@ export function createReviewView(
         answer.appendChild(cnBox);
       }
 
-      if ((props.mode === 'word' || props.mode === 'listen' || props.mode === 'spell') && (cardData.sourceSentence || cardData.sourceNotePath)) {
+      if (!isSoundCard && (props.mode === 'word' || props.mode === 'listen' || props.mode === 'spell') && (cardData.sourceSentence || cardData.sourceNotePath)) {
         const rawLabel = cardData.sourceNotePath
           ? (cardData.sourceNoteTitle ?? cardData.sourceNotePath)
               .split('/')
@@ -1274,19 +1522,15 @@ export function createReviewView(
     }
     bodyHost.appendChild(flashcard);
 
-    // 揭晓后：隐形提取耗时元记忆轻提示 + 底部一体化评分栏（平滑接管 Dock 零重叠）
+    // 揭晓后：中性提取耗时客观记录 + 四档严格等权评分栏（C6 禁止视觉或文案诱导特定评分）
     if (props.revealed) {
-      let recommendedRating: ReviewRating | null = null;
       let latencyHintText = '';
       if (props.mode === 'spell' && (spellMistakes > 0 || spellPeeks > 0)) {
-        recommendedRating = 'hard';
-        latencyHintText = `拼写有犹豫（错 ${spellMistakes} · 提示 ${spellPeeks}）· 建议点「模糊」`;
+        latencyHintText = `拼写记录：错 ${spellMistakes} · 提示 ${spellPeeks}`;
       } else if (lastLatencySec !== null && lastLatencySec >= 7.0) {
-        recommendedRating = 'hard';
-        latencyHintText = `思考 ${lastLatencySec.toFixed(1)}s · 建议点「模糊」巩固`;
+        latencyHintText = `本次思考 ${lastLatencySec.toFixed(1)}s`;
       } else if (lastLatencySec !== null && lastLatencySec <= 2.5) {
-        recommendedRating = 'easy';
-        latencyHintText = `${lastLatencySec.toFixed(1)}s 秒答 · 可点「轻松」`;
+        latencyHintText = `本次作答 ${lastLatencySec.toFixed(1)}s`;
       }
       const ratingBar = el(
         'footer',
@@ -1295,6 +1539,8 @@ export function createReviewView(
           : 'ciyu-glass ciyu-glass-refract ciyu-rating-grid ciyu-rating-grid--dock-takeover'
       );
       ratingBar.setAttribute('role', 'toolbar');
+      ratingBar.tabIndex = -1;
+      ratingBar.setAttribute('aria-label', '复习评分');
 
       if (latencyHintText) {
         const hintEl = el('div', 'ciyu-latency-hint');
@@ -1305,15 +1551,15 @@ export function createReviewView(
       RATING_CONFIG.forEach((cfg, idx) => {
         const btn = el('button', cfg.className);
         btn.type = 'button';
-        if (recommendedRating === cfg.key) {
-          btn.dataset.recommended = 'true';
-        }
         const top = el('span', 'ciyu-rate-head');
         const dot = el('span', 'ciyu-rate-dot');
         dot.setAttribute('aria-hidden', 'true');
         top.append(dot, el('span', 'ciyu-rate-label', cfg.label), el('kbd', 'ciyu-kbd', String(idx + 1)));
         btn.append(top, el('span', 'ciyu-rate-hint', cardData.intervals[cfg.key]));
+        btn.addEventListener('focus', () => guardRatingFocus(btn));
+        btn.addEventListener('blur', stopFocusGuard);
         btn.addEventListener('click', () => {
+          if (hasBlockingOverlay(root.ownerDocument)) return;
           playTactileTick(cfg.key === 'easy' || cfg.key === 'good' ? 'rate-good' : 'rate-hard');
           callbacks.onRate?.(cardData.id, cfg.key);
         });
@@ -1336,21 +1582,49 @@ export function createReviewView(
       ratingBar.appendChild(kbdFoot);
 
       bodyHost.appendChild(ratingBar);
+      const revealedAnswer = flashcard.querySelector<HTMLElement>('.ciyu-flashcard-answer');
+      if (revealedAnswer) watchAnswer(revealedAnswer, ratingBar);
     }
   }
 
   // 键盘快捷复习：Space/Enter 揭晓释义，1–4 快速评分，R 重听发音，E 原地编辑，Z/⌘Z 撤销上次评分
   const onReviewKeydown = (e: KeyboardEvent) => {
-    if (isImeComposing(e) || e.altKey) return;
+    if (e.defaultPrevented || isImeComposing(e) || e.altKey) return;
     if (!root.isConnected || root.hidden) return;
     const rect = root.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return;
     const doc = root.ownerDocument;
-    if (hasBlockingOverlay(doc)) return;
     const activeEl = doc?.activeElement as HTMLElement | null;
+    if (hasBlockingOverlay(doc)) {
+      // Native activation would otherwise still fire even if we skip shortcuts.
+      if (activeEl && root.contains(activeEl) && activeEl.closest?.('.ciyu-rating-grid') &&
+          (e.key === 'Enter' || e.key === ' ' || e.code === 'Space')) {
+        e.preventDefault();
+        activeEl.blur();
+      }
+      return;
+    }
     if (isEditableTarget(activeEl)) return;
     const inReviewSelf = Boolean(activeEl && root.contains(activeEl));
-    if (!isFocusInScope(root, activeEl, { allowBodyFallback: true, allowPeerCiyu: true })) return;
+    // The owning sidebar itself receives focus after a palette closes.
+    const inOwnShell = activeEl && activeEl === root.closest('.ciyu-sidebar');
+    if (!inOwnShell && !isFocusInScope(root, activeEl, { allowBodyFallback: true })) return;
+    if (!inReviewSelf && !inOwnShell && isVisiblePeerPresent(doc, root, '.ciyu-review-view')) return;
+    // Preserve native Enter/Space activation, including keyup for Space.
+    if ((e.code === 'Space' || e.key === ' ' || e.key === 'Enter') &&
+        activeEl?.closest?.('button,a[href],input,select,textarea,summary,[role="button"],[role="tab"],[role="slider"],[role="listbox"],[role="menu"],[role="radiogroup"]')) {
+      if (e.repeat && e.key === 'Enter') e.preventDefault();
+      return;
+    }
+    if (e.repeat) {
+      if (
+        e.code === 'Space' || e.key === ' ' || e.key === 'Enter' ||
+        ['1', '2', '3', '4', 'z', 'Z', 'e', 'E', 'r', 'R'].includes(e.key)
+      ) {
+        if (!(props.mode === 'spell' && !props.revealed && !e.shiftKey)) e.preventDefault();
+      }
+      return;
+    }
     if (
       (e.key === 'z' || e.key === 'Z') &&
       !e.shiftKey &&
@@ -1367,8 +1641,9 @@ export function createReviewView(
     }
     if (e.metaKey || e.ctrlKey) return;
     if (props.status !== 'active' || !props.currentCard) return;
+    const curIsSound = Boolean(props.currentCard.soundCard && props.currentCard.audioClip);
     // 拼写盲打模式未揭晓时，让渡全部字母/空白按键给拼写槽位，杜绝快捷键冲突
-    if (props.mode === 'spell' && !props.revealed && !e.shiftKey) {
+    if (!curIsSound && props.mode === 'spell' && !props.revealed && !e.shiftKey) {
       return;
     }
     if ((e.key === 'e' || e.key === 'E') && callbacks.onEditCard) {
@@ -1378,11 +1653,11 @@ export function createReviewView(
       callbacks.onEditCard(props.currentCard.id);
       return;
     }
-    if ((e.key === 'r' || e.key === 'R') && e.shiftKey && props.currentCard.audioClip && callbacks.onPlayAudioClip) {
+    if ((e.key === 'r' || e.key === 'R') && (e.shiftKey || curIsSound) && props.currentCard.audioClip && callbacks.onPlayAudioClip) {
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      callbacks.onPlayAudioClip(props.currentCard.audioClip);
+      callbacks.onPlayAudioClip(props.currentCard.audioClip, curIsSound ? soundClipRate : undefined);
       return;
     }
     if (e.key === 'r' || e.key === 'R') {
@@ -1396,9 +1671,6 @@ export function createReviewView(
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (activeEl && activeEl.tagName === 'BUTTON' && root.contains(activeEl)) {
-        activeEl.blur();
-      }
       revealedAt = Date.now();
       playTactileTick('flip');
       callbacks.onReveal?.();
@@ -1426,34 +1698,25 @@ export function createReviewView(
       }
     }
   };
-  const keyDoc = root.ownerDocument;
-  if (keyDoc) {
-    keyDoc.addEventListener('keydown', onReviewKeydown, true);
-  }
+  const reviewKeyBinding = bindDocumentKeydown(root, onReviewKeydown, true);
+  const syncReviewKeyDoc = () => reviewKeyBinding.sync();
+  root.addEventListener('focusin', syncReviewKeyDoc, true);
+  root.addEventListener('pointerdown', syncReviewKeyDoc, true);
 
   function computeReviewSig(p: ReviewViewProps): string {
+    // The active card is bounded. Do not traverse trend/forecast data on speech ticks.
     const c = p.currentCard;
-    const cardSig = c
-      ? `${c.id}|${c.word}|${c.phonetic ?? ''}|${c.partOfSpeech}|${c.meaningZh}|${c.sourceSentence ?? ''}|${c.maskedSentence ?? ''}|${c.isRelearn ? 1 : 0}|${c.retrievabilityPct ?? ''}|${c.contextSourceLabel ?? ''}|${c.audioClip?.paperId ?? ''}|${(c.countability ?? []).length}`
-      : '';
-    const sum = p.summary
-      ? `${p.summary.totalReviewed}|${p.summary.easyCount}|${p.summary.goodCount}|${p.summary.hardCount}|${p.summary.againCount}`
-      : '';
-    return [
-      p.status,
-      p.mode,
-      p.currentIndex,
-      p.totalCount,
-      p.revealed ? 1 : 0,
-      p.canUndoLastRating ? 1 : 0,
-      p.relearnPendingCount ?? 0,
-      p.dueMistakeCount ?? 0,
-      p.totalVocabCount ?? 0,
-      p.effortFeedback ?? '',
-      p.nextUpcomingHint ?? '',
-      cardSig,
-      sum,
-    ].join('#');
+    return JSON.stringify([
+      p.status, p.mode, p.currentIndex, p.totalCount, p.revealed, p.canUndoLastRating,
+      p.sprintSize, p.sprintCurrent, p.relearnPendingCount, p.dueMistakeCount,
+      p.totalVocabCount, p.effortFeedback, p.examCountdownLabel, p.nextUpcomingHint,
+      p.sleepConsolidationHint, p.streakDays, p.todayRingPct, p.resumeExamTitle,
+      c && [c.id, c.word, c.phonetic, c.partOfSpeech, c.meaningZh, c.sourceSentence,
+        c.maskedSentence, c.countability, c.intervals, c.audioClip, c.soundCard, c.sourceNotePath,
+        c.sourceNoteTitle, c.isRelearn, c.retrievabilityPct, c.stabilityDays,
+        c.contextSourceLabel, c.contextStage, c.overnightConsolidated],
+      p.status === 'active' ? null : [p.summary, p.forecast7d, p.vocabMilestone, p.trend30d],
+    ]);
   }
 
   function patchActiveAudioInPlace(nextProps: ReviewViewProps): void {
@@ -1461,14 +1724,18 @@ export function createReviewView(
     if (!card) return;
     const speaking = Boolean(nextProps.isSpeaking);
     for (const btn of activeSpeakBtns) {
-      updateSpeechButton(btn, card.word, speaking);
+      updateSpeechButton(btn, nextProps.mode === 'spell' && !nextProps.revealed ? '' : card.word, speaking);
     }
+    const isSound = Boolean(card.soundCard && card.audioClip);
+    const discActive = isSound ? Boolean(nextProps.isPlayingAudioClip) : speaking;
     if (activeListenDisc) {
-      activeListenDisc.classList.toggle('ciyu-listen-play-disc--playing', speaking);
-      activeListenDisc.replaceChildren(createIcon(speaking ? 'volume-2' : 'play-solid', 'lg'));
+      activeListenDisc.classList.toggle('ciyu-listen-play-disc--playing', discActive);
+      activeListenDisc.replaceChildren(createIcon(discActive ? 'volume-2' : 'play-solid', 'lg'));
     }
     if (activeListenHint) {
-      activeListenHint.textContent = speaking ? '正在朗读…' : '点按圆盘或按 R 重听';
+      activeListenHint.textContent = isSound
+        ? (discActive ? '正在播放真题原声…' : '点按圆盘或按 R 重听')
+        : (discActive ? '正在朗读…' : '点按圆盘或按 R 重听');
     }
     if (activeClipBtn) {
       const clipPlaying = Boolean(nextProps.isPlayingAudioClip);
@@ -1486,7 +1753,11 @@ export function createReviewView(
 
   return {
     element: root,
+    syncDocument() {
+      syncReviewKeyDoc();
+    },
     update(nextProps) {
+      syncReviewKeyDoc();
       const nextSig = computeReviewSig(nextProps);
       const prevStatus = props.status;
       props = nextProps;
@@ -1514,9 +1785,11 @@ export function createReviewView(
       }
       modeLensHandle?.destroy?.();
       modeLensHandle = null;
-      if (keyDoc) {
-        keyDoc.removeEventListener('keydown', onReviewKeydown, true);
-      }
+      root.removeEventListener('focusin', syncReviewKeyDoc, true);
+      root.removeEventListener('pointerdown', syncReviewKeyDoc, true);
+      stopFocusGuard();
+      stopAnswerLayout();
+      reviewKeyBinding.destroy();
       root.remove();
     },
   };

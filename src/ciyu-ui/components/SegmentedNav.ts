@@ -1,4 +1,4 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, cancelFrame, scheduleFrame } from '../dom';
 import { createIcon, type IconName } from '../icons';
 import { normalizeDragVelocity } from '../promotion';
 import { isReducedMotionActive, triggerLensBoundaryFeedback } from './LiquidSegmented';
@@ -52,7 +52,7 @@ export function createSegmentedNav(
     for (const item of NAV_ITEMS) {
       const cell = el('div', 'ciyu-seg-refract-item');
       cell.dataset.tabId = item.id;
-      cell.append(createIcon(item.icon, 'sm'), el('span', undefined, item.label));
+      cell.append(createIcon(item.icon, 'sm'), el('span', 'ciyu-seg-label', item.label));
       stage.appendChild(cell);
     }
     zone.appendChild(stage);
@@ -80,7 +80,7 @@ export function createSegmentedNav(
     btn.setAttribute('aria-label', item.fullLabel);
     btn.title = item.fullLabel;
     btn.appendChild(createIcon(item.icon, 'sm'));
-    btn.appendChild(el('span', undefined, item.label));
+    btn.appendChild(el('span', 'ciyu-seg-label', item.label));
 
     if (item.id === 'review') {
       reviewBadgeEl = el('span', 'ciyu-seg-badge');
@@ -89,15 +89,23 @@ export function createSegmentedNav(
     }
 
     btn.addEventListener('keydown', (e) => {
-      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+      if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
         e.preventDefault();
         const visibleIndices = NAV_ITEMS.map((it, i) => (props.hideExamTab && it.id === 'exams' ? -1 : i)).filter((i) => i >= 0);
-        const curPos = Math.max(0, visibleIndices.indexOf(index));
-        const delta = e.key === 'ArrowRight' ? 1 : -1;
-        const nextIdx = visibleIndices[(curPos + delta + visibleIndices.length) % visibleIndices.length] ?? 0;
+        if (!visibleIndices.length) return;
+        let nextIdx = visibleIndices[0];
+        if (e.key === 'Home') {
+          nextIdx = visibleIndices[0];
+        } else if (e.key === 'End') {
+          nextIdx = visibleIndices[visibleIndices.length - 1];
+        } else {
+          const curPos = Math.max(0, visibleIndices.indexOf(index));
+          const delta = e.key === 'ArrowRight' ? 1 : -1;
+          nextIdx = visibleIndices[(curPos + delta + visibleIndices.length) % visibleIndices.length] ?? 0;
+        }
         const next = NAV_ITEMS[nextIdx];
         callbacks.onTabChange?.(next.id);
-        window.requestAnimationFrame(() => buttons[nextIdx]?.focus());
+        scheduleFrame(nav, () => buttons[nextIdx]?.focus());
       }
     });
 
@@ -154,7 +162,7 @@ export function createSegmentedNav(
     buttons.forEach((btn, i) => {
       const selected = i === idx && !btn.hidden;
       btn.setAttribute('aria-selected', String(selected));
-      btn.tabIndex = (idx >= 0 ? selected : i === 0) ? 0 : -1;
+      btn.tabIndex = (idx >= 0 && !buttons[idx].hidden ? selected : i === 0) ? 0 : -1;
       delete btn.dataset.dragHover;
     });
     if (reviewBadgeEl) {
@@ -343,10 +351,10 @@ export function createSegmentedNav(
       return;
     }
     if (!isDragging) return;
-    if (settleRaf) cancelAnimationFrame(settleRaf);
+    if (settleRaf) cancelFrame(nav, settleRaf);
     const cx = e.clientX;
     const cy = e.clientY;
-    settleRaf = window.requestAnimationFrame(() => {
+    settleRaf = scheduleFrame(nav, () => {
       if (!isDragging) return;
       updateDragLens(cx, cy, vx);
     });
@@ -362,7 +370,7 @@ export function createSegmentedNav(
     isDragging = false;
     activePointerId = null;
     if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-    if (settleRaf) { cancelAnimationFrame(settleRaf); settleRaf = null; }
+    if (settleRaf) { cancelFrame(nav, settleRaf); settleRaf = null; }
     delete nav.dataset.dragging;
     buttons.forEach((btn) => delete btn.dataset.dragHover);
     hoveredIdx = -1;
@@ -436,7 +444,7 @@ export function createSegmentedNav(
       holdTimer = null;
     }
     if (settleRaf) {
-      cancelAnimationFrame(settleRaf);
+      cancelFrame(nav, settleRaf);
       settleRaf = null;
     }
     delete nav.dataset.dragging;
@@ -496,9 +504,7 @@ export function createSegmentedNav(
   }
 
   syncSelection(true);
-  if (typeof requestAnimationFrame === 'function') {
-    window.requestAnimationFrame(() => positionLensToIndex(activeIndex(), true));
-  }
+  scheduleFrame(nav, () => positionLensToIndex(activeIndex(), true));
 
   return {
     element: nav,
@@ -515,7 +521,7 @@ export function createSegmentedNav(
       if (holdTimer) window.clearTimeout(holdTimer);
       if (glideTimer) window.clearTimeout(glideTimer);
       if (pulseTimerRef.id !== null) window.clearTimeout(pulseTimerRef.id);
-      if (settleRaf) cancelAnimationFrame(settleRaf);
+      if (settleRaf) cancelFrame(nav, settleRaf);
       resizeObs?.disconnect();
       resizeObs = null;
       nav.remove();

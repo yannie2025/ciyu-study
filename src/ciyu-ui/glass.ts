@@ -7,7 +7,7 @@
 
 import { applyCssProps } from './dom';
 import { getProMotionState } from './promotion';
-import { applyColorTheme } from './themes';
+import { applyColorTheme, syncHostButtons } from './themes';
 import type { CiyuColorThemeId, CiyuCustomThemeColors } from './types';
 
 const FILTER_SVG_ID = 'ciyu-liquid-glass-defs';
@@ -17,7 +17,8 @@ function isChromiumEngine(doc: Document = document): boolean {
     return false;
   }
   if (doc.body?.classList.contains('is-desktop')) return true;
-  return typeof window !== 'undefined' && ('chrome' in window || 'process' in window);
+  const win = doc.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  return Boolean(win && ('chrome' in win || 'process' in win));
 }
 
 export function ensureLiquidGlassFilter(doc: Document = document): void {
@@ -98,23 +99,152 @@ export function ensureLiquidGlassFilter(doc: Document = document): void {
   (doc.body || doc.documentElement)?.appendChild(svg);
 }
 
+type GlassPrefOptions = {
+  liquidGlass?: boolean;
+  reducedTransparency: boolean;
+  reducedMotion: boolean;
+  edgeRefraction: boolean;
+  glassOpacity?: number;
+  colorTheme?: CiyuColorThemeId;
+  customTheme?: CiyuCustomThemeColors;
+  englishSerif?: boolean;
+};
+
+interface GlassMqlBinding {
+  rootRef: WeakRef<HTMLElement> | null;
+  rootFallback: HTMLElement | null;
+  win: Window;
+  options: GlassPrefOptions;
+  wasConnected: boolean;
+  cleanup: () => void;
+}
+
+const glassMqlBindings = new WeakMap<HTMLElement, GlassMqlBinding>();
+const activeGlassBindings = new Set<GlassMqlBinding>();
+const lastAppliedDoc = new WeakMap<HTMLElement, Document>();
+
+function getBindingRoot(rec: GlassMqlBinding): HTMLElement | null {
+  return rec.rootRef ? rec.rootRef.deref() ?? null : rec.rootFallback;
+}
+
+function sweepStaleGlassBindings(): void {
+  for (const rec of activeGlassBindings) {
+    const el = getBindingRoot(rec);
+    if (!el) {
+      rec.cleanup();
+      activeGlassBindings.delete(rec);
+      continue;
+    }
+    if (el.isConnected) {
+      rec.wasConnected = true;
+    } else if (rec.wasConnected) {
+      rec.cleanup();
+      glassMqlBindings.delete(el);
+      lastAppliedDoc.delete(el);
+      activeGlassBindings.delete(rec);
+    }
+  }
+}
+
+/**
+ * 对称、幂等解绑指定 .ciyu-ui 根节点的系统玻璃/降透/减弱动态 MediaQueryList 监听器（R05）
+ */
+export function disposeGlassPreferences(root?: HTMLElement | null): void {
+  if (!root) return;
+  const existing = glassMqlBindings.get(root);
+  if (existing) {
+    existing.cleanup();
+    glassMqlBindings.delete(root);
+    activeGlassBindings.delete(existing);
+  }
+  lastAppliedDoc.delete(root);
+}
+
+function bindSystemGlassListeners(root: HTMLElement, win: Window, options: GlassPrefOptions): void {
+  sweepStaleGlassBindings();
+  const existing = glassMqlBindings.get(root);
+  if (existing && existing.win === win &&
+      (existing.options.colorTheme === 'obsidian') === (options.colorTheme === 'obsidian')) {
+    existing.options = options;
+    if (root.isConnected) existing.wasConnected = true;
+    return;
+  }
+  if (existing) {
+    existing.cleanup();
+    activeGlassBindings.delete(existing);
+    glassMqlBindings.delete(root);
+  }
+  if (typeof win.matchMedia !== 'function') return;
+  const mqlRT = win.matchMedia('(prefers-reduced-transparency: reduce)');
+  const mqlRM = win.matchMedia('(prefers-reduced-motion: reduce)');
+  const onChange = () => {
+    const rec = glassMqlBindings.get(root);
+    if (!rec) return;
+    if (!root.isConnected) {
+      disposeGlassPreferences(root);
+      return;
+    }
+    rec.wasConnected = true;
+    applyGlassPreferences(root, rec.options);
+  };
+  const doc = root.ownerDocument;
+  const Observer = doc?.defaultView?.MutationObserver;
+  const hostObserver = options.colorTheme === 'obsidian' && Observer ? new Observer(() => {
+    if (root.isConnected && root.ownerDocument === doc) syncHostButtons(root);
+  }) : null;
+  if (hostObserver) {
+    for (const node of [doc.documentElement, doc.body, root]) {
+      if (node) hostObserver.observe(node, { attributes: true, attributeFilter: ['class', 'style'] });
+    }
+    if (doc.head) hostObserver.observe(doc.head, { childList: true, subtree: true, characterData: true });
+  }
+  let disposed = false;
+  const cleanup = () => {
+    if (disposed) return;
+    disposed = true;
+    hostObserver?.disconnect();
+    try { mqlRT?.removeEventListener?.('change', onChange); } catch {}
+    try { mqlRM?.removeEventListener?.('change', onChange); } catch {}
+  };
+  try { mqlRT?.addEventListener?.('change', onChange); } catch {}
+  try { mqlRM?.addEventListener?.('change', onChange); } catch {}
+  const rec: GlassMqlBinding = {
+    rootRef: typeof WeakRef === 'function' ? new WeakRef(root) : null,
+    rootFallback: typeof WeakRef === 'function' ? null : root,
+    win,
+    options,
+    wasConnected: Boolean(root.isConnected),
+    cleanup,
+  };
+  glassMqlBindings.set(root, rec);
+  activeGlassBindings.add(rec);
+}
+
 /**
  * 将无障碍与材质偏好应用到指定 .ciyu-ui 根节点
  */
 export function applyGlassPreferences(
   root: HTMLElement,
-  options: {
-    liquidGlass?: boolean;
-    reducedTransparency: boolean;
-    reducedMotion: boolean;
-    edgeRefraction: boolean;
-    glassOpacity?: number;
-    colorTheme?: CiyuColorThemeId;
-    customTheme?: CiyuCustomThemeColors;
-  }
+  options: GlassPrefOptions
 ): void {
+  if (root.classList?.contains('ciyu-ui')) {
+    root.classList.add('cyu');
+  }
+  const hostDoc = root.ownerDocument ?? (typeof document !== 'undefined' ? document : null);
+  const hostWin = hostDoc?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  if (hostWin) {
+    bindSystemGlassListeners(root, hostWin, options);
+  }
+  const sysReducedTransparency = Boolean(
+    hostWin?.matchMedia?.('(prefers-reduced-transparency: reduce)')?.matches
+  );
+  const sysReducedMotion = Boolean(
+    hostWin?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
+  );
+  const effectiveReducedTransparency = Boolean(options.reducedTransparency || sysReducedTransparency);
+  const effectiveReducedMotion = Boolean(options.reducedMotion || sysReducedMotion);
   const glassEnabled =
-    (options.liquidGlass ?? !options.reducedTransparency) && !options.reducedTransparency;
+    (options.liquidGlass ?? !effectiveReducedTransparency) && !effectiveReducedTransparency;
   const solidMode = !glassEnabled;
 
   const enableRefraction = glassEnabled && options.edgeRefraction;
@@ -127,40 +257,46 @@ export function applyGlassPreferences(
   const ctSig = ct
     ? `${ct.accent}|${ct.canvasBg}|${ct.surfaceBg}|${ct.textPrimary}`
     : '';
-  const sig = `${glassEnabled ? 1 : 0}|${options.reducedMotion ? 1 : 0}|${enableRefraction ? 1 : 0}|${rawOpacity}|${proMotion.tier}|${options.colorTheme ?? 'system'}|${ctSig}`;
-  if (root.dataset.ciyuGlassSig === sig) return;
+  const serifFlag = options.englishSerif === false ? '0' : '1';
+  const sig = `${glassEnabled ? 1 : 0}|${effectiveReducedMotion ? 1 : 0}|${enableRefraction ? 1 : 0}|${rawOpacity}|${proMotion.tier}|${options.colorTheme ?? 'system'}|${ctSig}|${serifFlag}`;
+  const docChanged = Boolean(hostDoc && lastAppliedDoc.get(root) !== hostDoc);
+  if (root.dataset.ciyuGlassSig === sig && !docChanged) return;
   root.dataset.ciyuGlassSig = sig;
+  if (hostDoc) lastAppliedDoc.set(root, hostDoc);
+
+  root.setAttribute('data-ciyu-serif', options.englishSerif === false ? 'false' : 'true');
 
   root.classList.toggle('ciyu-reduced-transparency', solidMode);
   root.setAttribute('data-reduced-transparency', solidMode ? 'true' : 'false');
   root.setAttribute('data-liquid-glass', glassEnabled ? 'true' : 'false');
 
-  root.classList.toggle('ciyu-reduced-motion', options.reducedMotion);
-  root.setAttribute('data-reduced-motion', options.reducedMotion ? 'true' : 'false');
+  root.classList.toggle('ciyu-reduced-motion', effectiveReducedMotion);
+  root.setAttribute('data-reduced-motion', effectiveReducedMotion ? 'true' : 'false');
 
   root.classList.toggle('ciyu-refraction-enabled', enableRefraction);
   root.setAttribute(
     'data-dispersion',
-    enableRefraction ? (isChromiumEngine() ? 'svg' : 'prism') : 'off'
+    enableRefraction ? (isChromiumEngine(hostDoc ?? undefined) ? 'svg' : 'prism') : 'off'
   );
-  if (enableRefraction && root.ownerDocument) {
-    ensureLiquidGlassFilter(root.ownerDocument);
+  if (enableRefraction && hostDoc) {
+    ensureLiquidGlassFilter(hostDoc);
   }
 
-  applyColorTheme(root, options.colorTheme, options.customTheme);
+  applyColorTheme(root, options.colorTheme, options.customTheme, { solidMode });
 
-  // iOS 27 高通透 Liquid Glass + 自适应 ProMotion 模糊预算（120Hz 全效 / 60Hz 轻载节能 / iPad 触屏控内存）
+  // iOS 27 高通透 Liquid Glass + 自适应 ProMotion 模糊预算（桌面 12–16px / iPad 触屏 8–12px / 降透 0px，R10 / B9）
   if (glassEnabled) {
-    const isCoarseTouch =
-      typeof window !== 'undefined' &&
-      Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+    const isCoarseTouch = Boolean(hostWin?.matchMedia?.('(pointer: coarse)')?.matches);
     const glassPct = Math.max(10, Math.min(96, Math.round(rawOpacity * 0.62)));
     const elevatedPct = Math.max(16, Math.min(96, Math.round(rawOpacity * 0.78)));
     const readingPct = Math.max(14, Math.min(96, Math.round(rawOpacity * 0.74)));
     const stickyPct = Math.min(94, Math.max(46, Math.round(rawOpacity * 0.86)));
-    const maxBlur = isCoarseTouch ? 8 : 14;
-    const blurPx = Math.min(maxBlur, Math.max(4, Math.round((6 + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale)));
-    const blurHeavyPx = Math.min(maxBlur + 2, Math.max(6, Math.round((8 + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale)));
+    const blurMin = isCoarseTouch ? 6 : 8;
+    const blurMax = isCoarseTouch ? 10 : 12;
+    const heavyMin = isCoarseTouch ? 8 : 12;
+    const heavyMax = isCoarseTouch ? 12 : 16;
+    const blurPx = Math.min(blurMax, Math.max(blurMin, Math.round((blurMin + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale)));
+    const blurHeavyPx = Math.min(heavyMax, Math.max(heavyMin, Math.round((heavyMin + ((100 - rawOpacity) / 90) * 4) * proMotion.blurScale)));
     root.style.setProperty('--ciyu-glass-bg', `color-mix(in srgb, var(--ciyu-reading-bg-solid) ${glassPct}%, transparent)`);
     root.style.setProperty('--ciyu-glass-bg-elevated', `color-mix(in srgb, var(--ciyu-reading-bg-solid) ${elevatedPct}%, transparent)`);
     root.style.setProperty('--ciyu-reading-bg', `color-mix(in srgb, var(--ciyu-reading-bg-solid) ${readingPct}%, transparent)`);
@@ -170,7 +306,7 @@ export function applyGlassPreferences(
   } else {
     root.style.removeProperty('--ciyu-glass-blur');
     root.style.removeProperty('--ciyu-glass-blur-heavy');
-    if (!options.colorTheme || options.colorTheme === 'system') {
+    if (!options.colorTheme || options.colorTheme === 'system' || options.colorTheme === 'obsidian') {
       root.style.removeProperty('--ciyu-glass-bg');
       root.style.removeProperty('--ciyu-glass-bg-elevated');
       root.style.removeProperty('--ciyu-reading-bg');

@@ -298,6 +298,10 @@ class Cet6StudyController {
     this.savedFiles = new Map();
     this.failedByPaper = new Map();
     this.docCache = new Map();
+    this.destroyed = false;
+    this._alignGen = 0;
+    /** @type {string | null} */
+    this._activeDecodePaperId = null;
     this.bundledOfficialPapersCache = new Map();
     this.bundledTranscriptsCache = new Map();
     this.bundledQTransCache = new Map();
@@ -310,6 +314,11 @@ class Cet6StudyController {
     this.activePaperId = '202606-1';
     this.activePaperSection = 'writing';
     this.paperAnswersExpanded = false;
+    this._localActivePaperTouched = false;
+    this._localActiveSectionTouched = false;
+    this._localTouchedPapers = new Set();
+    this._examProgressDirty = false;
+    this._paperNavSeq = 0;
 
     this.listeningSection = 'A';
     this.listeningGroupId = '';
@@ -368,6 +377,7 @@ class Cet6StudyController {
     this.mistakeTypeFilter = 'all';
     this.mistakeStatusFilter = 'all';
     this.uncertainMap = new Map();
+    this.phoneticBreakdowns = new Map();
 
     this.overallStatus = 'not_downloaded';
     this.progressText = '';
@@ -480,24 +490,27 @@ class Cet6StudyController {
     return cet6VaultPaths('词屿', 'cet6');
   }
 
-  cacheDocument(paperId, doc) {
-    if (doc && typeof doc === 'object') {
-      const segById = new Map();
-      const sortedSents = [];
-      for (const g of doc.listening?.groups || []) {
-        for (const seg of g.segments || []) {
-          if (seg?.id) segById.set(seg.id, seg);
-          for (const s of seg?.sentences || []) {
-            if (typeof s?.startSec === 'number' && typeof s?.endSec === 'number' && s.endSec > s.startSec) {
-              sortedSents.push(s);
-            }
+  rebuildListeningDocIndexes(doc) {
+    if (!doc || typeof doc !== 'object') return;
+    const segById = new Map();
+    const sortedSents = [];
+    for (const g of doc.listening?.groups || []) {
+      for (const seg of g.segments || []) {
+        if (seg?.id) segById.set(seg.id, seg);
+        for (const s of seg?.sentences || []) {
+          if (typeof s?.startSec === 'number' && typeof s?.endSec === 'number' && s.endSec > s.startSec) {
+            sortedSents.push(s);
           }
         }
       }
-      sortedSents.sort((a, b) => a.endSec - b.endSec);
-      doc._segmentById = segById;
-      doc._sortedSentences = sortedSents;
     }
+    sortedSents.sort((a, b) => a.endSec - b.endSec);
+    doc._segmentById = segById;
+    doc._sortedSentences = sortedSents;
+  }
+
+  cacheDocument(paperId, doc) {
+    this.rebuildListeningDocIndexes(doc);
     if (doc && EXAM_AUDIO_URL_OVERRIDES[paperId]) {
       doc.audioUrl = EXAM_AUDIO_URL_OVERRIDES[paperId];
       if (!doc.audioStatus || doc.audioStatus === 'no_audio') doc.audioStatus = 'link_only';
@@ -525,8 +538,18 @@ class Cet6StudyController {
   setActiveSection(section) {
     if (!section) return;
     this.activePaperSection = section;
+    this._localActiveSectionTouched = true;
+    this._examProgressDirty = true;
     this.saveExamProgressDebounced();
     this.notify();
+  }
+
+  markExamProgressTouched(paperId) {
+    this._examProgressDirty = true;
+    if (paperId) {
+      this._localTouchedPapers ??= new Set();
+      this._localTouchedPapers.add(paperId);
+    }
   }
 
   examProgressFilePath() {
@@ -539,18 +562,21 @@ class Cet6StudyController {
     if (!adapter?.exists || !adapter?.read) return;
     const p = this.examProgressFilePath();
     if (!(await adapter.exists(p))) return;
+    if (this.plugin?.lifecycle?.signal?.aborted) return;
     const raw = await adapter.read(p);
+    if (this.plugin?.lifecycle?.signal?.aborted) return;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return;
-    if (typeof parsed.activePaperId === 'string' && parsed.activePaperId) {
+    const touchedPapers = this._localTouchedPapers || new Set();
+    if (!this._localActivePaperTouched && typeof parsed.activePaperId === 'string' && parsed.activePaperId) {
       this.activePaperId = parsed.activePaperId;
     }
-    if (typeof parsed.activePaperSection === 'string' && parsed.activePaperSection) {
+    if (!this._localActiveSectionTouched && typeof parsed.activePaperSection === 'string' && parsed.activePaperSection) {
       this.activePaperSection = parsed.activePaperSection;
     }
     if (parsed.answers && typeof parsed.answers === 'object') {
       for (const [pid, obj] of Object.entries(parsed.answers)) {
-        if (!obj || typeof obj !== 'object') continue;
+        if (!obj || typeof obj !== 'object' || touchedPapers.has(pid)) continue;
         const map = this.userAnswers(pid);
         for (const [qStr, ansKey] of Object.entries(obj)) {
           const qNo = Number(qStr);
@@ -562,7 +588,7 @@ class Cet6StudyController {
     }
     if (Array.isArray(parsed.gradedPapers)) {
       for (const pid of parsed.gradedPapers) {
-        if (typeof pid === 'string' && pid) this.gradedPapers.add(pid);
+        if (typeof pid === 'string' && pid && !touchedPapers.has(pid)) this.gradedPapers.add(pid);
       }
     }
     if (parsed.scoreHistory && typeof parsed.scoreHistory === 'object') {
@@ -577,13 +603,16 @@ class Cet6StudyController {
             total: Number(it.total || 55),
             at: Number(it.at || 0),
           }));
-        if (cleanArr.length) this.paperScoreHistory.set(pid, cleanArr);
+        if (cleanArr.length && !this.paperScoreHistory.has(pid)) {
+          this.paperScoreHistory.set(pid, cleanArr);
+        }
       }
     }
     this.plugin.refresh?.(['lookup', 'exams']);
   }
 
   saveExamProgressDebounced() {
+    this._examProgressDirty = true;
     if (this._examProgressSaveTimer) globalThis.clearTimeout(this._examProgressSaveTimer);
     this._examProgressSaveTimer = globalThis.setTimeout(() => {
       this._examProgressSaveTimer = null;
@@ -596,6 +625,7 @@ class Cet6StudyController {
       globalThis.clearTimeout(this._examProgressSaveTimer);
       this._examProgressSaveTimer = null;
     }
+    if (this.plugin?.lifecycle?.signal?.aborted) return;
     const adapter = this.plugin?.app?.vault?.adapter;
     if (!adapter?.write) return;
     const answers = {};
@@ -616,7 +646,7 @@ class Cet6StudyController {
     for (const [pid, arr] of this.paperScoreHistory.entries()) {
       if (Array.isArray(arr) && arr.length > 0) scoreHistory[pid] = arr.slice(-10);
     }
-    if (!hasAny && gradedPapers.length === 0 && Object.keys(scoreHistory).length === 0) return;
+    if (!this._examProgressDirty && !hasAny && gradedPapers.length === 0 && Object.keys(scoreHistory).length === 0) return;
     await adapter.write(
       this.examProgressFilePath(),
       JSON.stringify({
@@ -628,6 +658,7 @@ class Cet6StudyController {
         scoreHistory,
       })
     );
+    this._examProgressDirty = false;
   }
 
   computeObjectiveScore497(paperId) {
@@ -639,8 +670,12 @@ class Cet6StudyController {
     let total = 0;
     let answered = 0;
     const scoreQuestion = (q, weightHundredths) => {
-      const truth = String(q?.answer || '').trim().toUpperCase();
-      if (!truth) return;
+      const fromDocAnswers = doc.answers instanceof Map
+        ? doc.answers.get(q?.number)
+        : (doc.answers && typeof doc.answers === 'object' ? doc.answers[q?.number] : '');
+      const rawTruth = q?.answerKey || q?.answer || fromDocAnswers || '';
+      const truth = String(rawTruth).trim().toUpperCase();
+      if (!/^[A-Z]$/u.test(truth)) return;
       total++;
       const picked = String(ansMap.get(q.number) || '').trim().toUpperCase();
       if (!picked) return;
@@ -710,6 +745,8 @@ class Cet6StudyController {
   }
 
   destroy() {
+    this.destroyed = true;
+    this._alignGen = (this._alignGen || 0) + 1;
     void this.flushExamProgress().catch(err => ciyuDiagLog('examProgress:destroyFlush', err));
     this.stopAudio();
     this.stopAudioSlice();
@@ -832,7 +869,7 @@ class Cet6StudyController {
   triggerShadowingPause(sent, audio) { return CET6_AUDIO_METHODS.triggerShadowingPause.call(this, sent, audio); }
   skipShadowingPause() { return CET6_AUDIO_METHODS.skipShadowingPause.call(this); }
   stopAudioSlice() { return CET6_AUDIO_METHODS.stopAudioSlice.call(this); }
-  playAudioSlice(clip) { return CET6_AUDIO_METHODS.playAudioSlice.call(this, clip); }
+  playAudioSlice(clip, rateOrOptions) { return CET6_AUDIO_METHODS.playAudioSlice.call(this, clip, rateOrOptions); }
   stopAudio() { return CET6_AUDIO_METHODS.stopAudio.call(this); }
   toggleAudioPlay() { return CET6_AUDIO_METHODS.toggleAudioPlay.call(this); }
   seekAudio(sec) { return CET6_AUDIO_METHODS.seekAudio.call(this, sec); }
@@ -1152,41 +1189,74 @@ class Cet6StudyController {
 
   async batchUninstallReadingTranslations(level = this.examLevel) {
     const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const otherLevel = targetLevel === 'cet4' ? 'cet6' : 'cet4';
     const label = examLevelLabel(targetLevel);
     if (this.readingTransBatchBusy) {
       new Notice('正在处理阅读译文对照库，请稍候…');
       return;
     }
-    const p = this.paths(targetLevel);
-    const folder = p.readingTransFolder || `${p.rootFolder}/${label}题库/阅读译文`;
     const { vault } = this.plugin.app;
+    const otherPaths = new Set(examCatalogFor(otherLevel).map(p => this.readingTransPathFor(p)));
+    const bundle = await this.loadBundledReadingTranslations(targetLevel).catch(() => null);
+    const papersMap = bundle?.papers && typeof bundle.papers === 'object' ? bundle.papers : null;
+
+    // 仅枚举当前级别官方目录精确路径，绝不扫文件夹删除用户个人笔记；同时跳过用户修改过的官方译文
     const filesToDelete = new Map();
-    const dir = vault.getAbstractFileByPath(folder);
-    if (dir instanceof TFolder && Array.isArray(dir.children)) {
-      for (const child of dir.children) {
-        if (child instanceof TFile && child.extension === 'md') {
-          filesToDelete.set(child.path, child);
-        }
-      }
-    }
+    let skippedModified = 0;
     for (const paper of examCatalogFor(targetLevel)) {
       const targetPath = this.readingTransPathFor(paper);
+      if (otherPaths.has(targetPath)) continue;
       const f = vault.getAbstractFileByPath(targetPath);
-      if (f instanceof TFile) filesToDelete.set(f.path, f);
+      if (!(f instanceof TFile)) continue;
+      const reader = typeof vault.cachedRead === 'function'
+        ? () => vault.cachedRead(f)
+        : typeof vault.read === 'function'
+        ? () => vault.read(f)
+        : null;
+      if (reader) {
+        let content = '';
+        try {
+          content = String(await reader());
+        } catch (err) {
+          ciyuDiagLog('cet6:verifyReadingTransRead', err);
+          skippedModified++;
+          continue;
+        }
+        const normalized = content.replace(/\r\n/g, '\n').trim();
+        const hasPluginHeader = normalized.startsWith(`# ${paper.title} · 阅读完整译文对照`)
+          && normalized.includes('> 来源：词屿内置离线阅读译文对照库');
+        if (!hasPluginHeader) {
+          skippedModified++;
+          continue;
+        }
+        const raw = papersMap?.[paper.id];
+        if (raw) {
+          const officialMd = this.formatReadingTranslationMarkdown(paper, raw).replace(/\r\n/g, '\n').trim();
+          if (normalized !== officialMd) {
+            skippedModified++;
+            continue;
+          }
+        }
+      }
+      filesToDelete.set(f.path, f);
     }
     if (filesToDelete.size === 0) {
-      new Notice(`当前没有已下载的${label}阅读译文文件。`);
+      new Notice(
+        skippedModified > 0
+          ? `未删除任何文件：已保留 ${skippedModified} 份经过个人修改或非官方生成的阅读译文。`
+          : `当前没有可卸载的${label}官方阅读译文文件。`
+      );
       return;
     }
     this.readingTransBatchBusy = 'uninstalling';
-    this.readingTransBatchProgressText = `正在一键删除${label}阅读译文库（共 ${filesToDelete.size} 套）…`;
+    this.readingTransBatchProgressText = `正在移至回收站清理${label}阅读译文库（共 ${filesToDelete.size} 套）…`;
     this.notify();
     let removed = 0;
     try {
       for (const [filePath, file] of filesToDelete.entries()) {
         try {
-          if (vault.delete) await vault.delete(file, true);
-          else if (vault.trash) await vault.trash(file, true);
+          if (typeof vault.trash === 'function') await vault.trash(file, true);
+          else if (typeof vault.delete === 'function') await vault.delete(file, true);
           else if (vault.adapter?.remove) await vault.adapter.remove(filePath);
           removed++;
         } catch (err) {
@@ -1196,7 +1266,10 @@ class Cet6StudyController {
       for (const paper of examCatalogFor(targetLevel)) {
         this.readingTransDocCache.delete(paper.id);
       }
-      new Notice(`已一键删除${label}阅读译文对照库（共 ${removed} 套），随时可在宽屏右侧或题库菜单重新离线下载。`);
+      new Notice(
+        `已清理${label}官方阅读译文（共 ${removed} 套，已优先移入回收站）` +
+        `${skippedModified > 0 ? `；已保留 ${skippedModified} 份个人修改文件` : ''}。`
+      );
     } catch (err) {
       reportError(err);
     } finally {
@@ -1582,14 +1655,18 @@ class Cet6StudyController {
         await this.hydrateBuiltInListeningTranslations(paper, doc);
       } catch {}
 
-      if (!this.listeningGroupId || !doc.listening.groups.some(g => g.id === this.listeningGroupId)) {
-        const firstInSec = doc.listening.groups.find(g => g.section === this.listeningSection) || doc.listening.groups[0];
-        if (firstInSec) {
-          this.listeningSection = firstInSec.section;
-          this.listeningGroupId = firstInSec.id;
+      this.rebuildListeningDocIndexes(doc);
+
+      if (paper.id === this.activePaperId) {
+        if (!this.listeningGroupId || !doc.listening.groups.some(g => g.id === this.listeningGroupId)) {
+          const firstInSec = doc.listening.groups.find(g => g.section === this.listeningSection) || doc.listening.groups[0];
+          if (firstInSec) {
+            this.listeningSection = firstInSec.section;
+            this.listeningGroupId = firstInSec.id;
+          }
         }
+        this.prepareAudioForPaper(paper, doc);
       }
-      this.prepareAudioForPaper(paper, doc);
       return doc;
     })();
 
@@ -1824,7 +1901,7 @@ class Cet6StudyController {
       },
     });
 
-    CiyuUI.applyGlassPreferences(this.deleteModalHandle.element, appearance(this.plugin.settings));
+    CiyuUI.applyGlassPreferences(this.deleteModalHandle.element, appearance(this.plugin.settings, this.plugin));
     document.body.appendChild(this.deleteModalHandle.element);
   }
 
@@ -2094,9 +2171,10 @@ class Cet6StudyController {
     return undefined;
   }
 
-  async addMistakeEntry(payload) {
+  buildMistakeEntry(payload, now = Date.now()) {
     const paper = findExamPaper(payload.paperId);
     const savedNote = this.savedFiles.get(payload.paperId);
+    const levelPaths = this.paths(paper ? examLevelOf(paper) : this.examLevel);
     const noteLinkTarget = savedNote ? savedNote.path.slice(0, -3) : (paper?.title || payload.paperId);
     const questionBlockId = payload.blockId || `cet6-${payload.paperId}-q${payload.questionNumber}`;
     const mistakeBlockId = `mistake-${payload.paperId}-q${payload.questionNumber}`;
@@ -2117,14 +2195,13 @@ class Cet6StudyController {
     const resolvedOptions = Array.isArray(payload.options) && payload.options.length > 0
       ? payload.options.map(o => ({ key: o.key, text: o.text }))
       : this.resolveQuestionOptionsFromCache(payload.paperId, payload.questionNumber);
-    const now = Date.now();
-    const entry = {
+    return {
       id: `${payload.paperId}-q${payload.questionNumber}`,
       mistakeBlockId,
       questionBlockId,
       paperId: payload.paperId,
       paperTitle: paper?.title || payload.paperId,
-      paperNotePath: savedNote?.path || `${this.paths().papersFolder}/${paper?.title || payload.paperId}.md`,
+      paperNotePath: savedNote?.path || `${levelPaths.papersFolder}/${paper?.title || payload.paperId}.md`,
       session: paper?.session || '',
       setLabel: paper ? `第 ${paper.set} 套` : '',
       questionNumber: payload.questionNumber,
@@ -2142,27 +2219,39 @@ class Cet6StudyController {
       note: '',
       status: 'reviewing',
       backToQuestionWikiLink: `[[${noteLinkTarget}#^${questionBlockId}|回到原题]]`,
-      viewMistakeWikiLink: `[[${this.paths().mistakeIndexNote.slice(0, -3)}#^${mistakeBlockId}|查看错题记录]]`,
+      viewMistakeWikiLink: `[[${levelPaths.mistakeIndexNote.slice(0, -3)}#^${mistakeBlockId}|查看错题记录]]`,
       createdAt: localDay(),
     };
+  }
 
+  async addMistakeEntriesBatch(payloads) {
+    const list = Array.isArray(payloads) ? payloads.filter(p => p && p.paperId && p.questionNumber) : [];
+    if (!list.length) return;
+    const now = Date.now();
+    const entries = list.map(p => this.buildMistakeEntry(p, now));
     await this.plugin.commit(draft => {
       draft.mistakes ??= [];
-      const idx = draft.mistakes.findIndex(m => m.id === entry.id);
-      if (idx >= 0) {
-        draft.mistakes[idx] = {
-          ...draft.mistakes[idx],
-          myAnswer: entry.myAnswer,
-          ...(entry.options ? { options: entry.options } : {}),
-          ...(entry.confidenceMismatch ? { confidenceMismatch: entry.confidenceMismatch } : {}),
-          status: 'reviewing',
-          retestDue: addMistakeRetestDays(now, 1),
-        };
-      } else {
-        draft.mistakes.unshift(entry);
+      for (const entry of entries) {
+        const idx = draft.mistakes.findIndex(m => m.id === entry.id);
+        if (idx >= 0) {
+          draft.mistakes[idx] = {
+            ...draft.mistakes[idx],
+            myAnswer: entry.myAnswer,
+            ...(entry.options ? { options: entry.options } : {}),
+            ...(entry.confidenceMismatch ? { confidenceMismatch: entry.confidenceMismatch } : {}),
+            status: 'reviewing',
+            retestDue: addMistakeRetestDays(now, 1),
+          };
+        } else {
+          draft.mistakes.unshift(entry);
+        }
       }
     }, ['exams']);
     await this.saveMistakeIndex();
+  }
+
+  async addMistakeEntry(payload) {
+    await this.addMistakeEntriesBatch([payload]);
   }
 
   async jumpToOriginalQuestion(item) {
@@ -2217,13 +2306,18 @@ class Cet6StudyController {
   }
 
   async openPaperReader(paperId, options = {}) {
-    void ensureCetTimingsLoaded(this.plugin);
+    const navSeq = (this._paperNavSeq = (this._paperNavSeq || 0) + 1);
+    await ensureCetTimingsLoaded(this.plugin);
+    if (this._paperNavSeq !== navSeq) return;
     const targetId = paperId || this.activePaperId || '202606-1';
     if (targetId !== this.activePaperId) {
       this.listeningSection = 'A';
       this.listeningGroupId = '';
+      this.loopSegmentId = null;
+      this.loopSentence = null;
     }
     this.activePaperId = targetId;
+    this._localActivePaperTouched = true;
     this.subView = 'paper';
     this.workspaceMode = 'paper';
     if (
@@ -2236,11 +2330,14 @@ class Cet6StudyController {
       return;
     }
     await this.ensurePaperLoaded(targetId);
+    if (this._paperNavSeq !== navSeq || this.activePaperId !== targetId) return;
     this.notify();
   }
 
   async openListeningSelfCheck(paperId, focusQuestionNo, options = {}) {
+    const navSeq = (this._paperNavSeq = (this._paperNavSeq || 0) + 1);
     await ensureCetTimingsLoaded(this.plugin);
+    if (this._paperNavSeq !== navSeq) return;
     const targetId = paperId || this.activePaperId || '202606-1';
     const switchingPaper = targetId !== this.activePaperId;
     if (this.fullListeningExamMode) {
@@ -2249,11 +2346,16 @@ class Cet6StudyController {
       this.fullListeningActiveGroupId = null;
       this._preFullExamSnapshot = null;
     }
-    if (switchingPaper && !focusQuestionNo) {
-      this.listeningSection = 'A';
-      this.listeningGroupId = '';
+    if (switchingPaper) {
+      this.loopSegmentId = null;
+      this.loopSentence = null;
+      if (!focusQuestionNo) {
+        this.listeningSection = 'A';
+        this.listeningGroupId = '';
+      }
     }
     this.activePaperId = targetId;
+    this._localActivePaperTouched = true;
     this.subView = 'listening';
     if (
       !options?.skipAutoWide &&
@@ -2263,6 +2365,7 @@ class Cet6StudyController {
     ) {
       if (focusQuestionNo) {
         const docPre = await this.ensurePaperLoaded(targetId);
+        if (this._paperNavSeq !== navSeq || this.activePaperId !== targetId) return;
         const grpPre = docPre?.listening?.groups?.find(g => g.questions.some(q => q.number === focusQuestionNo));
         if (grpPre) {
           this.listeningSection = grpPre.section;
@@ -2273,6 +2376,7 @@ class Cet6StudyController {
       return;
     }
     const doc = await this.ensurePaperLoaded(targetId);
+    if (this._paperNavSeq !== navSeq || this.activePaperId !== targetId) return;
     if (doc && focusQuestionNo) {
       const grp = doc.listening.groups.find(g => g.questions.some(q => q.number === focusQuestionNo));
       if (grp) {
@@ -2307,6 +2411,10 @@ class Cet6StudyController {
   toggleBankedSentenceTranslation(paperId, sentenceKey, englishSentence) { return CET6_PROPS_METHODS.toggleBankedSentenceTranslation.call(this, paperId, sentenceKey, englishSentence); }
   batchAddBankedWordsToVocab(paperId, items) { return CET6_PROPS_METHODS.batchAddBankedWordsToVocab.call(this, paperId, items); }
   questionTranslationMap() { return CET6_PROPS_METHODS.questionTranslationMap.call(this); }
+  soundCardMapForPaper(paperId) { return CET6_PROPS_METHODS.soundCardMapForPaper.call(this, paperId); }
+  saveSoundCard(payload) { return CET6_PROPS_METHODS.saveSoundCard.call(this, payload); }
+  phoneticBreakdownMapForPaper(paperId) { return CET6_PROPS_METHODS.phoneticBreakdownMapForPaper.call(this, paperId); }
+  analyzeSentencePhonetics(sentenceId, sentenceEn) { return CET6_PROPS_METHODS.analyzeSentencePhonetics.call(this, sentenceId, sentenceEn); }
   toggleQuestionTranslation(question) { return CET6_PROPS_METHODS.toggleQuestionTranslation.call(this, question); }
   toggleGroupTranslations(questions, show) { return CET6_PROPS_METHODS.toggleGroupTranslations.call(this, questions, show); }
   examWorkspaceCallbacks(inWideLeaf = false) { return CET6_PROPS_METHODS.examWorkspaceCallbacks.call(this, inWideLeaf); }

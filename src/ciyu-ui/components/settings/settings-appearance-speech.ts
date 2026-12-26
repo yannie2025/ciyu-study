@@ -1,7 +1,12 @@
 import { applyCssProps, el } from '../../dom';
 import { createIcon } from '../../icons';
 import { getProMotionState, probeDisplayRefreshRate } from '../../promotion';
-import { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, normalizeHexColor } from '../../themes';
+import {
+  auditCustomThemeContrast,
+  CIYU_COLOR_THEMES,
+  DEFAULT_CUSTOM_THEME,
+  normalizeHexColor,
+} from '../../themes';
 import { showCiyuToast } from '../../toast';
 import type {
   CiyuCustomThemeColors,
@@ -286,6 +291,15 @@ export function buildAppearancePane(options: AppearancePaneOptions): AppearanceP
         callbacks.onCustomThemeChange?.({ ...currentCustom, [f.key]: safe });
       };
 
+      colorInput.addEventListener('input', () => {
+        hexInput.value = colorInput.value;
+        updateAudit({ ...currentCustom, [f.key]: colorInput.value });
+      });
+      hexInput.addEventListener('input', () => {
+        const value = hexInput.value.trim().replace(/^#/, '');
+        updateAudit(/^(?:[0-9a-f]{3}|[0-9a-f]{6})$/i.test(value)
+          ? { ...currentCustom, [f.key]: normalizeHexColor('#' + value, currentVal) } : currentCustom);
+      });
       colorInput.addEventListener('change', () => {
         hexInput.value = colorInput.value;
         commitColor(colorInput.value);
@@ -306,6 +320,24 @@ export function buildAppearancePane(options: AppearancePaneOptions): AppearanceP
       row.append(info, controls);
       themeRows.push(row);
     }
+
+    const auditRow = el('div', 'ciyu-apple-row ciyu-contrast-audit-row');
+    auditRow.setAttribute('role', 'status');
+    const auditText = el('div', 'ciyu-toggle-text');
+    const title = el('span', 'ciyu-toggle-title');
+    const detail = el('span', 'ciyu-toggle-desc');
+    auditText.append(title, detail);
+    auditRow.appendChild(auditText);
+    const updateAudit = (colors: CiyuCustomThemeColors) => {
+      const audit = auditCustomThemeContrast(colors);
+      auditRow.classList.toggle('ciyu-contrast-audit-row--warn', !audit.ok);
+      title.textContent = audit.ok ? '正文与主按钮对比度通过' : '对比度偏低预警（不修改已保存配色）';
+      detail.textContent = audit.ok
+        ? `卡片正文 ${audit.textOnSurface.toFixed(1)}:1 · 主按钮 ${audit.buttonWorstCase.toFixed(1)}:1`
+        : audit.warnings.join('；');
+    };
+    updateAudit(currentCustom);
+    themeRows.push(auditRow);
 
     const resetRow = el('div', 'ciyu-apple-row ciyu-apple-row--stack');
     const actionsHead = el('div', 'ciyu-slider-head');
@@ -535,6 +567,21 @@ export function buildAppearancePane(options: AppearancePaneOptions): AppearanceP
   pmRight.append(pmBadge, pmReprobeBtn);
   proMotionRow.append(pmLead, pmRight);
 
+  const serifRow = createToggleRow({
+    title: '六级考卷英文字体（Times New Roman）',
+    description: '全插件英文词头、例句、生词、归档与真题默认使用六级标准 Times New Roman（中文、音标与控件保持清晰黑体/等宽，零联网下载）',
+    icon: 'book-open',
+    tone: 'indigo',
+    checked: props.preferences.englishSerif !== false,
+    onChange: (next) => callbacks.onToggleEnglishSerif?.(next),
+  });
+  const serifSpecimen = el('div', 'ciyu-serif-specimen');
+  serifSpecimen.append(
+    el('span', 'ciyu-serif-specimen-en', 'Resilience · It has long been criticized as unclear.'),
+    el('span', 'ciyu-serif-specimen-zh', '韧性 · 中文释义、音标与按钮保持系统黑体')
+  );
+  serifRow.querySelector('.ciyu-toggle-text')?.appendChild(serifSpecimen);
+
   appearancePane.appendChild(
     createAppleGroup(
       'Liquid Glass 材质',
@@ -547,6 +594,7 @@ export function buildAppearancePane(options: AppearancePaneOptions): AppearanceP
           checked: glassActive,
           onChange: (next) => callbacks.onToggleLiquidGlass?.(next),
         }),
+        serifRow,
         opacityRow,
       ]
     )

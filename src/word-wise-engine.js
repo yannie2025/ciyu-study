@@ -379,11 +379,12 @@ const CIYU_WORD_WISE_METHODS = {
     const retPct = metrics?.retrievability != null ? Math.round(metrics.retrievability * 100) : null;
 
     const pop = doc.createElement('div');
-    pop.className = 'ciyu-ui ciyu-incidental-popover';
+    pop.className = 'ciyu-ui cyu ciyu-incidental-popover';
     pop.setAttribute('role', 'dialog');
     pop.setAttribute('aria-label', `偶遇复习 ${word}`);
     const themeCarrier = doc.querySelector('.ciyu-ui[data-theme]');
     if (themeCarrier?.dataset?.theme) pop.dataset.theme = themeCarrier.dataset.theme;
+    pop.setAttribute('data-ciyu-serif', (this._serifPreview?.value ?? this.settings?.englishSerif) === false ? 'false' : 'true');
     pop.addEventListener('pointerdown', ev => ev.stopPropagation());
 
     const head = doc.createElement('div');
@@ -689,8 +690,9 @@ const CIYU_WORD_WISE_METHODS = {
   renderDesktopAltHoverPeek(entry, meta, cx, cy) {
     this._altPeekCard?.remove();
     const card = document.body.createDiv({
-      cls: 'ciyu-ui ciyu-alt-peek-card',
+      cls: 'ciyu-ui cyu ciyu-alt-peek-card',
     });
+    card.setAttribute('data-ciyu-serif', (this._serifPreview?.value ?? this.settings?.englishSerif) === false ? 'false' : 'true');
     card.setAttribute('role', 'dialog');
     card.setAttribute('aria-label', `快速预览 ${entry.term}`);
     const top = card.createDiv({ cls: 'ciyu-alt-peek-head' });

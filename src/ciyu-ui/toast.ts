@@ -1,4 +1,4 @@
-import { el } from './dom';
+import { el, scheduleFrame } from './dom';
 import { createIcon, type IconName } from './icons';
 import { resolveTargetDocument } from './keyboard';
 
@@ -327,7 +327,7 @@ export function showCiyuToast(
     dismissToast(activeToasts[0]);
   }
 
-  window.requestAnimationFrame(() => {
+  scheduleFrame(node, () => {
     node.dataset.mounted = 'true';
     layoutStack();
   });

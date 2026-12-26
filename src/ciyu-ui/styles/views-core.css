@@ -15,9 +15,9 @@
 
 .ciyu-ui .ciyu-word-header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
+  align-items: stretch;
+  gap: 6px;
+  flex-direction: column;
 }
 
 .ciyu-ui .ciyu-word-title-wrap {
@@ -142,10 +142,12 @@
   padding: 1px 3px;
   border-radius: var(--ciyu-radius-xs);
   border: 0;
-  white-space: nowrap;
+  white-space: normal;
   flex-shrink: 0;
   cursor: pointer;
   transition: color var(--ciyu-motion-fast, 120ms) ease, background-color var(--ciyu-motion-fast, 120ms) ease;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .ciyu-ui .ciyu-phonetic:hover {
@@ -178,32 +180,30 @@
   flex-shrink: 0;
 }
 
-/* 单词最右侧快捷「归档今日」Apple 胶囊按钮（查完即归档，零滚动） */
+/* 查词卡底部归档操作 */
 .ciyu-ui.ciyu-ui .ciyu-head-archive-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
-  min-height: 28px;
-  margin-left: 4px;
-  padding: 0 11px;
+  height: 36px;
+  margin-left: auto;
+  padding: 0 17px;
   border: 0;
   border-radius: var(--ciyu-radius-pill);
-  background: var(--ciyu-accent);
-  color: var(--ciyu-pure-white);
-  font-size: var(--ciyu-text-xs);
+  background: var(--ciyu-cta-bg);
+  color: var(--ciyu-on-accent);
+  font-size: var(--ciyu-text-phonetic);
   font-weight: 600;
   line-height: 1;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
-  box-shadow: 0 1px 2px rgba(0, 122, 255, 0.24);
   transition: transform 120ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms ease, opacity 140ms ease;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-head-archive-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--ciyu-accent) 88%, #000);
+  background: var(--ciyu-cta-bg-hover);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-head-archive-btn:active:not(:disabled) {
@@ -217,7 +217,7 @@
 
 .ciyu-ui.ciyu-ui .ciyu-head-archive-btn.ciyu-head-archive-btn--saved {
   background: color-mix(in srgb, var(--ciyu-success) 14%, transparent);
-  color: var(--ciyu-success);
+  color: var(--ciyu-text-primary);
   border: 0.5px solid color-mix(in srgb, var(--ciyu-success) 30%, transparent);
   box-shadow: none;
   cursor: default;
@@ -225,7 +225,7 @@
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-head-archive-btn.ciyu-head-archive-btn--saved {
   background: rgba(48, 209, 88, 0.16);
-  color: var(--ciyu-success);
+  color: var(--ciyu-text-primary);
   border-color: rgba(48, 209, 88, 0.32);
 }
 
@@ -260,10 +260,6 @@
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-phonetic {
   color: rgba(235, 235, 245, 0.72);
-}
-
-.ciyu-ui .ciyu-result-reading > .ciyu-phonetic-row {
-  margin-top: -6px;
 }
 
 /* 中文释义列表 */
@@ -816,14 +812,6 @@
 .ciyu-ui .ciyu-skeleton-line {
   position: relative;
   overflow: hidden;
-  background-image: linear-gradient(
-    110deg,
-    rgba(255, 255, 255, 0) 20%,
-    rgba(255, 255, 255, 0.78) 46%,
-    color-mix(in srgb, var(--ciyu-accent) 16%, rgba(255, 255, 255, 0.4)) 54%,
-    rgba(255, 255, 255, 0) 80%
-  );
-  background-position: 120% 0;
   box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.65);
 }
 
@@ -895,10 +883,8 @@
 }
 
 .ciyu-ui .ciyu-vocab-item {
-  padding: 11px 12px;
   display: flex;
   flex-direction: column;
-  gap: 7px;
   content-visibility: auto;
   contain-intrinsic-size: auto 108px;
   contain: layout style;
@@ -906,9 +892,14 @@
 
 .ciyu-ui .ciyu-vocab-top {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
+  flex-wrap: wrap;
+}
+
+.ciyu-ui .ciyu-vocab-top .ciyu-card-tools {
+  margin-left: auto;
 }
 
 .ciyu-ui .ciyu-vocab-word {
@@ -916,6 +907,10 @@
   font-weight: 620;
   color: var(--ciyu-text-primary);
   line-height: 1.3;
+  overflow-wrap: anywhere;
+  text-align: left;
+  max-width: 100%;
+  white-space: normal;
 }
 
 .ciyu-ui .ciyu-vocab-meaning {
@@ -923,16 +918,14 @@
   font-size: var(--ciyu-text-sm);
   color: var(--ciyu-text-primary);
   line-height: 1.5;
+  overflow-wrap: anywhere;
 }
 
 .ciyu-ui .ciyu-vocab-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--ciyu-border-subtle);
+  gap: 5px 8px;
 }
 
 .ciyu-ui .ciyu-note-link {
@@ -1067,8 +1060,8 @@
 .ciyu-ui .ciyu-flashcard {
   position: relative;
   touch-action: pan-y;
-  border-radius: var(--ciyu-radius-md);
-  padding: 24px 24px 22px;
+  border-radius: var(--ciyu-radius-sheet);
+  padding: 18px 23px 24px;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -1095,32 +1088,45 @@
 
 .ciyu-ui .ciyu-cloze-sentence {
   margin: 0;
-  font-size: var(--ciyu-text-sm);
-  line-height: 1.65;
+  font-size: clamp(var(--ciyu-text-prose), 6.4cqi, var(--ciyu-text-hw-mid));
+  line-height: 1.6;
   color: var(--ciyu-text-primary);
-  text-align: left;
+  text-align: center;
   width: 100%;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  max-width: 34ch;
+}
+
+.ciyu-ui .ciyu-recall {
+  padding: 14px 0 30px;
+  gap: 17px;
+}
+
+.ciyu-ui .ciyu-recall--open {
+  padding: 6px 0;
+  gap: 8px;
+}
+
+.ciyu-ui .ciyu-answer-word {
+  gap: 4px 8px;
+  overflow-wrap: anywhere;
 }
 
 .ciyu-ui .ciyu-cloze-blank {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 10px;
-  margin: 0 2px;
-  border-radius: var(--ciyu-radius-xs);
-  background: var(--ciyu-accent-soft-strong);
-  border: 1px dashed var(--ciyu-accent-border);
-  color: var(--ciyu-accent-text);
-  font-family: var(--ciyu-font-mono);
-  font-size: var(--ciyu-text-xs);
-  font-weight: 600;
+  display: inline-block;
+  width: min(4.4em, 42%);
+  color: transparent;
+  border-bottom: 2px solid var(--ciyu-accent-text);
+  line-height: 1;
+  vertical-align: -.04em;
+  overflow-wrap: normal;
+  white-space: nowrap;
+  height: .97em;
+  overflow: hidden;
 }
 
-.ciyu-ui .ciyu-cloze-revealed {
-  padding: 0 6px;
-  border-radius: var(--ciyu-radius-xs);
-  background: var(--ciyu-accent-soft-strong);
-  color: var(--ciyu-accent-text);
+.ciyu-ui .ciyu-cloze-sentence :is(mark, .ciyu-cloze-revealed) {
   font-weight: 600;
 }
 
@@ -1293,6 +1299,10 @@
 
 .ciyu-ui .ciyu-review-reveal-btn {
   width: 100%;
+  min-height: 44px;
+  box-shadow: none;
+  gap: 9px;
+  font-size: var(--ciyu-text-sm);
 }
 
 .ciyu-ui .ciyu-note-link--start {
@@ -1362,7 +1372,7 @@
 
 .ciyu-ui .ciyu-rate-hint {
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
 .ciyu-ui .ciyu-rate-btn--again .ciyu-rate-label {

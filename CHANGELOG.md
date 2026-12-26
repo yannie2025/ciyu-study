@@ -12,6 +12,117 @@
 
 ---
 
+## v2.9.4 · 2026-12-26 · 默认六级 Times New Roman 排版、精听原声声音卡与连读弱读拆解闭环 🎧📖
+
+- **全站默认四六级标准 `Times New Roman` 英文排版**：将全视图英文排版默认升级为四六级考卷同款 `Times New Roman`（覆盖查词、生词本、每日归档、复习卡、四六级原卷/精听/伴读/错题本及文档导出，中文、IPA 音标、按钮与计时器严格保持无衬线/等宽，零联网下载字体），同时保留外观设置开关并修复 `pixels.cjs` 对称样式表验证
+- **精听句内原地「原声声音卡」与「单句连读弱读语音拆解」**：在带时间戳听力原句右侧新增耳机（收声音卡）与星芒（语音拆解）两枚原地按钮；声音卡自动绑定 `startSec–endSec` 真实四六级原声切片、卡点原因与选填误听笔记，支持生词本徽章标识、搜索过滤及 Mac/iPad iCloud 三路冲突合并；语音拆解内置 0ms 离线连读/弱读/失爆规则引擎，已配 Ollama 或云端模型时自动增强并对返回词块做原句存在性校验防幻觉，结果自动回填已存声音卡
+- **复习页 FSRS 原声声音卡盲听闭环**：复习队列抽到声音卡时正面采用零剧透盲听圆盘（连 `aria-label` 不露原文），支持 `1.0× / 0.8× / 1.2×` 实时切换播放倍速与 `R` 键直放原声切片（零 DOM 重建刷新播放态）；揭晓后以 `Times New Roman` 呈现完整原句并用琥珀虚线标出连读弱读片段，同屏对照上次误听、语音拆解要点与原卷出处并衔接等权四档 FSRS 评分，新增 `SOUND-CARD-01` / `SOUND-CARD-02` 端到端回归测试
+
+## v2.9.3 · 2026-12-25 · 听力原文模式栏零跳动固定几何、原地透镜滑移与单一悬浮提示修复 🎧✨
+
+- **听力原文模式栏跨档宽 `0px` 位移**：将「毫秒级声学对齐 / 声学时间轴对齐中…」状态收口进 `(!)` 说明抽屉，并移除中英对照模式动态插入在分段栏左侧的「隐中文」按钮（保留 `C` 键快捷显隐中文，再点「中英对照」自动恢复显示中文），使 `.ciyu-transcript-mode-header` 左右宽度在盲听 / 英文对照 / 中英对照三态完全恒定，根治按钮组跨行折行跳动与横向挤移
+- **模式切换原地保留顶栏 DOM 与液态玻璃透镜滑移**：`ListeningIntensiveView.ts` 与 `listening-transcript.ts` 将 `transcriptMode` / `narrowPane` 切换改为原地替换正文区域并同步 `syncStudyTabs` 与 `LiquidLensHandle.setActive()`，不再销毁重建 `.ciyu-transcript-sticky-head`，同时保留已打开的 `(!)` 说明抽屉状态与吸顶锚位
+- **消除 `(!)` 双层重叠悬浮提示与新增回归测试**：移除 `.ciyu-transcript-info-btn` 重复原生 `title` 属性（保留单一 `aria-label`），并新增 DOM 稳定性测试 `LISTENING-MODE-STABLE-01` 与真实 Chromium 6 档边界宽度 `0px` 偏移门禁 `LISTENING-MODE-STABLE-02`
+
+## v2.9.2 · 2026-12-24 · 听力选答案零跳顶、更新事务与 JS/CSS 配对加固及强对比焦点修复 🎧🛡️
+
+- **听力选答案零跳顶与原地无闪烁更新**：移除 `.ciyu-question-card` / `.ciyu-segment-item` 在重建瞬间导致滚动容器高度塌缩的 `content-visibility: auto`，将精听与「完整听一遍」未判分作答改为原地更新选项态与计数（零 DOM 销毁重建）；补齐跨窗口（Popout）安全的滚动容器兜底查找、吸顶播放岛紧凑态继承及原卷模式 `ExamWorkspaceView.render()` 同卷重绘 `scrollTop` 保护，真实 Chrome 覆盖宽屏双屏协作、双栏、360px 侧栏与外层滚动 5 场景实测均为 `0px` 偏移
+- **更新事务原子快照、复习词条热同步与 JS/CSS 配对校验**：加固 `src/settings-ui.js` 一键更新快照契约（读盘失败即阻断写入、补齐重入锁与无 `writeBinary` 适配器 JSON 降级，绝不误删既有文件或漏写 4 张数据表）；`src/ui.js` 复习队列缓存改为仅存排序 ID 并实时从当前 `cardMap` 取值，编辑词条后复习页立即反映最新释义/音标/例句；构建期向 `main.js` 注入 `ciyu-style-v1:<sha256>` 样式摘要配对校验，启动期非阻塞自检并在打包期严格拦截失配产物
+- **强制色键盘焦点、AST 视觉门禁解耦与独立性能基准**：在 `@media (forced-colors: active)` 下为分段器与搜索框补齐 `2px solid CanvasText` 清晰焦点轮廓（`styles.css` 保持 `382,201 B <= 385,000 B`）；视觉门禁改用 TypeScript AST 解析发布包、真实平台字体绘制校验与文件 URL 探针（消除超长 Data URL 与静默跳过）；新增 `scripts/perf/` 5,000 卡排卡/导出/滚动/100 轮生命周期基准套件、`scripts/verify-native.cjs` 原生二进制签名校验与 `scripts/release-notes.cjs` 完整更新日志提取
+
+## v2.9.1 · 2026-12-20 · CSS 385 KB 静态锚点压实、10 项 Chrome 视觉回归门禁与确定性打包 🛡️🔬
+
+- **CSS `385,000 B` 硬预算与 149 项可逆静态样式锚点**：新增 `scripts/css-budget.cjs` 与 `scripts/style-anchors.cjs`，在不改动源码类名、不引入运行时扫描的前提下，将 149 个高频内部类通过构建期静态锚点映射同步写入 `main.js` 与 `styles.css`，`styles.css` 由 `394,637 B` 压实至 `382,057 B`（净省 `12,580 B`，余量 `2,943 B`）；独立反向展开与旧基线字节级一致，且构建超预算在写盘前原子中止不污染现有产物
+- **10 项真实 Chrome CDP 视觉/交互回归门禁（Fail-Closed）**：新增 `scripts/visual/` 完整无头 Chrome 套件（`actions / matrix / delta / edge / contrast / stress / lifecycle / prefs / host / pixels`），覆盖 259–1140px 多断点宽窄栏、深浅色、独立降透/减弱动态、真实 WCAG 对比度、查词/复习/精听/生词本交互、Popout 独立窗口迁移、100 轮挂载卸载零泄漏与展开前后像素零偏差；缺 Chrome 或出现回归立即报错退出并落盘差异截图
+- **确定性双包核验、CI 工作流与跨窗收口**：新增 `scripts/package.cjs` 统一校验 6 处版本一致性、CSS 预算与 26 项分发文件 SHA-256，使用 `zip -X` 同步原子产出 `dist/ciyu-study-plugin-latest.zip` 与 `ciyu-study-plugin-install.zip`；新增 `.github/workflows/visual.yml` 固化测试门禁，并修复 `CiyuSidebar.ts` 跨文档元素判断（替换为 `isHtmlElementNode`）使全源码可执行跨 Realm `instanceof` 归零
+
+## v2.9.0 · 2026-12-17 · 可选英文辞书衬线排版全视图实装与大词库异步分片导出 📖⚡
+
+- **可选「英文辞书衬线排版」开关与实时样本预览**：外观设置新增默认关闭的 `englishSerif` 开关（`src/settings-ui.js` 0ms 乐观更新 + 失败回滚）及开关下方实时英中对照样本；开启后全量覆盖查词（词头、短语/句型词头、今日一词、搜索联想、原句遭遇、高频搭配、词源同源词、例句、句内速览）、生词本与每日归档（默认预设自动跟随，手动选用「等宽拼写」时保留等宽）、复习卡、原卷/精听/伴读/错题本（长文、Directions、题干、选项、选词词库、听力脚本、伴读译文）及 iPad Pencil / Alt 快查 / 偶遇浮窗；中文、音标、按钮与计时器严格保持无衬线/等宽，零联网下载字体
+- **中英混排本地衬线字体栈精校**：`tokens.css` 的 `--ciyu-font-serif` 依次命中 `ui-serif`（iPadOS Apple New York）、`Georgia`（macOS Electron / Windows）、`Times New Roman`、`Noto Serif`，并在拉丁字体后追加 `PingFang SC` / `Hiragino Sans GB` / `Microsoft YaHei` / `Noto Sans CJK SC`，确保中英混排场景下英文为书籍衬线、中文保持清爽无衬线
+- **大词库 DOCX/PDF/PPTX 异步分片导出与画布显存即时回收**：`src/doc-exchange.js` 实装 `buildStudyDocxAsync`、`renderA4PdfJpegPagesAsync`、`buildPdfFromJpegPagesAsync`、`renderPptSlidePngsAsync`、`buildPptxFromSlidePngsAsync`、`ciyuZipCreateAsync` 并每页即时释放旧 Canvas 显存；实测 1,000 条 PDF 主线程最长阻塞由 `1,835.6 ms` 压降至 `37.6 ms`（降 98%）、PPTX 由 `1,820.4 ms` 压降至 `97.0 ms`，5,000 条全程稳定让出事件循环，支持 `AbortSignal` 即时取消零落盘，产物与原实现字节级一致且继续保留同日递增防覆盖策略
+
+## v2.8.10 · 2026-12-17 · Apple 级三级材质纪律、混合视觉架构升级与响应 Edge Fade 🎨✨
+
+- **三级材质纪律与查词/词源混合升级**：严格划分一级稳定不透明阅读纸面（浅 `#FFFFFF` / 深 `#1A1C20`，零常驻模糊）、二级轻量控件（5.5%–6% 中性底，零模糊）与三级悬浮玻璃（仅保留底栏、划词快捷栏、吸顶播放岛与 ⌘K 命令面板）；查词卡将「本句义」去蓝框改为 `2.5px` 左强调条，建立 `28 / 23 / 20px` 词头阶梯、`13px` 音标与 `20px` 区段节奏；词源采用 `0.5px` 细线零阴影卡片、前后缀中性化与唯一暖琥珀核心词根（浅 `#8b5700` / 深 `#f9c46b`，`10px` 圆角、`16px/600`）
+- **精听无框单焦点与四六级原卷 70ch 舒适阅读**：精听取消段落灰底套框与段/句双高亮，改为透明纸面 + `0.5px` 发丝底边、说话人中性文字 + `6px` 柔色点、静默「已选本段」，聚焦唯一 `3px` 活跃句强调线并设置 `scroll-margin-top: 148px` 杜绝自动跟随被吸顶播放岛遮挡；四六级原卷去除 `Directions` 重灰底改左发丝、英文长文 `15.5px / 1.74` 且宽屏（`>=620px`）自动约束 `70ch` 行长
+- **复习四档严格等权与双端滚动 Edge Fade**：`ReviewView.ts` 彻底移除揭晓后 `data-recommended` 蓝底与文案诱导，保持 4 档 FSRS 评分严格平等可操作；底栏 `::before` 羽化响应极窄/侧栏/宽屏三档高度（`110 / 118 / 122px`），吸顶播放岛新增 `22px` 独立 `::after` 羽化（`pointer-events: none`），降低透明度模式自动关闭装饰羽化并切为实色 `0.5px` 发丝边界防止滚字露边
+
+## v2.8.9 · 2026-12-17 · WCAG 真对比度、260px 窄栏零截断与全站无障碍微工艺 ♿📐
+
+- **词性去胶囊化与 259–341px 窄栏零截断**：从源头清理 `settings-presets.css` 10 条旧高权彩底词性规则与 `apple-polish.css` 深色词性方盒，统一为透明无框 `12px` 等宽斜体（浅 `#5c5c62` `5.95:1` / 深 `#b6b6be` `8.45:1`）；`ResultCard.ts` 与 `ergonomics-v2.css` 建立 `>=341 / 300–340 / 260–299 / <260px` 四档容器断点，`<260px` 自动切换短标签并保留完整读屏 `aria-label`，12 档边界真实浏览器实测零截断、零横向滚动且字号 `>=12px`
+- **真实 Alpha 合成对比度、自定义主题预警与实色降透**：新增 `--ciyu-text-meta` 去除来源小字叠加透明，浅色来源对比度 `2.22:1 → 5.95:1`、暗色精听时间戳 `3.75:1 → 6.94:1`；主行动按钮升级至 `#0a62cc`（`5.78:1`）/ 深色 `#1e6de8`（`4.76:1`）；`themes.ts` 改用双前景色真实 WCAG 对比度择优并在设置页新增非破坏实时对比度预警行；自定义主题开启「降低透明度」后 4 项背景变量与搜索框全部切为 100% 实色且关闭模糊
+- **WAI-ARIA 键盘模型、减弱动态末位兜底与自适应模糊预算**：结果页签补齐 roving `tabIndex`、`aria-controls` ↔ `tabpanel` 语义绑定及 `Arrow / Home / End`（`SegmentedNav` 同步补齐 `Home / End`）；桌面次级工具按钮以零特异性 `:where(...)` 降权，键盘 `:focus-visible` 完整恢复 `opacity: 1`；新增减弱动态末位兜底消除残余过渡与 `:active` 缩放；统一动态数字 `tabular-nums`、同心圆角（`24/8/16`、`16/4/12`、`20px`）、深色 4 级顶光（`14%/12%/10%/7%`），并全站清零 `>=20px` 硬编码模糊，统一收口至自适应预算（桌面 `12–16px` / iPad 粗指针 `8–12px` / 降透 `0px`）
+
+## v2.8.8 · 2026-12-17 · CSS 减脂 41.6 KB、优化器语义修复与全生命周期零泄漏 🛡️⚡
+
+- **CSS 优化器 L4 `:is()` 语义修复与 41.6 KB 无损减脂**：修复 `scripts/optimize-css.cjs` 对混合特异性 `:is()`、嵌套 `:where()`、`:not()` 及 shorthand/longhand 交叉覆盖的算权与保序守卫，补强 `@media (forced-colors: active)` 高对比度焦点轮廓；结合死重复声明清理、确定性 Token 短别名零特异性 `:where` 通用桥与等权 `.cyu` / `.cyu.cyu` 根作用域压缩，生产 `styles.css` 由 `449,934 B` 降至 `408,356 B`（净省 `41,578 B`，36,088 元素真实浏览器对照 0 处意外偏差）
+- **玻璃偏好监听零残留与 OCR 异步代际保护**：`src/ciyu-ui/glass.ts` 导出幂等 `disposeGlassPreferences()` 并接入全部 UI 组件、划词浮窗、快捷胶囊、宽屏工作区与设置页销毁路径（100× 开关压测 MQL/Observer/rAF/Timer 净增量为 `0`）；`src/lookup-session.js` 新增 `_ocrSeq` 独立代际控制与 `_ocrCapturing` 预等待防重入锁，彻底阻断 OCR 迟到覆盖新查词或销毁后写回
+- **6 类 Portal 实时双向同步与 Popout 跨窗迁移**：`src/ciyu-ui/dom.ts` 新增 `observePortalAccessibility()` 并升级双向同步降透、减弱动态、深浅色、`data-ciyu-serif` 及自定义主题 CSS 变量；`glass.ts` 在同偏好签名跨文档迁移至 Popout 窗口时自动重建 SVG 滤镜并重绑新窗监听器；同步清理 `ResultCard.ts` 无消费者的 `--ciyu-etym-cols` 冗余写入
+
+## v2.8.7 · 2026-12-17 · 全链路基准化性能飞跃（流式提速 186×、排卡提速 6.1×）与 iPad 实机终验 ⚡📱
+
+- **心流复习排卡 O(N) 提速 `6.1×`**：`src/core.js` 的 `shapeFlowReviewQueue()` 改用 `Int32Array` 双向链表 O(1) 摘除与单调下界早停，5,000 张到期卡中位耗时由 `126.645 ms` 降至 `20.777 ms`（1,000 卡 `6.872 ms → 4.299 ms`、2,500 卡 `33.516 ms → 9.985 ms`），且与原算法保持 100% 逐卡位级一致，配合 `src/ui.js` 会话缓存避免重复重排
+- **流式查词 `186×` 加速 & 文档导入写盘直降 `200×`**：`src/lookup-session.js` 按引用与 `plugin._cardsVersion` 缓存生词本 `byNorm`/`byDupKey` 索引，2,500 词库下 60 帧流式更新由 `97.189 ms` 降至 `0.522 ms`（变更即失效）；`src/doc-exchange.js` 解析补全后按 200 条/批调用 `addCardsBatch`，100/1,000 条导入提交次数由 `100/1,000` 次压降至 `1/5` 次
+- **词典并发冷建去重 & 句级音频零解码峰值**：`src/dictionaries.js` 对联想/中文反查/拼音冷建索引实施同键 Promise 去重（3 并发加载 `3 → 1`）、切包代际隔离与失败热重试；`src/cet6-audio.js` 与 `src/cet6-catalog.js` 优先等待内置句级时间轴并直接标为 `aligned`（0 次 `decodeAudioData` 免除 150–300 MB PCM 峰值），限制单解码槽并拦截切卷脏写；已在 iPad 真机（台前调度 + 软件键盘 + Apple Pencil）实测无异常
+
+## v2.8.6 · 2026-12-17 · Popout 多窗口协同、Apple Pencil 悬停防复活与跨窗无跳步进度条 🪟✏️
+
+- **Popout 独立窗口快捷键对称重绑**：在 `src/ciyu-ui/dom.ts` 新增 `bindDocumentKeydown()` 与组件 `syncDocument()`，覆盖 `CiyuSidebar`、`LookupView`、`ReviewView`、`ListeningIntensiveView` 与 `StudyView`，主窗与子窗迁移时自动解绑旧文档并绑定新文档，零双响零残留
+- **每窗独立划词入口与浮层隔离**：在 `src/selection-popup.js` 与 `src/main.js` 通过 `window-open` / `window-close` 为主窗及每个 Popout 窗口独立注册与卸载划词监听，快捷胶囊与释义浮窗严格挂载至选区所属 `ownerDocument` 并按目标窗视口尺寸夹取，关闭任一窗口不影响其余窗口
+- **分段器宿主窗口拖拽、Pencil 悬停序号与 ±5s 时钟偏差消除**：`LiquidSegmented.ts` 在 `pointerdown` 捕获宿主 `Window` 并对称清理全部拖拽事件与定时器（30 次开关压测增量全为 0）；`src/ipad-pencil.js` 引入 `_hoverSeq` 单调序号与 `pointerleave` 守卫防止慢查询复活旧词卡；`ListeningIntensiveView.ts` 与 `ExamWorkspaceView.ts` 进度插值统一取自同一宿主窗口 `performance.now()` / `requestAnimationFrame`，消除跨窗 ±5s 时间原点跳步
+
+## v2.8.5 · 2026-12-17 · CSS 优化器语义零偏差、窄栏无障碍精修与浅色 4.5:1 对比度达标 🎨♿
+
+- **CSS 优化器语义等价安全加固**：`scripts/optimize-css.cjs` 与 `scripts/build.cjs` 移除非相邻 `@media` 移尾与 Pass 2.5 重复根类提权，引入严格 CSS 特异性不等式、可证明互斥规则与源码类名共现图，全面修复句子标题字距、复习「本组」标签色、触屏精读锁按钮尺寸与划词胶囊覆盖优先级，并通过 `CSS-01..06` 全量对照（最终 `styles.css = 449,934 B <= 450 KB`）
+- **窄栏精听三态、超窄底部图标与词网即时同步**：`ListeningIntensiveView.ts` 将 `narrowPane` 纳入结构签名修复 320px 三态切换跳过；`SegmentedNav.ts` 拆分独立 `.ciyu-seg-label` 使 240–259px 仅隐藏文字而完整保留图标与徽标；`CiyuSidebar.ts` `fastPanelSig` 纳入词网/词根/可数性精确选中 ID，单击及同数 A→B 替换即时更新蓝点与 `aria-pressed`
+- **系统级降透/减弱动态/焦点环/对比度精修**：`glass.ts` 合并并动态监听系统 `prefers-reduced-transparency` 变化，实时清除内联 `--ciyu-glass-blur`；`ExamWorkspaceView.ts` `<1200px` 目录短跳改用 `scrollBehaviorFor()` 且划词胶囊与根级浮层完整尊重减弱动态；`base.css` 修复 `.ciyu-seg-btn:focus-visible` 焦点环被覆写问题；`tokens.css` 与 `ergonomics-v2.css` 将浅色回退三级文字及词性/元信息对比度提升至 `>= 4.5:1`（`#6c6c70` / `#636366`）
+
+## v2.8.4 · 2026-12-17 · 文档导入导出闭环、四表结构热恢复与一键更新原子回滚 📄🔄
+
+- **PDF/PPTX 导入实装与 DOCX 同形异义保留**：`src/doc-exchange.js` 接入真实 `readPdfExam`（带扫描 PDF 可操作提示）与 macOS `recognizeImageBytes`（无 OCR 环境优雅保存图片降级），归档导入改调 `plugin.archive`；DOCX 回导改按 `duplicateKey` 去重并统计跳过数，正逆序均完整保留同形异义词（如 `bank` 银行/河岸）
+- **音标单边斜杠修复、长词条排版与运行时契约守卫**：`src/core.js` 与 `src/ciyu-ui/dom.ts` 幂等规范 `/wɜːd` / `wɜːd/` 为 `/wɜːd/`；长词条 PDF 预量日期宽折行分页防叠字、PPTX 列宽折行并在超量时自动续页；清理 `src/core-globals.d.ts` 幽灵声明并新增 `scripts/verify-runtime-contract.cjs` 在构建期拦截缺失全局符号
+- **四张外置数据表热恢复与事务化一键更新**：为 `countability-rules`、`roots-core`、`cet-timings`、`cet-overrides` 建立严格结构校验，错结构/损坏 `.gz` 自动回退明文 `.json` 并清理失败 Promise 支持同实例热恢复；`src/settings-ui.js` 一键更新按 tag 全量拉取校验 4 张外置表与核心文件，先备份再按序提交并最后写 `manifest.json`，任意点失败逆序回滚且绝不触碰 `data.json`
+
+## v2.8.3 · 2026-12-17 · 查词会话统一清理、翻译来源防串标与离线拆词修复 🔍🛡️
+
+- **会话统一 `dispose()` 与全链路防串词**：`src/lookup-session.js`、`src/ui.js`、`src/selection-popup.js` 统一生命周期清理（取消流式、换日、关闭、切词），保留 `pinToSidebar` 合法转移；补齐过期 `suggest` 异常、取消后 `isStreaming` 残留、旧句离线拆解挂新词与旧归档误标新词的会话所有权校验
+- **归档/收词失败回滚与追加再更新**：`src/ciyu-ui/components/ResultCard.ts` 在归档或收词返回 `false`/异常时立即回滚按钮与读屏状态支持重试，部分成功如实告知；追踪 `optimisticArchivedSig` 使保存后追加词源/词网/可数性即时启用「更新 +N」
+- **公共截短译文隔离与离线长句拆词修正**：`src/main.js` 与 `src/lookup-session.js` 跳过 `_fallbackTruncated` 持久化、以真实端点键隔离缓存并保留逐行与重启后的真实翻译来源；离线长句拆词改为正确解码 `[phonetic, translation, forms]` 词典元组
+
+## v2.8.2 · 2026-12-17 · 真题精准计分、错题本防护与听力精听播放生命周期加固 🎧📊
+
+- **真题未知答案保护与 29 套真卷精准计分**：`src/cet6-parser.js` 与 `src/cet6-catalog.js` 杜绝缺失答案被默认转为 `'A'`，全部 29 套内置真卷交卷精准计算 `497.0 (55/55)` 并写入成绩历史，听力答案校准完整兼容 CRLF 换行
+- **错题本与作答进度一致性**：`src/cet6-props.js` 归集错题冻结 `paperId` 防止切卷错配、错题删除记录完整撤销快照；`src/cet6-catalog.js` 修复清空最后一道答案后旧进度复活及启动恢复覆写本会话新作答问题
+- **听力切卷防抢播与隐藏态零空转**：切卷引入单调导航序列号防止旧卷迟到接管前台播放器；切题组自动清空单句循环杜绝进度条回拉；精听原文后置填充后同步重建段落/句子索引；`ListeningIntensiveView.ts` 与 `ExamWorkspaceView.ts` 在隐藏态自动取消预读开播并停止 rAF 视觉空转
+
+## v2.8.1 · 2026-12-17 · 复习防连按隔离、删卡快照队列化与并发防抖写盘加固 🧠⚡
+
+- **冲突合并期防抖写入零丢失**：`src/main.js` 在 `commit()` / `flushPendingSave()` 合并写盘期间保留并发到达的新 `commitDebounced` 改动并重放到落盘结果，兼顾跨端远端编辑与本地连续操作
+- **删卡快照队列化与撤销防重**：`removeCard` / `removeCardsBatch` 在提交队列内捕获真实快照，撤销恢复时按 `duplicateKey` 跳过已有冲突条目同时允许同词异义并存
+- **复习防长按连发与跨轮代际隔离**：`ReviewView.ts` 忽略长按 `Space` / `Enter` / `1–4` / `Z` 的 `e.repeat` 重复触发；`src/ui.js` 引入 `reviewSessionGen` 防止切换复习轮次后旧异步评分回调污染新轮
+
+## v2.8.0 · 2026-12-17 · 数据安全与隐私防线全面加固（全部 8 项 P0 缺陷清零）🔒🛡️
+
+- **跨端三方合并与读盘故障零覆盖（`P0-01` / `P0-02`）**：`src/main.js` 升级全字段快速签名与内容/FSRS 调度/错题分通道三方合并；`loadData` 读取异常、检测到更新版本 `v2` 数据或已有基线却读空时立即阻断写盘（0 写入）并在恢复后正常提交
+- **隐私授权红线与笔记/文件零误删（`P0-07` / `P0-03` / `P0-04`）**：`src/model.js` 与设置页将公共兜底翻译改为默认关闭须显式勾选授权（云端/取消态零外发）；真题自动校准完整保留用户批注、全部 55 题锚点、代码块与尾部引用且幂等；卸载阅读译文/听力音频严禁删除个人文件、已改译文或在用共用音频并优先 `vault.trash`
+- **归档块 ID 消歧、复习撤销保护与同日导出防覆盖（`P0-05` / `P0-06` / `P0-08`）**：`src/core.js` 为同词归档块生成唯一 ID 并在删除时校验唯一性、忽略代码块假锚点；`src/ui.js` 复习评分撤销仅回滚调度不覆写后续编辑、不复活已删卡、拒绝覆盖跨窗新评分；`src/doc-exchange.js` 同日重复导出 DOCX/PDF/PPTX/相册自动递增唯一路径并保留先前已编辑文件
+
+## v2.7.10 · 2026-12-16 · Popout 多窗 rAF 全量收口与 CSS 双向优化扩裕量 ⚡🪟
+
+- **Popout 独立窗口安全帧调度**：在 `src/ciyu-ui/dom.ts` 新增 `scheduleFrame()` / `cancelFrame()`，全量收口全部 UI 组件与 `toast.ts` 内的裸 `window.requestAnimationFrame`（组件内 0 残留，已加 CI 防回流门禁），确保拖出 Obsidian 独立窗口后帧调度零跨窗漂移
+- **`scripts/optimize-css.cjs` 深度升级**：新增复合深色根节点 `:is()` 折叠、复合类后缀因式分解、成对 `-webkit-backdrop-filter` 归桶与双向层叠安全同体合并，`styles.css` 直降 `1,224 B` 至 `448,114 B`（0 CSS 警告，450 KB 门禁裕量扩至 `1,886 B`）
+
+## v2.7.9 · 2026-12-16 · 全站 19 处编程式平滑滚动完整尊重「减弱动态效果」🫧♿
+
+- **零动态残留**：在 `src/ciyu-ui/dom.ts` 新增并导出 `scrollBehaviorFor()`，自动感知插件「减弱动态效果」开关与系统 `prefers-reduced-motion: reduce`
+- **19 处跳转全覆盖 + CI 守护**：归档跳组、原卷题块/分节跳转、精听句级跟随、错题跳回、伴侣栏键盘导航与全套听力跳转全部接入，并建立零硬编码 `behavior: 'smooth'` 自动化防回流门禁
+
+## v2.7.8 · 2026-12-16 · 全仓 100% 纯图标按钮读屏可达与变量锚定 CI 门禁 🔊♿
+
+- **补齐最后 16 颗自定义类名纯图标按钮**：为 `CiyuSidebar` 折叠侧栏、`ExamBankView` 行内快听/更多、`ExamWorkspaceView` 音频 ±5s 与动态播放按钮、`LookupView` 反查朗读/删除最近芯片、`MistakeBookView` 行内更多、`exam-index-view` 快听/笔记、`listening-full-exam` 与 `listening-player-bar` ±5s 步进按钮全部补齐语义 `aria-label`
+- **升级全仓无障碍回归门禁**：`test/v18-upgrades.test.cjs` 升级为变量锚定全按钮扫描，自动覆盖全仓任意自定义类名的纯图标按钮
+
 ## v2.7.7 · 2026-12-16 · 全站音标统一 /.../ 规范显示与最后 5 项微工艺收口（17 维 9.90/10）✨♿
 
 - **全站音标统一 `/.../` 斜杠规范**：新增全局 `formatPhonetic()` / `formatPhoneticDisplay()`，查词结果卡、生词本、复习卡片正反面、归档列表、划词浮窗、快速收词、iPad Apple Pencil 速览卡、Markdown 归档、Anki TSV 与 DOCX/PDF/PPTX 导出全面统一展示 `/ipa/`（自动保留已有 `[ipa]` 与英/美双音标，不叠加双斜杠）

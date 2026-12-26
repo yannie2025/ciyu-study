@@ -1,4 +1,4 @@
-import { el, applyCssProps, readVaultStorage } from '../dom';
+import { el, applyCssProps, readVaultStorage, scheduleFrame, scrollBehaviorFor } from '../dom';
 import { createIcon } from '../icons';
 import {
   hasBlockingOverlay,
@@ -106,7 +106,7 @@ export function createExamWorkspaceView(
       target = host.querySelector<HTMLElement>(`[data-blank-no="${qNo}"]`);
     }
     if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'center' });
       target.classList.add('ciyu-block-highlight');
       scheduleTimer(() => target?.classList.remove('ciyu-block-highlight'), 1600);
     }
@@ -116,6 +116,7 @@ export function createExamWorkspaceView(
   let embedScrubActive = false;
   let embedScrubCleanup: (() => void) | null = null;
   let embedGlideRaf: number | null = null;
+  let embedGlideRafWin: Window | null = null;
   let embedGlideBaseSec = 0;
   let embedGlideBasePerf = 0;
   let embedGlideDurSec = 1500;
@@ -133,9 +134,10 @@ export function createExamWorkspaceView(
 
   function stopEmbedScrubGlide(): void {
     if (embedGlideRaf !== null) {
-      const win = embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      const win = embedGlideRafWin ?? embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
       win?.cancelAnimationFrame?.(embedGlideRaf);
       embedGlideRaf = null;
+      embedGlideRafWin = null;
     }
   }
 
@@ -175,9 +177,18 @@ export function createExamWorkspaceView(
     const safeDur = Math.max(1, totSec || embedDurationSec || 1);
     const clamped = Math.max(0, Math.min(safeDur, curSec || 0));
     const safeRate = Math.max(0.25, Math.min(3, rate || 1));
-    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const win = embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    // P2-03: 节点跨窗口迁移时先取消旧窗口 rAF 并按当前宿主窗口时钟重置插值基准
+    if (embedGlideRaf !== null && embedGlideRafWin !== win) {
+      stopEmbedScrubGlide();
+    }
+    const nowPerf =
+      typeof win?.performance?.now === 'function'
+        ? win.performance.now()
+        : (typeof performance !== 'undefined' ? performance.now() : Date.now());
     const continuousForward =
       embedGlideRaf !== null &&
+      embedGlideRafWin === win &&
       embedLastPaintedSec >= 0 &&
       embedLastPaintedSec > clamped &&
       embedLastPaintedSec - clamped < 0.35;
@@ -190,10 +201,22 @@ export function createExamWorkspaceView(
       paintEmbedScrubFrame(clamped, totSec, true);
     }
 
+    const isEmbedVisible = (requireConnected = true): boolean => {
+      if (!embedBarEl || root.hidden) return false;
+      if (requireConnected && (!root.isConnected || !embedBarEl.isConnected)) return false;
+      if (embedBarEl.closest?.('[hidden]')) return false;
+      if (embedBarEl.ownerDocument?.hidden) return false;
+      if (requireConnected) {
+        const rect = embedBarEl.getBoundingClientRect?.();
+        if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+      }
+      return true;
+    };
+
     const shouldGlide = Boolean(
       playing &&
       !embedScrubActive &&
-      embedBarEl &&
+      isEmbedVisible(false) &&
       embedGlideBaseSec < safeDur
     );
     if (!shouldGlide) {
@@ -201,23 +224,38 @@ export function createExamWorkspaceView(
       return;
     }
     if (embedGlideRaf !== null) return;
-    const win = embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
     if (!win?.requestAnimationFrame) return;
 
     const tick = (frameNow: number) => {
       embedGlideRaf = null;
-      const liveListening = props.activePaper?.listening;
-      if (!liveListening?.playing || embedScrubActive || !embedBarEl?.isConnected) {
+      const liveWin = embedBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      if (liveWin !== win) {
+        embedGlideRafWin = null;
         return;
       }
-      const elapsedSec = Math.max(0, (frameNow - embedGlideBasePerf) / 1000) * embedGlideRate;
-      const cappedElapsed = Math.min(elapsedSec, 0.85 * embedGlideRate);
+      const liveListening = props.activePaper?.listening;
+      if (!liveListening?.playing || embedScrubActive || !isEmbedVisible(true)) {
+        embedGlideRafWin = null;
+        return;
+      }
+      const tickNow =
+        typeof frameNow === 'number' && Number.isFinite(frameNow)
+          ? frameNow
+          : (typeof win.performance?.now === 'function' ? win.performance.now() : Date.now());
+      const elapsedSec = Math.max(0, (tickNow - embedGlideBasePerf) / 1000) * embedGlideRate;
+      const maxGlideSec = 0.85 * embedGlideRate;
+      const cappedElapsed = Math.min(elapsedSec, maxGlideSec);
       const nextSec = Math.max(0, Math.min(embedGlideDurSec, embedGlideBaseSec + cappedElapsed));
       paintEmbedScrubFrame(nextSec, liveListening.durationSec ?? totSec, false);
-      if (nextSec < embedGlideDurSec) {
+      // 达到 0.85s 插值上限（数值不再变化）即停止申请下一帧，待下次 timeupdate 再平滑续帧
+      if (nextSec < embedGlideDurSec && elapsedSec < maxGlideSec) {
+        embedGlideRafWin = win;
         embedGlideRaf = win.requestAnimationFrame(tick);
+      } else {
+        embedGlideRafWin = null;
       }
     };
+    embedGlideRafWin = win;
     embedGlideRaf = win.requestAnimationFrame(tick);
   }
 
@@ -231,6 +269,7 @@ export function createExamWorkspaceView(
     if (embedAudioBarEl) embedAudioBarEl.dataset.playing = String(playing);
     if (embedPlayBtnEl) {
       embedPlayBtnEl.title = playing ? '暂停听力' : '播放听力';
+      embedPlayBtnEl.setAttribute('aria-label', playing ? '暂停听力' : '播放听力');
       embedPlayBtnEl.setAttribute('aria-pressed', String(playing));
       embedPlayBtnEl.replaceChildren(createIcon(playing ? 'pause-solid' : 'play-solid', 'md'));
     }
@@ -262,14 +301,18 @@ export function createExamWorkspaceView(
     let scroller: HTMLElement | null = elRef.closest<HTMLElement>(
       '.ciyu-wide-study-body, .ciyu-sidebar-body'
     );
-    if (scroller && scroller.scrollHeight <= scroller.clientHeight + 4) {
+    if (scroller && scroller.scrollHeight <= scroller.clientHeight + 4 && scroller.scrollTop <= 0) {
       scroller = null;
     }
     if (!scroller) {
+      const win = elRef.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
       let cur = elRef.parentElement;
       while (cur) {
-        const oy = typeof getComputedStyle === 'function' ? getComputedStyle(cur).overflowY : '';
-        if ((oy === 'auto' || oy === 'scroll') && cur.scrollHeight > cur.clientHeight + 4) {
+        const oy = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(cur).overflowY : '';
+        if (
+          (oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+          (cur.scrollHeight > cur.clientHeight + 4 || cur.scrollTop > 0)
+        ) {
           scroller = cur;
           break;
         }
@@ -297,10 +340,11 @@ export function createExamWorkspaceView(
       };
       const targetTop = computeNextTop();
       const distance = Math.abs(targetTop - scroller.scrollTop);
-      // 跨越大段（如从写作越过 25 道听力题跳到选词填空）直接精准到位，避免长距离平滑滚动被中途重绘打断
+      // 跨越大段直接精准到位；短距离也严格遵守系统与插件的减弱动态偏好
+      const jumpBehavior = distance > 1200 ? 'auto' : scrollBehaviorFor(target);
       scroller.scrollTo?.({
         top: targetTop,
-        behavior: distance > 1200 ? 'auto' : 'smooth',
+        behavior: jumpBehavior,
       });
       // 滚停后二次校准，保证标题紧贴吸顶目录正下方
       scheduleTimer(() => {
@@ -316,7 +360,7 @@ export function createExamWorkspaceView(
         }
       }, distance > 1200 ? 60 : 280);
     } else {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      target.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'start' });
     }
   }
 
@@ -367,7 +411,7 @@ export function createExamWorkspaceView(
         return;
       }
     }
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'center' });
     target.classList.add('ciyu-block-highlight');
     scheduleTimer(() => target?.classList.remove('ciyu-block-highlight'), 1400);
   }
@@ -583,12 +627,14 @@ export function createExamWorkspaceView(
     const backStepBtn = el('button', 'ciyu-paper-audio-step');
     backStepBtn.type = 'button';
     backStepBtn.title = '后退 5 秒';
+    backStepBtn.setAttribute('aria-label', '后退 5 秒');
     backStepBtn.appendChild(createIcon('rewind-solid', 'sm'));
     backStepBtn.addEventListener('click', () => callbacks.onStepEmbeddedAudio?.(-5));
 
     const playBtn = el('button', 'ciyu-paper-audio-play');
     playBtn.type = 'button';
     playBtn.title = paper.listening.playing ? '暂停听力' : '播放听力';
+    playBtn.setAttribute('aria-label', paper.listening.playing ? '暂停听力' : '播放听力');
     playBtn.setAttribute('aria-pressed', String(Boolean(paper.listening.playing)));
     playBtn.appendChild(createIcon(paper.listening.playing ? 'pause-solid' : 'play-solid', 'md'));
     playBtn.addEventListener('click', () => callbacks.onToggleEmbeddedPlay?.());
@@ -597,6 +643,7 @@ export function createExamWorkspaceView(
     const fwdStepBtn = el('button', 'ciyu-paper-audio-step');
     fwdStepBtn.type = 'button';
     fwdStepBtn.title = '前进 5 秒';
+    fwdStepBtn.setAttribute('aria-label', '前进 5 秒');
     fwdStepBtn.appendChild(createIcon('fast-forward-solid', 'sm'));
     fwdStepBtn.addEventListener('click', () => callbacks.onStepEmbeddedAudio?.(5));
     transport.append(backStepBtn, playBtn, fwdStepBtn);
@@ -927,11 +974,11 @@ export function createExamWorkspaceView(
     ) {
       lastScrolledBlockId = props.highlightedQuestionBlockId;
       pendingJumpSection = null;
-      window.requestAnimationFrame(() => {
+      scheduleFrame(host, () => {
         const target = host.querySelector<HTMLElement>(
           `[data-block-id="${props.highlightedQuestionBlockId}"]`
         );
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target?.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'center' });
       });
     } else if (!props.highlightedQuestionBlockId) {
       lastScrolledBlockId = null;
@@ -941,8 +988,8 @@ export function createExamWorkspaceView(
     if (pendingJumpSection) {
       const targetSec = pendingJumpSection;
       pendingJumpSection = null;
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
+      scheduleFrame(host, () => {
+        scheduleFrame(host, () => {
           scrollToPaperSection(targetSec);
         });
       });
@@ -990,8 +1037,12 @@ export function createExamWorkspaceView(
   }
 
   let lastPaperSig = '';
+  let renderedMode: ExamWorkspaceProps['mode'] | null = null;
+  let renderedPaperId: string | null = null;
+  let paperScrollRestoreGen = 0;
 
   function render(): void {
+    paperScrollRestoreGen++;
     cancelEmbedScrub();
     scrollSpyCleanup?.();
     scrollSpyCleanup = null;
@@ -1006,10 +1057,32 @@ export function createExamWorkspaceView(
     embedThumbEl = null;
     embedCurTimeEl = null;
     embedDurTimeEl = null;
+    const samePaperNoJump = Boolean(
+      props.mode === 'paper' &&
+      props.activePaper &&
+      renderedMode === 'paper' &&
+      renderedPaperId === props.activePaper.paperId &&
+      !pendingJumpSection &&
+      !(props.highlightedQuestionBlockId && props.highlightedQuestionBlockId !== lastScrolledBlockId)
+    );
+    const scrollHost = samePaperNoJump ? findPaperScroller(root) : null;
+    const savedScrollTop = scrollHost ? scrollHost.scrollTop : -1;
+    renderedMode = props.mode;
+    renderedPaperId = props.activePaper?.paperId ?? null;
     lastPaperSig = paperContentSig(props);
     host.replaceChildren();
     if (props.mode === 'paper' && props.activePaper) {
       renderPaper();
+      if (savedScrollTop >= 0 && scrollHost && scrollHost.isConnected) {
+        scrollHost.scrollTop = savedScrollTop;
+        if (Math.abs(scrollHost.scrollTop - savedScrollTop) > 1) {
+          const gen = ++paperScrollRestoreGen;
+          scheduleFrame(scrollHost, () => {
+            if (gen !== paperScrollRestoreGen || !scrollHost.isConnected) return;
+            scrollHost.scrollTop = savedScrollTop;
+          });
+        }
+      }
     } else {
       renderIndex();
     }
@@ -1075,7 +1148,7 @@ export function createExamWorkspaceView(
         );
         target?.classList.add('ciyu-question-item--focused');
         target?.focus?.();
-        target?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        target?.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'nearest' });
       }
       return;
     }
@@ -1175,6 +1248,7 @@ export function createExamWorkspaceView(
       render();
     },
     destroy() {
+      paperScrollRestoreGen++;
       if (indexSearchTimer !== null) {
         window.clearTimeout(indexSearchTimer);
         indexSearchTimer = null;

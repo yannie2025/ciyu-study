@@ -32,7 +32,12 @@ function ensureCetTimingsLoaded(plugin) {
           const bin = await adapter.readBinary(gzPath);
           if (bin && bin.byteLength > 0) {
             const text = await gunzipBytesToUtf8(bin);
-            parsed = JSON.parse(text);
+            const candidate = JSON.parse(text);
+            if (validateCetTimingsPayload(candidate)) {
+              parsed = candidate;
+            } else {
+              ciyuDiagLog('timings:gzSchema', new Error('Invalid cet-timings.json.gz schema'));
+            }
           }
         } catch (err) {
           ciyuDiagLog('timings:gz', err);
@@ -41,18 +46,19 @@ function ensureCetTimingsLoaded(plugin) {
       if (!parsed && typeof adapter.read === 'function') {
         try {
           const text = await adapter.read(jsonPath);
-          parsed = JSON.parse(text);
+          const candidate = JSON.parse(text);
+          if (validateCetTimingsPayload(candidate)) {
+            parsed = candidate;
+          } else {
+            ciyuDiagLog('timings:jsonSchema', new Error('Invalid cet-timings.json schema'));
+          }
         } catch (err) {
           ciyuDiagLog('timings:json', err);
         }
       }
-      if (parsed && typeof parsed === 'object') {
-        if (parsed.sentenceTimings && typeof parsed.sentenceTimings === 'object') {
-          Object.assign(CET6_SENTENCE_TIMINGS, parsed.sentenceTimings);
-        }
-        if (parsed.questionTimings && typeof parsed.questionTimings === 'object') {
-          Object.assign(CET6_QUESTION_TIMINGS, parsed.questionTimings);
-        }
+      if (parsed && validateCetTimingsPayload(parsed)) {
+        Object.assign(CET6_SENTENCE_TIMINGS, parsed.sentenceTimings);
+        Object.assign(CET6_QUESTION_TIMINGS, parsed.questionTimings);
         _cetTimingsLoaded = true;
         return true;
       }

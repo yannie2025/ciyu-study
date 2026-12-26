@@ -1,4 +1,4 @@
-import { el, formatPhonetic, svgEl } from '../dom';
+import { bindDocumentKeydown, el, formatPhonetic, svgEl } from '../dom';
 import { createIcon } from '../icons';
 import { playTactileTick } from '../tactile';
 import {
@@ -849,6 +849,7 @@ export function createLookupView(
           const speakBtn = el('button', 'ciyu-reverse-action-btn');
           speakBtn.type = 'button';
           speakBtn.title = `朗读 ${item.word}`;
+          speakBtn.setAttribute('aria-label', `朗读 ${item.word}`);
           speakBtn.appendChild(createIcon('volume-2', 'sm'));
           speakBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -998,7 +999,7 @@ export function createLookupView(
     const isLongSelection =
       (props.query.includes('\n') || props.query.length > 70) &&
       (props.status === 'success' || props.status === 'loading');
-    if (isLongSelection && document.activeElement !== input) {
+    if (isLongSelection && (input.ownerDocument ?? document).activeElement !== input) {
       if (input.value !== '') input.value = '';
       input.placeholder = '已翻译选中内容 · 输入中英文查询…';
     } else {
@@ -1524,6 +1525,7 @@ export function createLookupView(
             const delBtn = el('button', 'ciyu-quick-chip-del');
             delBtn.type = 'button';
             delBtn.title = `删除「${item}」`;
+            delBtn.setAttribute('aria-label', `删除最近查询 ${item}`);
             delBtn.appendChild(createIcon('x', 'sm'));
             delBtn.addEventListener('click', (e) => {
               e.stopPropagation();
@@ -1864,20 +1866,28 @@ export function createLookupView(
       }
     }
   };
-  const lookupKeyDoc = root.ownerDocument;
-  lookupKeyDoc?.addEventListener('keydown', onLookupGlobalKeydown, true);
+  const lookupKeyBinding = bindDocumentKeydown(root, onLookupGlobalKeydown, true);
+  const syncLookupKeyDoc = () => lookupKeyBinding.sync();
+  root.addEventListener('focusin', syncLookupKeyDoc, true);
+  root.addEventListener('pointerdown', syncLookupKeyDoc, true);
 
   input.value = props.query;
   renderStage();
 
   return {
     element: root,
+    syncDocument() {
+      syncLookupKeyDoc();
+    },
     update(nextProps) {
+      syncLookupKeyDoc();
       props = nextProps;
       renderStage();
     },
     destroy() {
-      lookupKeyDoc?.removeEventListener('keydown', onLookupGlobalKeydown, true);
+      root.removeEventListener('focusin', syncLookupKeyDoc, true);
+      root.removeEventListener('pointerdown', syncLookupKeyDoc, true);
+      lookupKeyBinding.destroy();
       closeMindMapFullscreen();
       reverseFilterLens?.destroy?.();
       reverseFilterLens = null;

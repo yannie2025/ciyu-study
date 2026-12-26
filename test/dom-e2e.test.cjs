@@ -148,9 +148,10 @@ function createMiniDom() {
     }
     get parentElement() { return this.parentNode && this.parentNode.nodeType === 1 ? this.parentNode : null; }
     get isConnected() {
+      const owner = this.ownerDocument || doc;
       let cur = this;
       while (cur) {
-        if (cur === doc || cur === doc.body || cur === doc.documentElement) return true;
+        if (cur === owner || cur === owner.body || cur === owner.documentElement) return true;
         cur = cur.parentNode;
       }
       return false;
@@ -264,8 +265,10 @@ function createMiniDom() {
       const path = [];
       let cur = this;
       while (cur) { path.push(cur); cur = cur.parentNode; }
-      if (path[path.length - 1] !== doc && this.isConnected) path.push(doc);
-      path.push(win);
+      const owner = this.ownerDocument || doc;
+      const ownerWin = owner.defaultView || win;
+      if (path[path.length - 1] !== owner && this.isConnected) path.push(owner);
+      path.push(ownerWin);
       // Capture phase (top -> target)
       for (let i = path.length - 1; i >= 0; i--) {
         const node = path[i];
@@ -383,11 +386,13 @@ function createMiniDom() {
     releasePointerCapture() {}
     hasPointerCapture() { return false; }
     focus() {
-      doc.activeElement = this;
+      const owner = this.ownerDocument || doc;
+      owner.activeElement = this;
       this.dispatchEvent(new FakeEvent('focus', { bubbles: false }));
     }
     blur() {
-      if (doc.activeElement === this) doc.activeElement = doc.body;
+      const owner = this.ownerDocument || doc;
+      if (owner.activeElement === this) owner.activeElement = owner.body;
       this.dispatchEvent(new FakeEvent('blur', { bubbles: false }));
     }
     select() {
@@ -521,7 +526,7 @@ function createMiniDom() {
 
 function loadRuntimeWithDom(dom) {
   const code = readFileSync(path.join(__dirname, '../dist/ciyu-study/main.js'), 'utf8');
-  const exportHook = '\nmodule.exports.__test = { CiyuUI, initialData, computeDataQuickSig, mergePersistedData, computeRetentionTrend30d, getCiyuDiagnostics, ciyuDiagLog };';
+  const exportHook = '\nmodule.exports.__test = { CiyuPlugin: module.exports, CiyuUI, initialData, computeDataQuickSig, mergePersistedData, computeRetentionTrend30d, getCiyuDiagnostics, ciyuDiagLog, analyzeListeningPhoneticsOffline, entryFields };';
   const mod = { exports: {} };
   const fakeObsidian = {
     Plugin: class {
@@ -1819,12 +1824,14 @@ test('E2E Flow 17: Pass 5 Foundation Polish (AppleMenu arrows & cross-realm safe
   // 4. VocabularyView DocExchange (#1): export button locks while async export is in flight (zero concurrent duplicate exports)
   let exportCalls = 0;
   let releaseExport = null;
+  let abortSignal;
   const vv = CiyuUI.createVocabularyView({
     items: [{ id: 'v1', word: 'resilience', partOfSpeech: 'n.', meaningZh: '韧性', dueLabel: '今日待复习', mastered: false, isDue: true }],
     dueTodayCount: 1,
     searchQuery: '',
   }, {
-    onExportDocument: () => {
+    onExportDocument: (format, signal) => {
+      abortSignal = signal;
       exportCalls += 1;
       return new Promise(resolve => { releaseExport = resolve; });
     },
@@ -1842,8 +1849,15 @@ test('E2E Flow 17: Pass 5 Foundation Polish (AppleMenu arrows & cross-realm safe
   assert.equal(exportCalls, 1, 'Spam-clicking PDF export while busy must NOT launch concurrent export');
   assert.equal(pdfBtn.disabled, true);
   assert.equal(pdfBtn.getAttribute('aria-busy'), 'true');
+  const cancelExport = vv.element.querySelectorAll('.ciyu-study-tool-drawer .ciyu-mini-btn')
+    .find(b => b.textContent === '取消导出');
+  assert.equal(cancelExport.hidden, false);
+  cancelExport.click();
+  assert.equal(abortSignal.aborted, true);
+  assert.equal(pdfBtn.disabled, true, 'must stay locked until cleanup settles');
   releaseExport();
   await new Promise(r => setImmediate(r));
+  assert.equal(cancelExport.hidden, true);
   assert.equal(pdfBtn.disabled, false, 'Export button unlocks cleanly after promise settles');
   vv.destroy();
   void selectedMenu;
@@ -2359,4 +2373,1851 @@ test('E2E Flow 20: Pass 8 Core JS & CSS Sweep (cross-realm isDomElement, multi-w
   assert.equal(newAddBtn.disabled, true);
   assert.equal(newArchBtn.disabled, true);
   newCard.remove();
+});
+
+test('Stage 05 [P1-11]: ReviewView ignores held key repeat on Space/Enter/1-4/Z while preserving single press and release-then-repress shortcuts', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  let reveals = 0;
+  const rates = [];
+  let undos = 0;
+  let state = {
+    status: 'active',
+    mode: 'word',
+    revealed: false,
+    currentIndex: 0,
+    totalCount: 3,
+    canUndoLastRating: true,
+    currentCard: {
+      id: 'c1',
+      word: 'resilience',
+      partOfSpeech: 'n.',
+      meaningZh: '韧性',
+      intervals: { easy: '6天', good: '3天', hard: '1天', again: '本轮回炉' },
+    },
+  };
+  const handle = CiyuUI.createReviewView(state, {
+    onReveal: () => {
+      reveals++;
+      state = { ...state, revealed: true };
+      handle.update(state);
+    },
+    onRate: (id, rating) => { rates.push([id, rating]); },
+    onUndoLastRating: () => { undos++; },
+  });
+  dom.document.body.appendChild(handle.element);
+
+  // Initial Space press reveals once
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: ' ', code: 'Space', repeat: false }));
+  assert.equal(reveals, 1, 'Initial Space press must reveal');
+
+  // Wait past the 220ms anti-bounce window, then simulate OS held key repeat!
+  await new Promise(r => setTimeout(r, 240));
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: ' ', code: 'Space', repeat: true }));
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter', code: 'Enter', repeat: true }));
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: '2', code: 'Digit2', repeat: true }));
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'z', code: 'KeyZ', repeat: true }));
+  assert.equal(rates.length, 0, 'Held repeat on Space/Enter/2 must NOT rate card');
+  assert.equal(undos, 0, 'Held repeat on Z must NOT undo rating');
+
+  // Releasing and pressing Space/2 again (repeat: false) must still work normally
+  dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: ' ', code: 'Space', repeat: false }));
+  assert.equal(rates.length, 1, 'Release-then-repress Space must rate good');
+  assert.equal(rates[0][1], 'good');
+  handle.destroy();
+});
+
+test('Stage 07 [P1-04 & P1-05]: hidden ListeningIntensiveView cancels pre-read autoplay and both Listening & ExamWorkspace stop rAF spin when hidden or at capped plateau', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const playCalls = [];
+  const baseListening = {
+    examLevel: 'cet6',
+    paperId: '202506-1',
+    paperTitle: '2025年6月六级真题（第1套）',
+    activeSection: 'A',
+    activeGroupId: 'g1',
+    clipMode: 'group',
+    transcriptMode: 'bilingual',
+    audioState: 'ready',
+    playing: true,
+    playbackRate: 1,
+    currentTimeSec: 10,
+    durationSec: 120,
+    mistakeByQuestion: {},
+    groups: [{
+      id: 'g1',
+      section: 'A',
+      title: 'Conversation 1',
+      questionRange: '1–4',
+      startSec: 0,
+      endSec: 120,
+      questions: [{ number: 1, blockId: 'q1', stem: 'Q1', options: [{ key: 'A', text: 'opt A' }], answerKey: 'A' }],
+      segments: [{ id: 's1', speaker: 'Man', startSec: 0, endSec: 30, textEn: 'Hello.', textZh: '你好。', sentences: [{ id: 'sn1', startSec: 0, endSec: 30, en: 'Hello.', zh: '你好。' }] }],
+    }],
+  };
+
+  // Capture interval callbacks via dom.window.setInterval
+  const intervals = [];
+  const origSetInt = dom.window.setInterval;
+  const origClrInt = dom.window.clearInterval;
+  let intId = 100;
+  dom.window.setInterval = (fn) => {
+    const id = ++intId;
+    intervals.push({ id, fn, cleared: false });
+    return id;
+  };
+  dom.window.clearInterval = (id) => {
+    const it = intervals.find(x => x.id === id);
+    if (it) it.cleared = true;
+  };
+
+  const skips = [];
+  const handle = CiyuUI.createListeningIntensiveView(baseListening, {
+    onStepSkip: by => skips.push(by),
+    onPlayGroupClip: (gid) => playCalls.push(['clip', gid]),
+    onTogglePlay: () => playCalls.push(['toggle']),
+  });
+  dom.document.body.appendChild(handle.element);
+
+  // RED-006: document capture may seek from the listening area, never a peer tab.
+  const peer = dom.document.createElement('div');
+  peer.className = 'ciyu-ui cyu';
+  const peerTab = dom.document.createElement('button');
+  peerTab.setAttribute('role', 'tab');
+  peer.appendChild(peerTab);
+  dom.document.body.appendChild(peer);
+  peerTab.focus();
+  peerTab.dispatchEvent(new dom.FakeEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.deepEqual(skips, []);
+  handle.element.focus();
+  handle.element.dispatchEvent(new dom.FakeEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+  assert.deepEqual(skips, [5]);
+  handle.element.blur();
+  peer.remove();
+
+  // P1-05: Playing view schedules rAF; once elapsed exceeds 0.85s plateau without new timeupdate, rAF MUST stop spinning!
+  assert.ok(dom.pendingRafCount() >= 1, 'Visible playing scrubber must start rAF glide');
+  dom.stepRaf(950); // past 0.85s cap
+  assert.equal(dom.pendingRafCount(), 0, 'ListeningIntensiveView rAF must stop once capped plateau is reached (zero idle spin)');
+
+  // Restart glide with fresh timeupdate, then hide view -> rAF must drop to 0!
+  handle.update({ ...baseListening, currentTimeSec: 11 });
+  assert.ok(dom.pendingRafCount() >= 1);
+  handle.element.hidden = true;
+  dom.stepRaf(16);
+  assert.equal(dom.pendingRafCount(), 0, 'Hidden ListeningIntensiveView must drop rAF to 0');
+
+  // Show view again & update -> single rAF resumes cleanly
+  handle.element.hidden = false;
+  handle.update({ ...baseListening, currentTimeSec: 12 });
+  assert.equal(dom.pendingRafCount(), 1, 'Re-shown view must resume with a single rAF loop');
+
+  // P1-04: Open training drawer and start 20s pre-read countdown, hide view, tick to expiry -> 0 play calls!
+  const openDrawerAndClick20s = () => {
+    const drawerBtn = Array.from(handle.element.querySelectorAll('button')).find(
+      b => /训练/.test(b.textContent || '') || /训练/.test(b.getAttribute('aria-label') || '')
+    );
+    assert.ok(drawerBtn, 'Training drawer toggle button must exist');
+    drawerBtn.click();
+    const btn20s = Array.from(handle.element.querySelectorAll('button')).find(b => (b.textContent || '').trim() === '20s');
+    assert.ok(btn20s, '20s pre-read countdown button must exist inside training drawer');
+    btn20s.click();
+  };
+  handle.update({ ...baseListening, playing: false, transcriptMode: 'blind' });
+  openDrawerAndClick20s();
+  assert.ok(intervals.some(x => !x.cleared), 'Pre-read interval must be active');
+  handle.element.hidden = true;
+  for (let i = 0; i < 25; i++) {
+    const active = intervals.find(x => !x.cleared);
+    if (!active) break;
+    active.fn();
+  }
+  assert.equal(playCalls.length, 0, 'Hidden ListeningIntensiveView pre-read expiry MUST make 0 play calls');
+  assert.equal(intervals.some(x => !x.cleared), false, 'Pre-read interval must be cleared when hidden');
+
+  // Visible normal control: staying visible on the same group fires onPlayGroupClip exactly once
+  handle.element.hidden = false;
+  openDrawerAndClick20s();
+  for (let i = 0; i < 25; i++) {
+    const active = intervals.find(x => !x.cleared);
+    if (!active) break;
+    active.fn();
+  }
+  assert.equal(playCalls.length, 1, 'Visible pre-read expiry must trigger play exactly once');
+  assert.equal(playCalls[0][1], 'g1');
+
+  handle.destroy();
+  handle.destroy(); // idempotent destroy
+  dom.window.setInterval = origSetInt;
+  dom.window.clearInterval = origClrInt;
+});
+
+test('Stage 08 [P1-10]: ResultCard archive button rolls back optimistic disabled state on rejection so user can retry, and allows addon update after save', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  let calls = 0;
+  let shouldFail = true;
+  const entry = {
+    id: 'entry-p1-10',
+    term: 'forest',
+    kind: 'word',
+    partsOfSpeech: ['n.'],
+    senses: [{ meaningZh: 'n. 森林', partOfSpeech: 'n.' }],
+    derivatives: [],
+    collocations: [],
+    examples: [],
+    forms: [],
+    inVocabulary: false,
+    savedToday: false,
+    savedArchiveSig: '',
+  };
+  const handle = CiyuUI.createResultCard(
+    { entry },
+    {
+      onSaveToToday: async () => {
+        calls++;
+        if (shouldFail) return false;
+        return true;
+      },
+    }
+  );
+  dom.document.body.appendChild(handle.element);
+
+  const getArchiveBtn = () => handle.element.querySelector('.ciyu-head-archive-btn');
+  const btn1 = getArchiveBtn();
+  assert.ok(btn1 && btn1.disabled === false);
+  btn1.click();
+  await new Promise(r => setImmediate(r));
+  const btnAfterFail = getArchiveBtn();
+  assert.equal(calls, 1);
+  assert.equal(btnAfterFail.disabled, false, 'Failed archive must roll back optimistic disabled state so user can retry');
+  assert.equal(btnAfterFail.getAttribute('aria-pressed'), 'false', 'Failed archive must restore aria-pressed=false');
+
+  // Retry succeeds
+  shouldFail = false;
+  btnAfterFail.click();
+  await new Promise(r => setImmediate(r));
+  assert.equal(calls, 2, 'User must be able to retry archive after failure');
+  handle.destroy();
+});
+
+test('Stage 12 [P1-25, P1-26, P1-27, P1-28, P1-29, P1-30, P2-02]: narrowPane 3-state switch, <260px icon visibility, mindMap selected-id sync, system reducedTransparency, reducedMotion scroll & pill, seg-btn focus ring, and 4.5:1 light fallback contrast', () => {
+  const dom = createMiniDom();
+  let sysRT = false;
+  let sysRM = false;
+  const mqlListeners = new Map();
+  dom.window.matchMedia = (q) => ({
+    get matches() {
+      if (q.includes('prefers-reduced-transparency')) return sysRT;
+      if (q.includes('prefers-reduced-motion')) return sysRM;
+      return false;
+    },
+    media: q,
+    addEventListener(ev, fn) {
+      if (!mqlListeners.has(q)) mqlListeners.set(q, new Set());
+      mqlListeners.get(q).add(fn);
+    },
+    removeEventListener(ev, fn) {
+      mqlListeners.get(q)?.delete(fn);
+    },
+  });
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const projectRoot = path.resolve(__dirname, '..');
+  const compiledCss = readFileSync(path.join(projectRoot, 'dist/ciyu-study/styles.css'), 'utf8');
+
+  // P1-25: ListeningIntensiveView narrowPane ('questions' -> 'en' -> 'bilingual' -> 'questions') updates data-narrow-pane immediately!
+  {
+    const baseListenProps = {
+      paperId: '202506-1',
+      examLevel: 'cet6',
+      paperTitle: '2025年6月 六级卷一',
+      loadingPaper: false,
+      activeSection: 'A',
+      activeGroupId: 'g1',
+      transcriptMode: 'bilingual',
+      narrowPane: 'questions',
+      audioState: 'paused',
+      currentTimeSec: 12,
+      durationSec: 120,
+      playbackRate: 1,
+      groups: [{
+        id: 'g1',
+        section: 'A',
+        title: 'Conversation 1',
+        questionRange: '1–4',
+        startSec: 0,
+        endSec: 60,
+        questions: [{ number: 1, blockId: 'q1', stem: 'Q1', options: [{ key: 'A', text: 'optA' }], answerKey: 'A' }],
+        segments: [{ id: 's1', speaker: 'M', startSec: 0, endSec: 20, textEn: 'Hello world.', textZh: '你好世界。', sentences: [{ id: 'sn1', startSec: 0, endSec: 20, en: 'Hello world.', zh: '你好世界。' }] }],
+      }],
+      userAnswers: {},
+      mistakeByQuestion: {},
+      uncertainQuestions: {},
+      answersExpanded: false,
+      audioDownloadStatus: 'downloaded',
+      transcriptDownloadStatus: 'downloaded',
+    };
+    const lv = CiyuUI.createListeningIntensiveView(baseListenProps, {});
+    dom.document.body.appendChild(lv.element);
+    assert.equal(lv.element.dataset.narrowPane, 'questions');
+    lv.update({ ...baseListenProps, narrowPane: 'en' });
+    assert.equal(lv.element.dataset.narrowPane, 'en', 'P1-25: narrowPane questions->en must NOT be skipped by structureSignature');
+    lv.update({ ...baseListenProps, narrowPane: 'bilingual' });
+    assert.equal(lv.element.dataset.narrowPane, 'bilingual', 'P1-25: narrowPane en->bilingual must update DOM');
+    lv.update({ ...baseListenProps, narrowPane: 'questions' });
+    assert.equal(lv.element.dataset.narrowPane, 'questions', 'P1-25: narrowPane bilingual->questions must update DOM');
+    lv.destroy();
+  }
+
+  // P1-26: SegmentedNav labels use dedicated .ciyu-seg-label class so <260px hides ONLY label and keeps icon visible!
+  {
+    const nav = CiyuUI.createSegmentedNav({ activeTab: 'lookup', dueTodayCount: 2, hideExamTab: false }, {});
+    dom.document.body.appendChild(nav.element);
+    const btns = nav.element.querySelectorAll('.ciyu-seg-btn');
+    assert.equal(btns.length, 5);
+    for (const b of btns) {
+      assert.ok(b.querySelector('.ciyu-seg-label'), 'P1-26: each nav button must wrap text in .ciyu-seg-label');
+      assert.ok(b.querySelector('.ciyu-icon'), 'P1-26: each nav button must retain .ciyu-icon');
+    }
+    assert.equal(
+      compiledCss.includes('.ciyu-seg-btn>span:not(.ciyu-seg-badge){display:none}'),
+      false,
+      'P1-26: <260px rule must NOT hide all child spans (which hid icons too)'
+    );
+    assert.ok(
+      compiledCss.includes('.ciyu-seg-label{display:none}') || compiledCss.includes('.ciyu-seg-btn>.ciyu-seg-label'),
+      'P1-26: <260px rule must hide only .ciyu-seg-label'
+    );
+    nav.destroy();
+  }
+
+  // P1-27: CiyuSidebar fastPanelSig immediately propagates wordMindMap node selection toggles & A->B same-count swaps
+  {
+    const makeSidebarProps = (selectedIds) => ({
+      activeTab: 'lookup',
+      dueTodayCount: 0,
+      connectionStatus: 'connected',
+      preferences: {
+        glassEnabled: true,
+        reducedTransparency: false,
+        reducedMotion: false,
+        colorTheme: 'system',
+      },
+      lookup: {
+        query: 'ocean',
+        status: 'success',
+        suggestions: [],
+        recentQueries: [],
+        result: {
+          id: 'w-ocean',
+          term: 'ocean',
+          kind: 'word',
+          partsOfSpeech: ['n.'],
+          senses: [{ meaningZh: '海洋', partOfSpeech: 'n.' }],
+          derivatives: [],
+          collocations: [],
+          examples: [],
+          forms: [],
+          wordMindMap: {
+            status: 'ready',
+            word: 'ocean',
+            trail: ['ocean'],
+            nodes: [
+              { id: 'n-sea', group: 'syn', word: 'sea', cue: '海', selected: selectedIds.includes('n-sea') },
+              { id: 'n-wave', group: 'assoc', word: 'wave', cue: '浪', selected: selectedIds.includes('n-wave') },
+            ],
+          },
+        },
+      },
+      vocabulary: { items: [], searchQuery: '', dueTodayCount: 0 },
+      review: { status: 'empty', mode: 'word', currentIndex: 0, totalCount: 0, revealed: false },
+      archive: { groups: [] },
+      settings: {
+        endpoint: '',
+        connectionStatus: 'disconnected',
+        models: [],
+        selectedModelId: '',
+        download: { status: 'idle' },
+        translationTest: { status: 'idle' },
+        preferences: {
+          glassEnabled: true,
+          reducedTransparency: false,
+          reducedMotion: false,
+          colorTheme: 'system',
+        },
+      },
+    });
+    const sb = CiyuUI.createCiyuSidebar(makeSidebarProps([]), {});
+    dom.document.body.appendChild(sb.element);
+    const navTabs = sb.element.querySelectorAll('.ciyu-seg-btn');
+    assert.equal(navTabs.length, 5);
+    for (const tab of navTabs) {
+      const id = tab.getAttribute('aria-controls');
+      assert.ok(id);
+      const panels = sb.element.querySelectorAll('[role="tabpanel"]').filter(p => p.id === id);
+      assert.equal(panels.length, 1);
+      assert.equal(panels[0].getAttribute('aria-labelledby'), tab.id);
+    }
+    sb.update(makeSidebarProps(['n-sea']));
+    const pressed1 = [...sb.element.querySelectorAll('[aria-pressed="true"]')].map(n => n.textContent || '');
+    assert.ok(pressed1.length >= 1, 'P1-27: toggling n-sea selected=true must immediately update DOM aria-pressed');
+    // Same-count A->B swap (n-sea -> n-wave)
+    sb.update(makeSidebarProps(['n-wave']));
+    const waveSelected = [...sb.element.querySelectorAll('.ciyu-mm-compact-chip--selected, [data-node-id="n-wave"][aria-pressed="true"], .ciyu-mm-compact-dot--selected')];
+    const hasSeaSelected = [...sb.element.querySelectorAll('[data-node-id="n-sea"][aria-pressed="true"]')];
+    assert.equal(hasSeaSelected.length, 0, 'P1-27: swapping n-sea -> n-wave must clear n-sea selected immediately');
+    assert.ok(waveSelected.length >= 1 || sb.element.textContent.includes('1'), 'P1-27: swapping n-sea -> n-wave must reflect n-wave');
+    sb.destroy();
+  }
+
+  // P1-28: System prefers-reduced-transparency=reduce forces solid mode even when plugin reducedTransparency=false, and restores glass when turned off
+  {
+    dom.document.getElementById = (id) => dom.document.querySelector(`#${id}`);
+    const host = dom.document.createElement('div');
+    host.className = 'ciyu-ui';
+    dom.document.body.appendChild(host);
+    sysRT = true;
+    CiyuUI.applyGlassPreferences(host, {
+      liquidGlass: true,
+      reducedTransparency: false,
+      reducedMotion: false,
+      edgeRefraction: true,
+      glassOpacity: 68,
+    });
+    assert.equal(host.classList.contains('ciyu-reduced-transparency'), true, 'P1-28: OS reduced transparency must activate solid mode');
+    assert.equal(host.getAttribute('data-reduced-transparency'), 'true');
+    assert.equal(host.style.getPropertyValue('--ciyu-glass-blur'), '', 'P1-28: inline --ciyu-glass-blur must be cleared in OS reduced transparency');
+    sysRT = false;
+    for (const fn of (mqlListeners.get('(prefers-reduced-transparency: reduce)') || [])) fn({ matches: false });
+    assert.equal(host.classList.contains('ciyu-reduced-transparency'), false, 'P1-28: turning off OS reduced transparency must live-restore glass via MQL change listener');
+    assert.ok(host.style.getPropertyValue('--ciyu-glass-blur').endsWith('px'));
+    host.remove();
+  }
+
+  // P1-29: ExamWorkspaceView <1200px TOC jump respects reduced motion (uses 'auto', NOT hardcoded 'smooth') & root selection pill covered by reduced-motion CSS
+  {
+    const examSrc = readFileSync(path.join(projectRoot, 'src/ciyu-ui/components/ExamWorkspaceView.ts'), 'utf8');
+    assert.equal(
+      examSrc.includes("behavior: distance > 1200 ? 'auto' : 'smooth'"),
+      false,
+      'P1-29: ExamWorkspaceView TOC jump must use scrollBehaviorFor(target) instead of hardcoded smooth'
+    );
+    assert.ok(
+      compiledCss.includes('.ciyu-ui.ciyu-ui.ciyu-reduced-motion,') || compiledCss.includes('.ciyu-ui.ciyu-ui.ciyu-reduced-motion{') || compiledCss.includes('.ciyu-reduced-motion.ciyu-selection-button'),
+      'P1-29: reduced-motion CSS must cover root .ciyu-ui portal elements (like .ciyu-selection-button)'
+    );
+  }
+
+  // P1-30: .ciyu-seg-btn:focus-visible keeps visible box-shadow focus ring (NOT overwritten by later box-shadow:none!)
+  {
+    const baseCss = readFileSync(path.join(projectRoot, 'src/ciyu-ui/styles/base.css'), 'utf8');
+    const resetIdx = baseCss.indexOf('.ciyu-ui.ciyu-ui .ciyu-seg-btn,\n.ciyu-ui.ciyu-ui .ciyu-seg-btn:hover');
+    const afterReset = baseCss.slice(resetIdx);
+    assert.ok(
+      /\.ciyu-seg-btn:focus-visible\s*\{[^}]*box-shadow\s*:\s*inset/s.test(afterReset),
+      'P1-30: .ciyu-seg-btn:focus-visible must declare its focus ring AFTER generic box-shadow:none reset'
+    );
+  }
+
+  // P2-02: Light fallback text contrast ratio >= 4.5:1 against #ffffff & #f2f2f7
+  {
+    const tokensCss = readFileSync(path.join(projectRoot, 'src/ciyu-ui/styles/tokens.css'), 'utf8');
+    const relLum = (hex) => {
+      const n = parseInt(hex.slice(1), 16);
+      const ch = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map(v => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+    };
+    const contrast = (h1, h2) => {
+      const l1 = relLum(h1), l2 = relLum(h2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const tertMatch = tokensCss.match(/--ciyu-text-tertiary:\s*var\(--text-faint,\s*(#[0-9a-fA-F]{6})\)/);
+    assert.ok(tertMatch, 'tokens.css must define light fallback for --ciyu-text-tertiary');
+    const tertHex = tertMatch[1];
+    assert.ok(
+      contrast(tertHex, '#ffffff') >= 4.5 && contrast(tertHex, '#f2f2f7') >= 4.5,
+      `P2-02: light --ciyu-text-tertiary fallback ${tertHex} must achieve >= 4.5:1 on #ffffff (${contrast(tertHex, '#ffffff').toFixed(2)}) and #f2f2f7 (${contrast(tertHex, '#f2f2f7').toFixed(2)})`
+    );
+  }
+});
+
+test('Stage 13 [P1-31, P1-32, P1-33, P1-34, P2-03]: Popout dual-document shortcuts, per-window selection pill & popup, LiquidSegmented host-window drag cleanup, Pencil async hover race guard, and ±5s Popout clock-skew rAF glide', async () => {
+  const dom1 = createMiniDom();
+  const dom2 = createMiniDom();
+
+  // Instrument addEventListener / removeEventListener counts on both documents and windows
+  const trackListeners = (target) => {
+    const active = new Map();
+    const origAdd = target.addEventListener.bind(target);
+    const origRem = target.removeEventListener.bind(target);
+    target.addEventListener = (type, fn, opts) => {
+      const cap = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      const k = `${type}:${cap ? 1 : 0}`;
+      if (!active.has(k)) active.set(k, new Set());
+      active.get(k).add(fn);
+      return origAdd(type, fn, opts);
+    };
+    target.removeEventListener = (type, fn, opts) => {
+      const cap = typeof opts === 'boolean' ? opts : Boolean(opts && opts.capture);
+      const k = `${type}:${cap ? 1 : 0}`;
+      active.get(k)?.delete(fn);
+      return origRem(type, fn, opts);
+    };
+    target._listenerCount = (type) => {
+      let n = 0;
+      for (const [k, set] of active.entries()) {
+        if (!type || k.startsWith(`${type}:`)) n += set.size;
+      }
+      return n;
+    };
+  };
+  trackListeners(dom1.document);
+  trackListeners(dom2.document);
+  trackListeners(dom1.window);
+  trackListeners(dom2.window);
+  dom1.document.getElementById = (id) => dom1.document.querySelector(`#${id}`);
+  dom2.document.getElementById = (id) => dom2.document.querySelector(`#${id}`);
+
+  // Helper to simulate cross-document node adoption (like Obsidian Popout appendChild)
+  const adoptTree = (node, targetDoc) => {
+    if (!node) return;
+    node.ownerDocument = targetDoc;
+    for (const child of (node.childNodes || [])) adoptTree(child, targetDoc);
+  };
+
+  // Load full built runtime (exposing CiyuUI, CiyuPlugin)
+  const { CiyuUI, CiyuPlugin } = loadRuntimeWithDom(dom1);
+
+  // ---------- P1-31: Sidebar / Lookup / Review shortcuts rebind cleanly across Popout migration ----------
+  {
+    const tabChanges = [];
+    const rated = [];
+    const baseProps = (activeTab) => ({
+      activeTab,
+      dueTodayCount: 1,
+      connectionStatus: 'connected',
+      preferences: { glassEnabled: true, reducedMotion: false, reducedTransparency: false },
+      lookup: { query: 'ocean', status: 'empty', suggestions: [], recentQueries: [] },
+      vocabulary: { items: [], searchQuery: '', dueTodayCount: 1 },
+      review: {
+        status: 'active',
+        mode: 'word',
+        currentIndex: 0,
+        totalCount: 1,
+        revealed: true,
+        currentCard: {
+          id: 'c-1',
+          word: 'ocean',
+          phonetic: '/ˈəʊʃən/',
+          partOfSpeech: 'n.',
+          meaningZh: '海洋',
+          due: '2026-12-17',
+          stability: 3,
+          difficulty: 5,
+          reps: 1,
+          lapses: 0,
+          state: 'review',
+          intervals: { easy: '4天', good: '1天', hard: '12小时', again: '10分钟' },
+        },
+      },
+      archive: { groups: [] },
+      settings: {
+        endpoint: '',
+        connectionStatus: 'connected',
+        models: [],
+        selectedModelId: '',
+        download: { status: 'idle' },
+        translationTest: { status: 'idle' },
+        preferences: { glassEnabled: true, reducedMotion: false, reducedTransparency: false },
+      },
+    });
+    const baseKD1 = dom1.document._listenerCount('keydown');
+    const baseKD2 = dom2.document._listenerCount('keydown');
+
+    const sb = CiyuUI.createCiyuSidebar(baseProps('review'), {
+      onTabChange: (tab) => tabChanges.push(tab),
+      review: { onRate: (id, rating) => rated.push(`${id}:${rating}`) },
+    });
+    // Mount directly into Popout dom2 (simulating StudyView.onOpen in Popout window)
+    adoptTree(sb.element, dom2.document);
+    dom2.document.body.appendChild(sb.element);
+    sb.syncDocument();
+
+    // Old dom1 must NOT respond to Alt+2 or review rating '2'
+    dom1.document.body.focus();
+    dom1.document.dispatchEvent(new dom1.FakeEvent('keydown', { key: '2', altKey: true, bubbles: true }));
+    dom1.document.dispatchEvent(new dom1.FakeEvent('keydown', { key: '2', bubbles: true }));
+    assert.equal(tabChanges.length, 0, 'P1-31: old main document must NOT receive migrated sidebar Alt+2');
+    assert.equal(rated.length, 0, 'P1-31: old main document must NOT receive migrated review rating');
+
+    // Target Popout dom2 responds ONCE to Cmd+K (when focused inside sidebar) and review rating '2'
+    sb.element.focus();
+    dom2.document.dispatchEvent(new dom2.FakeEvent('keydown', { key: 'k', metaKey: true, bubbles: true }));
+    assert.ok(dom2.document.body.querySelector('.ciyu-palette-overlay'), 'P1-31: Cmd+K opens palette inside Popout doc2');
+    assert.equal(dom1.document.body.querySelector('.ciyu-palette-overlay'), null, 'P1-31: Cmd+K must NOT leak into main doc1');
+    dom2.document.dispatchEvent(new dom2.FakeEvent('keydown', { key: 'Escape', bubbles: true }));
+    assert.equal(dom2.document.body.querySelector('.ciyu-palette-overlay'), null);
+
+    dom2.document.dispatchEvent(new dom2.FakeEvent('keydown', { key: '2', bubbles: true }));
+    assert.deepEqual(rated, ['c-1:good'], 'P1-31: Popout doc2 must handle review rating key exactly once');
+
+    // Migrate back to dom1 and syncDocument
+    adoptTree(sb.element, dom1.document);
+    dom1.document.body.appendChild(sb.element);
+    sb.syncDocument();
+    dom2.document.dispatchEvent(new dom2.FakeEvent('keydown', { key: '3', bubbles: true }));
+    assert.equal(rated.length, 1, 'P1-31: after migrating back to dom1, Popout doc2 must stop responding');
+    sb.element.focus();
+    dom1.document.dispatchEvent(new dom1.FakeEvent('keydown', { key: '3', bubbles: true }));
+    assert.deepEqual(rated, ['c-1:good', 'c-1:hard'], 'P1-31: migrated-back dom1 handles review key once');
+
+    sb.destroy();
+    assert.equal(dom1.document._listenerCount('keydown'), baseKD1, 'P1-31: destroy cleans all doc1 keydown listeners');
+    assert.equal(dom2.document._listenerCount('keydown'), baseKD2, 'P1-31: destroy cleans all doc2 keydown listeners');
+  }
+
+  // ---------- P1-32: Per-window selection pill & popup host isolation + independent close ----------
+  {
+    dom1.window.innerWidth = 1280;
+    dom1.window.innerHeight = 800;
+    dom2.window.innerWidth = 480;
+    dom2.window.innerHeight = 320;
+    // Queue rAF synchronously for selection pill scheduling
+    dom1.window.requestAnimationFrame = (cb) => { cb(16); return 1; };
+    dom2.window.requestAnimationFrame = (cb) => { cb(16); return 1; };
+
+    const prose1 = dom1.document.createElement('div');
+    prose1.className = 'ciyu-selectable-prose';
+    prose1.textContent = 'resilient';
+    dom1.document.body.appendChild(prose1);
+
+    const prose2 = dom2.document.createElement('div');
+    prose2.className = 'ciyu-selectable-prose';
+    prose2.textContent = 'serendipity';
+    dom2.document.body.appendChild(prose2);
+
+    dom1.document.getSelection = () => ({
+      isCollapsed: false,
+      anchorNode: prose1,
+      focusNode: prose1,
+      rangeCount: 1,
+      toString: () => 'resilient',
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 100, top: 80, bottom: 100, width: 60, height: 20 }) }),
+    });
+    dom2.document.getSelection = () => ({
+      isCollapsed: false,
+      anchorNode: prose2,
+      focusNode: prose2,
+      rangeCount: 1,
+      toString: () => 'serendipity',
+      getRangeAt: () => ({ getBoundingClientRect: () => ({ left: 450, top: 60, bottom: 80, width: 50, height: 20 }) }),
+    });
+
+    const plugin = new CiyuPlugin();
+    plugin.app = { workspace: { getLeavesOfType: () => [], getActiveViewOfType: () => null } };
+    plugin.lifecycle = new AbortController();
+    plugin.data = { cards: [], mistakes: [], settings: { liquidGlass: false, reduceTransparency: true } };
+    plugin.dictionaries = { findAnyPack: async () => null };
+    plugin.bindSelectionDocument(dom1.document);
+    plugin.bindSelectionDocument(dom2.document);
+
+    // Trigger selection in Popout dom2 near right edge (x=450 in 480px window)
+    prose2.dispatchEvent(new dom2.FakeEvent('mouseup', { button: 0, clientX: 460, clientY: 70, bubbles: true }));
+    const pill2 = dom2.document.body.querySelector('.ciyu-selection-button');
+    assert.ok(pill2, 'P1-32: selection in Popout dom2 must mount pill inside dom2.body');
+    assert.equal(dom1.document.body.querySelector('.ciyu-selection-button'), null, 'P1-32: Popout selection must NOT mount pill into main dom1.body');
+    const pill2Left = parseFloat(pill2.style.left);
+    assert.ok(pill2Left >= 8 && pill2Left <= 480 - 248 - 8, `P1-32: Popout pill left (${pill2Left}) must be clamped inside dom2 width 480`);
+
+    // Close Popout doc2 — main doc1 listener must remain intact and functional!
+    plugin.unbindSelectionDocument(dom2.document);
+    assert.equal(dom2.document.body.querySelector('.ciyu-selection-button'), null, 'P1-32: unbinding doc2 removes its pill');
+    prose1.dispatchEvent(new dom1.FakeEvent('mouseup', { button: 0, clientX: 110, clientY: 90, bubbles: true }));
+    assert.ok(dom1.document.body.querySelector('.ciyu-selection-button'), 'P1-32: closing Popout doc2 must NOT break main doc1 selection listener');
+
+    plugin.unbindSelectionDocument(dom1.document);
+    plugin.removeReadingButton();
+  }
+
+  // ---------- P1-33: LiquidSegmented registers/cleans drag listeners on host Popout window, not global window ----------
+  {
+    const seg = dom2.document.createElement('div');
+    seg.className = 'ciyu-segmented';
+    seg.clientWidth = 200;
+    seg.scrollWidth = 200;
+    seg.offsetWidth = 200;
+    seg.offsetHeight = 36;
+    seg.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 36, right: 200, bottom: 36 });
+    const b0 = dom2.document.createElement('button');
+    b0.textContent = 'A';
+    b0.offsetLeft = 0;
+    b0.offsetWidth = 100;
+    b0.offsetHeight = 36;
+    b0.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 36, right: 100, bottom: 36 });
+    const b1 = dom2.document.createElement('button');
+    b1.textContent = 'B';
+    b1.offsetLeft = 100;
+    b1.offsetWidth = 100;
+    b1.offsetHeight = 36;
+    b1.getBoundingClientRect = () => ({ left: 100, top: 0, width: 100, height: 36, right: 200, bottom: 36 });
+    seg.append(b0, b1);
+    dom2.document.body.appendChild(seg);
+    dom2.window.requestAnimationFrame = (cb) => { cb(16); return 1; };
+
+    const selected = [];
+    const win1Before = dom1.window._listenerCount('pointermove');
+    const win2Before = dom2.window._listenerCount('pointermove');
+
+    const handle = CiyuUI.attachLiquidLens({
+      container: seg,
+      buttons: [b0, b1],
+      activeIndex: 0,
+      cacheKey: 'stage13-popout-seg',
+      onSelect: (idx) => selected.push(idx),
+    });
+
+    seg.dispatchEvent(new dom2.FakeEvent('pointerdown', { button: 0, pointerId: 7, clientX: 20, clientY: 18, bubbles: true }));
+    assert.equal(dom1.window._listenerCount('pointermove'), win1Before, 'P1-33: Popout segmented drag must NOT register listeners on global main window');
+    assert.equal(dom2.window._listenerCount('pointermove'), win2Before + 1, 'P1-33: Popout segmented drag must register listeners on host Popout window');
+
+    dom2.window.dispatchEvent(new dom2.FakeEvent('pointermove', { pointerId: 7, pointerType: 'mouse', buttons: 1, clientX: 150, clientY: 18 }));
+    dom2.window.dispatchEvent(new dom2.FakeEvent('pointerup', { pointerId: 7, pointerType: 'mouse', clientX: 150, clientY: 18 }));
+    assert.equal(dom2.window._listenerCount('pointermove'), win2Before, 'P1-33: pointerup must detach Popout window listeners to 0');
+    assert.equal(seg.dataset.dragging, undefined, 'P1-33: pointerup clears dragging state');
+    assert.deepEqual(selected, [1], 'P1-33: onSelect fires at most once for target index');
+
+    // pointercancel & blur after new pointerdown also leave 0 listeners
+    seg.dispatchEvent(new dom2.FakeEvent('pointerdown', { button: 0, pointerId: 8, clientX: 150, clientY: 18, bubbles: true }));
+    dom2.window.dispatchEvent(new dom2.FakeEvent('pointercancel', { pointerId: 8, pointerType: 'touch', clientX: 20, clientY: 18 }));
+    assert.equal(dom2.window._listenerCount('pointermove'), win2Before, 'P1-33: pointercancel cleans up Popout listeners');
+    assert.equal(selected.length, 1, 'P1-33: pointercancel must NOT commit selection');
+
+    handle.destroy();
+    seg.remove();
+  }
+
+  // ---------- P1-34: Pencil async hover race cannot resurrect stale word after move / pointerleave / destroy ----------
+  {
+    const pencilSrc = readFileSync(path.join(__dirname, '../src/core.js'), 'utf8') + '\n' + readFileSync(path.join(__dirname, '../src/ipad-pencil.js'), 'utf8') + '\nmodule.exports = { IpadPencilController };';
+    const pencilMod = { exports: {} };
+    vm.runInNewContext(pencilSrc, {
+      module: pencilMod,
+      exports: pencilMod.exports,
+      require: id => (id === 'obsidian' ? { Platform: { isMacOS: true, isDesktop: true, isMobile: false }, Notice: class {}, TFile: class {}, normalizePath: p => p } : require(id)),
+      window: dom1.window,
+      document: dom1.document,
+      navigator: dom1.window.navigator,
+      performance: dom1.window.performance,
+      setTimeout: dom1.window.setTimeout.bind(dom1.window),
+      clearTimeout: dom1.window.clearTimeout.bind(dom1.window),
+      requestAnimationFrame: dom1.window.requestAnimationFrame.bind(dom1.window),
+      cancelAnimationFrame: dom1.window.cancelAnimationFrame.bind(dom1.window),
+      console,
+      URL,
+      Buffer,
+      TextEncoder,
+      TextDecoder,
+      CiyuUI,
+    });
+    const { IpadPencilController } = pencilMod.exports;
+
+    const readable = dom1.document.createElement('p');
+    readable.className = 'markdown-preview-view';
+    const textNode = dom1.document.createTextNode('resilient ocean');
+    readable.appendChild(textNode);
+    dom1.document.body.appendChild(readable);
+
+    // Provide deterministic caretRangeFromPoint on dom1.document for word A (offset 2 -> resilient) and word B (offset 12 -> ocean)
+    dom1.document.caretRangeFromPoint = (x) => ({
+      startContainer: textNode,
+      startOffset: x < 100 ? 2 : 12,
+      setStart() {},
+      setEnd() {},
+      getBoundingClientRect: () => ({ left: x, top: 60, bottom: 80, width: 50, height: 20 }),
+    });
+    dom1.document.createRange = () => {
+      let s = 0;
+      return {
+        setStart(_n, off) { s = off; },
+        setEnd() {},
+        getBoundingClientRect: () => (s < 10
+          ? { left: 10, right: 90, top: 60, bottom: 80, width: 80, height: 20 }
+          : { left: 120, right: 180, top: 60, bottom: 80, width: 60, height: 20 }),
+      };
+    };
+
+    const pendingLookups = new Map();
+    const fakePlugin = {
+      settings: { ipadReadingLock: false, liquidGlass: false, reduceTransparency: true },
+      dictionaries: {
+        findAnyPack: (w) => new Promise((resolve) => {
+          pendingLookups.set(w.toLowerCase(), resolve);
+        }),
+      },
+    };
+    const ctrl = new IpadPencilController(fakePlugin);
+    // Case 1: Slow word A ('resilient') followed by fast word B ('ocean') -> stale A MUST NOT overwrite B
+    const pA = ctrl.showPeekAt(30, 70);
+    const pB = ctrl.showPeekAt(150, 70);
+    pendingLookups.get('ocean')?.({ entry: { pronunciation: '/ˈəʊʃən/', translation: 'n. 海洋' } });
+    await pB;
+    assert.ok(ctrl.peekEl?.textContent.includes('ocean'), 'P1-34: latest hover word B renders');
+    pendingLookups.get('resilient')?.({ entry: { pronunciation: '/rɪˈzɪliənt/', translation: 'adj. 有韧性的' } });
+    await pA;
+    assert.ok(ctrl.peekEl?.textContent.includes('ocean') && !ctrl.peekEl?.textContent.includes('resilient'), 'P1-34: stale hover A must NOT overwrite newer word B');
+
+    // Case 2: Hover starts, then pen leaves (hidePeek) BEFORE lookup resolves -> MUST NOT resurrect
+    const pC = ctrl.showPeekAt(30, 70);
+    ctrl.hidePeek();
+    pendingLookups.get('resilient')?.({ entry: { pronunciation: '/rɪˈzɪliənt/', translation: 'adj. 有韧性的' } });
+    await pC;
+    assert.equal(ctrl.peekEl, null, 'P1-34: stale hover must NOT resurrect after hidePeek / pointerleave');
+
+    // Case 3: Destroy during in-flight lookup -> MUST NOT render
+    const pD = ctrl.showPeekAt(150, 70);
+    ctrl.destroy();
+    pendingLookups.get('ocean')?.({ entry: { pronunciation: '/ˈəʊʃən/', translation: 'n. 海洋' } });
+    await pD;
+    assert.equal(ctrl.peekEl, null, 'P1-34: stale hover must NOT render after destroy');
+    readable.remove();
+  }
+
+  // ---------- P2-03: Popout ±5s time-origin skew produces ZERO jump on ListeningIntensiveView & ExamWorkspaceView ----------
+  {
+    let popNow = 1000; // e.g., -5000ms behind main window performance.now()
+    let rafQueue2 = [];
+    let nextRafId2 = 1;
+    dom2.window.performance = { now: () => popNow };
+    dom2.window.requestAnimationFrame = (cb) => {
+      const id = nextRafId2++;
+      rafQueue2.push({ id, cb });
+      return id;
+    };
+    dom2.window.cancelAnimationFrame = (id) => {
+      rafQueue2 = rafQueue2.filter(x => x.id !== id);
+    };
+
+    const lvProps = {
+      paperId: 'p-skew',
+      examLevel: 'cet6',
+      paperTitle: 'Skew Test',
+      loadingPaper: false,
+      activeSection: 'A',
+      activeGroupId: 'g1',
+      audioAvailable: true,
+      audioDownloadStatus: 'downloaded',
+      transcriptDownloadStatus: 'downloaded',
+      audioState: 'playing',
+      playing: true,
+      audioStalled: false,
+      playbackRate: 1,
+      currentTimeSec: 10,
+      durationSec: 100,
+      transcriptMode: 'bilingual',
+      narrowPane: 'questions',
+      userAnswers: {},
+      mistakeByQuestion: {},
+      uncertainQuestions: {},
+      answersExpanded: false,
+      groups: [{
+        id: 'g1',
+        section: 'A',
+        title: 'Conversation 1',
+        questionRange: '1–4',
+        startSec: 0,
+        endSec: 100,
+        questions: [{ number: 1, blockId: 'q1', stem: 'Q1', options: [{ key: 'A', text: 'opt' }], answerKey: 'A' }],
+        segments: [{ id: 's1', speaker: 'M', startSec: 0, endSec: 100, textEn: 'Hello world.', textZh: '你好世界。', sentences: [{ id: 'sn1', startSec: 0, endSec: 100, en: 'Hello world.', zh: '你好世界。' }] }],
+      }],
+    };
+    const lv = CiyuUI.createListeningIntensiveView(lvProps, {});
+    adoptTree(lv.element, dom2.document);
+    dom2.document.body.appendChild(lv.element);
+    const bar = lv.element.querySelector('.ciyu-scrubber-bar');
+    if (bar) bar.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 12, right: 200, bottom: 12 });
+
+    // Negative skew (-5s relative to host)
+    popNow = 1000;
+    rafQueue2 = [];
+    lv.update({ ...lvProps, currentTimeSec: 10 });
+    assert.ok(rafQueue2.length >= 1, 'P2-03: ListeningIntensiveView schedules rAF on Popout window');
+    const step1 = rafQueue2.shift();
+    popNow = 1100; // +0.10s real time in Popout window
+    step1.cb(popNow);
+    const fill1 = parseFloat(lv.element.querySelector('.ciyu-scrubber-fill').style.width);
+    assert.ok(Math.abs(fill1 - 10.1) < 0.05, `P2-03 (-5s skew): expected ~10.10% after +100ms, got ${fill1}%`);
+
+    // Positive skew (+5s relative to host)
+    popNow = 9_999_000;
+    lv.update({ ...lvProps, currentTimeSec: 20 });
+    assert.ok(rafQueue2.length >= 1, 'P2-03: glide loop remains single-queued across updates');
+    const step2 = rafQueue2.shift();
+    popNow = 9_999_100; // +0.10s real time
+    step2.cb(popNow);
+    const fill2 = parseFloat(lv.element.querySelector('.ciyu-scrubber-fill').style.width);
+    assert.ok(Math.abs(fill2 - 20.1) < 0.05, `P2-03 (+5s skew): expected ~20.10% after +100ms, got ${fill2}%`);
+
+    // Window migration (Popout dom2 -> Main dom1) cancels old win2 rAF and re-anchors cleanly on win1
+    let mainNow = 50_000;
+    let rafQueue1 = [];
+    dom1.window.performance = { now: () => mainNow };
+    dom1.window.requestAnimationFrame = (cb) => { rafQueue1.push(cb); return rafQueue1.length; };
+    dom1.window.cancelAnimationFrame = () => {};
+    adoptTree(lv.element, dom1.document);
+    dom1.document.body.appendChild(lv.element);
+    lv.update({ ...lvProps, currentTimeSec: 30 });
+    assert.equal(rafQueue2.length, 0, 'P2-03: migrating ListeningIntensiveView to main window must cancel old Popout rAF');
+    assert.ok(rafQueue1.length >= 1, 'P2-03: migrated ListeningIntensiveView schedules rAF on new host window');
+    mainNow = 50_100;
+    rafQueue1.shift()(mainNow);
+    const fill3 = parseFloat(lv.element.querySelector('.ciyu-scrubber-fill').style.width);
+    assert.ok(Math.abs(fill3 - 30.1) < 0.05, `P2-03 (post-migration): expected ~30.10% after +100ms, got ${fill3}%`);
+    lv.destroy();
+  }
+});
+
+test('RE-01: review leaves native rating activation and adjacent panes alone', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const doc = dom.document, rates = [];
+  const mount = () => {
+    const view = CiyuUI.createReviewView({
+      status: 'active', mode: 'word', revealed: true, currentIndex: 0, totalCount: 1,
+      currentCard: { id: 'a', word: 'able', meaningZh: '能', intervals: { easy:'7', good:'3', hard:'1', again:'0' } },
+    }, { onRate: (_, rating) => rates.push(rating) });
+    doc.body.appendChild(view.element);
+    return view;
+  };
+  const press = (key) => {
+    const event = new dom.FakeEvent('keydown', { key, code: key === ' ' ? 'Space' : key });
+    doc.dispatchEvent(event);
+    assert.ok(!event.defaultPrevented);
+  };
+  const first = mount();
+  for (const rating of ['again', 'hard', 'good', 'easy']) {
+    const button = first.element.querySelector('.ciyu-rate-btn--' + rating);
+    button.focus();
+    press('Enter');
+    press(' ');
+    button.click();
+  }
+  const peer = doc.createElement('button');
+  peer.className = 'ciyu-ui';
+  doc.body.appendChild(peer);
+  peer.focus();
+  press('Enter');
+  press('1');
+  const second = mount();
+  doc.body.focus();
+  press('Enter');
+  press('2');
+  assert.deepEqual(rates, ['again', 'hard', 'good', 'easy']);
+  second.destroy();
+  first.destroy();
+});
+
+test('RE-03: document drawers share one busy state and cancel the original task across remounts', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const owner = {}, calls = [];
+  let release;
+  const open = () => {
+    const view = CiyuUI.createVocabularyView({
+      items: [{ id:'v', word:'able', meaningZh:'能', dueLabel:'今天', isDue:true }], dueTodayCount:1, searchQuery:'',
+    }, { exportOwner: owner, onExportDocument: (_, signal) => {
+      calls.push(signal);
+      return new Promise(resolve => { release = resolve; });
+    } });
+    dom.document.body.appendChild(view.element);
+    view.element.querySelector('button[aria-label="生词本工具菜单"]').click();
+    dom.document.querySelectorAll('.ciyu-apple-menu button[role="menuitem"]')[0].click();
+    const buttons = view.element.querySelectorAll('.ciyu-study-tool-drawer .ciyu-mini-btn');
+    return { view, pdf: buttons[0], cancel: buttons.find(b => b.textContent === '取消导出') };
+  };
+  const first = open();
+  first.pdf.click();
+  first.view.destroy();
+  const second = open(), third = open();
+  assert.equal(second.pdf.disabled, true);
+  assert.equal(second.cancel.hidden, false);
+  third.pdf.click();
+  assert.equal(calls.length, 1);
+  second.cancel.click();
+  assert.ok(calls[0].aborted && third.cancel.disabled);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(!third.pdf.disabled && second.cancel.hidden);
+  second.view.destroy();
+  third.view.destroy();
+});
+test('NEW-006: rejected direct export callbacks are handled and release the drawer for retry', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const leaks = [];
+  const capture = err => leaks.push(err);
+  let calls = 0;
+  const view = CiyuUI.createVocabularyView({
+    items: [{ id:'v', word:'able', meaningZh:'能', dueLabel:'今天', isDue:true }], dueTodayCount:1, searchQuery:'',
+  }, { exportOwner: {}, onExportDocument: async () => { calls++; throw Error('export unavailable'); } });
+  process.on('unhandledRejection', capture);
+  try {
+    dom.document.body.appendChild(view.element);
+    view.element.querySelector('button[aria-label="生词本工具菜单"]').click();
+    dom.document.querySelectorAll('.ciyu-apple-menu button[role="menuitem"]')[0].click();
+    const pdf = view.element.querySelector('.ciyu-study-tool-drawer .ciyu-mini-btn');
+    for (const attempt of [1, 2]) {
+      pdf.click();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(calls, attempt);
+      assert.equal(pdf.disabled, false);
+      assert.deepEqual(leaks, []);
+    }
+  } finally {
+    process.off('unhandledRejection', capture);
+    view.destroy();
+    CiyuUI.destroyCiyuToasts();
+  }
+});
+
+test('NEW-007: summary keeps native Space in the listening panel', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  let toggles = 0;
+  const baseListening = {
+    examLevel: 'cet6',
+    paperId: '202506-1',
+    paperTitle: '2025年6月六级真题（第1套）',
+    activeSection: 'A',
+    activeGroupId: 'g1',
+    clipMode: 'group',
+    transcriptMode: 'bilingual',
+    audioState: 'ready',
+    playing: true,
+    playbackRate: 1,
+    currentTimeSec: 10,
+    durationSec: 120,
+    mistakeByQuestion: {},
+    groups: [{
+      id: 'g1',
+      section: 'A',
+      title: 'Conversation 1',
+      questionRange: '1–4',
+      startSec: 0,
+      endSec: 120,
+      questions: [{ number: 1, blockId: 'q1', stem: 'Q1', options: [{ key: 'A', text: 'opt A' }], answerKey: 'A' }],
+      segments: [{ id: 's1', speaker: 'Man', startSec: 0, endSec: 30, textEn: 'Hello.', textZh: '你好。', sentences: [{ id: 'sn1', startSec: 0, endSec: 30, en: 'Hello.', zh: '你好。' }] }],
+    }],
+  };
+
+  const view = CiyuUI.createListeningIntensiveView(baseListening, {onTogglePlay: () => toggles++});
+  try {
+    dom.document.body.appendChild(view.element);
+    const summary = dom.document.createElement('summary');
+    view.element.appendChild(summary);
+    const space = el => {
+      el.focus();
+      const event = new dom.FakeEvent('keydown', {key:' ', code:'Space', bubbles:true});
+      el.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    assert.ok(!space(summary));
+    assert.equal(toggles,0);
+    assert.ok(space(view.element));
+    assert.equal(toggles,1);
+  } finally {
+    view.destroy();
+  }
+});
+
+test('CROSS-012: file read rejection never invokes import, a subsequent selection succeeds', async () => {
+  const dom=createMiniDom();
+  const {CiyuUI}=loadRuntimeWithDom(dom);
+  let imports=0;
+  const view=CiyuUI.createVocabularyView({items:[],searchQuery:'',dueTodayCount:0},
+    {onImportDocument:async()=>{imports++;}});
+  try {
+    dom.document.body.appendChild(view.element);
+    view.element.querySelector('button[aria-label="生词本工具菜单"]').click();
+    dom.document.querySelectorAll('.ciyu-apple-menu button[role="menuitem"]')[0].click();
+    const control=view.element.querySelector('.ciyu-study-tool-drawer input');
+    for (const fail of [true,false]) {
+      control.files=[{name:'memo.txt',arrayBuffer:async()=>{
+        if (fail) throw Error('unreadable');
+        return new ArrayBuffer(5);
+      }}];
+      control.dispatchEvent(new dom.FakeEvent('change',{bubbles:true}));
+      await new Promise(resolve=>setImmediate(resolve));
+      assert.equal(imports,fail?0:1);
+    }
+  } finally {
+    view.destroy();
+    CiyuUI.destroyCiyuToasts();
+  }
+});
+
+test('UI4-1: the pronunciation and footer are single live actions, only tagged senses split', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const entry = {
+    id: 'editorial', kind: 'word', term: 'experience', partsOfSpeech: ['n.', 'v.'],
+    phoneticUs: '/test/', phoneticUk: '/other/', inVocabulary: false,
+    senses: [
+      { partOfSpeech: 'n.', meaningZh: '经验（un）；一次经历（cn）' },
+      { partOfSpeech: 'v.', meaningZh: '经历；感受' },
+    ],
+    derivatives: [], collocations: [], examples: [], forms: [],
+  };
+  const calls = [];
+  const card = CiyuUI.createResultCard({ entry }, {
+    onSpeak: item => calls.push(item.term),
+    onSaveToToday: item => { calls.push(item.senses[0].meaningZh); return true; },
+  });
+  try {
+    dom.document.body.appendChild(card.element);
+    const query = selector => card.element.querySelector(selector);
+    const meanings = card.element.querySelectorAll('.ciyu-sense-meaning-text');
+    assert.equal(meanings[0].querySelectorAll('br').length, 1);
+    assert.equal(meanings[1].textContent, '经历；感受');
+    assert.equal(card.element.querySelectorAll('.ciyu-head-archive-btn').length, 1);
+    query('.ciyu-phonetic-row .ciyu-speech-btn').click();
+    query('.ciyu-apple-provider-row .ciyu-head-archive-btn').click();
+    assert.deepEqual(calls, ['experience', '经验（un）；一次经历（cn）']);
+  } finally { card.destroy(); }
+});
+
+test('UI4-2: vocabulary source abbreviation keeps the original path, author titles and due semantics', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const sourceNotePath = '试题/2026 年 6 月六级真题 · 第 1 套.md';
+  const item = { id: 'v1', createdAt: '2026-12-15', word: 'economy', partOfSpeech: 'n.',
+    meaningZh: '经济', dueToday: true, nextReviewLabel: '今日', sourceNotePath };
+  let opened;
+  const view = CiyuUI.createVocabularyView({
+    searchQuery: '', dueTodayCount: 1, items: [item, { ...item, id: 'v2', word: 'earn',
+      dueToday: false, sourceNotePath: '笔记/我的 2026 年 6 月六级真题 · 第 1 套.md' }],
+  }, { onOpenSourceNote: value => { opened = value; } });
+  try {
+    dom.document.body.appendChild(view.element);
+    const links = view.element.querySelectorAll('.ciyu-note-link');
+    assert.ok(links[0].textContent.includes('2026.06 · 六级 · 第 1 套'));
+    assert.ok(links[1].textContent.includes('我的 2026 年 6 月六级真题'));
+    assert.equal(view.element.querySelectorAll('.ciyu-due').length, 1);
+    links[0].click();
+    assert.equal(opened, sourceNotePath);
+  } finally { view.destroy(); }
+});
+
+test('UI4-3: cloze reveal fires once, preserves the missing word and keeps four equivalent ratings', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const props = { status: 'active', mode: 'cloze', currentIndex: 1, totalCount: 5, revealed: false,
+    currentCard: { id: 'c', word: 'time', partOfSpeech: 'n.', meaningZh: '时间', sourceSentence: 'Take your time.',
+      intervals: { again: '10 分钟', hard: '1 天', good: '2 天', easy: '4 天' } } };
+  let reveals = 0;
+  const view = CiyuUI.createReviewView(props, { onReveal: () => reveals++, onRate: () => {} });
+  try {
+    dom.document.body.appendChild(view.element);
+    assert.equal(view.element.querySelector('.ciyu-cloze-blank').getAttribute('aria-label'), '待回忆词汇');
+    assert.ok(!view.element.querySelector('.ciyu-recall').textContent.includes('time'));
+    view.element.querySelector('.ciyu-review-reveal-btn').click();
+    assert.equal(reveals, 1);
+    view.update({ ...props, revealed: true });
+    assert.equal(view.element.querySelector('.ciyu-cloze-revealed').textContent, 'time');
+    assert.equal(view.element.querySelectorAll('.ciyu-rate-btn').length, 4);
+    assert.ok(!view.element.querySelector('[data-recommended]'));
+  } finally { view.destroy(); }
+});
+
+test('UI4-4: section changes reuse one live lens and replace previous group controls', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const groups = ['A','B','B'].map((section, i) => ({
+    id: 'g'+i, section, title: 'Exercise '+i, questionRange: String(i+1),
+    startSec: i*20, endSec: (i+1)*20, segments: [], questions: [],
+  }));
+  const props = { examLevel: 'cet6', paperId: 'sample', paperTitle: 'Test', groups,
+    activeSection: 'A', activeGroupId: 'g0', clipMode: 'group', transcriptMode: 'bilingual',
+    playing: false, audioState: 'ready', playbackRate: 1, currentTimeSec: 0, durationSec: 60, mistakeByQuestion: {} };
+  const clicks = [];
+  const view = CiyuUI.createListeningIntensiveView(props, { onSelectGroup: id => clicks.push(id) });
+  try {
+    dom.document.body.appendChild(view.element);
+    const tabs = view.element.querySelector('.ciyu-section-tabs');
+    assert.ok(tabs);
+    for (const section of ['B','A','B','A','B']) {
+      view.update({ ...props, activeSection: section, activeGroupId: section === 'A' ? 'g0' : 'g1' });
+      assert.strictEqual(view.element.querySelector('.ciyu-section-tabs'), tabs);
+      assert.equal(view.element.querySelectorAll('.ciyu-group-pills').length, 1);
+      assert.equal(view.element.querySelectorAll('.ciyu-group-pill').length, section === 'A' ? 1 : 2);
+      assert.equal(view.element.querySelectorAll('.ciyu-audio-bar').length, 1);
+    }
+    view.element.querySelectorAll('.ciyu-group-pill')[1].click();
+    assert.deepEqual(clicks, ['g2']);
+  } finally { view.destroy(); }
+});
+
+
+/** UI13 regression tests exercise the bundled runtime with in-memory fixtures. */
+function ui13Review(extra = {}, callbacks = {}) {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const props = { status: 'active', mode: 'cloze', currentIndex: 1, totalCount: 3, revealed: true,
+    currentCard: { id: 'r', word: 'cobalt', partOfSpeech: 'n.', meaningZh: '钴',
+      sourceSentence: 'A cobalt blue.', maskedSentence: 'A _____ blue.', countability: ['cn 示例甲'],
+      audioClip: { paperId: 'p', paperTitle: '第一套', startSec: 4, endSec: 7 },
+      intervals: { again: '10 分钟', hard: '1 天', good: '2 天', easy: '3 天' } }, ...extra };
+  const view = CiyuUI.createReviewView(props, { onReveal() {}, onRate() {}, ...callbacks });
+  dom.document.body.appendChild(view.element);
+  return { dom, props, view, q: s => view.element.querySelector(s) };
+}
+
+for (const mode of ['cloze', 'listen', 'spell']) {
+  test('UI13-03 hidden '+mode+' does not announce the answer on first paint or audio patch', () => {
+    const { view, props, q } = ui13Review({ mode, revealed: false });
+    try {
+      for (const isSpeaking of [false, true, false]) {
+        view.update({ ...props, isSpeaking });
+        const card = q('.ciyu-flashcard');
+        assert.ok(card.getAttribute('aria-label'));
+        for (const node of [card, ...card.querySelectorAll('[aria-label]')]) {
+          assert.doesNotMatch(node.getAttribute('aria-label') || '', /cobalt/i);
+        }
+      }
+      view.update({ ...props, revealed: true });
+      assert.match(q('.ciyu-flashcard').getAttribute('aria-label'), /cobalt/);
+    } finally { view.destroy(); }
+  });
+}
+
+test('UI13-03 a missing cloze example does not print the answer', () => {
+  const { view, props, q } = ui13Review({ revealed: false });
+  try {
+    view.update({ ...props, currentCard: { ...props.currentCard, maskedSentence: '' } });
+    assert.doesNotMatch(q('.ciyu-recall').textContent, /cobalt/);
+  } finally { view.destroy(); }
+});
+
+test('UI13-01/09 masked production answer has separate typography and retains four ratings', () => {
+  const { view, q } = ui13Review();
+  try {
+    assert.equal(q('.ciyu-cloze-sentence mark').textContent, 'cobalt');
+    assert.ok(q('.ciyu-answer-word .ciyu-vocab-word'));
+    assert.equal(q('.ciyu-flashcard-answer .ciyu-word-header'), null);
+    assert.equal(view.element.querySelectorAll('.ciyu-rate-btn').length, 4);
+  } finally { view.destroy(); }
+});
+
+test('UI13-04 clip changes within one paper update timing and detached controls stay inert', () => {
+  const starts = [];
+  const { view, props, q } = ui13Review({}, { onPlayAudioClip: clip => starts.push(clip.startSec) });
+  try {
+    const old = q('.ciyu-audio-clip-pill');
+    old.click();
+    view.update({ ...props, currentCard: { ...props.currentCard,
+      audioClip: { ...props.currentCard.audioClip, startSec: 14, endSec: 17 } } });
+    old.click();
+    q('.ciyu-audio-clip-pill').click();
+    assert.deepEqual(starts, [4, 14]);
+  } finally { view.destroy(); }
+});
+
+for (const [label, patch, selector, text] of [
+  ['same-length countability', { countability: ['un 示例乙'] }, '.ciyu-review-cn-text', '示例乙'],
+  ['rating hint', { intervals: { again: '10 分钟', hard: '1 天', good: '2 天', easy: '10 天' } }, '.ciyu-rate-btn--easy', '10 天'],
+  ['context stage', { contextStage: 'variation', contextSourceLabel: '原句' }, '.ciyu-flashcard', '多语境轮换'],
+]) test('UI13-04 same card refreshes '+label, () => {
+  const { view, props, q } = ui13Review();
+  try {
+    const card = { ...props.currentCard, contextSourceLabel: '原句' };
+    view.update({ ...props, currentCard: card });
+    assert.ok(!q(selector).textContent.includes(text));
+    view.update({ ...props, currentCard: { ...card, ...patch } });
+    assert.ok(q(selector).textContent.includes(text));
+  } finally { view.destroy(); }
+});
+
+test('UI13-04 countdown refreshes and subsequent audio patches preserve rating focus', () => {
+  const { view, props, q, dom } = ui13Review();
+  try {
+    const next = { ...props, examCountdownLabel: '距考期 33 天' };
+    view.update(next);
+    assert.match(q('.ciyu-flashcard').textContent, /距考期 33 天/);
+    const button = q('.ciyu-rate-btn--easy');
+    button.focus();
+    view.update({ ...next, isSpeaking: true });
+    assert.equal(q('.ciyu-rate-btn--easy'), button);
+    assert.equal(dom.document.activeElement, button);
+  } finally { view.destroy(); }
+});
+
+function ui13Listening(extra = {}, callbacks = {}) {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const props = { examLevel: 'cet6', paperId: 'p', paperTitle: 'Test', activeSection: 'A',
+    activeGroupId: 'g', clipMode: 'group', transcriptMode: 'bilingual', narrowPane: 'bilingual',
+    playing: false, audioState: 'ready', playbackRate: 1, currentTimeSec: 0, durationSec: 60,
+    mistakeByQuestion: {}, groups: [{ id: 'g', section: 'A', title: 'Group', questionRange: '1–2',
+      startSec: 0, endSec: 30, questions: [], segments: [{ id: 's', startSec: 0, endSec: 15,
+        speaker: 'M', textEn: 'An example.', textZh: '一条例句。',
+        sentences: [{ id: 's1', startSec: 0, endSec: 15, en: 'An example.', zh: '一条例句。' }] }] }], ...extra };
+  const view = CiyuUI.createListeningIntensiveView(props, callbacks);
+  dom.document.body.appendChild(view.element);
+  return { view, dom, props, q: s => view.element.querySelector(s) };
+}
+
+for (const pane of ['en','bilingual']) test('UI13-02 blind transcript wins over stale '+pane+' pane', () => {
+  const { view, q, props } = ui13Listening();
+  try {
+    assert.ok(q('.ciyu-segment-zh'));
+    view.update({ ...props, narrowPane: pane, transcriptMode: 'blind' });
+    assert.ok(q('.ciyu-blind-hero'));
+    assert.equal(q('.ciyu-segment-en'), null);
+    assert.equal(q('.ciyu-segment-zh'), null);
+    view.update({ ...props, transcriptMode: 'en' });
+    assert.ok(q('.ciyu-segment-en'));
+    assert.equal(q('.ciyu-segment-zh'), null);
+  } finally { view.destroy(); }
+});
+
+test('UI13-02 bilingual to narrow English emits the matching transcript intent', () => {
+  const calls = [];
+  const { view, q } = ui13Listening({}, {
+    onChangeNarrowPane: id => calls.push('pane-'+id),
+    onChangeTranscriptMode: id => calls.push('mode-'+id),
+  });
+  try {
+    q('.ciyu-narrow-pane-switch').querySelectorAll('button')[1].click();
+    assert.deepEqual(calls, ['pane-en', 'mode-en']);
+  } finally { view.destroy(); }
+});
+
+test('UI13-11 listening tablists stay connected after transcript replacement', () => {
+  const { view, props, q } = ui13Listening();
+  try {
+    for (const transcriptMode of ['en', 'bilingual', 'blind']) {
+      view.update({ ...props, transcriptMode });
+      for (const sel of ['.ciyu-section-tabs', '.ciyu-listening-mode-seg', '.ciyu-narrow-pane-switch']) {
+        const tabs = [...q(sel).querySelectorAll('[role="tab"]')];
+        assert.equal(tabs.filter(t => t.tabIndex === 0).length, 1);
+        assert.equal(tabs.find(t => t.tabIndex === 0).getAttribute('aria-selected'), 'true');
+        assert.ok(tabs.every(t => t.getAttribute('aria-controls') && q('#'+t.getAttribute('aria-controls'))));
+      }
+    }
+  } finally { view.destroy(); }
+});
+
+test('UI13-11 review End and Home use native selection once and reject modified arrows', () => {
+  const calls = [];
+  const { dom, view, props, q } = ui13Review({}, { onChangeMode: mode => calls.push(mode) });
+  try {
+    for (const [key, mode] of [['End','spell'],['Home','word'],['ArrowLeft','spell']]) {
+      const tabs = [...q('.ciyu-review-mode-seg').querySelectorAll('[role="tab"]')];
+      // MiniDOM lacks native HTMLElement.click()'s detail=0 for keyboard activation.
+      for (const tab of tabs) tab.click = () => tab.dispatchEvent(new dom.FakeEvent('click', { detail: 0 }));
+      const selected = tabs.find(t => t.tabIndex === 0);
+      selected.dispatchEvent(new dom.FakeEvent('keydown', { key, bubbles: true }));
+      assert.equal(calls.at(-1), mode);
+      view.update({ ...props, mode });
+    }
+    q('.ciyu-review-mode-seg button').dispatchEvent(new dom.FakeEvent('keydown', { key: 'ArrowRight', metaKey: true, bubbles: true }));
+    assert.deepEqual(calls, ['spell', 'word', 'spell']);
+  } finally { view.destroy(); }
+});
+
+test('UI13-05 stable original-audio label, pressed state and scheduled date', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const item = { id: 'item', word: 'cobalt', createdAt: '2026-12-10', meaningZh: '钴', partOfSpeech: 'n.',
+    dueToday: false, nextReviewLabel: '下次 12 月 26 日', audioClip: { paperId: 'p', startSec: 4, endSec: 7 } };
+  const props = { searchQuery: '', dueTodayCount: 0, items: [item] };
+  const view = CiyuUI.createVocabularyView(props, { onPlayAudioClip() {} });
+  try {
+    dom.document.body.appendChild(view.element);
+    const clip = view.element.querySelector('.ciyu-audio-clip-pill');
+    assert.equal(clip.getAttribute('aria-pressed'), 'false');
+    assert.equal([...view.element.querySelectorAll('.ciyu-next-review-tag')].at(-1).title, '下次复习：12 月 26 日');
+    view.update({ ...props, items: [{ ...item, isPlayingAudioClip: true }] });
+    assert.equal(clip, view.element.querySelector('.ciyu-audio-clip-pill'));
+    assert.equal(clip.getAttribute('aria-pressed'), 'true');
+    assert.equal(clip.textContent, '原声');
+  } finally { view.destroy(); }
+});
+
+test('UI13-13 same-entry US and UK pronunciation changes invalidate independently', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const entry = { id: 'item', kind: 'word', term: 'taste', partsOfSpeech: ['n.'],
+    senses: [{ partOfSpeech: 'n.', meaningZh: '味道' }], phoneticUs: '/test/',
+    derivatives: [], collocations: [], examples: [], forms: [] };
+  const view = CiyuUI.createResultCard({ entry }, {});
+  try {
+    dom.document.body.appendChild(view.element);
+    view.update({ entry: { ...entry, phoneticUs: '/teɪst/' } });
+    assert.match(view.element.textContent, /teɪst/);
+    view.update({ entry: { ...entry, phoneticUs: '/teɪst/', phoneticUk: '/tɛst/' } });
+    assert.match(view.element.textContent, /tɛst/);
+  } finally { view.destroy(); }
+});
+
+test('UI13-02 actual CET controller emits one coherent state per pane or transcript selection', () => {
+  const source = readFileSync(path.join(__dirname, '../src/cet6-props.js'), 'utf8');
+  const bridge = vm.runInNewContext(source + '\nCET6_PROPS_METHODS', {});
+  const updates = [];
+  const state = { transcriptMode: 'bilingual', narrowPane: 'bilingual',
+    notify() { updates.push([this.transcriptMode, this.narrowPane]); } };
+  const cb = bridge.listeningCallbacks.call(state);
+  cb.onChangeTranscriptMode('blind');
+  cb.onChangeNarrowPane('en');
+  cb.onChangeTranscriptMode('en');
+  cb.onChangeNarrowPane('bilingual');
+  cb.onChangeNarrowPane('questions');
+  cb.onJumpToSegment('s1');
+  assert.deepEqual(updates, [['blind','questions'], ['en','en'], ['bilingual','bilingual'],
+    ['bilingual','questions'], ['bilingual','bilingual']]);
+});
+
+test('UI13-11 quickly leaving listening cancels its queued speech and pointer spell retains autofocus', () => {
+  const spoken = [];
+  const { view, props, dom, q } = ui13Review({ mode: 'listen', revealed: false },
+    { onSpeak: word => spoken.push(word) });
+  try {
+    const list = q('.ciyu-review-mode-seg');
+    list.querySelectorAll('button').forEach((button, index) => {
+      button.offsetLeft = 80 * index;
+      button.offsetWidth = 80;
+    });
+    list.dispatchEvent(new dom.FakeEvent('pointerdown', { button: 0, pointerId: 8, clientX: 16, clientY: 12 }));
+    view.update({ ...props, mode: 'spell' });
+    list.querySelectorAll('button')[3].focus();
+    dom.stepRaf(17);
+    assert.deepEqual(spoken, []);
+    assert.equal(dom.document.activeElement, q('.ciyu-spell-hidden-input'));
+  } finally { view.destroy(); }
+});
+
+test('LISTENING-SCROLL-01 listening option click patches in-place without DOM rebuild and preserves scrollTop across modes', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const makeGroups = () => ([
+    {
+      id: 'g-a1',
+      section: 'A',
+      sectionLabel: 'Section A',
+      title: 'Conversation 1',
+      questionRange: 'Q1–Q2',
+      startSec: 30,
+      endSec: 120,
+      hasTimestamps: true,
+      timestampLevel: 'sentence',
+      segments: [
+        { id: 'seg-1', speaker: 'Woman', speakerRole: 'a', startSec: 30, endSec: 60, timeLabel: '00:30', textEn: 'Hello.', translationZh: '你好。', sentences: [] },
+      ],
+      questions: [
+        {
+          number: 1, blockId: 'q1', stem: 'Q1 stem', answerKey: 'B', selectedKey: undefined,
+          options: [{ key: 'A', text: 'Opt A' }, { key: 'B', text: 'Opt B' }],
+        },
+        {
+          number: 2, blockId: 'q2', stem: 'Q2 stem', answerKey: 'A', selectedKey: undefined,
+          options: [{ key: 'A', text: 'Opt A2' }, { key: 'B', text: 'Opt B2' }],
+        },
+      ],
+    },
+    {
+      id: 'g-a2',
+      section: 'A',
+      sectionLabel: 'Section A',
+      title: 'Conversation 2',
+      questionRange: 'Q3',
+      startSec: 130,
+      endSec: 200,
+      hasTimestamps: true,
+      timestampLevel: 'sentence',
+      segments: [],
+      questions: [
+        {
+          number: 3, blockId: 'q3', stem: 'Q3 stem', answerKey: 'A', selectedKey: undefined,
+          options: [{ key: 'A', text: 'Opt A3' }, { key: 'B', text: 'Opt B3' }],
+        },
+      ],
+    },
+  ]);
+
+  const baseProps = (overrides = {}) => ({
+    examLevel: 'cet6',
+    paperId: '202606-1',
+    paperTitle: '2026-06 #1',
+    isWideOpen: true,
+    companionRole: 'questions-only',
+    availablePapers: [{ id: '202606-1', title: '2026-06 #1', session: '2026-06', imported: true, hasAudio: true }],
+    activeSection: 'A',
+    activeGroupId: 'g-a1',
+    groups: makeGroups(),
+    selfCheck: { checkedGroupIds: [], fullSubmitted: false },
+    transcriptMode: 'bilingual',
+    hideChineseInBilingual: false,
+    followHighlight: true,
+    narrowPane: 'questions',
+    audioState: 'ready',
+    sourceAudioUrl: 'https://example.edu.cn/a.mp3',
+    transcriptVerified: true,
+    playing: false,
+    currentTimeSec: 35,
+    durationSec: 200,
+    playbackRate: 1,
+    mistakeByQuestion: {},
+    answersExpanded: false,
+    fullExamMode: false,
+    fullExamFinished: false,
+    ...overrides,
+  });
+
+  // 1) Normal intensive listening: in-place option update keeps DOM node identity + updates counts
+  const scroller = dom.document.createElement('div');
+  scroller.className = 'ciyu-wide-study-body';
+  scroller.scrollHeight = 1600;
+  scroller.clientHeight = 600;
+  dom.document.body.appendChild(scroller);
+  let state = baseProps();
+  const submitted = [];
+  const view = CiyuUI.createListeningIntensiveView(state, {
+    onSelectOption(qNo, key) {
+      for (const g of state.groups) for (const q of g.questions) if (q.number === qNo) q.selectedKey = key;
+      state = { ...state, groups: state.groups.map((g) => ({ ...g, questions: g.questions.map((q) => ({ ...q })) })) };
+      view.update(state);
+    },
+    onSubmitFullSelfCheck() { submitted.push(true); },
+  });
+  try {
+    scroller.appendChild(view.element);
+    scroller.scrollTop = 780;
+    const origList = view.element.querySelector('.ciyu-question-list');
+    const q2OptB = view.element.querySelector('[data-q-no="2"][data-opt-key="B"]');
+    assert.ok(origList && q2OptB);
+    q2OptB.dispatchEvent(new dom.FakeEvent('click', { bubbles: true }));
+    assert.equal(view.element.querySelector('.ciyu-question-list'), origList, 'normal mode must update option in-place without rebuilding question list');
+    assert.equal(q2OptB.getAttribute('aria-pressed'), 'true');
+    assert.equal(scroller.scrollTop, 780);
+    assert.equal(view.element.querySelector('[data-ciyu-grp-answered]').textContent, '1/2');
+    assert.equal(view.element.querySelector('[data-ciyu-submit-all]').textContent, '交全卷 (1/3)');
+
+    // 2) Graded mode: selecting a different answer still rebuilds score summary cleanly & preserves scrollTop
+    state = { ...state, selfCheck: { checkedGroupIds: ['g-a1'], fullSubmitted: false } };
+    view.update(state);
+    scroller.scrollTop = 640;
+    const q2OptA = view.element.querySelector('[data-q-no="2"][data-opt-key="A"]');
+    q2OptA.dispatchEvent(new dom.FakeEvent('click', { bubbles: true }));
+    assert.equal(scroller.scrollTop, 640, 'graded rerender must preserve scrollTop');
+    assert.match(view.element.textContent, /本组得分 1\/2/);
+
+    // 3) Full exam mode: in-place update keeps DOM, updates dots/meta/submit count, and uses live props on submit
+    state = baseProps({ fullExamMode: true });
+    view.update(state);
+    scroller.scrollTop = 920;
+    const origSheet = view.element.querySelector('.ciyu-full-exam-sheet');
+    for (const [qNo, key] of [[1, 'B'], [2, 'A'], [3, 'A']]) {
+      const btn = view.element.querySelector(`[data-q-no="${qNo}"][data-opt-key="${key}"]`);
+      btn.dispatchEvent(new dom.FakeEvent('click', { bubbles: true }));
+    }
+    assert.equal(view.element.querySelector('.ciyu-full-exam-sheet'), origSheet, 'full exam mode must patch options in-place');
+    assert.equal(scroller.scrollTop, 920);
+    assert.equal(view.element.querySelector('[data-ciyu-full-submit]').textContent, '交卷判分 (3/3)');
+    assert.ok(view.element.querySelector('[data-exam-dot-qno="2"]').classList.contains('ciyu-exam-sheet-dot--answered'));
+    // Clicking submit after answering all 3 in-place must immediately submit (not stale missing=3 guard)
+    view.element.querySelector('[data-ciyu-full-submit]').dispatchEvent(new dom.FakeEvent('click', { bubbles: true }));
+    assert.equal(submitted.length, 1, 'triggerFullSubmit must read live answered state after in-place option updates');
+  } finally {
+    view.destroy();
+  }
+});
+
+test('LISTENING-SCROLL-02 ExamWorkspaceView preserves scrollTop when answering listening options in paper mode', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const scroller = dom.document.createElement('div');
+  scroller.className = 'ciyu-wide-study-body';
+  scroller.scrollHeight = 4200;
+  scroller.clientHeight = 600;
+  dom.document.body.appendChild(scroller);
+  const paper = {
+    paperId: '202606-1',
+    title: '2026-06 #1',
+    writing: { directions: 'Write an essay.', prompt: 'Prompt' },
+    listening: {
+      directions: 'Listening directions',
+      audioSaved: false,
+      transcriptSaved: false,
+      playbackRate: 1,
+      groups: [
+        {
+          id: 'g1',
+          section: 'A',
+          sectionLabel: 'Section A',
+          title: 'Conv 1',
+          questionRange: 'Q1–Q2',
+          segments: [],
+          questions: [
+            { number: 1, blockId: 'cet6-202606-1-q1', stem: 'Q1', answerKey: 'A', selectedKey: undefined, options: [{ key: 'A', text: 'A1' }, { key: 'B', text: 'B1' }] },
+            { number: 2, blockId: 'cet6-202606-1-q2', stem: 'Q2', answerKey: 'B', selectedKey: undefined, options: [{ key: 'A', text: 'A2' }, { key: 'B', text: 'B2' }] },
+          ],
+        },
+      ],
+    },
+    bankedCloze: { directions: '', wordBank: [], paragraphsWithBlanks: [], questions: [] },
+    matching: { directions: '', title: '', paragraphs: [], questions: [] },
+    carefulReading: { directions: '', passages: [] },
+    translation: { directions: '', sourceZh: '', referenceEn: '' },
+    answers: {},
+  };
+  let wsState = {
+    mode: 'paper',
+    vaultName: 'V',
+    targetFolder: '词屿',
+    indexNotePath: '词屿/idx.md',
+    filter: 'all',
+    searchQuery: '',
+    sessions: [],
+    activePaper: paper,
+    activeSection: 'listening',
+    answersExpanded: false,
+    graded: false,
+    mistakeByQuestion: {},
+    highlightedQuestionBlockId: null,
+  };
+  const ws = CiyuUI.createExamWorkspaceView(wsState, {
+    onAnswerObjective(qNo, key) {
+      for (const g of wsState.activePaper.listening.groups) {
+        for (const q of g.questions) if (q.number === qNo) q.selectedKey = key;
+      }
+      wsState = { ...wsState, activePaper: structuredClone(wsState.activePaper) };
+      ws.update(wsState);
+    },
+  });
+  try {
+    scroller.appendChild(ws.element);
+    // Simulate a WebKit host that clamps scrollTop to 0 whenever host.replaceChildren() empties DOM
+    const hostEl = ws.element.children[0];
+    assert.ok(hostEl, 'ExamWorkspaceView must mount inner host element');
+    const origReplaceChildren = hostEl.replaceChildren.bind(hostEl);
+    hostEl.replaceChildren = (...nodes) => {
+      origReplaceChildren(...nodes);
+      if (nodes.length === 0) scroller.scrollTop = 0;
+    };
+    scroller.scrollTop = 1480;
+    const optBtn = ws.element.querySelector('[data-block-id="cet6-202606-1-q2"] .ciyu-option-btn');
+    assert.ok(optBtn);
+    optBtn.dispatchEvent(new dom.FakeEvent('click', { bubbles: true }));
+    assert.equal(scroller.scrollTop, 1480, 'ExamWorkspaceView.render must restore scrollTop after replaceChildren clamping');
+  } finally {
+    ws.destroy();
+  }
+});
+
+test('LISTENING-MODE-STABLE-01: switching transcript modes preserves sticky header DOM, open info drawer, single tooltip and reveals hidden Chinese on bilingual reselect', () => {
+  const hideZhCalls = [];
+  const { view, props, q } = ui13Listening(
+    {
+      transcriptMode: 'blind',
+      narrowPane: 'questions',
+      audioAlignmentStatus: 'aligned',
+      transcriptSourceLabel: '南京大学六级历年真题自测库',
+      hideChineseInBilingual: false,
+    },
+    {
+      onToggleHideChinese: (hide) => hideZhCalls.push(hide),
+    }
+  );
+  try {
+    const sticky0 = q('.ciyu-transcript-sticky-head');
+    const seg0 = q('.ciyu-listening-mode-seg');
+    const infoBtn = q('.ciyu-transcript-info-btn');
+    const infoDrawer = q('.ciyu-transcript-info-drawer');
+    assert.ok(sticky0 && seg0 && infoBtn && infoDrawer);
+    assert.equal(infoBtn.getAttribute('title') || '', '', 'info button must omit native title to avoid overlapping double tooltips');
+    assert.equal(infoBtn.getAttribute('aria-label'), '查看原文来源与说话人标注说明');
+
+    // Open info drawer and ensure alignment status lives inside drawer rather than resizing header badge
+    infoBtn.click();
+    assert.equal(infoDrawer.hidden, false);
+    assert.match(infoDrawer.textContent, /毫秒级声学对齐/);
+    const badgeTextBlind = q('.ciyu-transcript-mode-header .ciyu-meta-plain').textContent;
+
+    for (const [transcriptMode, narrowPane] of [['en', 'en'], ['bilingual', 'bilingual'], ['blind', 'questions'], ['bilingual', 'bilingual']]) {
+      view.update({ ...props, transcriptMode, narrowPane, audioAlignmentStatus: 'aligned', transcriptSourceLabel: '南京大学六级历年真题自测库' });
+      assert.equal(q('.ciyu-transcript-sticky-head'), sticky0, `sticky head DOM must remain stable on ${transcriptMode}`);
+      assert.equal(q('.ciyu-listening-mode-seg'), seg0, `segmented bar DOM must remain stable on ${transcriptMode}`);
+      assert.equal(infoDrawer.hidden, false, 'open info drawer state must survive mode switches');
+      assert.equal(
+        q('.ciyu-transcript-mode-header .ciyu-meta-plain').textContent,
+        badgeTextBlind,
+        'header timestamp badge text must not expand or shrink across modes'
+      );
+      assert.equal(
+        q('.ciyu-transcript-mode-right').children.length,
+        1,
+        'mode-right must only hold the segmented control without injecting extra buttons'
+      );
+    }
+
+    // If Chinese was hidden via hotkey C in bilingual mode, clicking bilingual tab reveals Chinese
+    view.update({ ...props, transcriptMode: 'bilingual', narrowPane: 'bilingual', hideChineseInBilingual: true });
+    assert.equal(view.element.dataset.hideZh, 'true');
+    const biTab = [...seg0.querySelectorAll('[role="tab"]')][2];
+    biTab.click = () => biTab.dispatchEvent(new view.element.ownerDocument.defaultView.Event('click', { detail: 0 }));
+    biTab.dispatchEvent({ type: 'click', detail: 0, preventDefault() {}, stopPropagation() {} });
+    assert.deepEqual(hideZhCalls, [false]);
+  } finally {
+    view.destroy();
+  }
+});
+
+test('SOUND-CARD-01: offline phonetic analyzer, soundCard 3-way merge, and in-place listening drawers work without DOM teardown', async () => {
+  const dom = createMiniDom();
+  const runtime = loadRuntimeWithDom(dom);
+  const { CiyuUI, analyzeListeningPhoneticsOffline, entryFields, mergePersistedData, initialData } = runtime;
+
+  const tips = analyzeListeningPhoneticsOffline('It has not at all been ignored by the public, though it would have been easy to overlook.');
+  assert.ok(tips.length >= 2, 'must detect connected-speech chunks offline');
+  assert.ok(tips.some(t => /not.*at.*all/i.test(t.chunk)), 'must detect not‿at‿all linking');
+  assert.ok(tips.some(t => /would have been/i.test(t.chunk)), 'must detect would have been reduction');
+
+  const normalized = entryFields({
+    term: 'It has not at all been ignored by the public.',
+    translation: '公众完全没有忽视它。',
+    audioClip: { paperId: '202606-1', startSec: 74, endSec: 79, sentenceEn: 'It has not at all been ignored by the public.' },
+    soundCard: { sentenceId: 's1', misheard: 'not a tall', causes: ['连读弱读'], phoneticTips: tips },
+  });
+  assert.equal(normalized.soundCard.misheard, 'not a tall');
+  assert.deepEqual([...normalized.soundCard.causes], ['连读弱读']);
+  assert.equal(normalized.soundCard.phoneticTips.length, tips.length);
+
+  const mergedData = mergePersistedData(
+    initialData({ cards: [{ id: 'c1', term: 't', translation: 'z', created: 100, updated: 100, due: 100, step: -1, reviews: [], soundCard: { sentenceId: 's1', misheard: 'base', causes: [] } }] }),
+    initialData({ cards: [{ id: 'c1', term: 't', translation: 'z', created: 100, updated: 200, due: 100, step: -1, reviews: [], soundCard: { sentenceId: 's1', misheard: 'local', causes: ['连读弱读'] } }] }),
+    initialData({ cards: [{ id: 'c1', term: 't', translation: 'z', created: 100, updated: 300, due: 100, step: -1, reviews: [], soundCard: { sentenceId: 's1', misheard: 'disk', causes: ['吞音爆破'] } }] })
+  );
+  const merged = mergedData.cards.find(c => c.id === 'c1');
+  assert.ok(merged.soundCard.causes.includes('连读弱读') && merged.soundCard.causes.includes('吞音爆破'), '3-way merge must union soundCard causes');
+
+  const savedPayloads = [];
+  const analyzedIds = [];
+  const props = {
+    examLevel: 'cet6', paperId: '202606-1', paperTitle: '2026-06 #1', activeSection: 'A',
+    activeGroupId: 'g', clipMode: 'group', transcriptMode: 'bilingual', narrowPane: 'bilingual',
+    playing: false, audioState: 'ready', playbackRate: 1, currentTimeSec: 0, durationSec: 90,
+    mistakeByQuestion: {},
+    groups: [{
+      id: 'g', section: 'A', title: 'Group', questionRange: '1–2', startSec: 0, endSec: 60,
+      hasTimestamps: true, timestampLevel: 'sentence', questions: [],
+      segments: [{
+        id: 'seg1', startSec: 10, endSec: 25, speaker: 'M',
+        textEn: 'It has not at all been ignored by the public.',
+        translationZh: '公众完全没有忽视它。',
+        sentences: [{
+          id: 's1', startSec: 10, endSec: 16,
+          en: 'It has not at all been ignored by the public.',
+          zh: '公众完全没有忽视它。',
+        }],
+      }],
+    }],
+  };
+  const view = CiyuUI.createListeningIntensiveView(props, {
+    onSaveSoundCard: async (p) => { savedPayloads.push(p); },
+    onAnalyzeSentencePhonetics: (sid) => { analyzedIds.push(sid); },
+  });
+  try {
+    dom.document.body.appendChild(view.element);
+    const listBefore = view.element.querySelector('.ciyu-segment-list');
+    const toolBtns = [...view.element.querySelectorAll('.ciyu-sent-tool-btn')];
+    assert.equal(toolBtns.length, 2, 'must render sound-card and phonetic-breakdown buttons');
+
+    // Open sound-card drawer in-place and submit
+    toolBtns[0].click();
+    assert.equal(view.element.querySelector('.ciyu-segment-list'), listBefore, 'opening sound drawer must not rebuild transcript');
+    const input = view.element.querySelector('.ciyu-sound-drawer .ciyu-input');
+    assert.ok(input);
+    input.value = 'not a tall';
+    const submitBtn = view.element.querySelector('[data-sound-submit]');
+    submitBtn.click();
+    await new Promise(r => setImmediate(r));
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0].sentenceId, 's1');
+    assert.equal(savedPayloads[0].misheard, 'not a tall');
+    assert.equal(savedPayloads[0].startSec, 10);
+    assert.equal(savedPayloads[0].endSec, 16);
+
+    // Open phonetic breakdown drawer and update in-place when async analysis completes
+    toolBtns[1].click();
+    assert.deepEqual(analyzedIds, ['s1']);
+    view.update({
+      ...props,
+      phoneticBreakdowns: { s1: { status: 'ready', source: 'offline', items: tips } },
+      savedSoundCardBySentence: { s1: { sentenceId: 's1', misheard: 'not a tall', causes: ['连读弱读'] } },
+    });
+    assert.equal(view.element.querySelector('.ciyu-segment-list'), listBefore, 'updating phonetic breakdown must patch in-place');
+    assert.ok(view.element.querySelectorAll('.ciyu-phon-chip').length >= 2);
+  } finally {
+    view.destroy();
+  }
+});
+
+test('SOUND-CARD-02: ReviewView plays sound card audio clip without text spoilers, supports speed toggle & R hotkey, and reveals linked highlights + misheard comparison', () => {
+  const playedClips = [];
+  const spoken = [];
+  const baseCard = {
+    id: 'sc-1',
+    word: 'It has not at all been ignored by the public.',
+    partOfSpeech: '',
+    meaningZh: '公众完全没有忽视它。',
+    sourceSentence: 'It has not at all been ignored by the public.',
+    audioClip: { paperId: '202606-1', paperTitle: '2026-06 #1', startSec: 74, endSec: 79 },
+    soundCard: {
+      sentenceId: 's1',
+      misheard: 'not a tall',
+      causes: ['连读弱读'],
+      phoneticTips: [{ chunk: 'not‿at‿all', ipa: '/nɒt‿əˈtɔːl/', type: '连读', tip: '辅元连读' }],
+    },
+    intervals: { again: '本轮回炉', hard: '1 天', good: '3 天', easy: '6 天' },
+  };
+  const { dom, view, props, q } = ui13Review(
+    { mode: 'word', revealed: false, currentCard: baseCard },
+    {
+      onPlayAudioClip: (clip, rate) => playedClips.push({ paperId: clip.paperId, rate }),
+      onSpeak: (w) => spoken.push(w),
+    }
+  );
+  try {
+    const fc = q('.ciyu-flashcard');
+    assert.ok(!fc.getAttribute('aria-label').includes('ignored'), 'sound card aria-label must never spoil text before reveal');
+    assert.equal(q('.ciyu-sound-review-en'), null, 'sound card sentence must stay hidden before reveal');
+    const disc = q('.ciyu-listen-play-disc');
+    const rateBtn = q('.ciyu-sound-rate-btn');
+    assert.ok(disc && rateBtn);
+    assert.equal(rateBtn.textContent, '1.0×');
+
+    // Cycle rate to 0.8x and trigger R hotkey -> must invoke onPlayAudioClip with 0.8 (not TTS onSpeak)
+    rateBtn.click();
+    assert.equal(rateBtn.textContent, '0.8×');
+    dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'r', bubbles: true }));
+    assert.equal(spoken.length, 0, 'R hotkey on sound card must not call TTS');
+    assert.deepEqual(playedClips.at(-1), { paperId: '202606-1', rate: 0.8 });
+
+    // Audio playback state patches disc in-place without rebuilding card
+    view.update({ ...props, isPlayingAudioClip: true });
+    assert.equal(q('.ciyu-listen-play-disc'), disc, 'isPlayingAudioClip patch must keep disc DOM intact');
+    assert.ok(disc.classList.contains('ciyu-listen-play-disc--playing'));
+
+    // Reveal shows Times New Roman sentence with linking underline, misheard echo, phonetic tips, and 4 FSRS rating buttons
+    view.update({ ...props, revealed: true, isPlayingAudioClip: false });
+    assert.ok(q('.ciyu-sound-review-en'));
+    assert.equal(q('.ciyu-sound-link-mark').textContent.toLowerCase(), 'not at all');
+    assert.equal(q('.ciyu-sound-misheard').textContent, 'not a tall');
+    assert.equal(view.element.querySelectorAll('.ciyu-rate-btn').length, 4);
+  } finally {
+    view.destroy();
+  }
 });

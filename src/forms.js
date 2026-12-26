@@ -35,7 +35,7 @@ class CiyuModal extends Modal {
   }
 
   onOpen() {
-    this.modalEl.addClass('ciyu-ui', 'ciyu-modal');
+    this.modalEl.addClass('ciyu-ui', 'cyu', 'ciyu-modal');
   }
 
   onClose() {
@@ -92,7 +92,7 @@ class EntryModal {
       },
     });
     if (this.plugin?.settings) {
-      CiyuUI.applyGlassPreferences(this.handle.element, appearance(this.plugin.settings));
+      CiyuUI.applyGlassPreferences(this.handle.element, appearance(this.plugin.settings, this.plugin));
     }
     document.body.appendChild(this.handle.element);
   }

@@ -1,6 +1,6 @@
 import { el } from '../../dom';
 import { createIcon } from '../../icons';
-import { attachLiquidLens, type LiquidLensHandle } from '../LiquidSegmented';
+import { attachLiquidLens, syncStudyTabs, type LiquidLensHandle } from '../LiquidSegmented';
 import {
   appendDecoratedEnglishText,
   computeClipWindow,
@@ -30,10 +30,17 @@ export interface TranscriptColumnContext {
   setContentClozeOn: (on: boolean) => void;
   revealedClozeKeys: Set<string>;
   blindPeekedIds: Set<string>;
+  getOpenSoundDrawerSentId: () => string | null;
+  setOpenSoundDrawerSentId: (id: string | null) => void;
+  openPhoneticSentIds: Set<string>;
   setTranscriptModeLens: (lens: LiquidLensHandle | null) => void;
   bindTranscriptRefs: (refs: {
-    hideZhBtnEl: HTMLButtonElement | null;
     followHighlightBtnEl: HTMLButtonElement | null;
+    syncTranscriptInPlace: ((
+      activeGroup: ListeningQuestionGroup,
+      clip: ReturnType<typeof computeClipWindow>,
+      tsLevel: string
+    ) => boolean) | null;
   }) => void;
   requestRender: () => void;
 }
@@ -47,36 +54,34 @@ export interface TranscriptOnlyCompanionContext extends TranscriptColumnContext 
 /** 听力原文对照栏（盲听防剧透逐句偷看 / 英文对照 / 中英对照 + 实词挖空 + 原声读题卡片） */
 export function buildTranscriptColumn(
   ctx: TranscriptColumnContext,
-  activeGroup: ListeningQuestionGroup,
-  clip: ReturnType<typeof computeClipWindow>,
-  tsLevel: string
+  initialActiveGroup: ListeningQuestionGroup,
+  initialClip: ReturnType<typeof computeClipWindow>,
+  initialTsLevel: string
 ): HTMLElement {
   const {
     root,
     getProps,
     callbacks,
-    companionRole,
     getShowPasteBox,
     setShowPasteBox,
     getPasteDraft,
     setPasteDraft,
     getKeywordHighlightOn,
-    setKeywordHighlightOn,
     getContentClozeOn,
-    setContentClozeOn,
     revealedClozeKeys,
     blindPeekedIds,
+    getOpenSoundDrawerSentId,
+    setOpenSoundDrawerSentId,
+    openPhoneticSentIds,
     setTranscriptModeLens,
     bindTranscriptRefs,
     requestRender,
   } = ctx;
 
-  const props = getProps();
-  const keywordHighlightOn = getKeywordHighlightOn();
-  const contentClozeOn = getContentClozeOn();
-  const showPasteBox = getShowPasteBox();
-  let hideZhBtnEl: HTMLButtonElement | null = null;
-  let followHighlightBtnEl: HTMLButtonElement | null = null;
+  const SOUND_CAUSES: ReadonlyArray<string> = ['连读弱读', '吞音爆破', '熟词听不出', '语速太快'];
+
+  const initialProps = getProps();
+  const followHighlightBtnEl: HTMLButtonElement | null = null;
 
   const transcriptCol = el(
     'article',
@@ -87,33 +92,26 @@ export function buildTranscriptColumn(
   const modeTitleWrap = el('div', 'ciyu-paper-info');
   modeTitleWrap.appendChild(el('strong', 'ciyu-settings-title', '听力原文对照'));
 
-  const alignSuffix =
-    props.transcriptMode !== 'blind' && props.audioAlignmentStatus === 'aligned'
-      ? ' · 毫秒对齐'
-      : props.transcriptMode !== 'blind' && props.audioAlignmentStatus === 'aligning'
-      ? ' · 对齐中…'
-      : '';
   const tsBadge = el(
     'span',
-    tsLevel === 'sentence'
+    initialTsLevel === 'sentence'
       ? 'ciyu-meta-plain ciyu-meta-plain--ok'
-      : clip.hasGroupClip || tsLevel === 'paragraph'
+      : initialClip.hasGroupClip || initialTsLevel === 'paragraph'
       ? 'ciyu-meta-plain ciyu-meta-plain--accent'
       : 'ciyu-meta-plain',
-    (tsLevel === 'sentence'
+    initialTsLevel === 'sentence'
       ? '句级时间戳'
-      : clip.hasGroupClip
-      ? `题组切片 ${formatTime(clip.startSec)}–${formatTime(clip.endSec)}`
-      : tsLevel === 'paragraph'
+      : initialClip.hasGroupClip
+      ? `题组切片 ${formatTime(initialClip.startSec)}–${formatTime(initialClip.endSec)}`
+      : initialTsLevel === 'paragraph'
       ? '段落级时间戳'
-      : '整轨播放') + alignSuffix
+      : '整轨播放'
   );
   modeTitleWrap.appendChild(tsBadge);
 
   const infoToggleBtn = el('button', 'ciyu-transcript-info-btn');
   infoToggleBtn.type = 'button';
-  infoToggleBtn.title = '查看原文来源与说话人标注说明';
-  infoToggleBtn.setAttribute('aria-label', '查看原文来源与使用说明');
+  infoToggleBtn.setAttribute('aria-label', '查看原文来源与说话人标注说明');
   infoToggleBtn.setAttribute('aria-expanded', 'false');
   infoToggleBtn.appendChild(createIcon('alert-circle', 'sm'));
   modeTitleWrap.appendChild(infoToggleBtn);
@@ -126,10 +124,10 @@ export function buildTranscriptColumn(
     { id: 'bilingual', label: '中英对照' },
   ];
   const modeBtns: HTMLButtonElement[] = [];
-  let activeModeIdx = 0;
+  let initialModeIdx = 0;
   modes.forEach((m, idx) => {
-    const isCurrent = props.transcriptMode === m.id;
-    if (isCurrent) activeModeIdx = idx;
+    const isCurrent = initialProps.transcriptMode === m.id;
+    if (isCurrent) initialModeIdx = idx;
     const mBtn = el(
       'button',
       isCurrent
@@ -143,54 +141,53 @@ export function buildTranscriptColumn(
     modeBtns.push(mBtn);
     modeSwitch.appendChild(mBtn);
   });
-  setTranscriptModeLens(
-    attachLiquidLens({
-      container: modeSwitch,
-      buttons: modeBtns,
-      activeIndex: activeModeIdx,
-      cacheKey: 'cet6-listening-transcript-mode',
-      onSelect: (idx) => {
-        const picked = modes[idx];
-        if (picked && picked.id !== getProps().transcriptMode) {
-          callbacks.onChangeTranscriptMode?.(picked.id);
-        }
-      },
-    })
-  );
+  const modeLens = attachLiquidLens({
+    container: modeSwitch,
+    buttons: modeBtns,
+    activeIndex: initialModeIdx,
+    cacheKey: 'cet6-listening-transcript-mode',
+    allowReselect: true,
+    onSelect: (idx) => {
+      const picked = modes[idx];
+      if (!picked) return;
+      const cur = getProps();
+      if (picked.id === 'bilingual' && cur.hideChineseInBilingual) {
+        callbacks.onToggleHideChinese?.(false);
+      }
+      if (picked.id !== cur.transcriptMode) {
+        callbacks.onChangeTranscriptMode?.(picked.id);
+      }
+    },
+  });
+  setTranscriptModeLens(modeLens);
   const modeRight = el('div', 'ciyu-transcript-mode-right');
-  if (props.transcriptMode === 'bilingual') {
-    const hideZhBtn = el(
-      'button',
-      props.hideChineseInBilingual
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--sm'
-        : 'ciyu-mini-btn ciyu-toggle-stable-btn--sm',
-      props.hideChineseInBilingual ? '显中文' : '隐中文'
-    );
-    hideZhBtn.type = 'button';
-    hideZhBtn.title = props.hideChineseInBilingual ? '显示中文译文' : '单独隐藏中文译文';
-    hideZhBtn.setAttribute('aria-pressed', String(props.hideChineseInBilingual));
-    hideZhBtn.addEventListener('click', () =>
-      callbacks.onToggleHideChinese?.(!getProps().hideChineseInBilingual)
-    );
-    hideZhBtnEl = hideZhBtn;
-    modeRight.appendChild(hideZhBtn);
-  }
   modeRight.appendChild(modeSwitch);
   modeHeader.append(modeTitleWrap, modeRight);
 
-  const hasDialogueSpeakers = activeGroup.segments.some(
+  const hasDialogueSpeakers = initialActiveGroup.segments.some(
     (s) => s.speakerRole === 'a' || s.speakerRole === 'b'
   );
   const guideText = hasDialogueSpeakers
     ? '♂ 男士（蓝标）· ♀ 女士（玫红标）｜点击「选定本段」自动跳到该段进度（暂停时保持暂停），拖选英文可查词。'
     : '点击「选定本段」可自动跳到该段音频进度（暂停时保持暂停）；直接拖选英文可查词或加入生词本。';
 
+  const formatSourceWithAlignment = (p: ListeningIntensiveProps): string => {
+    const alignNote =
+      p.audioAlignmentStatus === 'aligned'
+        ? ' · 毫秒级声学对齐'
+        : p.audioAlignmentStatus === 'aligning'
+        ? ' · 声学时间轴对齐中…'
+        : '';
+    return p.transcriptSourceLabel + alignNote;
+  };
+
   const infoDrawer = el('div', 'ciyu-transcript-info-drawer');
   infoDrawer.hidden = true;
   const srcInfo = el('span', 'ciyu-paper-info');
+  const srcTextEl = el('span', undefined, formatSourceWithAlignment(initialProps));
   srcInfo.append(
     el('span', 'ciyu-section-label', '来源：'),
-    el('span', undefined, props.transcriptSourceLabel)
+    srcTextEl
   );
   infoDrawer.append(srcInfo, el('div', 'ciyu-transcript-info-guide', guideText));
   infoToggleBtn.addEventListener('click', () => {
@@ -202,20 +199,31 @@ export function buildTranscriptColumn(
 
   const sourceMeta = el('div', 'ciyu-source-meta-bar ciyu-source-meta-bar--compact');
   sourceMeta.appendChild(infoDrawer);
-  bindTranscriptRefs({ hideZhBtnEl, followHighlightBtnEl });
 
   const stickyHead = el('div', 'ciyu-transcript-sticky-head');
   stickyHead.append(modeHeader, sourceMeta);
   transcriptCol.appendChild(stickyHead);
 
-  const effectiveMode: ListeningTranscriptMode =
-    companionRole === 'transcript-only'
-      ? props.transcriptMode
-      : props.narrowPane === 'bilingual'
-      ? 'bilingual'
-      : props.narrowPane === 'en' && props.transcriptMode === 'blind'
-      ? 'en'
-      : props.transcriptMode;
+  let renderedMode: ListeningTranscriptMode = initialProps.transcriptMode;
+  const sentenceExtrasSyncers = new Map<string, () => void>();
+
+  const renderTranscriptBody = (
+    activeGroup: ListeningQuestionGroup,
+    clip: ReturnType<typeof computeClipWindow>,
+    tsLevel: string
+  ): void => {
+    sentenceExtrasSyncers.clear();
+    while (stickyHead.nextSibling) {
+      stickyHead.nextSibling.remove();
+    }
+    const props = getProps();
+    const keywordHighlightOn = getKeywordHighlightOn();
+    const contentClozeOn = getContentClozeOn();
+    const showPasteBox = getShowPasteBox();
+    renderedMode = props.transcriptMode;
+
+    // Narrow tabs choose the visible column. Only transcriptMode may reveal text.
+    const effectiveMode = props.transcriptMode;
 
   if (effectiveMode === 'blind') {
     const blindBox = el('div', 'ciyu-state-card ciyu-blind-hero');
@@ -548,13 +556,232 @@ export function buildTranscriptColumn(
 
           const canJumpSent =
             tsLevel === 'sentence' && typeof sent.startSec === 'number';
-          const canLoopSent = Boolean(
-            callbacks.onToggleLoopSentence &&
+          const hasAudioBounds = Boolean(
             canJumpSent &&
             typeof sent.endSec === 'number' &&
             sent.endSec > sent.startSec!
           );
-          if (canJumpSent || canLoopSent) {
+          const canLoopSent = Boolean(callbacks.onToggleLoopSentence && hasAudioBounds);
+          const canSaveSound = Boolean(callbacks.onSaveSoundCard && hasAudioBounds);
+          const canAnalyzePhon = Boolean(callbacks.onAnalyzeSentencePhonetics && sent.en);
+
+          let soundSlot: HTMLElement | null = null;
+          let soundBtnEl: HTMLButtonElement | null = null;
+          let phonBtnEl: HTMLButtonElement | null = null;
+          if (canSaveSound || canAnalyzePhon) {
+            soundSlot = el('div', 'ciyu-delete-target-box ciyu-sent-extra-slot');
+            soundSlot.hidden = true;
+            pairBody.appendChild(soundSlot);
+          }
+
+          const syncSentExtras = (): void => {
+            const cur = getProps();
+            const savedMeta = cur.savedSoundCardBySentence?.[sent.id];
+            const isSoundOpen = getOpenSoundDrawerSentId() === sent.id;
+            const isPhonOpen = openPhoneticSentIds.has(sent.id);
+            const phonState = cur.phoneticBreakdowns?.[sent.id];
+
+            if (soundBtnEl) {
+              const active = Boolean(savedMeta) || isSoundOpen;
+              soundBtnEl.classList.toggle('ciyu-sent-play-btn--active', active);
+              soundBtnEl.classList.toggle('ciyu-sent-tool-btn--active', active);
+              soundBtnEl.setAttribute('aria-pressed', String(Boolean(savedMeta)));
+              soundBtnEl.setAttribute('aria-expanded', String(isSoundOpen));
+              soundBtnEl.title = savedMeta
+                ? '已收入 FSRS 声音卡（点击修改误听/原因）'
+                : '收为 FSRS 原声声音卡';
+            }
+            if (phonBtnEl) {
+              phonBtnEl.classList.toggle('ciyu-sent-play-btn--active', isPhonOpen);
+              phonBtnEl.classList.toggle('ciyu-sent-tool-btn--active', isPhonOpen);
+              phonBtnEl.setAttribute('aria-expanded', String(isPhonOpen));
+            }
+            if (!soundSlot) return;
+
+            if (!isSoundOpen && !isPhonOpen) {
+              if (!soundSlot.hidden) {
+                soundSlot.replaceChildren();
+                soundSlot.hidden = true;
+                delete soundSlot.dataset.openKind;
+              }
+              return;
+            }
+            soundSlot.hidden = false;
+
+            // 若声音卡抽屉已打开且用户正在输入，仅刷新已存角标而不重置输入框
+            const existingSoundDrawer = soundSlot.querySelector<HTMLElement>('.ciyu-sound-drawer');
+            if (isSoundOpen && existingSoundDrawer && soundSlot.dataset.openKind === (isPhonOpen ? 'both' : 'sound')) {
+              const badge = existingSoundDrawer.querySelector<HTMLElement>('[data-sound-saved-badge]');
+              if (badge) badge.hidden = !savedMeta;
+              const submitBtn = existingSoundDrawer.querySelector<HTMLButtonElement>('[data-sound-submit]');
+              if (submitBtn && !submitBtn.disabled) {
+                submitBtn.textContent = savedMeta ? '更新声音卡' : '收入 FSRS 复习';
+              }
+              if (isPhonOpen) {
+                const phonWrap = soundSlot.querySelector<HTMLElement>('.ciyu-phon-drawer');
+                const sig = `${phonState?.status ?? 'idle'}:${phonState?.source ?? ''}:${phonState?.items?.length ?? 0}:${phonState?.error ?? ''}`;
+                if (phonWrap && phonWrap.dataset.phonSig === sig) return;
+              } else {
+                return;
+              }
+            }
+
+            const prevDraft = soundSlot.querySelector<HTMLInputElement>('.ciyu-input')?.value;
+            soundSlot.replaceChildren();
+            soundSlot.dataset.openKind = isSoundOpen && isPhonOpen ? 'both' : isSoundOpen ? 'sound' : 'phon';
+
+            if (isSoundOpen && canSaveSound) {
+              const drawer = el('div', 'ciyu-answer-box ciyu-sound-drawer');
+              const head = el('div', 'ciyu-segment-top');
+              const rangeLabel = `${formatTime(sent.startSec!)}–${formatTime(sent.endSec!)}`;
+              const titleSpan = el('span', 'ciyu-section-label', `FSRS 原声声音卡 · ${rangeLabel}`);
+              const savedBadge = el('span', 'ciyu-badge ciyu-badge--ok', '已收入复习');
+              savedBadge.dataset.soundSavedBadge = '1';
+              savedBadge.hidden = !savedMeta;
+              const closeBtn = el('button', 'ciyu-icon-btn');
+              closeBtn.type = 'button';
+              closeBtn.setAttribute('aria-label', '关闭声音卡面板');
+              closeBtn.appendChild(createIcon('x', 'sm'));
+              closeBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                setOpenSoundDrawerSentId(null);
+                syncSentExtras();
+              });
+              const headLeft = el('div', 'ciyu-paper-info');
+              headLeft.append(titleSpan, savedBadge);
+              head.append(headLeft, closeBtn);
+              drawer.appendChild(head);
+
+              const selectedCauses = new Set<string>(
+                savedMeta?.causes?.length ? savedMeta.causes : ['连读弱读']
+              );
+              const causeRow = el('div', 'ciyu-phonetic-row');
+              for (const cLabel of SOUND_CAUSES) {
+                const cBtn = el(
+                  'button',
+                  selectedCauses.has(cLabel) ? 'ciyu-mini-btn ciyu-mini-btn--accent' : 'ciyu-mini-btn',
+                  cLabel
+                );
+                cBtn.type = 'button';
+                cBtn.setAttribute('aria-pressed', String(selectedCauses.has(cLabel)));
+                cBtn.addEventListener('click', (ev) => {
+                  ev.stopPropagation();
+                  if (selectedCauses.has(cLabel)) selectedCauses.delete(cLabel);
+                  else selectedCauses.add(cLabel);
+                  const on = selectedCauses.has(cLabel);
+                  cBtn.classList.toggle('ciyu-mini-btn--accent', on);
+                  cBtn.setAttribute('aria-pressed', String(on));
+                });
+                causeRow.appendChild(cBtn);
+              }
+              drawer.appendChild(causeRow);
+
+              const formRow = el('div', 'ciyu-inline-create-bar');
+              const input = el('input', 'ciyu-input');
+              input.type = 'text';
+              input.placeholder = '可选：我当时听成了什么（留空也可直接收入）';
+              input.setAttribute('aria-label', '记录误听内容');
+              input.value = prevDraft !== undefined ? prevDraft : (savedMeta?.misheard ?? '');
+              const saveBtn = el(
+                'button',
+                'ciyu-btn ciyu-btn--primary ciyu-btn--sm',
+                savedMeta ? '更新声音卡' : '收入 FSRS 复习'
+              );
+              saveBtn.type = 'button';
+              saveBtn.dataset.soundSubmit = '1';
+
+              const doSave = async () => {
+                if (saveBtn.disabled) return;
+                saveBtn.disabled = true;
+                saveBtn.textContent = '保存中…';
+                try {
+                  const live = getProps();
+                  const cachedTips = live.phoneticBreakdowns?.[sent.id]?.items;
+                  await callbacks.onSaveSoundCard?.({
+                    paperId: live.paperId,
+                    paperTitle: live.paperTitle,
+                    sentenceId: sent.id,
+                    sentenceEn: sent.en,
+                    translationZh: sent.zh || '',
+                    startSec: sent.startSec!,
+                    endSec: sent.endSec!,
+                    misheard: input.value.trim(),
+                    causes: [...selectedCauses],
+                    phoneticTips: cachedTips?.length ? cachedTips : savedMeta?.phoneticTips,
+                  });
+                  savedBadge.hidden = false;
+                  saveBtn.textContent = '已收入 ✓';
+                } finally {
+                  saveBtn.disabled = false;
+                }
+              };
+              saveBtn.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                void doSave();
+              });
+              input.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter') {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  void doSave();
+                } else if (ev.key === 'Escape') {
+                  ev.preventDefault();
+                  ev.stopPropagation();
+                  setOpenSoundDrawerSentId(null);
+                  syncSentExtras();
+                }
+              });
+              formRow.append(input, saveBtn);
+              drawer.appendChild(formRow);
+              soundSlot.appendChild(drawer);
+            }
+
+            if (isPhonOpen && canAnalyzePhon) {
+              const pBox = el('div', 'ciyu-answer-box ciyu-phon-drawer');
+              const sig = `${phonState?.status ?? 'idle'}:${phonState?.source ?? ''}:${phonState?.items?.length ?? 0}:${phonState?.error ?? ''}`;
+              pBox.dataset.phonSig = sig;
+              const pHead = el('div', 'ciyu-segment-top');
+              const srcTag = phonState?.status === 'ready'
+                ? (phonState.source === 'ai' ? 'AI 语音拆解' : '离线语音拆解')
+                : '连读与弱读拆解';
+              pHead.appendChild(el('span', 'ciyu-section-label', srcTag));
+              const pClose = el('button', 'ciyu-icon-btn');
+              pClose.type = 'button';
+              pClose.setAttribute('aria-label', '收起语音拆解');
+              pClose.appendChild(createIcon('x', 'sm'));
+              pClose.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                openPhoneticSentIds.delete(sent.id);
+                syncSentExtras();
+              });
+              pHead.appendChild(pClose);
+              pBox.appendChild(pHead);
+
+              if (!phonState || phonState.status === 'loading') {
+                pBox.appendChild(el('p', 'ciyu-toggle-desc', '正在拆解本句连读、弱读与失爆…'));
+              } else if (phonState.status === 'error') {
+                pBox.appendChild(el('p', 'ciyu-toggle-desc', phonState.error || '语音拆解暂时不可用'));
+              } else if (!phonState.items?.length) {
+                pBox.appendChild(el('p', 'ciyu-toggle-desc', '本句发音结构较规整，未检出明显连读弱读断点。'));
+              } else {
+                const grid = el('div', 'ciyu-form-two-col ciyu-phon-grid');
+                for (const tipItem of phonState.items) {
+                  const chip = el('div', 'ciyu-vocab-candidate-row ciyu-phon-chip');
+                  const top = el('div', 'ciyu-segment-top');
+                  top.appendChild(el('strong', 'ciyu-segment-en', tipItem.chunk));
+                  if (tipItem.type) top.appendChild(el('span', 'ciyu-phonetic', tipItem.type));
+                  chip.appendChild(top);
+                  if (tipItem.ipa) chip.appendChild(el('div', 'ciyu-phonetic', tipItem.ipa));
+                  chip.appendChild(el('div', 'ciyu-toggle-desc', tipItem.tip));
+                  grid.appendChild(chip);
+                }
+                pBox.appendChild(grid);
+              }
+              soundSlot.appendChild(pBox);
+            }
+          };
+
+          if (canJumpSent || canLoopSent || canSaveSound || canAnalyzePhon) {
             const sentActions = el('div', 'ciyu-sent-actions');
             const sentEq = el('span', 'ciyu-sent-eq');
             sentEq.setAttribute('aria-hidden', 'true');
@@ -569,6 +796,7 @@ export function buildTranscriptColumn(
               );
               playSentBtn.type = 'button';
               playSentBtn.setAttribute('aria-pressed', String(isSentActive));
+              playSentBtn.setAttribute('aria-label', '播放本句');
               playSentBtn.title = `从本句开始播放 (${sent.timeLabel ?? formatTime(sent.startSec!)})`;
               playSentBtn.appendChild(createIcon('play', 'sm'));
               playSentBtn.addEventListener('click', (e) => {
@@ -586,6 +814,7 @@ export function buildTranscriptColumn(
               );
               loopSentBtn.type = 'button';
               loopSentBtn.setAttribute('aria-pressed', String(isSentLooping));
+              loopSentBtn.setAttribute('aria-label', isSentLooping ? '取消单句循环复读' : '单句循环复读本句');
               loopSentBtn.title = isSentLooping ? '取消单句循环复读' : '单句循环复读本句';
               loopSentBtn.appendChild(createIcon('repeat', 'sm'));
               loopSentBtn.addEventListener('click', (e) => {
@@ -594,7 +823,69 @@ export function buildTranscriptColumn(
               });
               sentActions.appendChild(loopSentBtn);
             }
+            if (canSaveSound) {
+              const isSaved = Boolean(props.savedSoundCardBySentence?.[sent.id]);
+              const isOpen = getOpenSoundDrawerSentId() === sent.id;
+              soundBtnEl = el(
+                'button',
+                isSaved || isOpen
+                  ? 'ciyu-sent-play-btn ciyu-sent-tool-btn ciyu-sent-play-btn--active ciyu-sent-tool-btn--active'
+                  : 'ciyu-sent-play-btn ciyu-sent-tool-btn'
+              );
+              soundBtnEl.type = 'button';
+              soundBtnEl.setAttribute('aria-label', isSaved ? '查看或修改本句原声声音卡' : '收为原声声音卡');
+              soundBtnEl.setAttribute('aria-pressed', String(isSaved));
+              soundBtnEl.setAttribute('aria-expanded', String(isOpen));
+              soundBtnEl.title = isSaved ? '已收入 FSRS 声音卡（点击修改误听/原因）' : '收为 FSRS 原声声音卡';
+              soundBtnEl.appendChild(createIcon('headphones', 'sm'));
+              soundBtnEl.addEventListener('click', (e) => {
+                e.stopPropagation();
+                const prevId = getOpenSoundDrawerSentId();
+                const nextId = prevId === sent.id ? null : sent.id;
+                setOpenSoundDrawerSentId(nextId);
+                if (prevId && prevId !== sent.id) {
+                  sentenceExtrasSyncers.get(prevId)?.();
+                }
+                syncSentExtras();
+              });
+              sentActions.appendChild(soundBtnEl);
+            }
+            if (canAnalyzePhon) {
+              const isOpen = openPhoneticSentIds.has(sent.id);
+              phonBtnEl = el(
+                'button',
+                isOpen
+                  ? 'ciyu-sent-play-btn ciyu-sent-tool-btn ciyu-sent-play-btn--active ciyu-sent-tool-btn--active'
+                  : 'ciyu-sent-play-btn ciyu-sent-tool-btn'
+              );
+              phonBtnEl.type = 'button';
+              phonBtnEl.setAttribute('aria-label', '拆解本句连读与弱读语音');
+              phonBtnEl.setAttribute('aria-expanded', String(isOpen));
+              phonBtnEl.title = '连读 / 弱读语音拆解';
+              phonBtnEl.appendChild(createIcon('sparkles', 'sm'));
+              phonBtnEl.addEventListener('click', (e) => {
+                e.stopPropagation();
+                if (openPhoneticSentIds.has(sent.id)) {
+                  openPhoneticSentIds.delete(sent.id);
+                } else {
+                  openPhoneticSentIds.add(sent.id);
+                  const curState = getProps().phoneticBreakdowns?.[sent.id];
+                  if (!curState || curState.status === 'idle' || curState.status === 'error') {
+                    void callbacks.onAnalyzeSentencePhonetics?.(sent.id, sent.en);
+                  }
+                }
+                syncSentExtras();
+              });
+              sentActions.appendChild(phonBtnEl);
+            }
             pair.appendChild(sentActions);
+          }
+
+          if (canSaveSound || canAnalyzePhon) {
+            sentenceExtrasSyncers.set(sent.id, syncSentExtras);
+            if (getOpenSoundDrawerSentId() === sent.id || openPhoneticSentIds.has(sent.id)) {
+              syncSentExtras();
+            }
           }
           sentWrap.appendChild(pair);
         }
@@ -760,6 +1051,35 @@ export function buildTranscriptColumn(
     transcriptCol.appendChild(segList);
   }
 
+  const nextModeIdx = Math.max(0, modes.findIndex((m) => m.id === props.transcriptMode));
+  modeBtns.forEach((btn, idx) => {
+    const isCurrent = idx === nextModeIdx;
+    btn.classList.toggle('ciyu-apple-seg-btn--active', isCurrent);
+    btn.setAttribute('aria-selected', String(isCurrent));
+  });
+  const content = transcriptCol.querySelector<HTMLElement>('.ciyu-segment-list, .ciyu-state-card');
+  if (content) syncStudyTabs(modeSwitch, content, nextModeIdx, '原文模式');
+  };
+
+  renderTranscriptBody(initialActiveGroup, initialClip, initialTsLevel);
+  bindTranscriptRefs({
+    followHighlightBtnEl,
+    syncTranscriptInPlace: (nextGroup, nextClip, nextTsLevel) => {
+      const curProps = getProps();
+      const nextSrc = formatSourceWithAlignment(curProps);
+      if (srcTextEl.textContent !== nextSrc) {
+        srcTextEl.textContent = nextSrc;
+      }
+      if (curProps.transcriptMode === renderedMode) {
+        for (const syncFn of sentenceExtrasSyncers.values()) syncFn();
+        return false;
+      }
+      const nextModeIdx = Math.max(0, modes.findIndex((m) => m.id === curProps.transcriptMode));
+      renderTranscriptBody(nextGroup, nextClip, nextTsLevel);
+      modeLens.setActive(nextModeIdx, false);
+      return true;
+    },
+  });
   return transcriptCol;
 }
 
@@ -838,6 +1158,7 @@ export function renderTranscriptOnlyCompanion(ctx: TranscriptOnlyCompanionContex
     if (callbacks.onSubmitFullSelfCheck) {
       const submitNow = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', `交卷判分 (${answeredCnt}/${allQs.length})`);
       submitNow.type = 'button';
+      submitNow.dataset.ciyuFullSubmit = '1';
       submitNow.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
       guardBtns.appendChild(submitNow);
     }
@@ -847,13 +1168,15 @@ export function renderTranscriptOnlyCompanion(ctx: TranscriptOnlyCompanionContex
       exitNow.addEventListener('click', () => callbacks.onExitFullListeningExam?.());
       guardBtns.appendChild(exitNow);
     }
+    const guardDesc = el(
+      'p',
+      'ciyu-state-desc',
+      `听力原文与译文已自动遮蔽防剧透。当前已作答 ${answeredCnt} / ${allQs.length} 题，交卷判分后将立即解锁完整中英对照复盘。`
+    );
+    guardDesc.dataset.ciyuFullGuardDesc = '1';
     guardCard.append(
       el('h4', 'ciyu-state-title', '完整听一遍模考进行中'),
-      el(
-        'p',
-        'ciyu-state-desc',
-        `听力原文与译文已自动遮蔽防剧透。当前已作答 ${answeredCnt} / ${allQs.length} 题，交卷判分后将立即解锁完整中英对照复盘。`
-      ),
+      guardDesc,
       guardBtns
     );
     root.appendChild(guardCard);

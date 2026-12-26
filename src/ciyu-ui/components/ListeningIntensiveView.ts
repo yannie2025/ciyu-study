@@ -1,4 +1,4 @@
-import { el, applyCssProps, isHtmlElementNode } from '../dom';
+import { el, applyCssProps, isHtmlElementNode, scheduleFrame, scrollBehaviorFor } from '../dom';
 import { createIcon } from '../icons';
 import {
   hasBlockingOverlay,
@@ -7,7 +7,7 @@ import {
   isImeComposing,
   resolveTargetDocument,
 } from '../keyboard';
-import type { LiquidLensHandle } from './LiquidSegmented';
+import { syncStudyTabs, type LiquidLensHandle } from './LiquidSegmented';
 import { createListeningScoreCalculator } from './ListeningScoreCalculator';
 import { openListeningRingsModal } from './ListeningRingsModal';
 import {
@@ -31,6 +31,7 @@ import type {
   ListeningIntensiveCallbacks,
   ListeningIntensiveProps,
   ListeningNarrowPane,
+  ListeningQuestionGroup,
   UIComponentHandle,
 } from '../types';
 
@@ -78,23 +79,47 @@ export function createListeningIntensiveView(
     armedResetKey = null;
   }
 
+  let preReadPaperId = '';
+
+  function isViewVisible(): boolean {
+    if (!root.isConnected || root.hidden) return false;
+    if (root.closest?.('[hidden]')) return false;
+    if (root.ownerDocument?.hidden) return false;
+    const rect = root.getBoundingClientRect?.();
+    if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+    return true;
+  }
+
   function stopPreReadCountdown(shouldRender = false): void {
     if (preReadTimer !== null) {
-      window.clearInterval(preReadTimer);
+      const hostWin = root.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      (hostWin?.clearInterval ?? window.clearInterval)(preReadTimer);
       preReadTimer = null;
     }
     preReadTimerEl = null;
     const wasActive = preReadRemainingSec > 0;
     preReadRemainingSec = 0;
     preReadGroupId = '';
+    preReadPaperId = '';
     if (shouldRender && wasActive) render();
   }
 
   function startPreReadCountdown(seconds: number, groupId: string): void {
     stopPreReadCountdown(false);
+    if (!isViewVisible()) return;
     preReadRemainingSec = Math.max(5, Math.round(seconds));
     preReadGroupId = groupId;
-    preReadTimer = window.setInterval(() => {
+    preReadPaperId = props.paperId || '';
+    const hostWin = root.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    preReadTimer = (hostWin?.setInterval ?? window.setInterval)(() => {
+      if (
+        !isViewVisible()
+        || (preReadPaperId && props.paperId !== preReadPaperId)
+        || (preReadGroupId && props.activeGroupId && props.activeGroupId !== preReadGroupId)
+      ) {
+        stopPreReadCountdown(false);
+        return;
+      }
       if (preReadRemainingSec <= 1) {
         const targetGrp = preReadGroupId;
         stopPreReadCountdown(false);
@@ -123,6 +148,7 @@ export function createListeningIntensiveView(
   let scrubCleanup: (() => void) | null = null;
   // 120Hz 视觉丝滑插值动画（仅视觉平滑推进进度条与滑块，消除 HTMLAudio ~250ms timeupdate 顿挫感）
   let scrubGlideRaf: number | null = null;
+  let scrubGlideRafWin: Window | null = null;
   let scrubGlideBaseRel = 0;
   let scrubGlideBasePerf = 0;
   let scrubGlideDur = 1;
@@ -141,32 +167,40 @@ export function createListeningIntensiveView(
   let fullExamPhaseEl: HTMLElement | null = null;
   let fullExamSkipIntroBtnEl: HTMLButtonElement | null = null;
   let fullExamLocateBtnEl: HTMLButtonElement | null = null;
-  let hideZhBtnEl: HTMLButtonElement | null = null;
+  let syncTranscriptInPlace: ((
+    activeGroup: ListeningQuestionGroup,
+    clip: ReturnType<typeof computeClipWindow>,
+    tsLevel: string
+  ) => boolean) | null = null;
   let followHighlightBtnEl: HTMLButtonElement | null = null;
   let lastAutoScrolledSegmentId: string | null = null;
   let currentClipStart = 0;
   let currentClipDuration = 1;
   let lastStructureSig = '';
   let lastShellSig = '';
-  let secTabsEl: HTMLElement | null = null;
+  let sectionNav: HTMLElement | null = null;
   let secTabsLens: LiquidLensHandle | null = null;
   let transcriptModeLens: LiquidLensHandle | null = null;
   let scoreCalcCleanup: (() => void) | null = null;
   let ringsModalCleanup: (() => void) | null = null;
   let lastScrollContext = '';
+  let scrollRestoreGen = 0;
   let audioBarResizeObs: ResizeObserver | null = null;
   let lastAudioBarHeight = -1;
   let scoreCalcOpen = false;
   let confirmingRemoveAudio = false;
   const scoreCalcWrongs = new Set<number>();
+  let openSoundDrawerSentId: string | null = null;
+  const openPhoneticSentIds = new Set<string>();
 
   const getProps = (): ListeningIntensiveProps => props;
 
   function stopScrubGlide(): void {
     if (scrubGlideRaf !== null) {
-      const win = playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      const win = scrubGlideRafWin ?? playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
       win?.cancelAnimationFrame?.(scrubGlideRaf);
       scrubGlideRaf = null;
+      scrubGlideRafWin = null;
     }
   }
 
@@ -284,10 +318,48 @@ export function createListeningIntensiveView(
         applyCssProps(root, { '--ciyu-audio-bar-h': `${h}px` });
       }
     };
-    if (typeof requestAnimationFrame === 'function') window.requestAnimationFrame(syncHeight);
+    scheduleFrame(root, syncHeight);
     if (typeof ResizeObserver === 'function') {
       audioBarResizeObs = new ResizeObserver(syncHeight);
       audioBarResizeObs.observe(barEl);
+    }
+  }
+
+  function findListeningScrollHost(elRef: HTMLElement = root): HTMLElement | null {
+    const preferred = elRef.closest<HTMLElement>('.ciyu-wide-study-body, .ciyu-sidebar-body');
+    if (preferred && (preferred.scrollHeight > preferred.clientHeight + 4 || preferred.scrollTop > 0)) {
+      return preferred;
+    }
+    const win = elRef.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    let cur = elRef.parentElement;
+    while (cur) {
+      const oy = typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(cur).overflowY : '';
+      if (
+        (oy === 'auto' || oy === 'scroll' || oy === 'overlay') &&
+        (cur.scrollHeight > cur.clientHeight + 4 || cur.scrollTop > 0)
+      ) {
+        return cur;
+      }
+      cur = cur.parentElement;
+    }
+    return preferred;
+  }
+
+  function restoreScrollPosition(
+    scrollHost: HTMLElement | null,
+    savedScrollTop: number,
+    savedAnchor: { segmentId: string; top: number } | null = null
+  ): void {
+    if (!scrollHost || savedScrollTop < 0) return;
+    scrollHost.scrollTop = savedScrollTop;
+    restoreVisibleSegmentAnchor(scrollHost, savedAnchor);
+    if (savedScrollTop > 0 && Math.abs(scrollHost.scrollTop - savedScrollTop) > 1) {
+      const gen = ++scrollRestoreGen;
+      scheduleFrame(scrollHost, () => {
+        if (gen !== scrollRestoreGen || !scrollHost.isConnected) return;
+        scrollHost.scrollTop = savedScrollTop;
+        restoreVisibleSegmentAnchor(scrollHost, savedAnchor);
+      });
     }
   }
 
@@ -297,7 +369,9 @@ export function createListeningIntensiveView(
     if (!barEl) return;
     const doc = root.ownerDocument;
     if (!doc) return;
-    let isCompact = false;
+    const initSt = findListeningScrollHost(root)?.scrollTop || 0;
+    let isCompact = initSt > 90;
+    if (isCompact) barEl.dataset.compact = 'true';
     const onCaptureScroll = (ev: Event) => {
       const t = ev.target;
       if (!isHtmlElementNode(t) || !barEl.isConnected || !t.contains(barEl)) return;
@@ -412,8 +486,9 @@ export function createListeningIntensiveView(
     h = fnvFeed(h, p.clipMode ?? 'group');
     h = fnvNum(h, Boolean(p.fullExamMode));
     h = fnvNum(h, Boolean(p.fullExamFinished));
-    h = fnvFeed(h, p.transcriptMode);
-    h = fnvNum(h, Boolean(p.narrowPane));
+    if (trainingDrawerOpen) {
+      h = fnvNum(h, p.transcriptMode === 'blind' ? 0 : 1);
+    }
     h = fnvFeed(h, p.audioState);
     h = fnvFeed(h, p.audioErrorDetail ?? '');
     h = fnvNum(h, Boolean(p.audioStalled));
@@ -463,14 +538,26 @@ export function createListeningIntensiveView(
         h = fnvFeed(h, v.error ?? '');
       }
     }
+    const activeGrp = resolveActiveGroup(p);
+    const checkedSet = new Set(p.selfCheck?.checkedGroupIds ?? []);
+    const answersAffectLayout = Boolean(
+      p.selfCheck?.fullSubmitted ||
+      p.answersExpanded ||
+      scoreCalcOpen ||
+      (activeGrp && checkedSet.has(activeGrp.id))
+    );
     h = fnvNum(h, p.groups.length);
     for (const g of p.groups) {
       h = fnvFeed(h, g.id);
       h = fnvNum(h, g.startSec);
       h = fnvNum(h, g.endSec);
       h = fnvNum(h, g.segments.length);
+      h = fnvNum(h, g.questions.length);
       for (const q of g.questions) {
-        h = fnvFeed(h, q.selectedKey ?? '');
+        h = fnvNum(h, q.number);
+        if (answersAffectLayout) {
+          h = fnvFeed(h, q.selectedKey ?? '');
+        }
       }
     }
     return `${p.groups.length}:${(h >>> 0).toString(36)}`;
@@ -505,10 +592,19 @@ export function createListeningIntensiveView(
     const safeDur = Math.max(1, durSec);
     const clamped = Math.max(0, Math.min(safeDur, relSec));
     const rate = Math.max(0.25, Math.min(3, props.playbackRate || 1));
-    const nowPerf = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const win = playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+    // P2-03: 节点跨窗口迁移时先取消旧窗口 rAF 并按当前宿主窗口时钟重置插值基准，禁止混用主窗/Popout 时间原点
+    if (scrubGlideRaf !== null && scrubGlideRafWin !== win) {
+      stopScrubGlide();
+    }
+    const nowPerf =
+      typeof win?.performance?.now === 'function'
+        ? win.performance.now()
+        : (typeof performance !== 'undefined' ? performance.now() : Date.now());
     // 连续播放中音频 timeupdate 轻微回抖（< 0.35s）时保持单调顺滑推进，避免进度球倒退一像素
     const continuousForward =
       scrubGlideRaf !== null &&
+      scrubGlideRafWin === win &&
       scrubLastPaintedRel >= 0 &&
       scrubLastPaintedRel > clamped &&
       scrubLastPaintedRel - clamped < 0.35;
@@ -521,11 +617,23 @@ export function createListeningIntensiveView(
       paintScrubVisualFrame(clamped, safeDur, true);
     }
 
+    const isBarVisible = (requireConnected = true): boolean => {
+      if (!playerBarEl || root.hidden) return false;
+      if (requireConnected && (!root.isConnected || !playerBarEl.isConnected)) return false;
+      if (playerBarEl.closest?.('[hidden]')) return false;
+      if (playerBarEl.ownerDocument?.hidden) return false;
+      if (requireConnected) {
+        const rect = playerBarEl.getBoundingClientRect?.();
+        if (rect && (rect.width <= 0 || rect.height <= 0)) return false;
+      }
+      return true;
+    };
+
     const shouldGlide = Boolean(
       props.playing &&
       !props.audioStalled &&
       !isScrubbing &&
-      playerBarEl &&
+      isBarVisible(false) &&
       scrubGlideBaseRel < safeDur
     );
     if (!shouldGlide) {
@@ -533,22 +641,37 @@ export function createListeningIntensiveView(
       return;
     }
     if (scrubGlideRaf !== null) return;
-    const win = playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
     if (!win?.requestAnimationFrame) return;
 
     const tick = (frameNow: number) => {
       scrubGlideRaf = null;
-      if (!props.playing || props.audioStalled || isScrubbing || !playerBarEl?.isConnected) {
+      const liveWin = playerBarEl?.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+      if (liveWin !== win) {
+        scrubGlideRafWin = null;
         return;
       }
-      const elapsedSec = Math.max(0, (frameNow - scrubGlideBasePerf) / 1000) * scrubGlideRate;
-      const cappedElapsed = Math.min(elapsedSec, 0.85 * scrubGlideRate);
+      if (!props.playing || props.audioStalled || isScrubbing || !isBarVisible(true)) {
+        scrubGlideRafWin = null;
+        return;
+      }
+      const tickNow =
+        typeof frameNow === 'number' && Number.isFinite(frameNow)
+          ? frameNow
+          : (typeof win.performance?.now === 'function' ? win.performance.now() : Date.now());
+      const elapsedSec = Math.max(0, (tickNow - scrubGlideBasePerf) / 1000) * scrubGlideRate;
+      const maxGlideSec = 0.85 * scrubGlideRate;
+      const cappedElapsed = Math.min(elapsedSec, maxGlideSec);
       const nextRel = Math.max(0, Math.min(scrubGlideDur, scrubGlideBaseRel + cappedElapsed));
       paintScrubVisualFrame(nextRel, scrubGlideDur, false);
-      if (nextRel < scrubGlideDur) {
+      // 达到 0.85s 插值上限（数值停止变化）后主动停止续帧，等待下一次 timeupdate
+      if (nextRel < scrubGlideDur && elapsedSec < maxGlideSec) {
+        scrubGlideRafWin = win;
         scrubGlideRaf = win.requestAnimationFrame(tick);
+      } else {
+        scrubGlideRafWin = null;
       }
     };
+    scrubGlideRafWin = win;
     scrubGlideRaf = win.requestAnimationFrame(tick);
   }
 
@@ -567,7 +690,7 @@ export function createListeningIntensiveView(
       for (const item of items) {
         if (item.dataset.segmentId === props.activeSegmentId) {
           const r = item.getBoundingClientRect();
-          if (r.bottom > visibleTop + 4 && r.top < hostRect.bottom - 16) {
+          if (r.height > 0 && r.bottom > visibleTop + 4 && r.top < hostRect.bottom - 16) {
             return { segmentId: props.activeSegmentId, top: r.top };
           }
         }
@@ -575,7 +698,7 @@ export function createListeningIntensiveView(
     }
     for (const item of items) {
       const r = item.getBoundingClientRect();
-      if (r.bottom > visibleTop + 4) {
+      if (r.height > 0 && r.bottom > visibleTop + 4) {
         return { segmentId: item.dataset.segmentId!, top: r.top };
       }
     }
@@ -667,20 +790,109 @@ export function createListeningIntensiveView(
       },
       revealedClozeKeys,
       blindPeekedIds,
+      getOpenSoundDrawerSentId: () => openSoundDrawerSentId,
+      setOpenSoundDrawerSentId: (id) => {
+        openSoundDrawerSentId = id;
+      },
+      openPhoneticSentIds,
       setTranscriptModeLens: (lens) => {
         transcriptModeLens?.destroy?.();
         transcriptModeLens = lens;
       },
       bindTranscriptRefs: (refs) => {
-        hideZhBtnEl = refs.hideZhBtnEl;
+        syncTranscriptInPlace = refs.syncTranscriptInPlace;
         followHighlightBtnEl = refs.followHighlightBtnEl;
       },
       requestRender: render,
     };
   }
 
+  function patchAnswersInPlace(): void {
+    const selectedByQno = new Map<number, string | undefined>();
+    let totalQs = 0;
+    let totalAnswered = 0;
+    const grpCounts = new Map<string, { answered: number; total: number }>();
+    for (const g of props.groups) {
+      let ga = 0;
+      for (const q of g.questions) {
+        totalQs++;
+        selectedByQno.set(q.number, q.selectedKey);
+        if (q.selectedKey) {
+          totalAnswered++;
+          ga++;
+        }
+      }
+      grpCounts.set(g.id, { answered: ga, total: g.questions.length });
+    }
+
+    for (const btn of Array.from(root.querySelectorAll<HTMLElement>('[data-q-no][data-opt-key]'))) {
+      const qNo = Number(btn.dataset.qNo);
+      const optKey = btn.dataset.optKey ?? '';
+      const chosen = selectedByQno.get(qNo) === optKey;
+      btn.setAttribute('aria-pressed', String(chosen));
+      const elimKey = `${props.paperId}:${qNo}:${optKey}`;
+      const eliminated = eliminatedOptions.has(elimKey) && !chosen;
+      btn.classList.toggle('ciyu-option-btn--eliminated', eliminated);
+      if (btn.getAttribute('role') === 'button') {
+        btn.title = eliminated ? '已排除（右键恢复 / 左键选择）' : '左键选择 · 右键划掉排除干扰项';
+      }
+    }
+
+    if (props.companionRole === 'transcript-only') {
+      const submitBtn = root.querySelector<HTMLElement>('[data-ciyu-full-submit]');
+      if (submitBtn) submitBtn.textContent = `交卷判分 (${totalAnswered}/${totalQs})`;
+      const guardDesc = root.querySelector<HTMLElement>('[data-ciyu-full-guard-desc]');
+      if (guardDesc) {
+        guardDesc.textContent = `听力原文与译文已自动遮蔽防剧透。当前已作答 ${totalAnswered} / ${totalQs} 题，交卷判分后将立即解锁完整中英对照复盘。`;
+      }
+      return;
+    }
+
+    if (props.fullExamMode) {
+      const toggleBtn = root.querySelector<HTMLElement>('[data-ciyu-full-sheet-toggle]');
+      if (toggleBtn) {
+        toggleBtn.textContent = `答题卡 ${totalAnswered}/${totalQs} ${narrowSheetExpanded ? '▴' : '▾'}`;
+      }
+      const submitBtn = root.querySelector<HTMLElement>('[data-ciyu-full-submit]');
+      if (submitBtn) submitBtn.textContent = `交卷判分 (${totalAnswered}/${totalQs})`;
+      const doneText = root.querySelector<HTMLElement>('[data-ciyu-full-done-text]');
+      if (doneText) {
+        doneText.textContent = `整套听力已播完！当前已作答 ${totalAnswered} / ${totalQs} 题，准备好即可交卷判分。`;
+      }
+      for (const dot of Array.from(root.querySelectorAll<HTMLElement>('[data-exam-dot-qno]'))) {
+        const qNo = Number(dot.dataset.examDotQno);
+        const picked = selectedByQno.get(qNo);
+        const isAns = Boolean(picked);
+        dot.classList.toggle('ciyu-exam-sheet-dot--answered', isAns);
+        dot.title = isAns ? `第 ${qNo} 题（已选 ${picked}）` : `第 ${qNo} 题（未作答）`;
+      }
+      for (const meta of Array.from(root.querySelectorAll<HTMLElement>('[data-ciyu-full-grp-meta]'))) {
+        const gid = meta.dataset.ciyuFullGrpMeta ?? '';
+        const cnt = grpCounts.get(gid);
+        if (!cnt) continue;
+        const timeTag = meta.dataset.timeTag ?? '';
+        meta.textContent = timeTag ? `${timeTag} · ${cnt.answered}/${cnt.total}` : `${cnt.answered}/${cnt.total}`;
+      }
+      return;
+    }
+
+    const submitAllBtn = root.querySelector<HTMLElement>('[data-ciyu-submit-all]');
+    if (submitAllBtn) {
+      submitAllBtn.textContent = `交全卷 (${totalAnswered}/${totalQs})`;
+    }
+    const activeGroup = resolveActiveGroup(props);
+    if (activeGroup) {
+      const cnt = grpCounts.get(activeGroup.id);
+      const grpMeta = root.querySelector<HTMLElement>('[data-ciyu-grp-answered]');
+      if (grpMeta && cnt) {
+        grpMeta.textContent = `${cnt.answered}/${cnt.total}`;
+      }
+    }
+  }
+
   function patchPlaybackInPlace(): void {
     root.dataset.playing = String(Boolean(props.playing));
+    patchAnswersInPlace();
     const activeGroup = resolveActiveGroup(props);
     const clip = computeClipWindow(props, activeGroup);
     currentClipStart = clip.startSec;
@@ -728,21 +940,75 @@ export function createListeningIntensiveView(
       return;
     }
 
+    // 原地同步窄栏页签与听力原文模式（保留顶栏 DOM 与液态玻璃透镜，杜绝按钮栏跳行与重排闪跳）
+    const focusedBeforeModeSync = root.ownerDocument?.activeElement as HTMLElement | null;
+    const focusedInModeSeg = Boolean(
+      focusedBeforeModeSync &&
+      root.contains(focusedBeforeModeSync) &&
+      focusedBeforeModeSync.closest?.('.ciyu-listening-mode-seg')
+    );
+    if (root.dataset.narrowPane !== props.narrowPane) {
+      root.dataset.narrowPane = props.narrowPane;
+      const narrowSwitchEl = root.querySelector<HTMLElement>('.ciyu-narrow-pane-switch');
+      const gridEl = root.querySelector<HTMLElement>('.ciyu-listening-dual-grid');
+      if (narrowSwitchEl && gridEl) {
+        const narrowOrder: ListeningNarrowPane[] = ['questions', 'en', 'bilingual'];
+        syncStudyTabs(narrowSwitchEl, gridEl, narrowOrder.indexOf(props.narrowPane), '精听内容');
+      }
+    }
+    let didSwapTranscriptBody = false;
+    if (syncTranscriptInPlace && activeGroup) {
+      const scrollHost = findListeningScrollHost(root);
+      const stickyHead = root.querySelector<HTMLElement>('.ciyu-transcript-sticky-head');
+      const stickyBeforeTop = stickyHead ? stickyHead.getBoundingClientRect().top : null;
+      const savedTop = scrollHost ? scrollHost.scrollTop : -1;
+      const tsLevel = activeGroup.timestampLevel ?? (activeGroup.hasTimestamps ? 'paragraph' : 'none');
+      didSwapTranscriptBody = syncTranscriptInPlace(activeGroup, clip, tsLevel);
+      if (didSwapTranscriptBody && scrollHost && savedTop >= 0) {
+        if (Math.abs(scrollHost.scrollTop - savedTop) > 0.5) {
+          scrollHost.scrollTop = savedTop;
+        }
+        if (stickyHead && stickyBeforeTop !== null) {
+          const stickyDelta = stickyHead.getBoundingClientRect().top - stickyBeforeTop;
+          if (Math.abs(stickyDelta) > 0.5) {
+            scrollHost.scrollTop = Math.max(0, scrollHost.scrollTop + stickyDelta);
+          }
+        }
+      }
+    }
+    if (
+      focusedInModeSeg &&
+      focusedBeforeModeSync &&
+      typeof focusedBeforeModeSync.getClientRects === 'function' &&
+      focusedBeforeModeSync.getClientRects().length === 0
+    ) {
+      root
+        .querySelector<HTMLElement>('.ciyu-narrow-pane-switch [aria-selected="true"]')
+        ?.focus({ preventScroll: true });
+    }
+    if (didSwapTranscriptBody && !trainingDrawerOpen) {
+      const trainingBtn = root.querySelector<HTMLElement>('.ciyu-training-drawer-trigger');
+      if (trainingBtn) {
+        const notBlind = props.transcriptMode !== 'blind';
+        let activePrefCount = 0;
+        if (notBlind && contentClozeOn) activePrefCount += 1;
+        if (callbacks.onChangeShadowingGap && (props.shadowingGapRatio ?? 0) > 0) activePrefCount += 1;
+        if (preReadRemainingSec > 0) activePrefCount += 1;
+        trainingBtn.classList.toggle('ciyu-apple-audio-pill--active', activePrefCount > 0);
+        const labelSpan = trainingBtn.querySelector<HTMLElement>('[data-ciyu-training-label]');
+        if (labelSpan) {
+          labelSpan.textContent = activePrefCount > 0 ? `训练 · ${activePrefCount}` : '训练设置';
+        }
+      }
+    }
+
     // 同步隐藏/显示中文状态而不重建 DOM，并按当前视口内的对话条精确锚定纵向像素位置
     const nextHideZh = String(Boolean(props.hideChineseInBilingual));
     if (root.dataset.hideZh !== nextHideZh) {
-      const scrollHost = root.closest<HTMLElement>('.ciyu-wide-study-body, .ciyu-sidebar-body');
+      const scrollHost = findListeningScrollHost(root);
       const anchor = captureVisibleSegmentAnchor(scrollHost);
       root.dataset.hideZh = nextHideZh;
       restoreVisibleSegmentAnchor(scrollHost, anchor);
-    }
-    if (hideZhBtnEl) {
-      hideZhBtnEl.textContent = props.hideChineseInBilingual ? '显中文' : '隐中文';
-      hideZhBtnEl.title = props.hideChineseInBilingual ? '显示中文译文' : '单独隐藏中文译文';
-      hideZhBtnEl.className = props.hideChineseInBilingual
-        ? 'ciyu-mini-btn ciyu-mini-btn--accent ciyu-toggle-stable-btn--sm'
-        : 'ciyu-mini-btn ciyu-toggle-stable-btn--sm';
-      hideZhBtnEl.setAttribute('aria-pressed', String(props.hideChineseInBilingual));
     }
 
     const followOn = props.followHighlight !== false;
@@ -772,7 +1038,7 @@ export function createListeningIntensiveView(
     for (const pair of Array.from(root.querySelectorAll<HTMLElement>('.ciyu-sentence-pair'))) {
       const isSentActive = pair.dataset.sentenceId === props.activeSentenceId;
       pair.dataset.active = String(isSentActive);
-      const playBtn = pair.querySelector<HTMLButtonElement>('.ciyu-sent-play-btn');
+      const playBtn = pair.querySelector<HTMLButtonElement>('.ciyu-sent-play-btn:not(.ciyu-sent-tool-btn)');
       if (playBtn) {
         playBtn.classList.toggle('ciyu-sent-play-btn--active', isSentActive);
         playBtn.setAttribute('aria-pressed', String(isSentActive));
@@ -787,7 +1053,7 @@ export function createListeningIntensiveView(
       if (props.playing && scrollKey !== lastAutoScrolledSegmentId) {
         const targetEl = activeSentEl ?? activeSegEl;
         if (targetEl && targetEl.offsetParent !== null) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+          targetEl.scrollIntoView({ behavior: scrollBehaviorFor(targetEl), block: 'center', inline: 'nearest' });
           lastAutoScrolledSegmentId = scrollKey;
         }
       }
@@ -795,8 +1061,21 @@ export function createListeningIntensiveView(
   }
 
   function render(): void {
+    // Rebuilding the transcript replaces its buttons. Return focus only to this view.
+    const focused = root.ownerDocument.activeElement;
+    const restoreSelector = focused && root.contains(focused)
+      ? ['.ciyu-listening-mode-seg', '.ciyu-narrow-pane-switch', '.ciyu-section-tabs']
+          .find((name) => focused.closest?.(name))
+      : undefined;
+    const restoreTab = () => {
+      if (!restoreSelector || focused?.isConnected) return;
+      const tab = root.querySelector<HTMLElement>(`${restoreSelector} [aria-selected="true"]`);
+      if (tab?.getClientRects?.().length) tab.focus({ preventScroll: true });
+      else root.querySelector<HTMLElement>('.ciyu-narrow-pane-switch [aria-selected="true"]')?.focus({ preventScroll: true });
+    };
     root.dataset.playing = String(Boolean(props.playing));
-    const scrollHost = root.closest<HTMLElement>('.ciyu-wide-study-body, .ciyu-sidebar-body');
+    scrollRestoreGen++;
+    const scrollHost = findListeningScrollHost(root);
     const nextScrollContext = props.fullExamMode
       ? `${props.paperId}::full-exam`
       : `${props.paperId}::${props.activeSection}::${props.activeGroupId}`;
@@ -816,7 +1095,7 @@ export function createListeningIntensiveView(
     fullExamPhaseEl = null;
     fullExamSkipIntroBtnEl = null;
     fullExamLocateBtnEl = null;
-    hideZhBtnEl = null;
+    syncTranscriptInPlace = null;
     followHighlightBtnEl = null;
     if (!sameContext) lastAutoScrolledSegmentId = null;
 
@@ -825,16 +1104,18 @@ export function createListeningIntensiveView(
     const reuseShell = Boolean(
       nextShellSig &&
       nextShellSig === lastShellSig &&
-      secTabsEl &&
-      secTabsEl.isConnected &&
-      secTabsEl.parentElement === root
+      sectionNav &&
+      sectionNav.isConnected &&
+      sectionNav.parentElement === root
     );
 
     transcriptModeLens?.destroy?.();
     transcriptModeLens = null;
-    if (reuseShell && secTabsEl) {
-      while (secTabsEl.nextSibling) {
-        secTabsEl.nextSibling.remove();
+    if (reuseShell && sectionNav) {
+      // Keep the live lens and tab buttons. Group controls follow the new section.
+      sectionNav.querySelector('.ciyu-group-pills')?.remove();
+      while (sectionNav.nextSibling) {
+        sectionNav.nextSibling.remove();
       }
       const nextSecIdx = Math.max(0, getSectionMeta(props.examLevel).findIndex((s) => s.id === props.activeSection));
       secTabsLens?.setActive(nextSecIdx, false);
@@ -845,7 +1126,7 @@ export function createListeningIntensiveView(
       ringsModalCleanup?.();
       ringsModalCleanup = null;
       secTabsLens?.destroy?.();
-      secTabsEl = null;
+      sectionNav = null;
       secTabsLens = null;
       root.replaceChildren();
     }
@@ -869,9 +1150,9 @@ export function createListeningIntensiveView(
           scrollCompactCleanup = null;
         },
       });
+      restoreTab();
       if (renderedTranscript && savedScrollTop >= 0 && scrollHost) {
-        scrollHost.scrollTop = savedScrollTop;
-        restoreVisibleSegmentAnchor(scrollHost, savedAnchor);
+        restoreScrollPosition(scrollHost, savedScrollTop, savedAnchor);
       }
       return;
     }
@@ -993,6 +1274,7 @@ export function createListeningIntensiveView(
         renderFullExamWorkspace({
           root,
           props,
+          getProps,
           callbacks,
           scoreCalcWrongs,
           eliminatedOptions,
@@ -1017,7 +1299,7 @@ export function createListeningIntensiveView(
           openRingsDirect,
         });
         if (savedScrollTop >= 0 && scrollHost) {
-          scrollHost.scrollTop = savedScrollTop;
+          restoreScrollPosition(scrollHost, savedScrollTop);
         }
         if (playerBarEl && !isScrubbing) {
           const fullRel = Math.max(0, Math.min(currentClipDuration, props.currentTimeSec - currentClipStart));
@@ -1029,9 +1311,10 @@ export function createListeningIntensiveView(
 
       // 2. Section A / B / C 切换
       const builtTabs = buildSectionTabs(getProps, callbacks);
-      secTabsEl = builtTabs.element;
+      sectionNav = el('div', 'ciyu-section-nav');
+      sectionNav.appendChild(builtTabs.element);
       secTabsLens = builtTabs.lens;
-      root.appendChild(secTabsEl);
+      root.appendChild(sectionNav);
     }
 
     const sectionGroups = props.groups.filter((g) => g.section === props.activeSection);
@@ -1055,6 +1338,11 @@ export function createListeningIntensiveView(
           (typeof grp.startSec === 'number' && typeof grp.endSec === 'number'
             ? `${formatTime(grp.startSec)}–${formatTime(grp.endSec)}`
             : grp.questionRange);
+        if (clipTag && !grpChecked) {
+          // The single-group desktop layout already shows the range in the section tab.
+          pill.title = `${grp.title} · ${clipTag}`;
+          pill.setAttribute('aria-label', pill.title);
+        }
         pill.append(
           el('span', undefined, grp.title),
           el(
@@ -1070,7 +1358,7 @@ export function createListeningIntensiveView(
         pill.addEventListener('click', () => callbacks.onSelectGroup?.(grp.id));
         groupRow.appendChild(pill);
       }
-      root.appendChild(groupRow);
+      (sectionNav ?? root).appendChild(groupRow);
     }
 
     const clip = computeClipWindow(props, activeGroup);
@@ -1130,7 +1418,17 @@ export function createListeningIntensiveView(
       root.appendChild(warnBar);
     }
 
-    if (!activeGroup) return;
+    const grid = el('div', 'ciyu-listening-dual-grid');
+    const sections = sectionNav?.querySelector<HTMLElement>('.ciyu-section-tabs');
+    if (sections) {
+      const index = getSectionMeta(props.examLevel).findIndex((item) => item.id === props.activeSection);
+      syncStudyTabs(sections, grid, index, '听力章节');
+    }
+    if (!activeGroup) {
+      root.appendChild(grid);
+      restoreTab();
+      return;
+    }
 
     // 4. 窄侧栏专用「自查题目 / 英文原文 / 中英对照」切换条（双屏左栏做题模式下隐藏，避免与右侧原文栏重复）
     if (companionRole !== 'questions-only') {
@@ -1149,19 +1447,17 @@ export function createListeningIntensiveView(
         btn.setAttribute('aria-selected', String(active));
         btn.addEventListener('click', () => {
           callbacks.onChangeNarrowPane?.(nt.id);
-          if (nt.id === 'en' && props.transcriptMode === 'blind') {
-            callbacks.onChangeTranscriptMode?.('en');
-          } else if (nt.id === 'bilingual' && props.transcriptMode !== 'bilingual') {
-            callbacks.onChangeTranscriptMode?.('bilingual');
+          if (nt.id !== 'questions' && props.transcriptMode !== nt.id) {
+            callbacks.onChangeTranscriptMode?.(nt.id);
           }
         });
         narrowSwitch.appendChild(btn);
       }
+      syncStudyTabs(narrowSwitch, grid, narrowTabs.findIndex((t) => t.id === props.narrowPane), '精听内容');
       root.appendChild(narrowSwitch);
     }
 
     // 5. 主体双栏（左栏：listening-questions.ts，右栏：listening-transcript.ts）
-    const grid = el('div', 'ciyu-listening-dual-grid');
     const questionCol = buildQuestionsColumn({
       root,
       getProps,
@@ -1173,6 +1469,7 @@ export function createListeningIntensiveView(
       getArmedResetKey: () => armedResetKey,
       armListeningReset,
       clearListeningReset,
+      findScrollHost: () => findListeningScrollHost(root),
     });
 
     if (companionRole === 'questions-only') {
@@ -1181,10 +1478,10 @@ export function createListeningIntensiveView(
       grid.append(questionCol, buildTranscriptColumn(transcriptCtx, activeGroup, clip, tsLevel));
     }
     root.appendChild(grid);
+    restoreTab();
 
     if (savedScrollTop >= 0 && scrollHost) {
-      scrollHost.scrollTop = savedScrollTop;
-      restoreVisibleSegmentAnchor(scrollHost, savedAnchor);
+      restoreScrollPosition(scrollHost, savedScrollTop, savedAnchor);
     }
   }
 
@@ -1201,7 +1498,9 @@ export function createListeningIntensiveView(
     if (hasBlockingOverlay(doc)) return;
     const activeEl = doc?.activeElement as HTMLElement | null;
     if (isEditableTarget(activeEl)) return;
-    if (!isFocusInScope(root, activeEl, { allowBodyFallback: true, allowPeerCiyu: true })) return;
+    if (!isFocusInScope(root, activeEl, { allowBodyFallback: true })) return;
+    // Capture must not preempt native controls or widgets with their own key model.
+    if (activeEl?.closest?.('button,a[href],input,select,textarea,summary,[role="button"],[role="tab"],[role="slider"],[role="listbox"],[role="menu"],[role="radiogroup"]')) return;
     // 双栏并存保护：若右侧「今日复习」正处于可见态且当前焦点不在精听面板内，将 Space / R 优先让渡给复习卡片
     const reviewPane = root.ownerDocument?.querySelector<HTMLElement>('.ciyu-review-view');
     if (reviewPane && !reviewPane.hidden) {
@@ -1214,9 +1513,6 @@ export function createListeningIntensiveView(
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      if (activeEl && activeEl.tagName === 'BUTTON' && root.contains(activeEl)) {
-        activeEl.blur();
-      }
       callbacks.onTogglePlay?.();
       return;
     }
@@ -1353,6 +1649,9 @@ export function createListeningIntensiveView(
 
   return {
     element: root,
+    syncDocument() {
+      syncKeyDocListener();
+    },
     update(nextProps) {
       syncKeyDocListener();
       if (nextProps.playing && preReadRemainingSec > 0) {
@@ -1362,6 +1661,8 @@ export function createListeningIntensiveView(
         stopPreReadCountdown(false);
         revealedClozeKeys.clear();
         blindPeekedIds.clear();
+        openSoundDrawerSentId = null;
+        openPhoneticSentIds.clear();
         clearListeningReset();
         confirmingRemoveAudio = false;
       } else if (nextProps.audioDownloadStatus !== 'saved') {
@@ -1369,13 +1670,24 @@ export function createListeningIntensiveView(
       }
       props = nextProps;
       const nextSig = structureSignature(props);
-      if (nextSig === lastStructureSig && (playerBarEl?.isConnected || props.companionRole === 'transcript-only')) {
+      const canPatchTranscript =
+        props.fullExamMode ||
+        props.companionRole === 'questions-only' ||
+        syncTranscriptInPlace !== null;
+      if (
+        nextSig === lastStructureSig &&
+        canPatchTranscript &&
+        (playerBarEl?.isConnected ||
+          props.companionRole === 'transcript-only' ||
+          Boolean(root.querySelector('.ciyu-question-list')))
+      ) {
         patchPlaybackInPlace();
         return;
       }
       render();
     },
     destroy() {
+      scrollRestoreGen++;
       cancelActiveScrub();
       clearListeningReset();
       scrollCompactCleanup?.();
@@ -1386,6 +1698,7 @@ export function createListeningIntensiveView(
       secTabsLens = null;
       transcriptModeLens?.destroy?.();
       transcriptModeLens = null;
+      syncTranscriptInPlace = null;
       scoreCalcCleanup?.();
       scoreCalcCleanup = null;
       ringsModalCleanup?.();

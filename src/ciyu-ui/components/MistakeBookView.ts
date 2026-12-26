@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, scheduleFrame, scrollBehaviorFor } from '../dom';
 import { createIcon } from '../icons';
 import {
   consumeEscapeEvent,
@@ -603,6 +603,8 @@ export function createMistakeBookView(
       const rowMoreBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
       rowMoreBtn.type = 'button';
       rowMoreBtn.title = '状态 · 错因标签 · 备注 · 移除';
+      rowMoreBtn.setAttribute('aria-label', `第 ${item.questionNumber} 题更多操作`);
+      rowMoreBtn.setAttribute('aria-haspopup', 'menu');
       rowMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
       rowMoreBtn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -782,11 +784,11 @@ export function createMistakeBookView(
       props.highlightedMistakeBlockId !== lastScrolledMistakeBlock
     ) {
       lastScrolledMistakeBlock = props.highlightedMistakeBlockId;
-      window.requestAnimationFrame(() => {
+      scheduleFrame(root, () => {
         const target = root.querySelector<HTMLElement>(
           `[data-mistake-block-id="${props.highlightedMistakeBlockId}"]`
         );
-        target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        target?.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'center' });
       });
     } else if (!props.highlightedMistakeBlockId) {
       lastScrolledMistakeBlock = null;

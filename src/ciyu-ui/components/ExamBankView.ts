@@ -918,6 +918,7 @@ export function createExamBankView(
           const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
           listenBtn.type = 'button';
           listenBtn.title = '听力自查与双语原文';
+          listenBtn.setAttribute('aria-label', `精听 ${paper.title}`);
           listenBtn.appendChild(createIcon('headphones', 'sm'));
           listenBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -927,6 +928,8 @@ export function createExamBankView(
           const rowMoreBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
           rowMoreBtn.type = 'button';
           rowMoreBtn.title = '更多操作';
+          rowMoreBtn.setAttribute('aria-label', `${paper.title} 更多操作`);
+          rowMoreBtn.setAttribute('aria-haspopup', 'menu');
           rowMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
           rowMoreBtn.addEventListener('click', (e) => {
             e.stopPropagation();
@@ -992,6 +995,7 @@ export function createExamBankView(
           listenQuick.type = 'button';
           listenQuick.disabled = isDownloading;
           listenQuick.title = '直接在线启动本套听力自查';
+          listenQuick.setAttribute('aria-label', `在线精听 ${paper.title}`);
           listenQuick.appendChild(createIcon('headphones', 'sm'));
           listenQuick.addEventListener('click', (e) => {
             e.stopPropagation();

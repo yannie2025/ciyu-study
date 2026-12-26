@@ -1071,10 +1071,6 @@
   padding: 14px 16px;
 }
 
-.ciyu-ui .ciyu-search-capsule {
-  border-color: var(--ciyu-border-outer);
-}
-
 .ciyu-ui .ciyu-apple-row {
   padding: 11px 15px;
 }
@@ -1179,7 +1175,7 @@
   pointer-events: auto;
   cursor: grab;
   user-select: none;
-  background-color: rgba(255, 255, 255, 0.76);
+  background-color: var(--ciyu-reading-bg-solid);
   background-image: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.54) 0%,
@@ -1192,8 +1188,6 @@
     inset 0 -0.5px 0.5px rgba(15, 23, 42, 0.05),
     0 12px 32px rgba(15, 23, 42, 0.13),
     0 2px 8px rgba(15, 23, 42, 0.06);
-  backdrop-filter: blur(26px) saturate(195%) brightness(1.03);
-  -webkit-backdrop-filter: blur(26px) saturate(195%) brightness(1.03);
   color: var(--ciyu-text-primary);
   opacity: 0;
   transform: translate3d(var(--ciyu-toast-swipe-x, 0px), 18px, 0) scale(0.95);
@@ -1205,7 +1199,7 @@
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sonner-toast {
-  background-color: rgba(34, 38, 46, 0.76);
+  background-color: var(--ciyu-reading-bg-solid);
   background-image: linear-gradient(
     180deg,
     rgba(255, 255, 255, 0.14) 0%,
@@ -1917,64 +1911,14 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  padding: 1px 6px;
-  border-radius: var(--ciyu-radius-xs);
+  padding: 0;
+  border-radius: 0;
   font-size: var(--ciyu-text-xs);
-  font-weight: 620;
+  font-weight: 560;
   line-height: 1.5;
   letter-spacing: 0.01em;
-  background: color-mix(in srgb, var(--ciyu-text-tertiary) 12%, transparent);
+  background: transparent;
   color: var(--ciyu-text-secondary);
-}
-
-.ciyu-ui .ciyu-sense-pos[data-pos="noun"] {
-  background: rgba(37, 99, 235, 0.11);
-  color: #1d4ed8;
-}
-
-.ciyu-ui .ciyu-sense-pos[data-pos="verb"] {
-  background: rgba(22, 163, 74, 0.12);
-  color: #15803d;
-}
-
-.ciyu-ui .ciyu-sense-pos[data-pos="adj"] {
-  background: rgba(217, 119, 6, 0.12);
-  color: var(--ciyu-warning);
-}
-
-.ciyu-ui .ciyu-sense-pos[data-pos="adv"] {
-  background: rgba(147, 51, 234, 0.11);
-  color: #7e22ce;
-}
-
-.ciyu-ui .ciyu-sense-pos[data-pos="func"] {
-  background: rgba(13, 148, 136, 0.11);
-  color: #0f766e;
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sense-pos[data-pos="noun"] {
-  background: rgba(96, 165, 250, 0.16);
-  color: #93c5fd;
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sense-pos[data-pos="verb"] {
-  background: rgba(74, 222, 128, 0.15);
-  color: #86efac;
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sense-pos[data-pos="adj"] {
-  background: rgba(251, 191, 36, 0.16);
-  color: #fcd34d;
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sense-pos[data-pos="adv"] {
-  background: rgba(192, 132, 252, 0.16);
-  color: #d8b4fe;
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-sense-pos[data-pos="func"] {
-  background: rgba(45, 212, 191, 0.16);
-  color: #5eead4;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1985,14 +1929,29 @@
 
 /* ==================== 苹果级微细节精修（6 项零开销 CSS 抛光） ==================== */
 
-/* 1. 动态数字等宽防抖动（tabular-nums） */
+/* 1. 动态数字等宽防抖动（tabular-nums，覆盖复习/计时/精听/算分/统计全场景，R15 / B6） */
 .ciyu-ui .ciyu-progress-label,
 .ciyu-ui .ciyu-stat-num,
 .ciyu-ui .ciyu-count-pill,
 .ciyu-ui .ciyu-badge,
 .ciyu-ui .ciyu-seg-badge,
 .ciyu-ui .ciyu-time-row,
-.ciyu-ui .ciyu-time-jump-btn {
+.ciyu-ui .ciyu-time-jump-btn,
+.ciyu-ui .ciyu-review-pill,
+.ciyu-ui .ciyu-sprint-pill,
+.ciyu-ui .ciyu-wide-timer,
+.ciyu-ui .ciyu-exam-timer,
+.ciyu-ui .ciyu-countdown-chip,
+.ciyu-ui .ciyu-paper-score-val,
+.ciyu-ui .ciyu-rm-score-val,
+.ciyu-ui .ciyu-rm-pct,
+.ciyu-ui .ciyu-rm-sl-val,
+.ciyu-ui .ciyu-score-ring-val,
+.ciyu-ui .ciyu-vocab-stat,
+.ciyu-ui .ciyu-archive-count,
+.ciyu-ui .ciyu-audio-time,
+.ciyu-ui .ciyu-apple-audio-time,
+.ciyu-ui .ciyu-hub-stat-num {
   font-variant-numeric: tabular-nums;
 }
 
@@ -2324,9 +2283,7 @@
   width: min(304px, calc(100vw - 24px));
   padding: 11px 13px;
   border-radius: var(--ciyu-radius-md);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
-  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
+  background: var(--ciyu-reading-bg-solid);
   border: 0.5px solid rgba(15, 23, 42, 0.09);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
@@ -2364,7 +2321,7 @@
 
 .ciyu-ui .ciyu-pencil-peek-ph {
   font-size: var(--ciyu-text-xs);
-  opacity: 0.68;
+  color: var(--ciyu-text-secondary);
   font-family: var(--ciyu-font-mono);
 }
 
@@ -2397,9 +2354,7 @@
   gap: 5px;
   padding: 5px 6px 5px 7px;
   border-radius: var(--ciyu-radius-pill);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
-  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
+  background: var(--ciyu-reading-bg-solid);
   border: 0.5px solid rgba(15, 23, 42, 0.09);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
@@ -2447,9 +2402,7 @@
   max-width: calc(100vw - 32px);
   padding: 8px 10px 8px 14px;
   border-radius: var(--ciyu-radius-pill);
-  background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
-  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.04);
+  background: var(--ciyu-reading-bg-solid);
   border: 0.5px solid rgba(15, 23, 42, 0.09);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.94),
@@ -2502,7 +2455,8 @@ body.ciyu-reading-lock-active .markdown-reading-view {
 
 /* 5. 极窄侧栏自适应防变形（容器查询） */
 @container ciyu-root (width < 260px) {
-  .ciyu-ui .ciyu-seg-btn > span:not(.ciyu-seg-badge) {
+  .ciyu-ui .ciyu-seg-btn > .ciyu-seg-label,
+  .ciyu-ui .ciyu-seg-refract-item > .ciyu-seg-label {
     display: none;
   }
 

@@ -1,6 +1,6 @@
 import { CIYU_VERSION } from '../changelog';
-import { el, applyCssProps, isDomNode, isHtmlElementNode, syncPortalAccessibility } from '../dom';
-import { applyGlassPreferences } from '../glass';
+import { bindDocumentKeydown, el, applyCssProps, cancelFrame, isDomNode, isHtmlElementNode, scheduleFrame, observePortalAccessibility } from '../dom';
+import { applyGlassPreferences, disposeGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import {
   consumeEscapeEvent,
@@ -29,6 +29,8 @@ import { createReviewView } from './ReviewView';
 import { createSegmentedNav } from './SegmentedNav';
 import { createSettingsView } from './SettingsView';
 import { createVocabularyView } from './VocabularyView';
+
+let nextSidebarId = 0;
 
 /**
  * 词屿 Obsidian 侧栏总容器
@@ -81,8 +83,8 @@ export function createCiyuSidebar(
     sidebarPenDownX = e.clientX;
     sidebarPenDownY = e.clientY;
     sidebarPenScrolling = false;
-    const t = e.target;
-    if (t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement) {
+    const t = e.target as HTMLInputElement | HTMLTextAreaElement | null;
+    if (isHtmlElementNode(t) && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA')) {
       sidebarPenTargetInput = t;
       sidebarPenPrevInputMode = t.getAttribute('inputmode');
       sidebarPenPrevReadOnly = t.readOnly;
@@ -211,9 +213,12 @@ export function createCiyuSidebar(
   let shortcutsOverlay: HTMLDivElement | null = null;
   let shortcutsTriggerEl: HTMLElement | null = null;
   let shortcutsKeyCleanup: (() => void) | null = null;
+  let shortcutsPortalCleanup: (() => void) | null = null;
   const closeShortcutsCheatsheet = () => {
     shortcutsKeyCleanup?.();
     shortcutsKeyCleanup = null;
+    shortcutsPortalCleanup?.();
+    shortcutsPortalCleanup = null;
     shortcutsOverlay?.remove();
     shortcutsOverlay = null;
     if (shortcutsTriggerEl?.isConnected) {
@@ -229,7 +234,7 @@ export function createCiyuSidebar(
     const hostDoc = root.ownerDocument || document;
     shortcutsTriggerEl = isHtmlElementNode(hostDoc.activeElement) ? hostDoc.activeElement : null;
     const overlay = el('div', 'ciyu-ui ciyu-shortcuts-overlay');
-    syncPortalAccessibility(overlay, root);
+    shortcutsPortalCleanup = observePortalAccessibility(overlay, root);
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', '词屿快捷键速查');
@@ -346,7 +351,10 @@ export function createCiyuSidebar(
   // 全站 Apple Spotlight 风格「微命令面板」（⌘K / Ctrl+K 秒跳任意功能）
   let paletteOverlay: HTMLDivElement | null = null;
   let paletteTriggerEl: HTMLElement | null = null;
+  let palettePortalCleanup: (() => void) | null = null;
   const closeCommandPalette = () => {
+    palettePortalCleanup?.();
+    palettePortalCleanup = null;
     paletteOverlay?.remove();
     paletteOverlay = null;
     if (paletteTriggerEl?.isConnected) {
@@ -382,7 +390,7 @@ export function createCiyuSidebar(
         keywords: 'lookup search 查词 翻译 搜索',
         run: () => {
           callbacks.onTabChange?.('lookup');
-          window.requestAnimationFrame(() => {
+          scheduleFrame(root, () => {
             root.querySelector<HTMLInputElement>('.ciyu-lookup-view .ciyu-search-input')?.focus();
           });
         },
@@ -511,7 +519,7 @@ export function createCiyuSidebar(
     ];
 
     const overlay = el('div', 'ciyu-ui ciyu-palette-overlay');
-    syncPortalAccessibility(overlay, root);
+    palettePortalCleanup = observePortalAccessibility(overlay, root);
     overlay.setAttribute('role', 'dialog');
     overlay.setAttribute('aria-modal', 'true');
     overlay.setAttribute('aria-label', '词屿快捷命令面板');
@@ -632,7 +640,7 @@ export function createCiyuSidebar(
     renderList();
     hostDoc.body.appendChild(overlay);
     paletteOverlay = overlay;
-    window.requestAnimationFrame(() => pInput.focus());
+    scheduleFrame(overlay, () => pInput.focus());
   };
 
   moreMenuBtn.addEventListener('click', (e) => {
@@ -784,6 +792,7 @@ export function createCiyuSidebar(
     const collapseSidebarBtn = el('button', 'ciyu-nav-collapse-btn');
     collapseSidebarBtn.type = 'button';
     collapseSidebarBtn.title = '收起侧边栏';
+    collapseSidebarBtn.setAttribute('aria-label', '收起侧边栏');
     collapseSidebarBtn.appendChild(createIcon('panel-right-close', 'md'));
     collapseSidebarBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -917,7 +926,15 @@ export function createCiyuSidebar(
     settings: settingsHandle.element,
   } as const;
 
+  const navPrefix = `ciyu-nav-${++nextSidebarId}`;
   Object.entries(panelMap).forEach(([id, panel]) => {
+    const tab = navHandle.element.querySelector<HTMLElement>(`[role="tab"][data-tab-id="${id}"]`);
+    if (tab) {
+      tab.id = `${navPrefix}-tab-${id}`;
+      panel.id = `${navPrefix}-panel-${id}`;
+      tab.setAttribute('aria-controls', panel.id);
+      panel.setAttribute('aria-labelledby', tab.id);
+    }
     panel.setAttribute('role', 'tabpanel');
     panel.setAttribute('data-tab-panel', id);
     body.appendChild(panel);
@@ -973,7 +990,7 @@ export function createCiyuSidebar(
     if (!resizing || !cachedHostSplit) return;
     const now = performance.now();
     if (!force && now - lastApplyTime < 20) {
-      resizeRaf = window.requestAnimationFrame(() => flushResize(false));
+      resizeRaf = scheduleFrame(root, () => flushResize(false));
       return;
     }
     const dx = resizeStartX - pendingClientX;
@@ -1052,14 +1069,14 @@ export function createCiyuSidebar(
   const scheduleResizeTo = (clientX: number) => {
     pendingClientX = clientX;
     if (resizeRaf === null) {
-      resizeRaf = window.requestAnimationFrame(() => flushResize(false));
+      resizeRaf = scheduleFrame(root, () => flushResize(false));
     }
   };
 
   const finishResize = (pointerId: number | null) => {
     if (!resizing) return;
     if (resizeRaf !== null) {
-      cancelAnimationFrame(resizeRaf);
+      cancelFrame(root, resizeRaf);
       resizeRaf = null;
     }
     flushResize(true);
@@ -1242,10 +1259,18 @@ export function createCiyuSidebar(
       openShortcutsCheatsheet();
     }
   };
-  const sidebarKeyDoc = root.ownerDocument;
-  sidebarKeyDoc?.addEventListener('keydown', onSidebarKeydown, true);
+  const sidebarKeyBinding = bindDocumentKeydown(root, onSidebarKeydown, true);
+  const syncAllKeyDocs = () => {
+    sidebarKeyBinding.sync();
+    lookupHandle.syncDocument?.();
+    reviewHandle.syncDocument?.();
+    listeningHandle?.syncDocument?.();
+  };
+  root.addEventListener('focusin', syncAllKeyDocs, true);
+  root.addEventListener('pointerdown', syncAllKeyDocs, true);
 
   function sync(previous?: CiyuSidebarProps): void {
+    syncAllKeyDocs();
     syncHostSplitClass();
     applyGlassPreferences(root, props.preferences);
 
@@ -1381,7 +1406,7 @@ export function createCiyuSidebar(
         const l = props.lookup;
         const r = l.result;
         const rSig = r
-          ? `${r.id}|${r.term}|${r.isStreaming ? 1 : 0}|${r.savedToday ? 1 : 0}|${r.inVocabulary ? 1 : 0}|${r.savedArchiveSig ?? ''}|${r.lookupProvider ?? ''}|${r.isPlayingAudioClip ? 1 : 0}|${r.senses.map((s) => `${s.meaningZh.length}:${s.meaningZh.slice(-10)}`).join(',')}|${r.morphemeAssist?.status ?? ''}:${(r.morphemeAssist?.items ?? []).filter((x) => x.selected).length}:${r.morphemeAssist?.etymology?.source ?? ''}:${r.morphemeAssist?.etymology?.morphemes?.length ?? 0}:${(r.morphemeAssist?.etymology?.morphemes ?? []).reduce((a, m) => a + (m.cognates?.filter((c) => c.inVocabulary).length ?? 0), 0)}|${(r.nounCountability?.scenarios ?? []).filter((x) => x.selected).length}|${r.wordMindMap ? `${r.wordMindMap.word}:${r.wordMindMap.status}:${r.wordMindMap.nodes.length}:${r.wordMindMap.aiEnhanced ? 1 : 0}` : ''}|${r.sentenceBreakdown ? `${r.sentenceBreakdown.status}:${r.sentenceBreakdown.clauses.length}` : ''}`
+          ? `${r.id}|${r.term}|${r.isStreaming ? 1 : 0}|${r.savedToday ? 1 : 0}|${r.inVocabulary ? 1 : 0}|${r.savedArchiveSig ?? ''}|${r.lookupProvider ?? ''}|${r.isPlayingAudioClip ? 1 : 0}|${r.senses.map((s) => `${s.meaningZh.length}:${s.meaningZh.slice(-10)}`).join(',')}|${r.morphemeAssist?.status ?? ''}:${(r.morphemeAssist?.items ?? []).filter((x) => x.selected).map((x) => x.id).join(',')}:${r.morphemeAssist?.etymology?.source ?? ''}:${r.morphemeAssist?.etymology?.morphemes?.length ?? 0}:${(r.morphemeAssist?.etymology?.morphemes ?? []).reduce((a, m) => a + (m.cognates?.filter((c) => c.inVocabulary).length ?? 0), 0)}|${(r.nounCountability?.scenarios ?? []).filter((x) => x.selected).map((x) => x.id).join(',')}|${r.wordMindMap ? `${r.wordMindMap.word}:${r.wordMindMap.status}:${r.wordMindMap.nodes.length}:${r.wordMindMap.aiEnhanced ? 1 : 0}:${(r.wordMindMap.trail ?? []).join('>')}:${r.wordMindMap.nodes.filter((n) => n.selected).map((n) => n.id).join(',')}:${r.wordMindMap.nodes.filter((n) => n.inVocabulary).map((n) => n.id).join(',')}:${r.wordMindMap.nodes.filter((n) => n.inDerivatives).map((n) => n.id).join(',')}` : ''}|${r.sentenceBreakdown ? `${r.sentenceBreakdown.status}:${r.sentenceBreakdown.clauses.length}` : ''}`
           : '';
         const sList = l.suggestions ?? [];
         const sSig = `${l.suggestionsKind ?? ''}:${sList.length}:${sList[0]?.word ?? ''}:${sList[sList.length - 1]?.word ?? ''}:${l.suggestionsPinyinZh ?? ''}:${l.suggestionsTotalCount ?? 0}`;
@@ -1411,20 +1436,6 @@ export function createCiyuSidebar(
           revSig,
           hubSig,
         ].join('§');
-      }
-      if (key === 'vocabulary') {
-        const v = props.vocabulary;
-        const items = v.items;
-        const typo = v.typography ? `${v.typography.preset}:${v.typography.termSize}:${v.typography.bodySize}:${v.typography.lineHeight}` : '';
-        let itemsHash = 2166136261;
-        for (const it of items) {
-          const s = `${it.id}|${it.word}|${it.phonetic ?? ''}|${it.partOfSpeech ?? ''}|${it.meaningZh}|${it.sourceSentence ?? ''}|${it.dueToday ? 1 : 0}|${it.isSpeaking ? 1 : 0}|${it.isPlayingAudioClip ? 1 : 0}`;
-          for (let i = 0; i < s.length; i++) {
-            itemsHash ^= s.charCodeAt(i);
-            itemsHash = Math.imul(itemsHash, 16777619);
-          }
-        }
-        return `${items.length}|${v.searchQuery}|${v.dueTodayCount}|${typo}|${(itemsHash >>> 0).toString(36)}`;
       }
       if (key === 'review') {
         const rv = props.review;
@@ -1519,6 +1530,7 @@ export function createCiyuSidebar(
         pref?.edgeRefraction ? 1 : 0,
         pref?.glassOpacity ?? '',
         pref?.colorTheme ?? '',
+        pref?.englishSerif !== false ? 1 : 0,
         pref?.customTheme
           ? `${pref.customTheme.accent}:${pref.customTheme.canvasBg}:${pref.customTheme.surfaceBg}:${pref.customTheme.textPrimary}`
           : '',
@@ -1731,7 +1743,7 @@ export function createCiyuSidebar(
 
     if (!previous) {
       // 懒指纹：首屏仅记录当前可见页签轻量指纹，0 JSON.stringify 开销
-      if (visiblePanelId === 'lookup' || visiblePanelId === 'vocabulary' || visiblePanelId === 'review' || visiblePanelId === 'archive' || visiblePanelId === 'settings') {
+      if (visiblePanelId === 'lookup' || visiblePanelId === 'review' || visiblePanelId === 'archive' || visiblePanelId === 'settings') {
         lastPanelSigs[visiblePanelId] = fastPanelSig(visiblePanelId);
       }
       return;
@@ -1747,9 +1759,9 @@ export function createCiyuSidebar(
     }
 
     if (visiblePanelId === 'vocabulary') {
-      if (dirtyPanels.delete('vocabulary') || panelChanged('vocabulary')) {
-        vocabHandle.update(props.vocabulary);
-      }
+      // VocabularyView owns row equality. A second, partial hash can miss edits.
+      dirtyPanels.delete('vocabulary');
+      vocabHandle.update(props.vocabulary);
     } else if (previous.vocabulary !== props.vocabulary) {
       dirtyPanels.add('vocabulary');
     }
@@ -1798,9 +1810,9 @@ export function createCiyuSidebar(
           : (tabScrollTops[activeScrollKey] ?? 0);
       restoringScrollUntil = Date.now() + 180;
       body.scrollTop = savedScroll;
-      window.requestAnimationFrame(() => {
+      scheduleFrame(body, () => {
         body.scrollTop = savedScroll;
-        window.requestAnimationFrame(() => {
+        scheduleFrame(body, () => {
           body.scrollTop = savedScroll;
         });
       });
@@ -1808,24 +1820,32 @@ export function createCiyuSidebar(
   }
 
   sync();
-  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
-    window.requestAnimationFrame(syncHostSplitClass);
-  }
+  scheduleFrame(root, () => {
+    syncAllKeyDocs();
+    syncHostSplitClass();
+  });
 
   return {
     element: root,
+    syncDocument() {
+      syncAllKeyDocs();
+      applyGlassPreferences(root, props.preferences);
+    },
     update(nextProps) {
       const previous = props;
       props = { ...nextProps };
       sync(previous);
     },
     destroy() {
-      sidebarKeyDoc?.removeEventListener('keydown', onSidebarKeydown, true);
+      root.removeEventListener('focusin', syncAllKeyDocs, true);
+      root.removeEventListener('pointerdown', syncAllKeyDocs, true);
+      sidebarKeyBinding.destroy();
       closeCommandPalette();
       closeShortcutsCheatsheet();
       closeActiveAppleMenu();
       detachResizerShield();
       detachProMotion();
+      disposeGlassPreferences(root);
       examSubNavLens?.destroy?.();
       examSubNavLens = null;
       navHandle.destroy();

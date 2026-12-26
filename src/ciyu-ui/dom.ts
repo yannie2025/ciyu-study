@@ -7,15 +7,21 @@ export function el<K extends keyof HTMLElementTagNameMap>(
   className?: string,
   text?: string
 ): HTMLElementTagNameMap[K] {
+  const resolvedClass =
+    className &&
+    /(?:^|\s)ciyu-ui(?:\s|$)/.test(className) &&
+    !/(?:^|\s)cyu(?:\s|$)/.test(className)
+      ? `${className} cyu`
+      : className;
   const maybeCreateEl =
     typeof window !== 'undefined'
       ? (window as Window & { createEl?: (t: K, o?: { cls?: string; text?: string }) => HTMLElementTagNameMap[K] }).createEl
       : undefined;
   if (typeof maybeCreateEl === 'function') {
-    return maybeCreateEl(tag, { cls: className, text });
+    return maybeCreateEl(tag, { cls: resolvedClass, text });
   }
   const node = document.createElementNS('http://www.w3.org/1999/xhtml', tag) as HTMLElementTagNameMap[K];
-  if (className) node.className = className;
+  if (resolvedClass) node.className = resolvedClass;
   if (text !== undefined) node.textContent = text;
   return node;
 }
@@ -140,40 +146,235 @@ export function formatPhonetic(raw?: string | null): string {
   if (/^\[.*\]$/u.test(text) || /\/[^/]+\//u.test(text) || /\[[^\]]+\]/u.test(text)) {
     return text;
   }
-  return `/${text}/`;
+  const inner = text.replace(/^\/+|\/+$/gu, '').trim();
+  return inner ? `/${inner}/` : '';
+}
+
+const PORTAL_SYNC_CSS_VARS = [
+  '--ciyu-accent',
+  '--ciyu-accent-hover',
+  '--ciyu-accent-active',
+  '--ciyu-accent-soft',
+  '--ciyu-accent-soft-strong',
+  '--ciyu-accent-border',
+  '--ciyu-accent-text',
+  '--ciyu-on-accent',
+  '--ciyu-cta-bg',
+  '--ciyu-cta-bg-hover',
+  '--ciyu-canvas-bg',
+  '--ciyu-reading-bg',
+  '--ciyu-reading-bg-solid',
+  '--ciyu-reading-subtle',
+  '--ciyu-input-bg',
+  '--ciyu-glass-bg',
+  '--ciyu-glass-bg-elevated',
+  '--ciyu-glass-bg-popover',
+  '--ciyu-glass-thumb-bg',
+  '--ciyu-glass-pill-bg',
+  '--ciyu-glass-pill-hover',
+  '--ciyu-glass-blur',
+  '--ciyu-glass-blur-heavy',
+  '--ciyu-sticky-bg',
+  '--ciyu-text-primary',
+  '--ciyu-text-secondary',
+  '--ciyu-text-tertiary',
+  '--ciyu-text-meta',
+  '--ciyu-border-subtle',
+  '--ciyu-border-outer',
+  '--ciyu-border-glass',
+  '--ciyu-focus-ring',
+] as const;
+
+function resolvePortalHost(
+  overlay: HTMLElement,
+  sourceRoot?: HTMLElement | null
+): HTMLElement | null {
+  if (sourceRoot) return sourceRoot;
+  const doc = overlay.ownerDocument || (typeof document !== 'undefined' ? document : null);
+  if (typeof doc?.querySelector === 'function') {
+    const inSameDoc = doc.querySelector<HTMLElement>(
+      '.ciyu-ui.ciyu-sidebar, .ciyu-ui.ciyu-wide-study-shell, .ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]'
+    );
+    if (inSameDoc && inSameDoc !== overlay) return inSameDoc;
+  }
+  return null;
 }
 
 /**
- * 将宿主 .ciyu-ui 的无障碍状态（降低透明度 / 减弱动态 / 主题）同步到挂载在 document.body 的浮层节点
+ * 将宿主 .ciyu-ui 的无障碍状态（降低透明度 / 减弱动态 / 主题 / 自定义主题变量）双向同步到挂载在 document.body 的浮层节点
  */
 export function syncPortalAccessibility(
   overlay: HTMLElement,
   sourceRoot?: HTMLElement | null
 ): void {
-  const doc = overlay.ownerDocument || (typeof document !== 'undefined' ? document : null);
-  const host =
-    sourceRoot ||
-    (typeof doc?.querySelector === 'function'
-      ? doc.querySelector<HTMLElement>('.ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
-      : null);
+  if (overlay.classList?.contains('ciyu-ui')) {
+    overlay.classList.add('cyu');
+  }
+  const host = resolvePortalHost(overlay, sourceRoot);
   if (!host) return;
-  if (
+
+  const reducedTransparency = Boolean(
     host.dataset?.reducedTransparency === 'true' ||
-    host.classList?.contains('ciyu-reduced-transparency')
-  ) {
-    overlay.dataset.reducedTransparency = 'true';
-    overlay.classList.add('ciyu-reduced-transparency');
-  }
-  if (
+      host.classList?.contains('ciyu-reduced-transparency')
+  );
+  overlay.classList?.toggle?.('ciyu-reduced-transparency', reducedTransparency);
+  overlay.dataset.reducedTransparency = reducedTransparency ? 'true' : 'false';
+
+  const reducedMotion = Boolean(
     host.dataset?.reducedMotion === 'true' ||
-    host.classList?.contains('ciyu-reduced-motion')
+      host.classList?.contains('ciyu-reduced-motion')
+  );
+  overlay.classList?.toggle?.('ciyu-reduced-motion', reducedMotion);
+  overlay.dataset.reducedMotion = reducedMotion ? 'true' : 'false';
+
+  for (const attr of ['data-theme', 'data-color-theme', 'data-ui-style', 'data-liquid-glass', 'data-ciyu-serif'] as const) {
+    const val = host.getAttribute?.(attr);
+    if (val) overlay.setAttribute?.(attr, val);
+    else overlay.removeAttribute?.(attr);
+  }
+
+  if (host.style && overlay.style) {
+    for (const cssVar of PORTAL_SYNC_CSS_VARS) {
+      const val = host.style.getPropertyValue(cssVar);
+      if (val) overlay.style.setProperty(cssVar, val);
+      else overlay.style.removeProperty(cssVar);
+    }
+  }
+}
+
+/**
+ * 在 Portal 浮层打开期间持续监听宿主 .ciyu-ui 的外观/主题/无障碍变更并实时双向同步，关闭浮层时调用返回函数对称释放（R11）
+ */
+export function observePortalAccessibility(
+  overlay: HTMLElement,
+  sourceRoot?: HTMLElement | null
+): () => void {
+  const host = resolvePortalHost(overlay, sourceRoot);
+  syncPortalAccessibility(overlay, host);
+  if (!host) return () => {};
+  const win = host.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  const MO = (win as (Window & { MutationObserver?: typeof MutationObserver }) | null)?.MutationObserver
+    ?? (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+  if (typeof MO !== 'function') return () => {};
+
+  let stopped = false;
+  const obs = new MO(() => {
+    if (stopped) return;
+    syncPortalAccessibility(overlay, host);
+  });
+  try {
+    obs.observe(host, {
+      attributes: true,
+      attributeFilter: [
+        'class',
+        'style',
+        'data-theme',
+        'data-color-theme',
+        'data-liquid-glass',
+        'data-reduced-transparency',
+        'data-reduced-motion',
+        'data-ui-style',
+        'data-ciyu-serif',
+      ],
+    });
+  } catch {
+    return () => {};
+  }
+  return () => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      obs.disconnect();
+    } catch {
+      // 忽略已断开的观察器
+    }
+  };
+}
+
+/**
+ * 返回尊重「减弱动态效果」（插件开关或系统 prefers-reduced-motion）的滚动行为
+ */
+export function scrollBehaviorFor(node?: Element | null): ScrollBehavior {
+  const uiRoot =
+    typeof node?.closest === 'function' ? (node.closest('.ciyu-ui') as HTMLElement | null) : null;
+  if (
+    uiRoot?.dataset?.reducedMotion === 'true' ||
+    uiRoot?.classList?.contains('ciyu-reduced-motion')
   ) {
-    overlay.dataset.reducedMotion = 'true';
-    overlay.classList.add('ciyu-reduced-motion');
+    return 'auto';
   }
-  if (host.dataset?.theme) {
-    overlay.dataset.theme = host.dataset.theme;
+  const win = node?.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  try {
+    if (win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches) {
+      return 'auto';
+    }
+  } catch {
+    // 忽略测试环境无 matchMedia
   }
+  return 'smooth';
+}
+
+/**
+ * 跨独立窗口（Obsidian Popout）安全的 requestAnimationFrame / cancelAnimationFrame
+ */
+export function scheduleFrame(node: Node | null | undefined, cb: FrameRequestCallback): number {
+  const win = node?.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  if (win && typeof win.requestAnimationFrame === 'function') {
+    return win.requestAnimationFrame(cb);
+  }
+  if (typeof requestAnimationFrame === 'function') return requestAnimationFrame(cb);
+  cb(Date.now());
+  return 0;
+}
+
+export function cancelFrame(node: Node | null | undefined, id: number): void {
+  if (!id) return;
+  const win = node?.ownerDocument?.defaultView || (typeof window !== 'undefined' ? window : null);
+  if (win && typeof win.cancelAnimationFrame === 'function') {
+    win.cancelAnimationFrame(id);
+    return;
+  }
+  if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+}
+
+/**
+ * 跨独立窗口（Obsidian Popout）安全的文档级 keydown 绑定器：
+ * 组件在挂载前构造或后续在主窗/Popout 间迁移时，调用 sync() 会先从旧 Document 对称解绑再绑定到当前 ownerDocument，
+ * 杜绝旧窗口残留重复响应或目标窗口无响应（P1-31）。
+ */
+export function bindDocumentKeydown(
+  node: Node,
+  handler: (e: KeyboardEvent) => void,
+  capture = true
+): { sync: () => void; destroy: () => void } {
+  let boundDoc: Document | null = null;
+  let destroyed = false;
+
+  const sync = (): void => {
+    if (destroyed) return;
+    const nextDoc = node.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    if (nextDoc === boundDoc) return;
+    if (boundDoc) {
+      boundDoc.removeEventListener('keydown', handler, capture);
+    }
+    boundDoc = nextDoc;
+    if (boundDoc) {
+      boundDoc.addEventListener('keydown', handler, capture);
+    }
+  };
+
+  sync();
+
+  return {
+    sync,
+    destroy(): void {
+      destroyed = true;
+      if (boundDoc) {
+        boundDoc.removeEventListener('keydown', handler, capture);
+        boundDoc = null;
+      }
+    },
+  };
 }
 
 /**
@@ -232,4 +433,10 @@ export function appendClozeSentence(
     const fallback = el('span', revealed ? 'ciyu-cloze-revealed' : 'ciyu-cloze-blank', revealed ? targetWord : '______');
     container.appendChild(fallback);
   }
+}
+
+/** Compact only a complete CET paper title. Never transform the underlying note path. */
+export function studySourceLabel(title: string): string {
+  const match = /^(\d{4})\s*年\s*(1[0-2]|0?[1-9])\s*月\s*([四六])级真题\s*·\s*第\s*(\d+)\s*套$/u.exec(title);
+  return match ? `${match[1]}.${match[2].padStart(2, '0')} · ${match[3]}级 · 第 ${match[4]} 套` : title;
 }

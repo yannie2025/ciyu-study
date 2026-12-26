@@ -1,0 +1,50 @@
+{
+  "lookup-light": {
+    "headword": ["31px", "700", "39.06px", "-0.992px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "phonetic": ["13px", "400", "17.55px", "normal", "rgb(99, 99, 102)", "rgba(0, 0, 0, 0)", "1px 2px", "6px"],
+    "hero-encounter-quote": ["17px", "400", "27.2px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "head-archive-btn": ["13px", "600", "13px", "normal", "rgb(255, 255, 255)", "rgb(10, 98, 204)", "0px 17px", "999px"]
+  },
+  "vocabulary-light": {
+    "vocab-word": ["21px", "600", "27.3px", "-0.21px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "vocab-meaning": ["14px", "450", "21px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "vocab-meta": ["12px", "400", "19.44px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "2px 0px 0px", "0px"],
+    "vocab-item": ["14px", "400", "22.68px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "10px 16px", "0px"]
+  },
+  "review-light": {
+    "cloze-sentence": ["23px", "400", "36.8px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "review-reveal-btn": ["14px", "500", "14px", "normal", "rgb(255, 255, 255)", "rgba(0, 0, 0, 0)", "0px 12px", "999px"],
+    "flashcard": ["14px", "400", "22.68px", "-0.07px", "rgb(28, 28, 30)", "rgb(255, 255, 255)", "18px 23px 24px", "20px"],
+    "review-mode-seg": ["14px", "400", "22.68px", "-0.07px", "rgb(28, 28, 30)", "rgba(118, 118, 128, 0.06)", "3px", "999px"]
+  },
+  "listening-light": {
+    "segment-en": ["17px", "400", "28.56px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "question-stem": ["16px", "650", "22.72px", "-0.07px", "rgb(28, 28, 30)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "audio-bar": ["14px", "400", "22.68px", "-0.07px", "rgb(28, 28, 30)", "color(srgb 1 1 1 / 0.9)", "10px 16px", "18px"],
+    "play-btn": ["14px", "400", "normal", "normal", "rgb(255, 255, 255)", "rgb(10, 98, 204)", "0px", "999px"]
+  },
+  "lookup-dark": {
+    "headword": ["31px", "700", "39.06px", "-0.992px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "phonetic": ["13px", "400", "17.55px", "normal", "rgb(174, 174, 178)", "rgba(0, 0, 0, 0)", "1px 2px", "6px"],
+    "hero-encounter-quote": ["17px", "400", "27.2px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "head-archive-btn": ["13px", "600", "13px", "normal", "rgb(255, 255, 255)", "rgb(30, 109, 232)", "0px 17px", "999px"]
+  },
+  "vocabulary-dark": {
+    "vocab-word": ["21px", "600", "27.3px", "-0.21px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "vocab-meaning": ["14px", "450", "21px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "vocab-meta": ["12px", "400", "19.44px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "2px 0px 0px", "0px"],
+    "vocab-item": ["14px", "400", "22.68px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "10px 16px", "0px"]
+  },
+  "review-dark": {
+    "cloze-sentence": ["23px", "400", "36.8px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "review-reveal-btn": ["14px", "500", "14px", "normal", "rgb(255, 255, 255)", "rgba(0, 0, 0, 0)", "0px 12px", "999px"],
+    "flashcard": ["14px", "400", "22.68px", "-0.07px", "rgb(245, 245, 247)", "color(srgb 0.113255 0.119843 0.134275)", "18px 23px 24px", "20px"],
+    "review-mode-seg": ["14px", "400", "22.68px", "-0.07px", "rgb(245, 245, 247)", "rgb(35, 38, 44)", "3px", "999px"]
+  },
+  "listening-dark": {
+    "segment-en": ["17px", "400", "28.56px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "question-stem": ["16px", "650", "22.72px", "-0.07px", "rgb(245, 245, 247)", "rgba(0, 0, 0, 0)", "0px", "0px"],
+    "audio-bar": ["14px", "400", "22.68px", "-0.07px", "rgb(245, 245, 247)", "color(srgb 0.172549 0.172549 0.180392 / 0.9)", "10px 16px", "18px"],
+    "play-btn": ["14px", "400", "normal", "normal", "rgb(255, 255, 255)", "rgb(30, 109, 232)", "0px", "999px"]
+  }
+}

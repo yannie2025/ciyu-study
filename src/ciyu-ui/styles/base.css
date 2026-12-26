@@ -126,6 +126,14 @@
   box-shadow: none;
 }
 
+/* Windows 高对比度 / forced-colors 模式下 box-shadow 会被系统移除，显式恢复原生 CanvasText 键盘焦点描边（R17 / CSS-12） */
+@media (forced-colors: active) {
+  .ciyu-ui :is(button, [role="button"], [role="tab"], [role="menuitem"], [role="option"], [role="checkbox"], a, input, select, textarea, [tabindex="0"]):focus-visible {
+    outline: 2px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
 /* 玻璃胶囊内的分段按钮用克制内描边替代外溢光环 */
 .ciyu-ui.ciyu-ui .ciyu-seg-btn:focus-visible,
 .ciyu-ui.ciyu-ui .ciyu-apple-seg-btn:focus-visible {
@@ -269,7 +277,12 @@
 }
 
 .ciyu-ui.ciyu-reduced-transparency .ciyu-surface,
-.ciyu-ui[data-reduced-transparency="true"] .ciyu-surface {
+.ciyu-ui[data-reduced-transparency="true"] .ciyu-surface,
+.ciyu-ui.ciyu-reduced-transparency .ciyu-search-capsule,
+.ciyu-ui[data-reduced-transparency="true"] .ciyu-search-capsule,
+.ciyu-ui.ciyu-reduced-transparency.ciyu-popover-shell .ciyu-surface,
+.ciyu-ui[data-reduced-transparency="true"].ciyu-popover-shell .ciyu-surface {
+  background: var(--ciyu-reading-bg-solid);
   background-color: var(--ciyu-reading-bg-solid);
 }
 
@@ -675,12 +688,18 @@
 .ciyu-ui.ciyu-ui .ciyu-seg-btn:hover,
 .ciyu-ui.ciyu-ui .ciyu-seg-btn:active,
 .ciyu-ui.ciyu-ui .ciyu-seg-btn:focus,
-.ciyu-ui.ciyu-ui .ciyu-seg-btn:focus-visible,
 .ciyu-ui.ciyu-ui .ciyu-seg-btn[aria-selected="true"] {
   background: transparent;
   background-color: transparent;
   box-shadow: none;
   border-color: transparent;
+}
+
+.ciyu-ui.ciyu-ui .ciyu-seg-btn:focus-visible {
+  background: transparent;
+  border-color: transparent;
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--ciyu-accent);
 }
 
 .ciyu-ui .ciyu-seg-btn {
@@ -750,7 +769,6 @@
 .ciyu-ui .ciyu-search-capsule {
   display: flex;
   align-items: center;
-  background-color: var(--ciyu-input-bg);
 }
 
 .ciyu-ui .ciyu-search-icon {
@@ -863,17 +881,17 @@
 .ciyu-ui .ciyu-btn--primary {
   background: linear-gradient(
     180deg,
-    color-mix(in srgb, var(--ciyu-accent) 88%, #ffffff 12%),
-    color-mix(in srgb, var(--ciyu-accent-hover) 92%, transparent)
+    var(--ciyu-cta-bg, var(--ciyu-accent)),
+    var(--ciyu-cta-bg-hover, var(--ciyu-accent-hover))
   );
   color: var(--ciyu-on-accent);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.42),
-    0 2px 10px rgba(46, 82, 116, 0.2);
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.28),
+    0 2px 10px rgba(10, 98, 204, 0.22);
 }
 
 .ciyu-ui .ciyu-btn--primary:hover:not(:disabled) {
-  filter: brightness(1.05);
+  background: var(--ciyu-cta-bg-hover);
 }
 
 .ciyu-ui .ciyu-btn--glass {

@@ -15,10 +15,20 @@ import './styles/exam-apple-v2.css';
 
 export * from './types';
 export { CIYU_VERSION, CIYU_CHANGELOG, CIYU_CHANGELOG_FOREWORD, parseChangelogMarkdown } from './changelog';
-export { CIYU_COLOR_THEMES, DEFAULT_CUSTOM_THEME, applyColorTheme, resolveThemeColors } from './themes';
+export {
+  CIYU_COLOR_THEMES,
+  DEFAULT_CUSTOM_THEME,
+  applyColorTheme,
+  resolveThemeColors,
+  compositeOverHex,
+  contrastRatio,
+  pickAccessibleForeground,
+  auditCustomThemeContrast,
+  type CustomThemeContrastAudit,
+} from './themes';
 export { createIcon, createBrandLogo, CIYU_BRAND_ICON_INNER, type IconName } from './icons';
-export { ensureLiquidGlassFilter, applyGlassPreferences } from './glass';
-export { formatPhonetic } from './dom';
+export { ensureLiquidGlassFilter, applyGlassPreferences, disposeGlassPreferences } from './glass';
+export { formatPhonetic, scrollBehaviorFor, scheduleFrame, cancelFrame, syncPortalAccessibility, observePortalAccessibility } from './dom';
 export { applyProMotionToRoot, attachAdaptiveProMotion, getProMotionState, probeDisplayRefreshRate, normalizeDragVelocity, type ProMotionState, type RefreshTier } from './promotion';
 export {
   CIYU_OVERLAY_SELECTOR,

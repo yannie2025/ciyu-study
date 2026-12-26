@@ -1,4 +1,4 @@
-import { el, isHtmlElementNode } from '../../dom';
+import { el, isHtmlElementNode, scheduleFrame, scrollBehaviorFor } from '../../dom';
 import { createIcon } from '../../icons';
 import { toggleAppleMenu, type AppleMenuItem } from '../AppleMenu';
 import { attachLiquidLens } from '../LiquidSegmented';
@@ -231,7 +231,7 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
       locBtn.addEventListener('click', () => {
         setPendingGradeConfirm(null);
         render();
-        window.requestAnimationFrame(() => scrollToQuestionNumber(targetNo));
+        scheduleFrame(root, () => scrollToQuestionNumber(targetNo));
       });
       cActs.appendChild(locBtn);
     }
@@ -283,7 +283,7 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
       // 若回调未触发重绘（例如重复点击当前分节），立即消费并滚动
       if (getPendingJumpSection() === picked.id) {
         setPendingJumpSection(null);
-        window.requestAnimationFrame(() => {
+        scheduleFrame(root, () => {
           scrollToPaperSection(picked.id);
         });
       }
@@ -364,7 +364,7 @@ export function renderPaperHeaderAndToc(ctx: PaperHeaderContext): PaperHeaderRes
             0,
             activeBtn.offsetLeft - (toc.clientWidth - activeBtn.offsetWidth) / 2
           );
-          toc.scrollTo?.({ left: targetScroll, behavior: 'smooth' });
+          toc.scrollTo?.({ left: targetScroll, behavior: scrollBehaviorFor(toc) });
         }
       }
       if (sectionChanged || carefulChanged) {

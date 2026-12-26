@@ -64,11 +64,6 @@
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03), 0 4px 14px rgba(15, 23, 42, 0.025);
 }
 
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-surface {
-  border-color: rgba(255, 255, 255, 0.07);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
-}
-
 /* ==========================================================================
    全站统一 iOS 26 Liquid Glass 悬浮液态玻璃分段条（宽屏顶栏、四六级切换、原卷分节、听力分段、设置分段开关全覆盖）
    - 静止态通透磨砂胶囊底座 + 高光玻璃液态枕；拖动中统一升级为与底部导航 1:1 一致的 iOS 26 真光学凸透镜水滴（放大+对称色散）
@@ -311,17 +306,11 @@
 /* 2. 生词本 & 每日归档：Apple Inset Grouped 连续分组列表（去除碎卡片间距，同屏多展示约 30%） */
 .ciyu-ui .ciyu-vocab-list {
   gap: 0;
-  border-radius: var(--ciyu-radius-md);
+  border-radius: var(--ciyu-radius-sheet);
   background: var(--ciyu-reading-bg-solid);
   border: 0.5px solid var(--ciyu-border-subtle);
   overflow: hidden;
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-vocab-list {
-  background: rgba(28, 28, 30, 0.92);
-  border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: none;
 }
 
 .ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item {
@@ -330,8 +319,8 @@
   border-radius: 0;
   box-shadow: none;
   background: transparent;
-  padding: 10px 14px;
-  gap: 5px;
+  padding: 13px clamp(11px, 4.5cqi, 16px) 15px;
+  gap: 3px;
   transition: background 140ms ease;
 }
 
@@ -354,9 +343,39 @@
   pointer-events: none;
 }
 
-.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item .ciyu-vocab-meta {
-  border-top: none;
-  padding-top: 2px;
+.ciyu-ui .ciyu-vocab-meta > :last-child {
+  margin-left: auto;
+  color: var(--ciyu-text-meta);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.ciyu-ui .ciyu-vocab-meta .ciyu-note-link {
+  min-width: 24px;
+  min-height: 24px;
+  flex: 0 1 auto;
+  justify-content: flex-start;
+  color: var(--ciyu-text-meta);
+  padding: 0;
+}
+
+.ciyu-ui .ciyu-vocab-meta .ciyu-note-link:not(:hover) {
+  background: transparent;
+}
+
+.ciyu-ui .ciyu-vocab-meta .ciyu-due {
+  color: var(--ciyu-accent-text);
+}
+
+.ciyu-ui .ciyu-due:first-child::before,
+.ciyu-ui .ciyu-vocab-meta .ciyu-due::before {
+  content: "";
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ciyu-accent-text);
+  margin: 0 4px 2px 0;
 }
 
 /* 每日归档：同一天词块收进连续 Inset Grouped 分组，用 0.5px 内缩发丝线分隔 */
@@ -552,13 +571,11 @@
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-search-capsule {
-  background: rgba(255, 255, 255, 0.075);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-search-capsule:focus-within {
-  background: rgba(38, 38, 42, 0.96);
   border-color: rgba(10, 132, 255, 0.55);
   box-shadow:
     0 0 0 3px rgba(10, 132, 255, 0.2),
@@ -620,8 +637,8 @@
   min-width: 28px;
   padding: 0;
   border-radius: var(--ciyu-radius-pill);
-  background: var(--ciyu-accent);
-  color: var(--ciyu-pure-white);
+  background: var(--ciyu-cta-bg);
+  color: var(--ciyu-on-accent);
   box-shadow:
     inset 0 0.5px 0 rgba(255, 255, 255, 0.35),
     0 2px 6px rgba(0, 122, 255, 0.22);
@@ -685,7 +702,6 @@
 }
 
 .ciyu-ui .ciyu-phonetic-row {
-  gap: 6px;
   margin-top: 4px;
 }
 
@@ -708,8 +724,10 @@
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-surface {
   background: var(--ciyu-dark-surface);
-  border-color: rgba(255, 255, 255, 0.08);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.24);
+  border-color: rgba(255, 255, 255, 0.06);
+  box-shadow:
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.07),
+    0 2px 10px rgba(0, 0, 0, 0.24);
 }
 
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-pencil-peek,
@@ -723,11 +741,6 @@
   box-shadow:
     inset 0 0.5px 0 rgba(255, 255, 255, 0.12),
     0 12px 32px rgba(0, 0, 0, 0.44);
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-pos-tag {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.1);
 }
 
 /* ==========================================================================
@@ -1236,6 +1249,25 @@
   );
 }
 
+/* C8 底部 Edge Fade 响应式高度（极窄 20px / 侧栏 26px / 宽屏 30px）与降透禁用 */
+@container ciyu-root (max-width: 280px) {
+  .ciyu-ui .ciyu-floating-tab-dock::before {
+    height: 110px;
+  }
+}
+
+@container ciyu-root (min-width: 620px) {
+  .ciyu-ui .ciyu-floating-tab-dock::before {
+    height: 122px;
+  }
+}
+
+:is(.ciyu-ui.ciyu-reduced-transparency, .ciyu-ui[data-reduced-transparency="true"]) .ciyu-floating-tab-dock::before {
+  height: calc(100% + 44px);
+  background: var(--ciyu-canvas-bg);
+  border-top: 0.5px solid var(--ciyu-border-subtle);
+}
+
 /* 底部悬浮导航栏：纯净苹果磨砂白底座（无外圈彩色描边，把光学折射留给拖动中的真水滴） */
 .ciyu-ui.ciyu-ui .ciyu-floating-tab-dock > .ciyu-segmented {
   position: relative;
@@ -1245,8 +1277,8 @@
   padding: 4px;
   border-radius: var(--ciyu-radius-pill);
   background: rgba(255, 255, 255, 0.88);
-  backdrop-filter: blur(26px) saturate(190%) brightness(1.02);
-  -webkit-backdrop-filter: blur(26px) saturate(190%) brightness(1.02);
+  backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(190%) brightness(1.02);
+  -webkit-backdrop-filter: blur(var(--ciyu-glass-blur-heavy)) saturate(190%) brightness(1.02);
   border: 0.5px solid rgba(15, 23, 42, 0.07);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.98),
@@ -1262,7 +1294,7 @@
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-floating-tab-dock > .ciyu-segmented {
   background: rgba(38, 38, 42, 0.86);
-  border-color: rgba(255, 255, 255, 0.11);
+  border-color: rgba(255, 255, 255, 0.08);
   box-shadow:
     inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
     0 12px 32px rgba(0, 0, 0, 0.48);
@@ -1273,6 +1305,14 @@
   background: var(--ciyu-reading-bg-solid);
   backdrop-filter: none;
   -webkit-backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ciyu-ui.ciyu-ui .ciyu-floating-tab-dock > .ciyu-segmented {
+    background: var(--ciyu-reading-bg-solid);
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
 }
 
 /* 基础/静止态胶囊位置与柔和底色 */
@@ -1641,9 +1681,7 @@
   max-width: min(304px, calc(100vw - 28px));
   padding: 6px;
   border-radius: var(--ciyu-radius-md);
-  background: rgba(255, 255, 255, 0.9);
-  backdrop-filter: blur(28px) saturate(210%) brightness(1.04);
-  -webkit-backdrop-filter: blur(28px) saturate(210%) brightness(1.04);
+  background: var(--ciyu-reading-bg-solid);
   border: 0.5px solid rgba(15, 23, 42, 0.09);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.96),
@@ -1658,7 +1696,7 @@
 .theme-dark .ciyu-ui.ciyu-ui.ciyu-apple-menu,
 .ciyu-ui.ciyu-ui.ciyu-apple-menu[data-theme="dark"],
 .ciyu-ui.ciyu-ui.theme-dark.ciyu-apple-menu {
-  background: rgba(34, 34, 38, 0.94);
+  background: var(--ciyu-reading-bg-solid);
   border-color: rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
@@ -1821,8 +1859,6 @@
 
 .ciyu-ui .ciyu-apple-subbar-meta {
   font-size: var(--ciyu-text-xs);
-  font-weight: 450;
-  color: var(--ciyu-text-tertiary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -1871,11 +1907,17 @@
   background: rgba(255, 255, 255, 0.18);
 }
 
-/* 5. 查词结果：Apple Dictionary 无框纯阅读纸面（消灭“框里套框”） */
+/* 5. 查词结果：C1/C2 稳定不透明阅读纸面（消灭内部套框与多余玻璃层） */
 .ciyu-ui .ciyu-result-reading--apple-paper {
+  background: var(--ciyu-reading-bg-solid);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  box-shadow: none;
+  border-radius: var(--ciyu-radius-md);
+}
+
+.ciyu-ui.ciyu-ui.ciyu-popover-shell .ciyu-result-reading--apple-paper {
   background: transparent;
   border: none;
-  box-shadow: none;
   border-radius: 0;
 }
 
@@ -1883,7 +1925,7 @@
   letter-spacing: -0.006em;
 }
 
-.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools .ciyu-speech-btn {
+.ciyu-ui .ciyu-word-header .ciyu-speech-btn {
   width: 28px;
   min-width: 28px;
   height: 28px;
@@ -1893,23 +1935,47 @@
   background: transparent;
   border: none;
   box-shadow: none;
-  color: var(--ciyu-text-secondary);
+  color: var(--ciyu-accent-text);
+  margin-left: -4px;
 }
 
-.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools .ciyu-speech-btn span:not(.ciyu-icon) {
+.ciyu-ui .ciyu-word-header .ciyu-speech-btn span:not(.ciyu-icon) {
   display: none;
 }
 
-.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools .ciyu-speech-btn:hover,
-.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-card-tools .ciyu-speech-btn[aria-pressed="true"] {
+.ciyu-ui .ciyu-word-header .ciyu-speech-btn:hover,
+.ciyu-ui .ciyu-word-header .ciyu-speech-btn[aria-pressed="true"] {
   background: color-mix(in srgb, var(--ciyu-accent) 12%, transparent);
   color: var(--ciyu-accent);
 }
 
-/* 去掉内部小灰框套娃，改用 0.5px 发丝分隔线 + 慷慨留白 */
+/* 去掉内部小灰框套娃，改用 0.5px 发丝分隔线 + 20px 章节节奏留白（C2） */
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-detail-block {
-  padding-top: 14px;
+  padding-top: 20px;
   border-top: 0.5px solid var(--ciyu-border-subtle);
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-example-item,
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-collocation-item {
+  background: transparent;
+  border: none;
+  border-bottom: 0.5px solid var(--ciyu-border-subtle);
+  border-radius: 0;
+  padding: 9px 0;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper :is(.ciyu-example-item, .ciyu-collocation-item):last-child {
+  border-bottom: none;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-example-en {
+  font-size: var(--ciyu-text-md);
+  line-height: 1.65;
+}
+
+.ciyu-ui .ciyu-result-reading--apple-paper .ciyu-example-zh {
+  font-size: var(--ciyu-text-sm);
+  line-height: 1.65;
 }
 
 .ciyu-ui .ciyu-result-reading--apple-paper .ciyu-etymology-box,
@@ -1935,8 +2001,7 @@
 .ciyu-ui .ciyu-apple-provider-note {
   margin: 0;
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
-  opacity: 0.78;
+  color: var(--ciyu-text-meta);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-apple-text-btn {
@@ -1952,7 +2017,7 @@
   box-shadow: none;
   font-size: var(--ciyu-text-xs);
   font-weight: 550;
-  color: var(--ciyu-accent);
+  color: var(--ciyu-accent-text);
   transition: background 140ms ease, opacity 140ms ease;
 }
 
@@ -1995,10 +2060,10 @@
    4. 触屏端自动隐藏桌面键盘快捷键徽章（Space / 1-4 / R）
    ========================================================================== */
 
-/* 1. Spotlight 风格查词输入框 */
+/* 1. Spotlight 风格查词输入框（C1 二级控件：浅色 5% 中性灰 / 深色 6% 白，零高成本常驻模糊） */
 .ciyu-ui .ciyu-search-capsule {
   border-radius: var(--ciyu-radius-pill);
-  background: rgba(118, 118, 128, 0.085);
+  background: rgba(118, 118, 128, 0.055);
   border: 0.5px solid transparent;
   box-shadow: none;
   padding: 4px 5px 4px 13px;
@@ -2006,17 +2071,17 @@
 }
 
 .ciyu-ui .ciyu-search-capsule:focus-within {
-  background: rgba(255, 255, 255, 0.96);
-  border-color: color-mix(in srgb, var(--ciyu-accent) 42%, transparent);
+  background: var(--ciyu-reading-bg-solid);
+  border-color: color-mix(in srgb, var(--ciyu-accent) 44%, transparent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--ciyu-accent) 14%, transparent);
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-search-capsule {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.06);
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-search-capsule:focus-within {
-  background: rgba(44, 44, 46, 0.96);
+  background: var(--ciyu-reading-bg-solid);
 }
 
 /* 最近搜索芯片：统一单层 Apple 胶囊（彻底消除内外嵌套双胶囊与左对齐排布） */
@@ -2175,13 +2240,11 @@
 }
 
 .ciyu-ui .ciyu-modal-dialog {
-  background: rgba(255, 255, 255, 0.94);
-  backdrop-filter: blur(28px) saturate(195%);
-  -webkit-backdrop-filter: blur(28px) saturate(195%);
+  background: var(--ciyu-reading-bg-solid);
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-modal-dialog {
-  background: rgba(30, 30, 34, 0.94);
+  background: var(--ciyu-reading-bg-solid);
   border-color: rgba(255, 255, 255, 0.12);
   box-shadow:
     inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
@@ -2207,18 +2270,16 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
-  margin-top: 8px;
-}
-
-.ciyu-ui .ciyu-apple-provider-row .ciyu-apple-provider-note {
-  margin: 0;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: .5px solid var(--ciyu-border-subtle);
 }
 
 .ciyu-ui .ciyu-apple-provider-actions {
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 /* 5. AppleMenu 长列表滚动 + 分组标题 + 苹果下拉按钮（替换原生 <select>） */
@@ -3048,16 +3109,12 @@
    桌面端列表操作按钮悬停降噪（仅精确指针设备生效，触屏与激活/二次确认态始终常显）
    ========================================================================== */
 @media (hover: hover) and (pointer: fine) {
-  .ciyu-ui .ciyu-vocab-item .ciyu-card-tools,
   .ciyu-ui .ciyu-archive-word-block .ciyu-archive-block-actions,
   .ciyu-ui .ciyu-reverse-row .ciyu-reverse-item-actions {
     opacity: 0.56;
     transition: opacity 160ms ease;
   }
 
-  .ciyu-ui .ciyu-vocab-item:hover .ciyu-card-tools,
-  .ciyu-ui .ciyu-vocab-item:focus-within .ciyu-card-tools,
-  .ciyu-ui .ciyu-vocab-item.ciyu-actions-pinned .ciyu-card-tools,
   .ciyu-ui .ciyu-archive-word-block:hover .ciyu-archive-block-actions,
   .ciyu-ui .ciyu-archive-word-block:focus-within .ciyu-archive-block-actions,
   .ciyu-ui .ciyu-archive-word-block.ciyu-actions-pinned .ciyu-archive-block-actions,
@@ -3069,18 +3126,18 @@
 }
 
 /* ==========================================================================
-   词源拆解卡片（Apple 编辑级「去套娃」排版：单层边界 + 角色色点 + 发丝分隔）
+   词源拆解卡片（C3 V1 细线卡：0.5px 单层发丝边 + 零阴影 + 核心词根唯一琥珀暖色 + 前后缀中性化）
    ========================================================================== */
 .ciyu-ui .ciyu-etym-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 15px 16px 13px;
-  margin-bottom: 10px;
+  gap: 16px;
+  padding: 16px 16px 14px;
+  margin: 6px 0 14px;
   border-radius: var(--ciyu-radius-md);
   background: var(--ciyu-reading-bg-solid);
-  border: 1px solid var(--ciyu-border-subtle);
-  box-shadow: var(--ciyu-elev-1);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  box-shadow: none;
 }
 
 .ciyu-ui .ciyu-etym-head {
@@ -3093,7 +3150,7 @@
 .ciyu-ui .ciyu-etym-head-title {
   font-size: var(--ciyu-text-xs);
   font-weight: 600;
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
   letter-spacing: 0.01em;
 }
 
@@ -3121,11 +3178,11 @@
   background: #af52de;
 }
 
-/* 自适应等宽词素卡片：320px 标准侧栏（236px 净宽）稳稳 3 列齐平，极端窄栏 <228px 自动折行 */
+/* 自适应等宽词素卡片：核心词根唯一琥珀色，前后缀完全中性化（C3） */
 .ciyu-ui .ciyu-etym-strip {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(72px, 1fr));
-  gap: 6px;
+  gap: 7px;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-etym-brick {
@@ -3137,18 +3194,18 @@
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 2px;
-  padding: 9px 10px;
-  border-radius: var(--ciyu-radius-sm);
-  border: 1px solid var(--ciyu-border-subtle);
-  background: rgba(120, 120, 128, 0.05);
+  gap: 3px;
+  padding: 10px 11px;
+  border-radius: var(--ciyu-radius-root);
+  border: 0.5px solid var(--ciyu-border-subtle);
+  background: rgba(118, 118, 128, 0.05);
   box-shadow: none;
   text-align: left;
   white-space: normal;
-  line-height: 1.35;
+  line-height: 1.38;
   font-family: inherit;
   cursor: default;
-  transition: background 160ms ease, border-color 160ms ease, box-shadow 180ms var(--ciyu-ease-spring);
+  transition: background 160ms ease, border-color 160ms ease;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-etym-brick.has-cognates {
@@ -3156,18 +3213,18 @@
 }
 
 .ciyu-ui.ciyu-ui .ciyu-etym-brick.has-cognates:hover {
-  background: var(--ciyu-reading-bg-solid);
+  background: rgba(118, 118, 128, 0.09);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-etym-brick--root {
-  background: rgba(245, 158, 11, 0.09);
-  border-color: transparent;
+  background: rgba(180, 110, 0, 0.09);
+  border-color: rgba(180, 110, 0, 0.24);
 }
 
 .ciyu-ui.ciyu-ui .ciyu-etym-brick.is-selected {
   background: var(--ciyu-reading-bg-solid);
-  border-color: rgba(217, 119, 6, 0.42);
-  box-shadow: 0 2px 10px rgba(217, 119, 6, 0.09);
+  border: 1.5px solid rgba(139, 87, 0, 0.58);
+  box-shadow: none;
 }
 
 .ciyu-ui .ciyu-etym-brick-role {
@@ -3176,7 +3233,7 @@
   width: 100%;
   font-size: var(--ciyu-text-xs);
   font-weight: 600;
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
 .ciyu-ui .ciyu-etym-brick-role-lead {
@@ -3192,16 +3249,16 @@
   flex-shrink: 0;
 }
 
-.ciyu-ui .ciyu-etym-role-dot--prefix { background: #007aff; }
-.ciyu-ui .ciyu-etym-role-dot--root { background: #d97706; }
-.ciyu-ui .ciyu-etym-role-dot--suffix { background: #10b981; }
+.ciyu-ui .ciyu-etym-role-dot--prefix,
+.ciyu-ui .ciyu-etym-role-dot--suffix,
 .ciyu-ui .ciyu-etym-role-dot--compound,
-.ciyu-ui .ciyu-etym-role-dot--stem { background: #8b5cf6; }
+.ciyu-ui .ciyu-etym-role-dot--stem { background: var(--ciyu-text-meta); opacity: 0.52; }
+.ciyu-ui .ciyu-etym-role-dot--root { background: #8b5700; }
 
 .ciyu-ui .ciyu-etym-brick-form {
   font-family: var(--ciyu-font-mono);
-  font-size: var(--ciyu-text-md);
-  font-weight: 750;
+  font-size: var(--ciyu-text-morpheme);
+  font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 1.25;
   color: var(--ciyu-text-primary);
@@ -3209,13 +3266,13 @@
 }
 
 .ciyu-ui .ciyu-etym-brick--root .ciyu-etym-brick-form {
-  color: #b45309;
+  color: #8b5700;
 }
 
 .ciyu-ui .ciyu-etym-brick-variants {
   font-family: var(--ciyu-font-mono);
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
   line-height: 1.3;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3223,13 +3280,13 @@
 }
 
 .ciyu-ui .ciyu-etym-brick-gloss {
-  font-size: var(--ciyu-text-xs);
+  font-size: var(--ciyu-text-sm);
   color: var(--ciyu-text-secondary);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  line-height: 1.35;
+  line-height: 1.4;
 }
 
 /* 无框发丝分隔同源词列表（彻底去套娃） */
@@ -3255,7 +3312,7 @@
 
 .ciyu-ui .ciyu-etym-drawer-sub {
   font-size: var(--ciyu-text-xs);
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
 .ciyu-ui .ciyu-etym-cognate-list {
@@ -3317,7 +3374,7 @@
 .ciyu-ui .ciyu-etym-cognate-tag {
   font-size: var(--ciyu-text-xs);
   font-weight: 500;
-  color: var(--ciyu-text-tertiary);
+  color: var(--ciyu-text-meta);
 }
 
 .ciyu-ui .ciyu-etym-cognate-gloss {
@@ -3551,17 +3608,22 @@
 }
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-etym-brick--root {
-  background: rgba(255, 159, 10, 0.13);
+  background: rgba(249, 196, 107, 0.13);
+  border-color: rgba(249, 196, 107, 0.28);
 }
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-etym-brick.is-selected {
   background: var(--ciyu-reading-bg-solid);
-  border-color: rgba(255, 159, 10, 0.48);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.28);
+  border: 1.5px solid rgba(249, 196, 107, 0.62);
+  box-shadow: none;
+}
+
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-etym-role-dot--root {
+  background: #f9c46b;
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-etym-brick--root .ciyu-etym-brick-form {
-  color: #ffc45c;
+  color: #f9c46b;
 }
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-etym-cognate-add.is-saved {
@@ -3583,14 +3645,6 @@
    v2.3.5 其余核心视图 17 维打磨（生词本液态筛选+批选 / 复习折叠 / 归档洞察 / 划词微浮条 / 反查批选）
    ========================================================================== */
 
-.ciyu-ui .ciyu-vocab-filter-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: nowrap;
-}
-
 .ciyu-ui .ciyu-vocab-seg {
   flex: 1 1 auto;
   min-width: 0;
@@ -3598,9 +3652,6 @@
 }
 
 .ciyu-ui .ciyu-vocab-filter-right {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   flex-shrink: 0;
 }
 
@@ -3609,10 +3660,10 @@
 }
 
 .ciyu-ui .ciyu-batch-check {
-  width: 18px;
-  height: 18px;
-  min-width: 18px;
-  min-height: 18px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  min-height: 24px;
   padding: 0;
   border-radius: var(--ciyu-radius-pill);
   border: 1.5px solid var(--ciyu-border-subtle);
@@ -3681,9 +3732,7 @@
 }
 
 .ciyu-ui .ciyu-mini-btn--danger {
-  color: #dc2626;
   background: rgba(220, 38, 38, 0.09);
-  border-color: rgba(220, 38, 38, 0.24);
 }
 
 .ciyu-ui .ciyu-mini-btn--danger:hover:not(:disabled) {

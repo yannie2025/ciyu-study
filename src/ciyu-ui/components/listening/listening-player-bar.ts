@@ -186,6 +186,7 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   const prevBtn = el('button', 'ciyu-transport-step-btn');
   prevBtn.type = 'button';
   prevBtn.title = '后退 5 秒（快捷键 ←）';
+  prevBtn.setAttribute('aria-label', '后退 5 秒');
   prevBtn.appendChild(createIcon('rewind-solid', 'md'));
   prevBtn.addEventListener('click', () => callbacks.onStepSkip?.(-5));
 
@@ -200,6 +201,7 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   const nextBtn = el('button', 'ciyu-transport-step-btn');
   nextBtn.type = 'button';
   nextBtn.title = '前进 5 秒（快捷键 →）';
+  nextBtn.setAttribute('aria-label', '前进 5 秒');
   nextBtn.appendChild(createIcon('fast-forward-solid', 'md'));
   nextBtn.addEventListener('click', () => callbacks.onStepSkip?.(5));
 
@@ -402,9 +404,11 @@ export function renderListeningPlayerSection(ctx: ListeningPlayerBarContext): vo
   trainingBtn.type = 'button';
   trainingBtn.setAttribute('aria-expanded', String(drawerOpen));
   trainingBtn.title = '精听训练设置（跟随高亮、耳机提前量、关键词轻亮、实词挖空、跟读留白、考场预读）';
+  const trainingLabel = el('span', undefined, activePrefCount > 0 ? `训练 · ${activePrefCount}` : '训练设置');
+  trainingLabel.dataset.ciyuTrainingLabel = '1';
   trainingBtn.append(
     createIcon('sparkles', 'sm'),
-    el('span', undefined, activePrefCount > 0 ? `训练 · ${activePrefCount}` : '训练设置'),
+    trainingLabel,
     createIcon('chevron-down', 'sm')
   );
   trainingBtn.addEventListener('click', (e) => {

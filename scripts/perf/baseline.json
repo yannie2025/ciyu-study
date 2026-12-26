@@ -1,0 +1,48 @@
+{
+  "schemaVersion": "1.0",
+  "calibratedAt": "2026-12-20T10:03:02.642Z",
+  "policy": "Fixed calibrated baseline. Never auto-relax thresholds or overwrite on regression.",
+  "environment": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple A18 Pro",
+    "node": "v24.21.0",
+    "browser": "HeadlessChrome/159.0.0.0"
+  },
+  "gates": {
+    "reviewQueue5000": {
+      "shapeMixedP95Ms": { "baseline": 10.61, "maxAllowed": 15 },
+      "shapeSameSourceP95Ms": { "baseline": 12.056, "maxAllowed": 20 },
+      "shapeTailSkewP95Ms": { "baseline": 11.867, "maxAllowed": 50 },
+      "coldQueueP95Ms": { "baseline": 20.278, "maxAllowed": 80 },
+      "warmCacheP95Ms": { "baseline": 9.385, "maxAllowed": 15 }
+    },
+    "exportMatrix": {
+      "docx5000TotalMs": { "baseline": 280.7, "maxRegressionPct": 20 },
+      "pdf5000TotalMs": { "baseline": 6654.8, "maxRegressionPct": 20 },
+      "pptx5000TotalMs": { "baseline": 12693.5, "maxRegressionPct": 20 },
+      "longTaskMaxMs": { "baseline": 66, "maxAllowed": 100 },
+      "cancelResponseP95Ms": { "baseline": 17.4, "maxAllowed": 250 },
+      "integrityRate": 1,
+      "unzeroedCanvases": 0,
+      "residualFilesOnCancel": 0
+    },
+    "scrolling5000": {
+      "initialMountCount": 40,
+      "batchDelta": 40,
+      "batchAppendMaxMs": { "baseline": 36.7, "maxAllowed": 50 },
+      "frameP95Ms": { "baseline": 34.8, "maxRegressionPct": 15 },
+      "duplicateItems": 0,
+      "residualObservers": 0
+    },
+    "lifecycle100": {
+      "liveObservers": 0,
+      "liveRaf": 0,
+      "liveTimers": 0,
+      "liveListeners": 0,
+      "residualNodes": 0,
+      "uncaughtErrors": 0,
+      "postGcHeapMiB": { "baseline": 9.54, "maxGrowthPct": 5, "minHeadroomMiB": 5 }
+    }
+  }
+}

@@ -10,8 +10,8 @@ class SelectionPopup {
   constructor(plugin, options) {
     this.plugin = plugin;
     this.session = new LookupSession(plugin, options);
-    this.document = options.view?.containerEl?.ownerDocument || document;
-    this.window = this.document.defaultView;
+    this.document = options.ownerDocument || options.view?.containerEl?.ownerDocument || document;
+    this.window = this.document.defaultView || window;
     this.previousFocus = this.document.activeElement;
     const selection = this.document.getSelection();
     const range = selection?.rangeCount && !selection.isCollapsed ? selection.getRangeAt(0).getBoundingClientRect() : null;
@@ -100,14 +100,14 @@ class SelectionPopup {
   close(restoreFocus, keepSession = false) {
     this.listening?.abort();
     if (!keepSession) {
-      this.session.request?.abort();
-      this.session.morphemeRequest?.abort();
-      this.session.breakdownRequest?.abort();
+      this.session.dispose();
+    } else {
+      this.session.onUpdate = null;
     }
-    this.session.onUpdate = null;
     this.cancelPlaceRaf();
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
+    CiyuUI.disposeGlassPreferences?.(this.host);
     this.handle?.destroy();
     this.host?.remove();
     if (restoreFocus && this.previousFocus?.isConnected) this.previousFocus.focus();
@@ -267,7 +267,7 @@ class SelectionPopup {
         });
         this.host = this.handle.element;
       } else {
-        this.host = this.document.body.createDiv({ cls: 'ciyu-ui ciyu-reduced-transparency ciyu-popover-shell ciyu-pending-popup' });
+        this.host = this.document.body.createDiv({ cls: 'ciyu-ui cyu ciyu-reduced-transparency ciyu-popover-shell ciyu-pending-popup' });
         this.host.dataset.reducedTransparency = 'true';
         this.host.setAttribute('role', 'dialog');
         const header = this.host.createDiv({ cls: 'ciyu-popover-header', attr: { title: '按住顶栏可拖动浮窗位置' } });
@@ -297,13 +297,14 @@ class SelectionPopup {
       /** @type {ReturnType<typeof CiyuUI.createLookupView>} */ (this.handle).update(props);
     }
     CiyuUI.applyGlassPreferences(this.host, {
-      ...appearance(this.plugin.settings),
+      ...appearance(this.plugin.settings, this.plugin),
       liquidGlass: false,
       reducedTransparency: true,
       edgeRefraction: false,
     });
     this.place();
     if (prevHandle) {
+      CiyuUI.disposeGlassPreferences?.(prevHost);
       prevHandle.destroy();
       prevHost?.remove();
     }
@@ -321,4 +322,191 @@ class SelectionPopup {
     this.host.style.left = Math.max(8, Math.min(baseX, this.window.innerWidth - width - 8)) + 'px';
     this.host.style.top = Math.max(8, Math.min(baseY, this.window.innerHeight - height - 8)) + 'px';
   }
+}
+
+/**
+ * P1-32: 为主窗口及每个 Popout 独立窗口各自注册划词入口与对称卸载函数，
+ * 关闭任一窗口不会破坏其他窗口监听，选区/坐标/快捷栏/浮层严格归属选区所属 Document。
+ * @param {any} plugin
+ * @param {Document | null | undefined} doc
+ */
+function attachPluginSelectionDocument(plugin, doc) {
+  if (!plugin || !doc) return;
+  plugin._selectionDocCleanups ??= new Map();
+  if (plugin._selectionDocCleanups.has(doc)) return;
+  const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
+  const hasActiveTextSelection = () => {
+    try {
+      const sel = doc.getSelection?.();
+      return Boolean(sel && !sel.isCollapsed && sel.toString().trim());
+    } catch {
+      return true;
+    }
+  };
+  const scheduleShow = (/** @type {any} */ event) => {
+    const run = () => {
+      if (!plugin.lifecycle?.signal.aborted) plugin.showSelectionButton(event);
+    };
+    if (win && typeof win.requestAnimationFrame === 'function') {
+      win.requestAnimationFrame(run);
+    } else {
+      run();
+    }
+  };
+  const onContextMenu = (/** @type {any} */ event) => {
+    const target = event.target;
+    if (!isDomElement(target) || String(target.tagName || '').toUpperCase() !== 'IMG') return;
+    if (!target.closest?.('.markdown-preview-view, .markdown-source-view')) return;
+    if (!detectPlatform().isMacDesktop || typeof Menu === 'undefined') return;
+    const menu = new Menu();
+    menu.addItem(item => {
+      item
+        .setTitle('词屿：识别图片中的单词')
+        .setIcon('search')
+        .onClick(() => {
+          void plugin.ocrImageElement(target).catch(reportError);
+        });
+    });
+    menu.showAtMouseEvent(event);
+  };
+  const onMouseUp = (/** @type {any} */ event) => {
+    if (!hasActiveTextSelection()) return;
+    scheduleShow(event);
+  };
+  const onDblClick = (/** @type {any} */ event) => {
+    if (!hasActiveTextSelection()) return;
+    scheduleShow(event);
+  };
+  const onMouseDown = (/** @type {any} */ event) => {
+    if (!plugin.selectionButton?.contains(event.target)) plugin.removeReadingButton();
+  };
+  const onKeyDown = (/** @type {any} */ event) => {
+    if (event.key === 'Escape') plugin.removeReadingButton();
+  };
+  const onSelectionChange = () => {
+    if (!plugin.selectionButton) return;
+    if (plugin.selectionButton.ownerDocument && plugin.selectionButton.ownerDocument !== doc) return;
+    if (plugin.selectionView) {
+      if (plugin.selectionView.getMode() === 'preview' && !plugin.selectionIn(plugin.selectionView)?.term) {
+        plugin.removeReadingButton();
+      }
+    } else {
+      const sel = doc.getSelection?.();
+      if (!sel || sel.isCollapsed || !sel.toString().trim()) {
+        plugin.removeReadingButton();
+      }
+    }
+  };
+  doc.addEventListener('contextmenu', onContextMenu);
+  doc.addEventListener('mouseup', onMouseUp);
+  doc.addEventListener('dblclick', onDblClick);
+  doc.addEventListener('mousedown', onMouseDown);
+  doc.addEventListener('keydown', onKeyDown);
+  doc.addEventListener('selectionchange', onSelectionChange);
+  plugin._selectionDocCleanups.set(doc, () => {
+    doc.removeEventListener('contextmenu', onContextMenu);
+    doc.removeEventListener('mouseup', onMouseUp);
+    doc.removeEventListener('dblclick', onDblClick);
+    doc.removeEventListener('mousedown', onMouseDown);
+    doc.removeEventListener('keydown', onKeyDown);
+    doc.removeEventListener('selectionchange', onSelectionChange);
+  });
+}
+
+/**
+ * @param {any} plugin
+ * @param {Document | null | undefined} doc
+ */
+function detachPluginSelectionDocument(plugin, doc) {
+  if (!plugin || !doc) return;
+  const cleanups = plugin._selectionDocCleanups;
+  const cleanup = cleanups?.get(doc);
+  if (cleanup && cleanups) {
+    cleanups.delete(doc);
+    try { cleanup(); } catch {}
+  }
+  if (plugin.selectionButton?.ownerDocument === doc) {
+    plugin.removeReadingButton();
+  }
+  if (plugin.selectionPopup?.document === doc) {
+    plugin.closeSelection(false);
+  }
+}
+
+/**
+ * 在选区所属 Document 中挂载并按目标窗口尺寸夹取划词快捷胶囊（P1-32）
+ * @param {any} plugin
+ * @param {any} selected
+ * @param {any} point
+ * @param {any} [view]
+ */
+function mountPluginSelectionPill(plugin, selected, point, view = null) {
+  plugin.removeReadingButton();
+  const targetDoc = selected?.ownerDocument || view?.containerEl?.ownerDocument || document;
+  const targetWin = targetDoc.defaultView || window;
+  const button = typeof targetDoc.body.createDiv === 'function'
+    ? targetDoc.body.createDiv({ cls: 'ciyu-ui cyu ciyu-selection-button' })
+    : (() => {
+        const el = targetDoc.createElement('div');
+        el.className = 'ciyu-ui cyu ciyu-selection-button';
+        targetDoc.body.appendChild(el);
+        return el;
+      })();
+  if (typeof CiyuUI?.applyGlassPreferences === 'function') {
+    CiyuUI.applyGlassPreferences(button, appearance(plugin.settings, plugin));
+  }
+  button.setAttribute('role', 'group');
+  button.setAttribute('aria-label', '词屿划词快捷栏');
+  const makeActionBtn = (/** @type {string} */ cls, /** @type {Record<string, string>} */ attrs, /** @type {'languages' | 'calendar-plus' | 'bookmark' | 'volume-2'} */ iconName, /** @type {string} */ labelText) => {
+    const btn = targetDoc.createElement('button');
+    btn.className = cls;
+    for (const [k, v] of Object.entries(attrs)) btn.setAttribute(k, v);
+    btn.append(CiyuUI.createIcon(iconName, 'sm'));
+    if (labelText) {
+      const sp = targetDoc.createElement('span');
+      sp.textContent = labelText;
+      btn.append(sp);
+    }
+    button.appendChild(btn);
+    return btn;
+  };
+  const lookupBtn = makeActionBtn('ciyu-selection-pill-action', { type: 'button', title: '打开词屿释义浮窗（按住 ⌥/Alt 划词可直出）' }, 'languages', '翻译');
+  const quickArchiveBtn = makeActionBtn('ciyu-selection-pill-action ciyu-selection-pill-action--archive', { type: 'button', title: '不打开浮窗，直接归档到今日笔记' }, 'calendar-plus', '归档');
+  const quickAddBtn = makeActionBtn('ciyu-selection-pill-action ciyu-selection-pill-action--add', { type: 'button', title: '不打开浮窗，自动查词库并直接加入生词本' }, 'bookmark', '+ 生词');
+  const speakBtn = makeActionBtn('ciyu-selection-pill-action ciyu-selection-pill-action--icon', { type: 'button', title: '朗读选中词句', 'aria-label': '朗读选中词句' }, 'volume-2', '');
+
+  const pillEstW = 248;
+  const pillEstH = 36;
+  const vw = targetWin?.innerWidth || 1024;
+  const vh = targetWin?.innerHeight || 768;
+  const hasRect = point && typeof point.top === 'number' && typeof point.bottom === 'number';
+  const centerX = hasRect && typeof point.centerX === 'number' ? point.centerX - pillEstW / 2 : (point?.x ?? 24);
+  const x = Math.max(8, Math.min(Math.max(8, vw - pillEstW - 8), Math.round(centerX)));
+  const preferTop = hasRect ? point.top - pillEstH - 8 : (point?.y ?? 64) - pillEstH - 12;
+  const fallbackBottom = hasRect ? point.bottom + 8 : (point?.y ?? 24) + 10;
+  const y = preferTop >= 10
+    ? Math.round(preferTop)
+    : Math.max(8, Math.min(Math.max(8, vh - pillEstH - 8), Math.round(fallbackBottom)));
+
+  button.style.left = x + 'px';
+  button.style.top = y + 'px';
+  button.addEventListener('mousedown', mouse => mouse.preventDefault());
+  button.addEventListener('mouseup', mouse => mouse.stopPropagation());
+  lookupBtn.addEventListener('click', () => {
+    plugin.removeReadingButton();
+    plugin.lookup({ ...selected, ownerDocument: targetDoc, point: { x, y: hasRect ? point.bottom + 6 : y + pillEstH + 6 } });
+  });
+  quickArchiveBtn.addEventListener('click', () => {
+    plugin.removeReadingButton();
+    void plugin.quickArchiveSelection(selected).catch(reportError);
+  });
+  quickAddBtn.addEventListener('click', () => {
+    plugin.removeReadingButton();
+    void plugin.quickAddSelection(selected).catch(reportError);
+  });
+  speakBtn.addEventListener('click', () => {
+    void Promise.resolve(plugin.speak(selected.term)).catch(reportError);
+  });
+  plugin.selectionButton = button;
+  plugin.selectionView = view;
 }

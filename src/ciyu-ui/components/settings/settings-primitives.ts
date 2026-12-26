@@ -1,4 +1,4 @@
-import { applyCssProps, el } from '../../dom';
+import { applyCssProps, cancelFrame, el, scheduleFrame } from '../../dom';
 import { createIcon, type IconName } from '../../icons';
 import { attachLiquidLens } from '../LiquidSegmented';
 import type { OllamaConnectionStatus } from '../../types';
@@ -292,7 +292,7 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
       dragHoldTimer = null;
     }
     if (dragRaf !== null) {
-      cancelAnimationFrame(dragRaf);
+      cancelFrame(sideNav, dragRaf);
       dragRaf = null;
     }
     window.removeEventListener('pointermove', onNavPointerMove, true);
@@ -406,7 +406,7 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
     if (dragStarted) {
       if (e.cancelable) e.preventDefault();
       if (dragRaf === null) {
-        dragRaf = window.requestAnimationFrame(flushNavDrag);
+        dragRaf = scheduleFrame(sideNav, flushNavDrag);
       }
     }
   };
@@ -492,7 +492,7 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
     const idx = categories.findIndex((c) => c.id === getActiveCategory());
     positionNavLens(idx >= 0 ? idx : 0, true);
   };
-  const initRafId = window.requestAnimationFrame(syncLensNow);
+  const initRafId = scheduleFrame(sideNav, syncLensNow);
   let ro: ResizeObserver | null = null;
   if (typeof ResizeObserver !== 'undefined') {
     let roReady = false;
@@ -510,7 +510,7 @@ export function createAppleSideNav(options: CreateAppleSideNavOptions): HTMLElem
     ro.observe(sideNav);
   }
   registerCleanup?.(() => {
-    window.cancelAnimationFrame(initRafId);
+    cancelFrame(sideNav, initRafId);
     cleanupNavDragListeners();
     ro?.disconnect();
     ro = null;

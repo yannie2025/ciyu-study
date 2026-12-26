@@ -1,4 +1,5 @@
 import { applyCssProps, el, formatPhonetic } from '../dom';
+import { disposeGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import {
   CIYU_UPPER_POPOVER_OVERLAY_SELECTOR,
@@ -365,6 +366,7 @@ export function createSelectionPopover(
         dragEl.removeEventListener('pointercancel', endDrag);
       }
       shell.removeEventListener('keydown', onKeyDown);
+      disposeGlassPreferences(shell);
       cardHandle?.destroy();
       shell.remove();
     },

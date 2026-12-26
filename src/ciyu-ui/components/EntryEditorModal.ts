@@ -1,4 +1,5 @@
 import { el, runAsync } from '../dom';
+import { disposeGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, isImeComposing, resolveTargetDocument } from '../keyboard';
 import type {
@@ -152,7 +153,7 @@ export function createEntryEditorModal(
       return;
     }
     if (!wasOpen) {
-      lastTriggerEl = document.activeElement as HTMLElement | null;
+      lastTriggerEl = (backdrop.ownerDocument ?? document).activeElement as HTMLElement | null;
       draft = { ...props.values };
       initialSnapshot = { ...props.values };
       localError = '';
@@ -373,6 +374,7 @@ export function createEntryEditorModal(
     },
     destroy() {
       boundDoc.removeEventListener('keydown', onKeyDown, true);
+      disposeGlassPreferences(backdrop);
       backdrop.remove();
     },
   };

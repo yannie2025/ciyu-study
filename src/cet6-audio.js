@@ -240,7 +240,12 @@ const CET6_AUDIO_METHODS = {
       if (audio.seeking) return;
       const inGrace = Date.now() < (this._seekGraceUntil || 0);
       if (!inGrace && !audio.paused) {
-        if (this.loopSentence && audio.currentTime >= this.loopSentence.endSec) {
+        if (
+          this.loopSentence
+          && (!this.loopSentence.paperId || this.loopSentence.paperId === this.activePaperId)
+          && (!this.loopSentence.groupId || this.loopSentence.groupId === this.listeningGroupId)
+          && audio.currentTime >= this.loopSentence.endSec
+        ) {
           this._seekGraceUntil = Date.now() + 350;
           try { audio.currentTime = this.loopSentence.startSec; } catch { /* ignore loop seek error */ }
           this.audioCurrentTime = this.loopSentence.startSec;
@@ -249,7 +254,7 @@ const CET6_AUDIO_METHODS = {
         }
         if (this.loopSegmentId) {
           const currentDoc = this.docCache.get(this.activePaperId);
-          const seg = currentDoc?._segmentById
+          const seg = currentDoc?._segmentById && currentDoc._segmentById.size > 0
             ? currentDoc._segmentById.get(this.loopSegmentId)
             : currentDoc?.listening?.groups
                 .flatMap(g => g.segments)
@@ -442,7 +447,12 @@ const CET6_AUDIO_METHODS = {
       if (!this.audio || this.audio.paused || !this.audioPlaying || !this.followHighlight) return;
       const t = this.audio.currentTime;
       if (Number.isFinite(t)) {
-        if (this.loopSentence && t >= this.loopSentence.endSec) {
+        if (
+          this.loopSentence
+          && (!this.loopSentence.paperId || this.loopSentence.paperId === this.activePaperId)
+          && (!this.loopSentence.groupId || this.loopSentence.groupId === this.listeningGroupId)
+          && t >= this.loopSentence.endSec
+        ) {
           this._seekGraceUntil = Date.now() + 350;
           try { this.audio.currentTime = this.loopSentence.startSec; } catch { /* ignore loop seek error */ }
           this.audioCurrentTime = this.loopSentence.startSec;
@@ -471,13 +481,26 @@ const CET6_AUDIO_METHODS = {
     if (!paper?.id || !doc?.listening?.groups?.length) return;
     const segGroups = doc.listening.groups.filter(g => Array.isArray(g.segments) && g.segments.length > 0);
     if (!segGroups.length) return;
-    if (segGroups.every(g => g._whisperAligned)) {
+    const isSentenceTimed = () =>
+      doc.listening.timestampLevel === 'sentence' ||
+      segGroups.every(g => g._whisperAligned || g.timestampLevel === 'sentence');
+    // P2-11: 优先等待已内置句级时间轴，已具备精确时间轴的套卷直接标为 aligned，绝不触发整卷 decodeAudioData 内存峰值
+    if (!isSentenceTimed() && typeof ensureCetTimingsLoaded === 'function') {
+      try { await ensureCetTimingsLoaded(this.plugin); } catch { /* ignore timings load error */ }
+      if (this.activePaperId !== paper.id || this.destroyed) return;
+    }
+    if (isSentenceTimed()) {
       this.audioAlignmentState.set(paper.id, 'aligned');
       this.notify();
       return;
     }
     const curState = this.audioAlignmentState.get(paper.id);
     if (curState === 'aligning' || curState === 'aligned') return;
+    // 严格限制同时解码数量为 1，防止连续切卷叠加多个 150–300MB PCM 解码缓冲
+    if (this._activeDecodePaperId && this._activeDecodePaperId !== paper.id) {
+      this.audioAlignmentState.set(paper.id, 'fallback');
+      return;
+    }
 
     const AudioCtx = typeof AudioContext !== 'undefined'
       ? AudioContext
@@ -487,12 +510,19 @@ const CET6_AUDIO_METHODS = {
       return;
     }
 
+    const alignGen = (this._alignGen = (this._alignGen || 0) + 1);
+    this._activeDecodePaperId = paper.id;
     this.audioAlignmentState.set(paper.id, 'aligning');
     this.notify();
 
     let ctx = null;
+    /** @type {ArrayBuffer | null} */
+    let arrayBuffer = null;
+    /** @type {AudioBuffer | null} */
+    let audioBuf = null;
+    /** @type {Float32Array | null} */
+    let samples = null;
     try {
-      let arrayBuffer = null;
       const offlineFile = this.plugin.app.vault.getAbstractFileByPath(this.audioPathFor(paper));
       if (offlineFile instanceof TFile && this.plugin.app.vault.readBinary) {
         arrayBuffer = await this.plugin.app.vault.readBinary(offlineFile);
@@ -500,15 +530,25 @@ const CET6_AUDIO_METHODS = {
         const res = await requestUrl({ url: doc.audioUrl, method: 'GET' });
         if (res?.arrayBuffer) arrayBuffer = res.arrayBuffer;
       }
-      if (!arrayBuffer || arrayBuffer.byteLength < 4096) {
+      if (this.destroyed || this._alignGen !== alignGen || this.activePaperId !== paper.id) {
+        return;
+      }
+      const maxDecodeBytes = (typeof detectPlatform === 'function' && detectPlatform().isMobile)
+        ? 12 * 1024 * 1024
+        : 40 * 1024 * 1024;
+      if (!arrayBuffer || arrayBuffer.byteLength < 4096 || arrayBuffer.byteLength > maxDecodeBytes) {
         this.audioAlignmentState.set(paper.id, 'fallback');
         this.notify();
         return;
       }
 
       ctx = new AudioCtx();
-      const audioBuf = await ctx.decodeAudioData(arrayBuffer.slice(0));
-      const samples = audioBuf.getChannelData(0);
+      audioBuf = await ctx.decodeAudioData(arrayBuffer.slice(0));
+      arrayBuffer = null;
+      if (this.destroyed || this._alignGen !== alignGen || this.activePaperId !== paper.id) {
+        return;
+      }
+      samples = audioBuf.getChannelData(0);
       const sampleRate = audioBuf.sampleRate;
       const duration = audioBuf.duration;
 
@@ -524,11 +564,21 @@ const CET6_AUDIO_METHODS = {
       }
     } catch (err) {
       ciyuDiagLog(`audio:waveformAlign:${paper.id}`, err);
-      this.audioAlignmentState.set(paper.id, 'fallback');
+      if (!this.destroyed && this._alignGen === alignGen && this.activePaperId === paper.id) {
+        this.audioAlignmentState.set(paper.id, 'fallback');
+      }
     } finally {
+      samples = null;
+      audioBuf = null;
+      arrayBuffer = null;
+      if (this._activeDecodePaperId === paper.id) {
+        this._activeDecodePaperId = null;
+      }
       try { await ctx?.close?.(); } catch { /* ignore AudioContext close cleanup error */ }
     }
-    this.notify();
+    if (!this.destroyed && this._alignGen === alignGen && this.activePaperId === paper.id) {
+      this.notify();
+    }
   },
 
   /** @this {Cet6StudyController} */
@@ -619,11 +669,19 @@ const CET6_AUDIO_METHODS = {
   },
 
   /** @this {Cet6StudyController} */
-  async playAudioSlice(clip) {
+  async playAudioSlice(clip, rateOrOptions) {
     const normalized = normalizeAudioClip(clip);
     if (!normalized || typeof Audio === 'undefined') return;
+    const rawRate = typeof rateOrOptions === 'number'
+      ? rateOrOptions
+      : (rateOrOptions && typeof rateOrOptions === 'object' ? Number(rateOrOptions.rate) : 1);
+    const rate = Number.isFinite(rawRate) ? Math.max(0.5, Math.min(2, rawRate)) : 1;
     const key = `${normalized.paperId}:${normalized.startSec}:${normalized.endSec}`;
     if (this.playingAudioClipKey === key && this._sliceAudio && !this._sliceAudio.paused) {
+      if (Math.abs((this._sliceAudio.playbackRate || 1) - rate) > 0.01) {
+        try { this._sliceAudio.playbackRate = rate; } catch {}
+        return;
+      }
       this.stopAudioSlice();
       return;
     }
@@ -661,6 +719,7 @@ const CET6_AUDIO_METHODS = {
     const audio = new Audio(src);
     audio.preload = 'auto';
     audio.playsInline = true;
+    try { audio.playbackRate = rate; } catch {}
     this._sliceAudio = audio;
     this.playingAudioClipKey = key;
     this.plugin.refresh(['review', 'vocabulary', 'lookup']);
@@ -1069,7 +1128,7 @@ const CET6_AUDIO_METHODS = {
   },
 
   /** @this {Cet6StudyController} */
-  async removeAudioOffline(paperId) {
+  async removeAudioOffline(paperId, options = {}) {
     const paper = findExamPaper(paperId);
     if (!paper || this.audioDownloading || this.audioBatchBusy) return;
     const targetPath = this.audioPathFor(paper);
@@ -1078,11 +1137,21 @@ const CET6_AUDIO_METHODS = {
       new Notice('当前套卷没有已下载的离线音频。');
       return;
     }
+    const level = examLevelOf(paper);
+    const otherSharers = this.activeCatalog(level).filter(other =>
+      other.id !== paper.id
+      && this.audioPathFor(other) === targetPath
+      && this.savedFiles?.has?.(other.id)
+    );
+    if (otherSharers.length > 0 && !options?.forceShared) {
+      new Notice(`该离线音频与「${otherSharers.map(p => p.title).join('、')}」共用，已保留本地文件以免影响其他套卷。`);
+      return;
+    }
     try {
-      if (this.plugin.app.vault.delete) {
-        await this.plugin.app.vault.delete(file, true);
-      } else if (this.plugin.app.vault.trash) {
+      if (typeof this.plugin.app.vault.trash === 'function') {
         await this.plugin.app.vault.trash(file, true);
+      } else if (typeof this.plugin.app.vault.delete === 'function') {
+        await this.plugin.app.vault.delete(file, true);
       } else if (this.plugin.app.vault.adapter?.remove) {
         await this.plugin.app.vault.adapter.remove(targetPath);
       }
@@ -1090,7 +1159,7 @@ const CET6_AUDIO_METHODS = {
       if (doc && this.activePaperId === paper.id) {
         this.prepareAudioForPaper(paper, doc);
       }
-      new Notice(`已卸载「${paper.title}」离线音频，已自动切换为在线播放。`);
+      new Notice(`已卸载「${paper.title}」离线音频（已优先移入回收站），已自动切换为在线播放。`);
     } catch (err) {
       reportError(err);
     } finally {
@@ -1171,6 +1240,7 @@ const CET6_AUDIO_METHODS = {
   /** @this {Cet6StudyController} */
   async batchUninstallListeningAudio(level = this.examLevel) {
     const targetLevel = level === 'cet4' ? 'cet4' : 'cet6';
+    const otherLevel = targetLevel === 'cet4' ? 'cet6' : 'cet4';
     const label = examLevelLabel(targetLevel);
     if (this.audioBatchBusy || this.audioDownloading) {
       new Notice('正在处理听力音频，请稍候…');
@@ -1178,41 +1248,40 @@ const CET6_AUDIO_METHODS = {
     }
     const p = this.paths(targetLevel);
     const { vault } = this.plugin.app;
-    const filesToDelete = new Map();
-
-    // 收集该级别音频目录下的所有 MP3 文件以及当前目录表关联的本地音频
-    const folder = vault.getAbstractFileByPath(p.audioFolder);
-    if (folder instanceof TFolder && Array.isArray(folder.children)) {
-      for (const child of folder.children) {
-        if (child instanceof TFile && child.extension === 'mp3') {
-          filesToDelete.set(child.path, child);
-        }
-      }
+    const otherPaths = new Set();
+    const otherP = this.paths(otherLevel);
+    for (const op of this.activeCatalog(otherLevel)) {
+      otherPaths.add(this.audioPathFor(op));
+      otherPaths.add(`${otherP.audioFolder}/${op.id}.mp3`);
     }
+
+    // 仅枚举当前级别官方目录表关联的音频路径，绝不扫文件夹误删用户个人 MP3 或其他级别音频
+    const filesToDelete = new Map();
     for (const paper of this.activeCatalog(targetLevel)) {
-      for (const candidate of [`${p.audioFolder}/${paper.id}.mp3`, this.audioPathFor(paper)]) {
+      for (const candidate of [this.audioPathFor(paper), `${p.audioFolder}/${paper.id}.mp3`]) {
+        if (!candidate || otherPaths.has(candidate)) continue;
         const f = vault.getAbstractFileByPath(candidate);
         if (f && !(f instanceof TFolder)) filesToDelete.set(f.path || candidate, f);
       }
     }
 
     if (filesToDelete.size === 0) {
-      new Notice(`当前没有已下载的${label}离线听力音频。`);
+      new Notice(`当前没有已下载的${label}官方离线听力音频。`);
       return;
     }
 
     this.audioBatchBusy = 'uninstalling';
-    this.audioBatchProgressText = `正在卸载${label}离线听力（共 ${filesToDelete.size} 个文件）…`;
+    this.audioBatchProgressText = `正在卸载${label}官方离线听力（共 ${filesToDelete.size} 个文件）…`;
     this.notify();
 
     let removed = 0;
     try {
       for (const [filePath, file] of filesToDelete.entries()) {
         try {
-          if (vault.delete) {
-            await vault.delete(file, true);
-          } else if (vault.trash) {
+          if (typeof vault.trash === 'function') {
             await vault.trash(file, true);
+          } else if (typeof vault.delete === 'function') {
+            await vault.delete(file, true);
           } else if (vault.adapter?.remove) {
             await vault.adapter.remove(filePath);
           }
@@ -1226,7 +1295,7 @@ const CET6_AUDIO_METHODS = {
         const activeDoc = this.docCache.get(activePaper.id);
         if (activeDoc) this.prepareAudioForPaper(activePaper, activeDoc);
       }
-      new Notice(`已一键卸载${label}离线听力音频（共 ${removed} 个文件），已释放空间；在线播放与内置双语原文不受影响。`);
+      new Notice(`已卸载${label}官方离线听力音频（共 ${removed} 个文件，已优先移入回收站）；在线播放与内置双语原文不受影响。`);
     } catch (err) {
       reportError(err);
     } finally {

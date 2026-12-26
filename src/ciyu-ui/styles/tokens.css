@@ -47,17 +47,23 @@
     Consolas,
     monospace
   );
+  --ciyu-font-serif: "Times New Roman", Times, "Liberation Serif", "Noto Serif", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", serif;
 
-  /* ---------- 严格 5 档编辑级字号阶梯（12 / 14 / 15.5 / 20 / 28） ---------- */
+  /* ---------- 编辑级字号阶梯（12 / 14 / 15.5 / 16 / 20 / 23 / 28） ---------- */
   --ciyu-text-xs: 12px;
+  --ciyu-text-phonetic: 13px;
   --ciyu-text-sm: 14px;
   --ciyu-text-base: 14px;
   --ciyu-text-md: 15.5px;
+  --ciyu-text-morpheme: 16px;
   --ciyu-text-lg: 20px;
+  --ciyu-text-hw-mid: 23px;
   --ciyu-text-xl: 28px;
+  --ciyu-text-entry: 31px;
+  --ciyu-text-prose: 17px;
   --ciyu-fs-caption: var(--ciyu-text-xs);
 
-  /* ---------- 间距与严格 4 档圆角阶梯（6 / 12 / 18 / 999） ---------- */
+  /* ---------- 间距与严格同心圆角阶梯（6 / 10 / 12 / 16 / 18 / 20 / 24 / 999） ---------- */
   --ciyu-space-1: 4px;
   --ciyu-space-2: 8px;
   --ciyu-space-3: 12px;
@@ -65,8 +71,13 @@
   --ciyu-space-5: 20px;
 
   --ciyu-radius-xs: 6px;
+  --ciyu-radius-root: 10px;
   --ciyu-radius-sm: 12px;
+  --ciyu-radius-seg: 16px;
   --ciyu-radius-md: 18px;
+  --ciyu-radius-sheet: 20px;
+  --ciyu-radius-palette: 24px;
+  --ciyu-radius-palette-inner: 16px;
   --ciyu-radius-lg: 18px;
   --ciyu-radius-xl: 18px;
   --ciyu-radius-pill: 999px;
@@ -108,7 +119,9 @@
   --ciyu-accent-soft-strong: rgba(0, 122, 255, 0.16);
   --ciyu-accent-border: rgba(0, 122, 255, 0.24);
   --ciyu-accent-text: #0066d6;
-  --ciyu-on-accent: var(--text-on-accent, #ffffff);
+  --ciyu-on-accent: #ffffff;
+  --ciyu-cta-bg: #0a62cc;
+  --ciyu-cta-bg-hover: #0854b3;
   --ciyu-text: var(--ciyu-text-primary);
   --ciyu-hairline: var(--ciyu-border-subtle);
 
@@ -130,12 +143,13 @@
   --ciyu-speaker-male: #007aff;
   --ciyu-speaker-female: #e54d66;
   --ciyu-dark-canvas: #141416;
-  --ciyu-dark-surface: #1c1c1e;
+  --ciyu-dark-surface: #1a1c20;
 
-  /* ---------- 文本对比度（Apple Label / Secondary / Tertiary） ---------- */
+  /* ---------- 文本对比度（Apple Label / Secondary / Accessible Tertiary >= 4.5:1） ---------- */
   --ciyu-text-primary: var(--text-normal, #1c1c1e);
   --ciyu-text-secondary: var(--text-muted, #636366);
-  --ciyu-text-tertiary: var(--text-faint, #8e8e93);
+  --ciyu-text-tertiary: var(--text-faint, #6c6c70);
+  --ciyu-text-meta: #5c5c62;
 
   /* ---------- 基底与稳定阅读面（Apple 系统设置经典清亮浅银白画布 + 纯白分组卡） ---------- */
   --ciyu-canvas-bg: var(--background-secondary, #f2f2f7);
@@ -202,6 +216,8 @@
   --ciyu-accent-border: rgba(77, 142, 247, 0.3);
   --ciyu-accent-text: #7cb3ff;
   --ciyu-on-accent: #ffffff;
+  --ciyu-cta-bg: #1e6de8;
+  --ciyu-cta-bg-hover: #1762d4;
 
   --ciyu-switch-on: #34c759;
   --ciyu-success: #30d158;
@@ -222,6 +238,7 @@
   --ciyu-text: var(--ciyu-text-primary);
   --ciyu-text-secondary: var(--text-muted, #aeaeb2);
   --ciyu-text-tertiary: var(--text-faint, #9e9ea6);
+  --ciyu-text-meta: #a8a8b2;
   --ciyu-hairline: var(--ciyu-border-subtle);
 
   /* Apple Dark Mode 三阶材质海拔：#111215 画布 → #1a1c20 一级卡片 → #23262c 二级嵌槽 → #2b2f37 悬浮浮层 */
@@ -280,6 +297,7 @@
     --ciyu-glass-bg-popover: var(--ciyu-reading-bg-solid);
     --ciyu-reading-bg: var(--ciyu-reading-bg-solid);
     --ciyu-input-bg: var(--ciyu-reading-bg-solid);
+    --ciyu-sticky-bg: var(--ciyu-reading-bg-solid);
     --ciyu-glass-blur: 0px;
     --ciyu-glass-blur-heavy: 0px;
     --ciyu-glass-saturate: 100%;
@@ -296,6 +314,7 @@
   --ciyu-glass-bg-popover: var(--ciyu-reading-bg-solid);
   --ciyu-reading-bg: var(--ciyu-reading-bg-solid);
   --ciyu-input-bg: var(--ciyu-reading-bg-solid);
+  --ciyu-sticky-bg: var(--ciyu-reading-bg-solid);
   --ciyu-glass-blur: 0px;
   --ciyu-glass-blur-heavy: 0px;
   --ciyu-glass-saturate: 100%;

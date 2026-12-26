@@ -1,4 +1,5 @@
-function appearance(settings) {
+/** @param {{ _serifPreview?: { value: boolean } }} [owner] */
+function appearance(settings, owner) {
   return {
     liquidGlass: settings.liquidGlass,
     reducedTransparency: settings.reduceTransparency,
@@ -6,6 +7,7 @@ function appearance(settings) {
     edgeRefraction: settings.edgeRefraction,
     glassOpacity: typeof settings.glassOpacity === 'number' ? settings.glassOpacity : 68,
     colorTheme: settings.colorTheme || 'system',
+    englishSerif: Boolean(owner?._serifPreview?.value ?? (settings.englishSerif !== false)),
     customTheme: {
       ...DEFAULT_SETTINGS.customTheme,
       ...(settings.customTheme || {}),
@@ -82,6 +84,25 @@ async function fetchGithubText(url, headers = {}) {
   return res.text();
 }
 
+async function fetchGithubBinary(url, headers = {}) {
+  if (typeof requestUrl === 'function') {
+    const res = await requestUrl({ url, method: 'GET', headers, throw: false });
+    if (res.status < 200 || res.status >= 300) {
+      throw new Error(`GitHub 返回状态码 ${res.status}`);
+    }
+    if (res.arrayBuffer && res.arrayBuffer.byteLength > 0) {
+      return new Uint8Array(res.arrayBuffer);
+    }
+    if (typeof res.text === 'string' && res.text.length > 0) {
+      return new TextEncoder().encode(res.text);
+    }
+    throw new Error('GitHub 返回空二进制内容');
+  }
+  const res = await fetch(url, { headers });
+  if (!res.ok) throw new Error(`GitHub 返回状态码 ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 class ModelSettings {
   constructor(plugin) {
     this.plugin = plugin;
@@ -127,6 +148,7 @@ class ModelSettings {
         ...DEFAULT_SETTINGS.cloudApi,
         ...(settings.cloudApi || {}),
       },
+      allowPublicFallbackTranslate: settings.allowPublicFallbackTranslate === true,
       endpoint: (detectPlatform().isMobile && settings.baseUrl)
         ? settings.baseUrl
         : 'http://127.0.0.1:' + settings.port,
@@ -153,7 +175,7 @@ class ModelSettings {
       connectionStatus: this.connectionStatus, connectionDetail: this.connectionDetail,
       models, selectedModelId: settings.model, download: this.download, deletingModelId: this.deletingModelId,
       discovery: this.discovery, inference: settings.inference,
-      translationTest: this.translationTest, preferences: appearance(settings),
+      translationTest: this.translationTest, preferences: appearance(settings, this.plugin),
       hotkeys: this.hotkeyItems(),
       pluginUpdate: {
         repo: settings.githubRepo || DEFAULT_SETTINGS.githubRepo,
@@ -232,6 +254,24 @@ class ModelSettings {
       this.plugin.settings.reduceTransparency = prevReduce;
       this.notify();
       throw error;
+    }
+  }
+
+  async setEnglishSerif(enabled) {
+    const next = Boolean(enabled);
+    // Keep transient intent outside the draft used by other queued commits.
+    const intent = { value: next };
+    this.plugin._serifPreview = intent;
+    try {
+      this.notify();
+      await this.plugin.commit(draft => {
+        draft.settings.englishSerif = next;
+      }, ['settings', 'lookup']);
+    } finally {
+      if (this.plugin._serifPreview === intent) {
+        delete this.plugin._serifPreview;
+        this.notify();
+      }
     }
   }
 
@@ -592,10 +632,12 @@ class ModelSettings {
       setting.open();
       setting.openTabById('hotkeys');
       setTimeout(() => {
-        const input = document.querySelector('.hotkey-search-container input[type="search"], .setting-tab-content input[type="search"]');
-        if (input instanceof HTMLInputElement) {
-          input.value = 'Ciyu Study';
-          input.dispatchEvent(new Event('input', { bubbles: true }));
+        const doc = setting.containerEl?.ownerDocument || document;
+        const input = doc.querySelector('.hotkey-search-container input[type="search"], .setting-tab-content input[type="search"]');
+        if (isDomElement(input) && input.tagName === 'INPUT') {
+          /** @type {HTMLInputElement} */ (input).value = 'Ciyu Study';
+          const InputEventCtor = input.ownerDocument.defaultView?.Event || Event;
+          input.dispatchEvent(new InputEventCtor('input', { bubbles: true }));
         }
       }, 80);
       return;
@@ -692,112 +734,334 @@ class ModelSettings {
   }
 
   async installLatestUpdate() {
+    if (this._updateInFlight) {
+      throw new Error('更新正在进行中，请勿重复点击。');
+    }
     const repo = (this.plugin.settings.githubRepo || DEFAULT_SETTINGS.githubRepo || '').trim();
     if (!repo) throw new Error('请先配置 GitHub 仓库地址。');
-    if (this.updateState.status !== 'available' || !this.updateState.latestTag) {
-      await this.checkForUpdates({ silent: false });
-      if (this.updateState.status !== 'available' || !this.updateState.latestTag) return;
-    }
-
-    const targetVer = this.updateState.latestVersion;
-    const tag = this.updateState.latestTag;
-    const assets = this.updateState.assets || [];
-    const assetUrl = name =>
-      assets.find(a => a.name === name && a.url)?.url
-      || `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${name}`;
-
-    this.updateState = {
-      ...this.updateState,
-      status: 'updating',
-      message: `正在下载 v${targetVer} 核心文件（main.js / manifest.json / styles.css）…`,
-    };
-    this.notify();
-
+    this._updateInFlight = true;
     try {
-      const [manifestText, mainJsText, stylesText] = await Promise.all([
-        fetchGithubText(assetUrl('manifest.json')),
-        fetchGithubText(assetUrl('main.js')),
-        fetchGithubText(assetUrl('styles.css')),
-      ]);
+      if (this.updateState.status !== 'available' || !this.updateState.latestTag) {
+        await this.checkForUpdates({ silent: false });
+        if (this.updateState.status !== 'available' || !this.updateState.latestTag) return;
+      }
 
-      let parsedManifest;
+      const targetVer = this.updateState.latestVersion;
+      const tag = this.updateState.latestTag;
+      const assets = this.updateState.assets || [];
+      const assetUrl = name =>
+        assets.find(a => a.name === name && a.url)?.url
+        || `https://github.com/${repo}/releases/download/${encodeURIComponent(tag)}/${name}`;
+
+      this.updateState = {
+        ...this.updateState,
+        status: 'updating',
+        message: `正在下载并校验 v${targetVer} 核心文件与数据资源…`,
+      };
+      this.notify();
+
       try {
-        parsedManifest = JSON.parse(manifestText);
-      } catch {
-        throw new Error('下载的 manifest.json 格式无效，已取消更新以保护插件。');
-      }
-      const pluginId = this.plugin.manifest?.id || 'ciyu-study';
-      if (!parsedManifest?.id || parsedManifest.id !== pluginId) {
-        throw new Error(`manifest.json 插件 ID 不匹配（期望 ${pluginId}），已中止更新。`);
-      }
-      if (!mainJsText || mainJsText.length < 1000 || /^\s*<!doctype\s+html/iu.test(mainJsText)) {
-        throw new Error('下载的 main.js 内容异常，已中止更新。');
-      }
+        const [manifestText, mainJsText, stylesText] = await Promise.all([
+          fetchGithubText(assetUrl('manifest.json')),
+          fetchGithubText(assetUrl('main.js')),
+          fetchGithubText(assetUrl('styles.css')),
+        ]);
 
-      const changelogText = await fetchGithubText(assetUrl('CHANGELOG.md')).catch(() => '');
-
-      const configDir = this.plugin.app?.vault?.configDir || '.obsidian';
-      const pluginDir = normalizePath(`${configDir}/plugins/${pluginId}`);
-      const adapter = this.plugin.app?.vault?.adapter;
-      if (!adapter?.write) throw new Error('当前环境不支持直接写入插件目录。');
-
-      await adapter.write(`${pluginDir}/manifest.json`, manifestText);
-      await adapter.write(`${pluginDir}/main.js`, mainJsText);
-      await adapter.write(`${pluginDir}/styles.css`, stylesText);
-      if (changelogText && !/^\s*<!doctype\s+html/iu.test(changelogText)) {
-        await adapter.write(`${pluginDir}/CHANGELOG.md`, changelogText);
-      }
-
-      // 顺手补齐按需懒加载的外置静态数据文件（避免老用户仅走一键更新后缺少新增数据表）
-      const lazyAssets = [
-        'dictionaries/countability-rules.json',
-        'transcripts/cet-overrides.json',
-      ];
-      for (const rel of lazyAssets) {
+        let parsedManifest;
         try {
-          const gzExists = typeof adapter.exists === 'function' ? await adapter.exists(`${pluginDir}/${rel}.gz`) : false;
-          const jsonExists = typeof adapter.exists === 'function' ? await adapter.exists(`${pluginDir}/${rel}`) : false;
-          if (gzExists || jsonExists) continue;
-          const rawUrl = `https://raw.githubusercontent.com/${repo}/main/${rel}`;
-          let payloadText = '';
-          for (const candidate of [rawUrl, `https://ghfast.top/${rawUrl}`, `https://gh-proxy.com/${rawUrl}`]) {
-            try {
-              const t = await fetchGithubText(candidate);
-              if (t && t.trim().startsWith('{')) {
-                JSON.parse(t);
-                payloadText = t;
-                break;
-              }
-            } catch {}
-          }
-          if (payloadText) {
-            const subDir = rel.split('/')[0];
-            if (typeof adapter.mkdir === 'function') {
-              await adapter.mkdir(`${pluginDir}/${subDir}`).catch(() => {});
-            }
-            await adapter.write(`${pluginDir}/${rel}`, payloadText);
-          }
-        } catch (err) {
-          ciyuDiagLog(`update:lazyAsset:${rel}`, err);
+          parsedManifest = JSON.parse(manifestText);
+        } catch {
+          throw new Error('下载的 manifest.json 格式无效，已取消更新以保护插件。');
         }
-      }
+        const pluginId = this.plugin.manifest?.id || 'ciyu-study';
+        if (!parsedManifest?.id || parsedManifest.id !== pluginId) {
+          throw new Error(`manifest.json 插件 ID 不匹配（期望 ${pluginId}），已中止更新。`);
+        }
+        const manifestVer = String(parsedManifest.version || '').trim().replace(/^v/iu, '');
+        const expectedVer = String(targetVer || '').trim().replace(/^v/iu, '');
+        if (!manifestVer || (expectedVer && manifestVer !== expectedVer)) {
+          throw new Error(`manifest.json 版本号不匹配（期望 ${expectedVer || '有效版本'}，实际 ${manifestVer || '空'}），已中止更新。`);
+        }
+        if (!mainJsText || mainJsText.length < 1000 || /^\s*<!doctype\s+html/iu.test(mainJsText)) {
+          throw new Error('下载的 main.js 内容异常，已中止更新。');
+        }
+        if (!stylesText || stylesText.trim().length < 8 || /^\s*<!doctype\s+html/iu.test(stylesText)) {
+          throw new Error('下载的 styles.css 内容异常，已中止更新。');
+        }
 
-      this.updateState = {
-        ...this.updateState,
-        status: 'updated',
-        message: `已成功更新至 v${targetVer}（已完整保留生词与设置数据），点击「立即重载生效」即可启用新版！`,
-      };
-      this.notify();
-      new Notice(`词屿已更新至 v${targetVer}，点击「立即重载生效」即可使用新版！`, 7000);
-    } catch (error) {
-      const msg = error?.message || '下载或写入失败';
-      this.updateState = {
-        ...this.updateState,
-        status: 'error',
-        message: `更新失败：${msg}`,
-      };
-      this.notify();
-      throw error;
+        // 0) 校验新版 main.js 与 styles.css 的构建期配对摘要（支持新协议严格校验 + 旧版兼容路径）
+        const pairInfo = parseStylePairToken(mainJsText);
+        if (pairInfo.status === 'invalid') {
+          throw new Error(`下载的 main.js 样式配对标识异常（${pairInfo.reason || 'invalid'}），已中止更新。`);
+        }
+        if (pairInfo.status === 'valid') {
+          const actualCssDigest = await sha256Utf8Hex(stylesText);
+          if (actualCssDigest && actualCssDigest !== pairInfo.digest) {
+            throw new Error('下载的 main.js 与 styles.css 样式配对摘要不一致，已中止更新以保护现有界面。');
+          }
+          if (!actualCssDigest) {
+            ciyuDiagLog('update:stylePairUnavailable', 'Web Crypto unavailable; skipped pre-write digest check');
+          }
+        }
+
+        const changelogText = await fetchGithubText(assetUrl('CHANGELOG.md')).catch(() => '');
+
+        // 1) 下载并按严格 Schema 校验与目标 Tag 绑定的全部 4 项外置静态数据表（绝不拉取漂移的 main 分支）
+        const encodedTag = encodeURIComponent(tag);
+        const requiredExternalAssets = [
+          { rel: 'dictionaries/countability-rules.json', validate: validateCountabilityRulesPayload },
+          { rel: 'dictionaries/roots-core.json', validate: validateRootsCorePayload },
+          { rel: 'transcripts/cet-timings.json', validate: validateCetTimingsPayload },
+          { rel: 'transcripts/cet-overrides.json', validate: validateCetOverridesPayload },
+        ];
+
+        /** @type {Array<{ rel: string, text?: string, gzBytes?: Uint8Array }>} */
+        const stagedAssets = [];
+        for (const spec of requiredExternalAssets) {
+          const baseName = spec.rel.split('/').pop() || spec.rel;
+          const gzAsset = assets.find(a => (a.name === `${baseName}.gz` || a.name === `${spec.rel}.gz`) && a.url);
+          const jsonAsset = assets.find(a => (a.name === baseName || a.name === spec.rel) && a.url);
+          let staged = null;
+
+          if (gzAsset?.url) {
+            try {
+              const gzBytes = await fetchGithubBinary(gzAsset.url);
+              const decodedText = await gunzipBytesToUtf8(gzBytes);
+              const parsedObj = JSON.parse(decodedText);
+              if (spec.validate(parsedObj)) {
+                // 同时保留已解压并验证的 JSON 文本，确保缺少 writeBinary 时可安全降级写入文本
+                staged = { rel: spec.rel, gzBytes, text: decodedText };
+              }
+            } catch (err) {
+              ciyuDiagLog(`update:assetGz:${spec.rel}`, err);
+            }
+          }
+
+          if (!staged) {
+            const rawTagUrl = `https://raw.githubusercontent.com/${repo}/${encodedTag}/${spec.rel}`;
+            const candidates = [
+              ...(jsonAsset?.url ? [jsonAsset.url] : []),
+              rawTagUrl,
+              `https://ghfast.top/${rawTagUrl}`,
+              `https://gh-proxy.com/${rawTagUrl}`,
+            ];
+            for (const candidate of candidates) {
+              try {
+                const t = await fetchGithubText(candidate);
+                if (t && t.trim().startsWith('{')) {
+                  const parsedObj = JSON.parse(t);
+                  if (spec.validate(parsedObj)) {
+                    staged = { rel: spec.rel, text: t };
+                    break;
+                  }
+                }
+              } catch {}
+            }
+          }
+
+          if (!staged) {
+            throw new Error(`必要数据资源 ${spec.rel}（${tag}）下载或结构校验失败，已中止更新并保留原版本。`);
+          }
+          stagedAssets.push(staged);
+        }
+
+        const pluginDir = normalizePath(pluginDirectory(this.plugin));
+        const adapter = this.plugin.app?.vault?.adapter;
+        if (!adapter || typeof adapter.write !== 'function') {
+          throw new Error('当前环境不支持直接写入插件目录。');
+        }
+        if (typeof adapter.exists !== 'function' || typeof adapter.read !== 'function') {
+          throw new Error('当前环境缺少安全的快照校验能力，已中止更新以保护现有插件文件。');
+        }
+        const canBinaryRoundTrip = typeof adapter.writeBinary === 'function' && typeof adapter.readBinary === 'function';
+        const canRemove = typeof adapter.remove === 'function';
+
+        const assertOwnedPath = (fullPath) => {
+          const norm = normalizePath(fullPath);
+          if (!norm.startsWith(`${pluginDir}/`) || norm.split('/').includes('..')) {
+            throw new Error(`更新路径超出插件目录范围（${norm}），已中止更新。`);
+          }
+          if (norm === `${pluginDir}/data.json` || norm.endsWith('/data.json')) {
+            throw new Error('更新流程禁止覆写或删除用户数据文件 data.json。');
+          }
+          return norm;
+        };
+
+        const strictExists = async (fullPath) => {
+          const exists = await adapter.exists(fullPath);
+          if (typeof exists !== 'boolean') {
+            throw new Error(`无法确认文件存在状态（${fullPath}），已中止更新。`);
+          }
+          return exists;
+        };
+
+        // 2) 在第一笔正式写盘前，完成全部目标操作规划并评估适配器能力
+        /** @type {Array<{ kind: 'writeText' | 'writeBinary' | 'remove', path: string, isBinary: boolean, content?: string | Uint8Array, subDir?: string }>} */
+        const plan = [];
+        let plannedAssetWrites = 0;
+        for (const item of stagedAssets) {
+          const subDir = item.rel.split('/')[0];
+          const jsonPath = assertOwnedPath(`${pluginDir}/${item.rel}`);
+          const gzPath = assertOwnedPath(`${jsonPath}.gz`);
+          if (item.gzBytes && canBinaryRoundTrip) {
+            plan.push({ kind: 'writeBinary', path: gzPath, isBinary: true, content: item.gzBytes, subDir });
+            plannedAssetWrites++;
+            if (await strictExists(jsonPath)) {
+              if (!canRemove) {
+                throw new Error(`检测到旧版明文数据表 ${jsonPath} 且当前环境无法安全清理，已中止更新。`);
+              }
+              plan.push({ kind: 'remove', path: jsonPath, isBinary: false });
+            }
+          } else if (typeof item.text === 'string') {
+            const staleGzExists = await strictExists(gzPath);
+            if (staleGzExists && (!canRemove || !canBinaryRoundTrip)) {
+              throw new Error(`检测到可能遮蔽新版数据的旧压缩表 ${gzPath}，当前环境缺少安全快照或清理能力，已中止更新。`);
+            }
+            plan.push({ kind: 'writeText', path: jsonPath, isBinary: false, content: item.text, subDir });
+            plannedAssetWrites++;
+            if (staleGzExists) {
+              plan.push({ kind: 'remove', path: gzPath, isBinary: true });
+            }
+          } else {
+            throw new Error(`必要数据资源 ${item.rel} 无法在当前适配器下写入，已中止更新。`);
+          }
+        }
+        if (plannedAssetWrites !== requiredExternalAssets.length) {
+          throw new Error('必要数据资源提交计划不完整，已中止更新。');
+        }
+
+        if (changelogText && !/^\s*<!doctype\s+html/iu.test(changelogText)) {
+          plan.push({ kind: 'writeText', path: assertOwnedPath(`${pluginDir}/CHANGELOG.md`), isBinary: false, content: changelogText });
+        }
+        plan.push({ kind: 'writeText', path: assertOwnedPath(`${pluginDir}/styles.css`), isBinary: false, content: stylesText });
+        plan.push({ kind: 'writeText', path: assertOwnedPath(`${pluginDir}/main.js`), isBinary: false, content: mainJsText });
+        // manifest.json 必须最后提交
+        plan.push({ kind: 'writeText', path: assertOwnedPath(`${pluginDir}/manifest.json`), isBinary: false, content: manifestText });
+
+        // 3) 第一笔写入前对全部目标路径建立严格快照（exists/read/readBinary 任一失败立即中止，0 写入 0 删除）
+        /** @type {Map<string, { existed: false } | { existed: true, kind: 'text' | 'binary', content: string | Uint8Array }>} */
+        const snapshots = new Map();
+        for (const op of plan) {
+          if (snapshots.has(op.path)) continue;
+          const exists = await strictExists(op.path);
+          if (!exists) {
+            snapshots.set(op.path, { existed: false });
+            continue;
+          }
+          if (op.isBinary) {
+            if (!canBinaryRoundTrip) {
+              throw new Error(`覆盖或删除既有二进制文件 ${op.path} 需要完整的二进制读写快照能力，已中止更新。`);
+            }
+            const raw = await adapter.readBinary(op.path);
+            let u8;
+            if (raw instanceof ArrayBuffer) {
+              u8 = new Uint8Array(raw.slice(0));
+            } else if (ArrayBuffer.isView(raw)) {
+              u8 = new Uint8Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength));
+            } else {
+              throw new Error(`读取二进制快照失败（${op.path}），已中止更新。`);
+            }
+            snapshots.set(op.path, { existed: true, kind: 'binary', content: u8 });
+          } else {
+            const text = await adapter.read(op.path);
+            if (typeof text !== 'string') {
+              throw new Error(`读取文本快照失败（${op.path}），已中止更新。`);
+            }
+            snapshots.set(op.path, { existed: true, kind: 'text', content: text });
+          }
+        }
+
+        // 4) 按规划顺序正式提交；任一步失败立即逆序回滚并显式暴露回滚异常
+        /** @type {Array<{ path: string, snap: { existed: false } | { existed: true, kind: 'text' | 'binary', content: string | Uint8Array } }>} */
+        const rollbackStack = [];
+        const trackedPaths = new Set();
+        const createdDirs = new Set();
+        try {
+          for (const op of plan) {
+            if (op.subDir && typeof adapter.mkdir === 'function') {
+              const dirPath = `${pluginDir}/${op.subDir}`;
+              if (!createdDirs.has(dirPath)) {
+                createdDirs.add(dirPath);
+                await adapter.mkdir(dirPath).catch(() => {});
+              }
+            }
+            const snap = snapshots.get(op.path);
+            if (!snap) throw new Error(`内部错误：缺少目标路径快照 ${op.path}`);
+            if (!trackedPaths.has(op.path)) {
+              trackedPaths.add(op.path);
+              rollbackStack.push({ path: op.path, snap });
+            }
+            if (op.kind === 'writeText') {
+              await adapter.write(op.path, String(op.content ?? ''));
+            } else if (op.kind === 'writeBinary') {
+              const bytes = /** @type {Uint8Array} */ (op.content);
+              const ab = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+              await adapter.writeBinary(op.path, ab);
+            } else if (op.kind === 'remove') {
+              await adapter.remove(op.path);
+            }
+          }
+        } catch (writeErr) {
+          /** @type {Array<{ path: string, message: string }>} */
+          const rollbackFailures = [];
+          for (let i = rollbackStack.length - 1; i >= 0; i--) {
+            const rec = rollbackStack[i];
+            try {
+              if (rec.snap.existed) {
+                if (rec.snap.kind === 'binary') {
+                  if (typeof adapter.writeBinary !== 'function') {
+                    throw new Error('缺少二进制写入能力');
+                  }
+                  const u8 = /** @type {Uint8Array} */ (rec.snap.content);
+                  await adapter.writeBinary(rec.path, u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength));
+                } else {
+                  await adapter.write(rec.path, String(rec.snap.content));
+                }
+              } else {
+                const stillThere = await adapter.exists(rec.path);
+                if (stillThere) {
+                  if (typeof adapter.remove !== 'function') {
+                    throw new Error('缺少删除能力以清理新建文件');
+                  }
+                  await adapter.remove(rec.path);
+                }
+              }
+            } catch (rbErr) {
+              const rbMsg = rbErr?.message || String(rbErr);
+              ciyuDiagLog(`update:rollback:${rec.path}`, rbErr);
+              rollbackFailures.push({ path: rec.path, message: rbMsg });
+            }
+          }
+          if (rollbackFailures.length > 0) {
+            const failedList = rollbackFailures.map(f => f.path).join('、');
+            const wrapped = Object.assign(
+              new Error(`${writeErr?.message || '写入失败'}；回滚时以下文件未能自动恢复：${failedList}`),
+              { cause: writeErr, rollbackFailedPaths: rollbackFailures.map(f => f.path) }
+            );
+            throw wrapped;
+          }
+          throw writeErr;
+        }
+
+        this.updateState = {
+          ...this.updateState,
+          status: 'updated',
+          message: `已成功更新至 v${targetVer}（已完整保留生词与设置数据），点击「立即重载生效」即可启用新版！`,
+        };
+        this.notify();
+        new Notice(`词屿已更新至 v${targetVer}，点击「立即重载生效」即可使用新版！`, 7000);
+      } catch (error) {
+        const msg = error?.message || '下载或写入失败';
+        this.updateState = {
+          ...this.updateState,
+          status: 'error',
+          message: `更新失败：${msg}`,
+        };
+        this.notify();
+        throw error;
+      }
+    } finally {
+      this._updateInFlight = false;
     }
   }
 
@@ -885,6 +1149,7 @@ class ModelSettings {
       onEndpointChange: launch(value => this.setEndpoint(value)),
       onInstallOllama: launch(() => this.installOllamaOnMac()),
       onCloudApiChange: launch(patch => this.saveCloudApi(patch)),
+      onTogglePublicFallbackTranslate: launch(enabled => this.save('allowPublicFallbackTranslate', enabled === true, ['lookup', 'settings'])),
       onTestCloudApi: launch(() => this.testCloudApi()),
       onCheckConnection: launch(() => this.check()),
       onSetHotkey: launch((commandId, binding) => this.setHotkey(commandId, binding)),
@@ -917,6 +1182,7 @@ class ModelSettings {
       onToggleReducedTransparency: launch(enabled => this.setTransparency(enabled)),
       onToggleReducedMotion: launch(enabled => this.save('reducedMotion', enabled)),
       onToggleEdgeRefraction: launch(enabled => this.save('edgeRefraction', enabled)),
+      onToggleEnglishSerif: launch(enabled => this.setEnglishSerif(enabled)),
       onGlassOpacityChange: launch(pct => {
         const clamped = Math.max(20, Math.min(100, Math.round(Number(pct) || 68)));
         return this.save('glassOpacity', clamped);
@@ -1046,7 +1312,8 @@ class CiyuSettings extends PluginSettingTab {
   display() {
     this.hide();
     this.containerEl.empty();
-    const root = this.containerEl.createDiv({ cls: 'ciyu-ui ciyu-settings-host' });
+    const root = this.containerEl.createDiv({ cls: 'ciyu-ui cyu ciyu-settings-host' });
+    this.rootEl = root;
     const model = this.plugin.modelUi;
     const dictSlot = document.createElement('section');
     dictSlot.className = 'ciyu-dictionaries-view';
@@ -1060,11 +1327,11 @@ class CiyuSettings extends PluginSettingTab {
       model.callbacks()
     );
     root.appendChild(this.handle.element);
-    CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings));
+    CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings, this.plugin));
     this.listener = () => {
       renderDictSlot();
       this.handle?.update({ ...model.props(), dictionarySlot: dictSlot });
-      CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings));
+      CiyuUI.applyGlassPreferences(root, appearance(this.plugin.settings, this.plugin));
     };
     model.listeners.add(this.listener);
     if (model.connectionStatus === 'disconnected') void model.check();
@@ -1072,6 +1339,8 @@ class CiyuSettings extends PluginSettingTab {
 
   hide() {
     this.plugin.modelUi.listeners.delete(this.listener);
+    CiyuUI.disposeGlassPreferences?.(this.rootEl);
+    this.rootEl = null;
     this.handle?.destroy();
     this.handle = null;
   }
@@ -1094,7 +1363,7 @@ class OllamaInstallModal extends CiyuModal {
     this.titleEl.setText(isMobile ? 'iPad 如何连接电脑上的 Ollama' : '傻瓜式一键安装本地模型引擎（Ollama）');
     const root = this.contentEl;
     root.empty();
-    root.classList.add('ciyu-ui');
+    root.classList.add('ciyu-ui', 'cyu');
 
     if (isMobile) {
       root.createEl('p', {

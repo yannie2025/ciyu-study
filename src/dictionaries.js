@@ -751,12 +751,25 @@ class Dictionaries {
       const cur = Array.isArray(draft.settings.dictionaryPacks) ? draft.settings.dictionaryPacks : ['common'];
       if (!cur.includes(id)) draft.settings.dictionaryPacks = [...cur, id];
     }, ['dictionaries', 'lookup']);
+    this._invalidateSearchIndexes();
+    return meta;
+  }
+
+  _invalidateSearchIndexes() {
+    this._suggestIndexGen = (this._suggestIndexGen || 0) + 1;
+    this._zhIndexGen = (this._zhIndexGen || 0) + 1;
+    this._pinyinIndexGen = (this._pinyinIndexGen || 0) + 1;
     this._suggestIndex = null;
+    this._suggestIndexPromise = null;
+    this._suggestIndexPromiseKey = '';
     this._zhIndex = null;
+    this._zhIndexPromise = null;
+    this._zhIndexPromiseKey = '';
     this._pinyinIndex = null;
+    this._pinyinIndexPromise = null;
+    this._pinyinIndexPromiseKey = '';
     this._mindMapCache?.clear();
     this._etymologyCache?.clear();
-    return meta;
   }
 
   async deleteCustomPack(id) {
@@ -778,11 +791,7 @@ class Dictionaries {
       draft.settings.customDictionaryPacks = (draft.settings.customDictionaryPacks || []).filter(p => p.id !== id);
       draft.settings.dictionaryPacks = (draft.settings.dictionaryPacks || []).filter(v => v !== id);
     }, ['dictionaries', 'lookup']);
-    this._suggestIndex = null;
-    this._zhIndex = null;
-    this._pinyinIndex = null;
-    this._mindMapCache?.clear();
-    this._etymologyCache?.clear();
+    this._invalidateSearchIndexes();
     return target;
   }
 
@@ -1190,74 +1199,91 @@ class Dictionaries {
     if (this._suggestIndex && this._suggestIndex.cacheKey === cacheKey) {
       return this._suggestIndex;
     }
-    const items = [];
-    const byWord = new Map();
-    const byLen = new Map();
-    const bySkel = new Map();
-    const examWords = new Set();
+    if (this._suggestIndexPromise && this._suggestIndexPromiseKey === cacheKey) {
+      return this._suggestIndexPromise;
+    }
+    const buildGen = (this._suggestIndexGen = (this._suggestIndexGen || 0) + 1);
+    const task = (async () => {
+      const items = [];
+      const byWord = new Map();
+      const byLen = new Map();
+      const bySkel = new Map();
+      const examWords = new Set();
 
-    // 仅使用已启用且本地已缓存的离线词库（并行读取且绝不触发网络下载），保证毫秒级全离线体验
-    const loadedEntries = [];
-    const packResults = await Promise.all(
-      packIds.map(id => this.loadLocalOnly(id).catch(err => {
-        ciyuDiagLog(`dict:suggestIndex:${id}`, err);
-        return null;
-      }))
-    );
-    for (let p = 0; p < packIds.length; p++) {
-      const id = packIds[p];
-      const entries = packResults[p];
-      if (entries && typeof entries === 'object') {
-        loadedEntries.push({ id, entries });
-        if (CORE_EXAM_PACKS.has(id)) {
-          for (const w in entries) {
-            if (Object.hasOwn(entries, w)) examWords.add(w);
+      // 仅使用已启用且本地已缓存的离线词库（并行读取且绝不触发网络下载），保证毫秒级全离线体验
+      const loadedEntries = [];
+      const packResults = await Promise.all(
+        packIds.map(id => this.loadLocalOnly(id).catch(err => {
+          ciyuDiagLog(`dict:suggestIndex:${id}`, err);
+          return null;
+        }))
+      );
+      for (let p = 0; p < packIds.length; p++) {
+        const id = packIds[p];
+        const entries = packResults[p];
+        if (entries && typeof entries === 'object') {
+          loadedEntries.push({ id, entries });
+          if (CORE_EXAM_PACKS.has(id)) {
+            for (const w in entries) {
+              if (Object.hasOwn(entries, w)) examWords.add(w);
+            }
           }
         }
       }
-    }
 
-    for (let p = 0; p < loadedEntries.length; p++) {
-      const entries = loadedEntries[p].entries;
-      for (const word in entries) {
-        if (!Object.hasOwn(entries, word) || !SUGGEST_WORD_RE.test(word) || byWord.has(word)) continue;
-        const rec = entries[word];
-        const rawTrans = rec?.[1];
-        if (!rawTrans || typeof rawTrans !== 'string') continue;
-        const tierPenalty = dictEntryTierPenalty(rawTrans, examWords.has(word));
-        const skel = phoneticSkeleton(word);
-        // 紧凑索引：仅持有原词典 tuple 引用，不预先复制数万份 gloss/phonetic 字符串，命中 Top-K 时再按需提取
-        const item = {
-          word,
-          len: word.length,
-          mask: letterBitmask(word),
-          skel,
-          rec,
-          tierPenalty,
-        };
-        byWord.set(word, item);
-        items.push(item);
-        let lenBucket = byLen.get(item.len);
-        if (!lenBucket) {
-          lenBucket = [];
-          byLen.set(item.len, lenBucket);
-        }
-        lenBucket.push(item);
-        if (skel.length >= 2) {
-          let skelBucket = bySkel.get(skel);
-          if (!skelBucket) {
-            skelBucket = [];
-            bySkel.set(skel, skelBucket);
+      for (let p = 0; p < loadedEntries.length; p++) {
+        const entries = loadedEntries[p].entries;
+        for (const word in entries) {
+          if (!Object.hasOwn(entries, word) || !SUGGEST_WORD_RE.test(word) || byWord.has(word)) continue;
+          const rec = entries[word];
+          const rawTrans = rec?.[1];
+          if (!rawTrans || typeof rawTrans !== 'string') continue;
+          const tierPenalty = dictEntryTierPenalty(rawTrans, examWords.has(word));
+          const skel = phoneticSkeleton(word);
+          // 紧凑索引：仅持有原词典 tuple 引用，不预先复制数万份 gloss/phonetic 字符串，命中 Top-K 时再按需提取
+          const item = {
+            word,
+            len: word.length,
+            mask: letterBitmask(word),
+            skel,
+            rec,
+            tierPenalty,
+          };
+          byWord.set(word, item);
+          items.push(item);
+          let lenBucket = byLen.get(item.len);
+          if (!lenBucket) {
+            lenBucket = [];
+            byLen.set(item.len, lenBucket);
           }
-          skelBucket.push(item);
+          lenBucket.push(item);
+          if (skel.length >= 2) {
+            let skelBucket = bySkel.get(skel);
+            if (!skelBucket) {
+              skelBucket = [];
+              bySkel.set(skel, skelBucket);
+            }
+            skelBucket.push(item);
+          }
         }
       }
-    }
 
-    // 纯码点序排序：比 localeCompare 快 15–40×，且与二分查找的 `<` 比较完全一致
-    items.sort((a, b) => (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
-    this._suggestIndex = { cacheKey, items, byWord, byLen, bySkel };
-    return this._suggestIndex;
+      // 纯码点序排序：比 localeCompare 快 15–40×，且与二分查找的 `<` 比较完全一致
+      items.sort((a, b) => (a.word < b.word ? -1 : a.word > b.word ? 1 : 0));
+      const built = { cacheKey, items, byWord, byLen, bySkel };
+      if (this._suggestIndexGen === buildGen) {
+        this._suggestIndex = built;
+      }
+      return this._suggestIndex && this._suggestIndex.cacheKey === cacheKey ? this._suggestIndex : built;
+    })().finally(() => {
+      if (this._suggestIndexPromise === task) {
+        this._suggestIndexPromise = null;
+        this._suggestIndexPromiseKey = '';
+      }
+    });
+    this._suggestIndexPromise = task;
+    this._suggestIndexPromiseKey = cacheKey;
+    return task;
   }
 
   /**
@@ -1463,48 +1489,64 @@ class Dictionaries {
     if (this._zhIndex && this._zhIndex.cacheKey === cacheKey) {
       return this._zhIndex;
     }
-
-    const loadedPacks = [];
-    const examWords = new Set();
-    const packResults = await Promise.all(orderedIds.map(id => this.loadLocalOnly(id)));
-    for (let p = 0; p < orderedIds.length; p++) {
-      const id = orderedIds[p];
-      const entries = packResults[p];
-      if (!entries || typeof entries !== 'object') continue;
-      loadedPacks.push({ id, entries });
-      if (CORE_EXAM_PACKS.has(id)) {
-        for (const w in entries) {
-          if (Object.hasOwn(entries, w)) examWords.add(w);
+    if (this._zhIndexPromise && this._zhIndexPromiseKey === cacheKey) {
+      return this._zhIndexPromise;
+    }
+    const buildGen = (this._zhIndexGen = (this._zhIndexGen || 0) + 1);
+    const task = (async () => {
+      const loadedPacks = [];
+      const examWords = new Set();
+      const packResults = await Promise.all(orderedIds.map(id => this.loadLocalOnly(id)));
+      for (let p = 0; p < orderedIds.length; p++) {
+        const id = orderedIds[p];
+        const entries = packResults[p];
+        if (!entries || typeof entries !== 'object') continue;
+        loadedPacks.push({ id, entries });
+        if (CORE_EXAM_PACKS.has(id)) {
+          for (const w in entries) {
+            if (Object.hasOwn(entries, w)) examWords.add(w);
+          }
         }
       }
-    }
 
-    const items = [];
-    const seenWords = new Set();
-    for (let p = 0; p < loadedPacks.length; p++) {
-      const entries = loadedPacks[p].entries;
-      for (const word in entries) {
-        if (!Object.hasOwn(entries, word) || !ZH_WORD_RE.test(word) || seenWords.has(word)) continue;
-        const rec = entries[word];
-        const raw = String(rec?.[1] || '').trim();
-        if (!raw || !ZH_HAN_RE.test(raw)) continue;
-        seenWords.add(word);
-        const inCoreExam = examWords.has(word);
-        // 懒解析：仅在命中中文反查或构建拼音索引时再解析行/释义片段，冷启动速度提升 ~5–6× 且大幅降低堆内存
-        items.push({
-          word,
-          len: word.length,
-          phonetic: rec?.[0] || '',
-          raw,
-          lines: null,
-          inCoreExam,
-          tierPenalty: dictEntryTierPenalty(raw, inCoreExam),
-        });
+      const items = [];
+      const seenWords = new Set();
+      for (let p = 0; p < loadedPacks.length; p++) {
+        const entries = loadedPacks[p].entries;
+        for (const word in entries) {
+          if (!Object.hasOwn(entries, word) || !ZH_WORD_RE.test(word) || seenWords.has(word)) continue;
+          const rec = entries[word];
+          const raw = String(rec?.[1] || '').trim();
+          if (!raw || !ZH_HAN_RE.test(raw)) continue;
+          seenWords.add(word);
+          const inCoreExam = examWords.has(word);
+          // 懒解析：仅在命中中文反查或构建拼音索引时再解析行/释义片段，冷启动速度提升 ~5–6× 且大幅降低堆内存
+          items.push({
+            word,
+            len: word.length,
+            phonetic: rec?.[0] || '',
+            raw,
+            lines: null,
+            inCoreExam,
+            tierPenalty: dictEntryTierPenalty(raw, inCoreExam),
+          });
+        }
       }
-    }
 
-    this._zhIndex = { cacheKey, items, packCount: loadedPacks.length };
-    return this._zhIndex;
+      const built = { cacheKey, items, packCount: loadedPacks.length };
+      if (this._zhIndexGen === buildGen) {
+        this._zhIndex = built;
+      }
+      return this._zhIndex && this._zhIndex.cacheKey === cacheKey ? this._zhIndex : built;
+    })().finally(() => {
+      if (this._zhIndexPromise === task) {
+        this._zhIndexPromise = null;
+        this._zhIndexPromiseKey = '';
+      }
+    });
+    this._zhIndexPromise = task;
+    this._zhIndexPromiseKey = cacheKey;
+    return task;
   }
 
   /**
@@ -1700,110 +1742,128 @@ class Dictionaries {
 
   async ensurePinyinReverseIndex() {
     const zhIndex = await this.ensureZhReverseIndex();
-    if (this._pinyinIndex && this._pinyinIndex.cacheKey === zhIndex.cacheKey) {
+    const cacheKey = zhIndex.cacheKey;
+    if (this._pinyinIndex && this._pinyinIndex.cacheKey === cacheKey) {
       return this._pinyinIndex;
     }
-    const pyMap = await this.loadPinyinMap();
-    if (!pyMap || !zhIndex.items.length) {
-      return { cacheKey: zhIndex.cacheKey, byPinyin: new Map(), prefixEntries: [], zhIndex };
+    if (this._pinyinIndexPromise && this._pinyinIndexPromiseKey === cacheKey) {
+      return this._pinyinIndexPromise;
     }
+    const buildGen = (this._pinyinIndexGen = (this._pinyinIndexGen || 0) + 1);
+    const task = (async () => {
+      const pyMap = await this.loadPinyinMap();
+      if (!pyMap || !zhIndex.items.length) {
+        return { cacheKey, byPinyin: new Map(), prefixEntries: [], zhIndex };
+      }
 
-    const { charToPinyin, overrides } = pyMap;
-    const toPinyinVariants = zh => {
-      let base = Object.hasOwn(overrides, zh) ? overrides[zh] : '';
-      if (!base) {
-        for (const ch of zh) {
-          const p = charToPinyin.get(ch);
-          if (!p) return [];
-          base += p;
+      const { charToPinyin, overrides } = pyMap;
+      const toPinyinVariants = (/** @type {string} */ zh) => {
+        let base = Object.hasOwn(overrides, zh) ? overrides[zh] : '';
+        if (!base) {
+          for (const ch of zh) {
+            const p = charToPinyin.get(ch);
+            if (!p) return [];
+            base += p;
+          }
         }
-      }
-      const variants = [base];
-      if (base.includes('v')) variants.push(base.replace(/v/g, 'u'));
-      return variants;
-    };
+        const variants = [base];
+        if (base.includes('v')) variants.push(base.replace(/v/g, 'u'));
+        return variants;
+      };
 
-    const isHan1To6 = s => {
-      const len = s.length;
-      if (len === 0 || len > 6) return false;
-      for (let i = 0; i < len; i++) {
-        const c = s.charCodeAt(i);
-        if (c < 0x4e00 || c > 0x9fff) return false;
-      }
-      return true;
-    };
+      const isHan1To6 = (/** @type {string} */ s) => {
+        const len = s.length;
+        if (len === 0 || len > 6) return false;
+        for (let i = 0; i < len; i++) {
+          const c = s.charCodeAt(i);
+          if (c < 0x4e00 || c > 0x9fff) return false;
+        }
+        return true;
+      };
 
-    const stats = new Map();
-    for (let idx = 0; idx < zhIndex.items.length; idx++) {
-      const it = zhIndex.items[idx];
-      const itLines = getZhItemLines(it);
-      let nonDomainLi = 0;
-      const seenForWord = new Set();
-      const isSimpleAscii = it.len <= 7 && ASCII_ALPHA_RE.test(it.word);
-      for (let li = 0; li < itLines.length; li++) {
-        const ln = itLines[li];
-        const effLi = ln.isDomain ? 99 : nonDomainLi++;
-        for (let si = 0; si < ln.segs.length; si++) {
-          let rawClean = ln.segs[si].clean;
-          if (rawClean.charCodeAt(0) === 0x4f7f) rawClean = rawClean.slice(1).trim();
-          if (!isHan1To6(rawClean)) continue;
-          const lastChar = rawClean.charCodeAt(rawClean.length - 1);
-          const hasDe = rawClean.length >= 3 && (lastChar === 0x7684 || lastChar === 0x5730);
-          const formCount = hasDe ? 2 : 1;
-          for (let fi = 0; fi < formCount; fi++) {
-            const zh = fi === 0 ? rawClean : rawClean.slice(0, -1);
-            if (seenForWord.has(zh)) continue;
-            seenForWord.add(zh);
-            let st = stats.get(zh);
-            if (!st) {
-              st = { primaryShort: 0, primary: 0, exact: 0, examExact: 0, total: 0 };
-              stats.set(zh, st);
-            }
-            st.total++;
-            if (!ln.isDomain) {
-              st.exact++;
-              if (it.inCoreExam) st.examExact++;
-              if (effLi === 0 && si <= 1) {
-                st.primary++;
-                if (isSimpleAscii) st.primaryShort++;
+      const stats = new Map();
+      for (let idx = 0; idx < zhIndex.items.length; idx++) {
+        const it = zhIndex.items[idx];
+        const itLines = getZhItemLines(it);
+        let nonDomainLi = 0;
+        const seenForWord = new Set();
+        const isSimpleAscii = it.len <= 7 && ASCII_ALPHA_RE.test(it.word);
+        for (let li = 0; li < itLines.length; li++) {
+          const ln = itLines[li];
+          const effLi = ln.isDomain ? 99 : nonDomainLi++;
+          for (let si = 0; si < ln.segs.length; si++) {
+            let rawClean = ln.segs[si].clean;
+            if (rawClean.charCodeAt(0) === 0x4f7f) rawClean = rawClean.slice(1).trim();
+            if (!isHan1To6(rawClean)) continue;
+            const lastChar = rawClean.charCodeAt(rawClean.length - 1);
+            const hasDe = rawClean.length >= 3 && (lastChar === 0x7684 || lastChar === 0x5730);
+            const formCount = hasDe ? 2 : 1;
+            for (let fi = 0; fi < formCount; fi++) {
+              const zh = fi === 0 ? rawClean : rawClean.slice(0, -1);
+              if (seenForWord.has(zh)) continue;
+              seenForWord.add(zh);
+              let st = stats.get(zh);
+              if (!st) {
+                st = { primaryShort: 0, primary: 0, exact: 0, examExact: 0, total: 0 };
+                stats.set(zh, st);
+              }
+              st.total++;
+              if (!ln.isDomain) {
+                st.exact++;
+                if (it.inCoreExam) st.examExact++;
+                if (effLi === 0 && si <= 1) {
+                  st.primary++;
+                  if (isSimpleAscii) st.primaryShort++;
+                }
               }
             }
           }
         }
       }
-    }
 
-    const byPinyin = new Map();
-    for (const [zh, st] of stats.entries()) {
-      if (zh.length === 1 && st.primary === 0 && st.exact < 2) continue;
-      const baseScore =
-        Math.min(st.primaryShort, 3) * 6
-        + st.primary * 6
-        + st.exact * 2.5
-        + st.examExact * 1.2
-        + (zh.length === 2 ? 3 : 0);
-      const variants = toPinyinVariants(zh);
-      for (const py of variants) {
-        if (!byPinyin.has(py)) byPinyin.set(py, []);
-        byPinyin.get(py).push({ zh, py, baseScore });
+      const byPinyin = new Map();
+      for (const [zh, st] of stats.entries()) {
+        if (zh.length === 1 && st.primary === 0 && st.exact < 2) continue;
+        const baseScore =
+          Math.min(st.primaryShort, 3) * 6
+          + st.primary * 6
+          + st.exact * 2.5
+          + st.examExact * 1.2
+          + (zh.length === 2 ? 3 : 0);
+        const variants = toPinyinVariants(zh);
+        for (const py of variants) {
+          if (!byPinyin.has(py)) byPinyin.set(py, []);
+          byPinyin.get(py).push({ zh, py, baseScore });
+        }
       }
-    }
 
-    const prefixEntries = [];
-    for (const [key, list] of byPinyin.entries()) {
-      list.sort((a, b) => b.baseScore - a.baseScore || a.zh.length - b.zh.length || (a.zh < b.zh ? -1 : a.zh > b.zh ? 1 : 0));
-      if (key.length >= 4 && list[0] && list[0].baseScore >= 10) {
-        prefixEntries.push({
-          key,
-          topZh: list[0].zh,
-          topBaseScore: list[0].baseScore,
-        });
+      const prefixEntries = [];
+      for (const [key, list] of byPinyin.entries()) {
+        list.sort((a, b) => b.baseScore - a.baseScore || a.zh.length - b.zh.length || (a.zh < b.zh ? -1 : a.zh > b.zh ? 1 : 0));
+        if (key.length >= 4 && list[0] && list[0].baseScore >= 10) {
+          prefixEntries.push({
+            key,
+            topZh: list[0].zh,
+            topBaseScore: list[0].baseScore,
+          });
+        }
       }
-    }
-    prefixEntries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+      prefixEntries.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 
-    this._pinyinIndex = { cacheKey: zhIndex.cacheKey, byPinyin, prefixEntries, zhIndex, zhHitCountCache: new Map() };
-    return this._pinyinIndex;
+      const built = { cacheKey, byPinyin, prefixEntries, zhIndex, zhHitCountCache: new Map() };
+      if (this._pinyinIndexGen === buildGen) {
+        this._pinyinIndex = built;
+      }
+      return this._pinyinIndex && this._pinyinIndex.cacheKey === cacheKey ? this._pinyinIndex : built;
+    })().finally(() => {
+      if (this._pinyinIndexPromise === task) {
+        this._pinyinIndexPromise = null;
+        this._pinyinIndexPromiseKey = '';
+      }
+    });
+    this._pinyinIndexPromise = task;
+    this._pinyinIndexPromiseKey = cacheKey;
+    return task;
   }
 
   /**
@@ -1979,24 +2039,33 @@ class Dictionaries {
           const bin = await adapter.readBinary(gzPath);
           if (bin && bin.byteLength > 0) {
             const text = await gunzipBytesToUtf8(bin);
-            return JSON.parse(text);
+            const candidate = JSON.parse(text);
+            if (validateRootsCorePayload(candidate)) return candidate;
+            ciyuDiagLog('dict:rootsCoreGzSchema', new Error('Invalid roots-core.json.gz schema'));
           }
         } catch (err) {
           ciyuDiagLog('dict:rootsCoreGz', err);
         }
       }
-      try {
-        const text = await adapter.read(jsonPath);
-        return JSON.parse(text);
-      } catch (err) {
-        ciyuDiagLog('dict:rootsCoreJson', err);
+      if (typeof adapter.read === 'function') {
+        try {
+          const text = await adapter.read(jsonPath);
+          const candidate = JSON.parse(text);
+          if (validateRootsCorePayload(candidate)) return candidate;
+          ciyuDiagLog('dict:rootsCoreJsonSchema', new Error('Invalid roots-core.json schema'));
+        } catch (err) {
+          ciyuDiagLog('dict:rootsCoreJson', err);
+        }
       }
       return null;
     };
     this._rootsCorePromise = loadRaw().then(data => {
-      if (!data || typeof data !== 'object') return null;
-      const specials = data.specials && typeof data.specials === 'object' ? data.specials : {};
-      const roots = Array.isArray(data.roots) ? data.roots : [];
+      if (!validateRootsCorePayload(data)) {
+        this._rootsCorePromise = null;
+        return null;
+      }
+      const specials = data.specials;
+      const roots = data.roots;
       const rootById = new Map();
       const wordToRoot = new Map();
       for (let i = 0; i < roots.length; i++) {
@@ -2008,6 +2077,10 @@ class Dictionaries {
           const w = String(cogs[j] || '').toLowerCase().trim();
           if (w && !wordToRoot.has(w)) wordToRoot.set(w, r);
         }
+      }
+      if (rootById.size === 0) {
+        this._rootsCorePromise = null;
+        return null;
       }
       return { specials, roots, rootById, wordToRoot };
     }).catch(err => {
@@ -2629,7 +2702,12 @@ function ensureNounCountabilityRulesLoaded(plugin) {
           const bin = await adapter.readBinary(gzPath);
           if (bin && bin.byteLength > 0) {
             const text = await gunzipBytesToUtf8(bin);
-            parsed = JSON.parse(text);
+            const candidate = JSON.parse(text);
+            if (validateCountabilityRulesPayload(candidate)) {
+              parsed = candidate;
+            } else {
+              ciyuDiagLog("dict:countabilityRulesGzSchema", new Error("Invalid countability-rules.json.gz schema"));
+            }
           }
         } catch (err) {
           ciyuDiagLog("dict:countabilityRulesGz", err);
@@ -2638,21 +2716,20 @@ function ensureNounCountabilityRulesLoaded(plugin) {
       if (!parsed && typeof adapter.read === "function") {
         try {
           const text = await adapter.read(jsonPath);
-          parsed = JSON.parse(text);
+          const candidate = JSON.parse(text);
+          if (validateCountabilityRulesPayload(candidate)) {
+            parsed = candidate;
+          } else {
+            ciyuDiagLog("dict:countabilityRulesJsonSchema", new Error("Invalid countability-rules.json schema"));
+          }
         } catch (err) {
           ciyuDiagLog("dict:countabilityRulesJson", err);
         }
       }
-      if (parsed && typeof parsed === "object") {
-        if (parsed.curated && typeof parsed.curated === "object") {
-          Object.assign(CURATED_NOUN_COUNTABILITY, parsed.curated);
-        }
-        if (parsed.uncountable && typeof parsed.uncountable === "object") {
-          Object.assign(CURATED_UNCOUNTABLE_NOUNS, parsed.uncountable);
-        }
-        if (parsed.exactPlurals && typeof parsed.exactPlurals === "object") {
-          Object.assign(EXACT_NOUN_PLURALS, parsed.exactPlurals);
-        }
+      if (parsed && validateCountabilityRulesPayload(parsed)) {
+        Object.assign(CURATED_NOUN_COUNTABILITY, parsed.curated);
+        Object.assign(CURATED_UNCOUNTABLE_NOUNS, parsed.uncountable);
+        Object.assign(EXACT_NOUN_PLURALS, parsed.exactPlurals);
         _nounCountabilityRulesLoaded = true;
         return true;
       }

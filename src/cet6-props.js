@@ -34,7 +34,7 @@ const CET6_PROPS_METHODS = {
     } else {
       this.modalHandle.update(this.buildExamModalProps());
     }
-    CiyuUI.applyGlassPreferences(this.modalHandle.element, appearance(this.plugin.settings));
+    CiyuUI.applyGlassPreferences(this.modalHandle.element, appearance(this.plugin.settings, this.plugin));
   },
 
   /**
@@ -806,7 +806,7 @@ const CET6_PROPS_METHODS = {
     this.questionTranslations.set(key, { status: 'loading', visible: true });
     this.notify();
     try {
-      const translated = await translateQuestionWithModel(this.plugin.settings, question);
+      const translated = await translateQuestionWithModel(this.plugin.settings, question, this.plugin.lifecycle?.signal);
       const readyEntry = {
         status: 'ready',
         visible: true,
@@ -954,11 +954,12 @@ const CET6_PROPS_METHODS = {
       onDownloadAudioOffline: id => void this.downloadAudioOffline(id),
       onRemoveAudioOffline: id => void this.removeAudioOffline(id),
       onAnswerObjective: (qNo, key) => {
-        const ans = this.userAnswers(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        const ans = this.userAnswers(targetPaperId);
         if (key) ans.set(qNo, key);
         else ans.delete(qNo);
         if (key && qNo >= 26 && qNo <= 35) {
-          const doc = this.docCache.get(this.activePaperId);
+          const doc = this.docCache.get(targetPaperId);
           const bankedQs = doc?.bankedCloze?.questions || [];
           const nextBlank =
             bankedQs.find(q => q.number > qNo && !ans.get(q.number))
@@ -967,6 +968,7 @@ const CET6_PROPS_METHODS = {
             this.activeBankedNo = nextBlank.number;
           }
         }
+        this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
         this.notify();
       },
@@ -974,8 +976,10 @@ const CET6_PROPS_METHODS = {
         this.toggleUncertainQuestion(this.activePaperId, qNo);
       },
       onSubmitGrading: () => {
-        this.recordPaperScoreAttempt(this.activePaperId);
-        this.gradedPapers.add(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        this.recordPaperScoreAttempt(targetPaperId);
+        this.gradedPapers.add(targetPaperId);
+        this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
         this.notify();
       },
@@ -991,21 +995,22 @@ const CET6_PROPS_METHODS = {
       },
       onResetReadingSection: section => {
         if (!['banked', 'matching', 'careful'].includes(section)) return;
-        let set = this.checkedReadingSections.get(this.activePaperId);
-        if (this.gradedPapers.has(this.activePaperId)) {
+        const targetPaperId = this.activePaperId;
+        let set = this.checkedReadingSections.get(targetPaperId);
+        if (this.gradedPapers.has(targetPaperId)) {
           // 整卷判分后仅重做某一阅读模块时，保留其余阅读模块的判分高亮，避免误清其他模块状态
           if (!set) {
             set = new Set();
-            this.checkedReadingSections.set(this.activePaperId, set);
+            this.checkedReadingSections.set(targetPaperId, set);
           }
           for (const other of ['banked', 'matching', 'careful']) {
             if (other !== section) set.add(other);
           }
-          this.gradedPapers.delete(this.activePaperId);
+          this.gradedPapers.delete(targetPaperId);
         }
         set?.delete(section);
-        const ans = this.userAnswers(this.activePaperId);
-        const doc = this.docCache.get(this.activePaperId);
+        const ans = this.userAnswers(targetPaperId);
+        const doc = this.docCache.get(targetPaperId);
         if (section === 'banked') {
           for (const q of (doc?.bankedCloze?.questions || [])) ans.delete(q.number);
           for (let n = 26; n <= 35; n++) ans.delete(n);
@@ -1019,83 +1024,83 @@ const CET6_PROPS_METHODS = {
           }
           for (let n = 46; n <= 55; n++) ans.delete(n);
         }
+        this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
         this.notify();
       },
       onAddSectionWrongToMistakes: section => safeUi(async () => {
-        const doc = this.decoratedPaperDoc(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        const doc = this.decoratedPaperDoc(targetPaperId);
         if (!doc) return;
         const collect = [];
         if (section === 'banked') {
           doc.bankedCloze.questions.forEach(q => {
-            if (q.selectedKey !== q.answerKey) {
+            if (q.answerKey && q.selectedKey !== q.answerKey) {
               collect.push({ q, type: 'banked_cloze', stem: `选词填空 〔${q.number}〕`, answer: `${q.answerKey} (${q.answerWord})` });
             }
           });
         } else if (section === 'matching') {
           doc.matching.questions.forEach(q => {
-            if (q.selectedKey !== q.answerKey) {
+            if (q.answerKey && q.selectedKey !== q.answerKey) {
               collect.push({ q, type: 'matching', stem: q.statement, answer: q.answerKey });
             }
           });
         } else if (section === 'careful') {
           doc.carefulReading.passages.forEach(p => p.questions.forEach(q => {
-            if (q.selectedKey !== q.answerKey) {
+            if (q.answerKey && q.selectedKey !== q.answerKey) {
               collect.push({ q, type: 'careful_reading', stem: q.stem, options: q.options, answer: q.answerKey });
             }
           }));
         }
-        for (const item of collect) {
-          await this.addMistakeEntry({
-            paperId: this.activePaperId,
-            questionNumber: item.q.number,
-            blockId: item.q.blockId,
-            questionType: item.type,
-            stemPreview: item.stem,
-            options: item.options,
-            myAnswer: item.q.selectedKey || '未作答',
-            correctAnswer: item.answer,
-          });
-        }
+        await this.addMistakeEntriesBatch(collect.map(item => ({
+          paperId: targetPaperId,
+          questionNumber: item.q.number,
+          blockId: item.q.blockId,
+          questionType: item.type,
+          stemPreview: item.stem,
+          options: item.options,
+          myAnswer: item.q.selectedKey || '未作答',
+          correctAnswer: item.answer,
+        })));
         new Notice(collect.length ? `已将该题型 ${collect.length} 道错题收入错题本。` : '本题型全部答对，没有错题！');
       }),
       onAddAllWrongToMistakes: () => safeUi(async () => {
-        const doc = this.decoratedPaperDoc(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        const doc = this.decoratedPaperDoc(targetPaperId);
         if (!doc) return;
         const collect = [];
         doc.listening.groups.forEach(g => g.questions.forEach(q => {
-          if (q.selectedKey !== q.answerKey) collect.push({ q, type: 'listening', stem: q.stem, options: q.options });
+          if (q.answerKey && q.selectedKey !== q.answerKey) collect.push({ q, type: 'listening', stem: q.stem, options: q.options });
         }));
         doc.bankedCloze.questions.forEach(q => {
-          if (q.selectedKey !== q.answerKey) collect.push({ q, type: 'banked_cloze', stem: `选词填空 〔${q.number}〕` });
+          if (q.answerKey && q.selectedKey !== q.answerKey) collect.push({ q, type: 'banked_cloze', stem: `选词填空 〔${q.number}〕` });
         });
         doc.matching.questions.forEach(q => {
-          if (q.selectedKey !== q.answerKey) collect.push({ q, type: 'matching', stem: q.statement });
+          if (q.answerKey && q.selectedKey !== q.answerKey) collect.push({ q, type: 'matching', stem: q.statement });
         });
         doc.carefulReading.passages.forEach(p => p.questions.forEach(q => {
-          if (q.selectedKey !== q.answerKey) collect.push({ q, type: 'careful_reading', stem: q.stem, options: q.options });
+          if (q.answerKey && q.selectedKey !== q.answerKey) collect.push({ q, type: 'careful_reading', stem: q.stem, options: q.options });
         }));
-        for (const item of collect) {
-          await this.addMistakeEntry({
-            paperId: this.activePaperId,
-            questionNumber: item.q.number,
-            blockId: item.q.blockId,
-            questionType: item.type,
-            stemPreview: item.stem,
-            options: item.options,
-            myAnswer: item.q.selectedKey || '未作答',
-            correctAnswer: item.q.answerKey,
-          });
-        }
+        await this.addMistakeEntriesBatch(collect.map(item => ({
+          paperId: targetPaperId,
+          questionNumber: item.q.number,
+          blockId: item.q.blockId,
+          questionType: item.type,
+          stemPreview: item.stem,
+          options: item.options,
+          myAnswer: item.q.selectedKey || '未作答',
+          correctAnswer: item.q.answerKey,
+        })));
         new Notice(`已将 ${collect.length} 道错题加入四六级错题本。`);
       }),
       onAddLuckyGuessesToMistakes: () => safeUi(async () => {
-        const doc = this.decoratedPaperDoc(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        const doc = this.decoratedPaperDoc(targetPaperId);
         if (!doc) return;
-        const uncertain = this.uncertainQuestions(this.activePaperId);
+        const uncertain = this.uncertainQuestions(targetPaperId);
         const collect = [];
         const check = (q, type, stem, options) => {
-          if (uncertain.has(q.number) && q.selectedKey && q.selectedKey === q.answerKey) {
+          if (q.answerKey && uncertain.has(q.number) && q.selectedKey && q.selectedKey === q.answerKey) {
             collect.push({ q, type, stem, options });
           }
         };
@@ -1103,19 +1108,17 @@ const CET6_PROPS_METHODS = {
         doc.bankedCloze.questions.forEach(q => check(q, 'banked_cloze', `选词填空 〔${q.number}〕`));
         doc.matching.questions.forEach(q => check(q, 'matching', q.statement));
         doc.carefulReading.passages.forEach(p => p.questions.forEach(q => check(q, 'careful_reading', q.stem, q.options)));
-        for (const item of collect) {
-          await this.addMistakeEntry({
-            paperId: this.activePaperId,
-            questionNumber: item.q.number,
-            blockId: item.q.blockId,
-            questionType: item.type,
-            stemPreview: item.stem,
-            options: item.options,
-            myAnswer: item.q.selectedKey,
-            correctAnswer: item.q.answerKey,
-            confidenceMismatch: 'low_conf_lucky',
-          });
-        }
+        await this.addMistakeEntriesBatch(collect.map(item => ({
+          paperId: targetPaperId,
+          questionNumber: item.q.number,
+          blockId: item.q.blockId,
+          questionType: item.type,
+          stemPreview: item.stem,
+          options: item.options,
+          myAnswer: item.q.selectedKey,
+          correctAnswer: item.q.answerKey,
+          confidenceMismatch: 'low_conf_lucky',
+        })));
         new Notice(`已将 ${collect.length} 道「蒙对预警」题纳入错题本间隔重测。`);
       }),
       onAddQuestionToMistakes: payload => safeUi(async () => {
@@ -1158,6 +1161,158 @@ const CET6_PROPS_METHODS = {
         }
       }),
     };
+  },
+
+  /** @this {Cet6StudyController} */
+  async saveSoundCard(payload) {
+    const sentenceEn = clean(String(payload?.sentenceEn || ''), 400);
+    const translationZh = clean(String(payload?.translationZh || ''), 600) || '（听力原声句）';
+    const audioClip = normalizeAudioClip({
+      paperId: payload?.paperId,
+      paperTitle: payload?.paperTitle,
+      startSec: payload?.startSec,
+      endSec: payload?.endSec,
+      sentenceEn,
+    });
+    if (!sentenceEn || !audioClip) {
+      throw new Error('当前句子缺少可定位的原声起止时间戳，无法创建原声声音卡。');
+    }
+    const soundMeta = normalizeSoundCardMeta({
+      enabled: true,
+      sentenceId: payload?.sentenceId,
+      misheard: payload?.misheard,
+      causes: payload?.causes,
+      phoneticTips: payload?.phoneticTips,
+    });
+    const entry = entryFields({
+      term: sentenceEn,
+      translation: translationZh,
+      context: sentenceEn,
+      audioClip,
+      examSourceLabel: clean(String(payload?.paperTitle || ''), 80),
+      soundCard: soundMeta,
+    });
+    let created = false;
+    let cardId = '';
+    await this.plugin.commit(draft => {
+      const now = Date.now();
+      const clipKey = `${audioClip.paperId}:${audioClip.startSec}:${audioClip.endSec}`;
+      const sentId = soundMeta?.sentenceId || '';
+      const dupKey = duplicateKey(entry);
+      const existing = draft.cards.find(c => {
+        if (c.soundCard && sentId && c.soundCard.sentenceId === sentId && c.audioClip?.paperId === audioClip.paperId) return true;
+        if (c.soundCard && c.audioClip && `${c.audioClip.paperId}:${c.audioClip.startSec}:${c.audioClip.endSec}` === clipKey) return true;
+        return duplicateKey(c) === dupKey;
+      });
+      if (existing) {
+        const mergedMeta = normalizeSoundCardMeta({
+          enabled: true,
+          sentenceId: sentId || existing.soundCard?.sentenceId,
+          misheard: payload?.misheard !== undefined ? payload.misheard : existing.soundCard?.misheard,
+          causes: payload?.causes !== undefined ? payload.causes : existing.soundCard?.causes,
+          phoneticTips: (soundMeta?.phoneticTips?.length ? soundMeta.phoneticTips : existing.soundCard?.phoneticTips) || [],
+        });
+        existing.audioClip = audioClip;
+        existing.soundCard = mergedMeta || undefined;
+        if (translationZh && translationZh !== '（听力原声句）') existing.translation = translationZh;
+        if (entry.examSourceLabel) existing.examSourceLabel = entry.examSourceLabel;
+        existing.updated = now;
+        cardId = existing.id;
+        created = false;
+        return;
+      }
+      cardId = randomUUID();
+      draft.cards.push({
+        ...entry,
+        id: cardId,
+        source: clean(String(payload?.paperTitle || ''), 120),
+        created: now,
+        updated: now,
+        due: now,
+        step: -1,
+        reviews: [],
+      });
+      created = true;
+    }, ['review', 'vocabulary', 'exams']);
+    return { created, cardId };
+  },
+
+  /** @this {Cet6StudyController} */
+  soundCardMapForPaper(paperId) {
+    /** @type {Record<string, import('./ciyu-ui/types').SoundCardMeta>} */
+    const out = {};
+    for (const card of this.plugin.cards || []) {
+      if (!card?.soundCard || !card.audioClip || card.audioClip.paperId !== paperId) continue;
+      const sid = card.soundCard.sentenceId || `${card.audioClip.startSec}:${card.audioClip.endSec}`;
+      out[sid] = card.soundCard;
+    }
+    return out;
+  },
+
+  /** @this {Cet6StudyController} */
+  phoneticBreakdownMapForPaper(paperId) {
+    /** @type {Record<string, import('./ciyu-ui/types').SentencePhoneticBreakdownState>} */
+    const out = {};
+    const prefix = `${paperId}::`;
+    for (const [k, v] of (this.phoneticBreakdowns || new Map()).entries()) {
+      if (k.startsWith(prefix)) {
+        out[k.slice(prefix.length)] = v;
+      }
+    }
+    return out;
+  },
+
+  /** @this {Cet6StudyController} */
+  async analyzeSentencePhonetics(sentenceId, sentenceEn) {
+    const paperId = this.activePaperId;
+    const cleanId = clean(String(sentenceId || ''), 96);
+    const cleanText = clean(String(sentenceEn || ''), 500);
+    if (!paperId || !cleanId || !cleanText) return;
+    if (!this.phoneticBreakdowns) this.phoneticBreakdowns = new Map();
+    const key = `${paperId}::${cleanId}`;
+    const existing = this.phoneticBreakdowns.get(key);
+    if (existing?.status === 'loading' || existing?.status === 'ready') return;
+
+    this.phoneticBreakdowns.set(key, { status: 'loading', items: [] });
+    this.notify();
+    try {
+      const res = await analyzeListeningPhoneticsWithModel(
+        this.plugin.settings,
+        cleanText,
+        this.plugin.lifecycle?.signal
+      );
+      const items = Array.isArray(res?.items) ? res.items : [];
+      this.phoneticBreakdowns.set(key, {
+        status: 'ready',
+        source: res?.source === 'ai' ? 'ai' : 'offline',
+        items,
+      });
+      // 若该句此前已收为声音卡，自动将语音拆解补写进声音卡，次日复习直接可见
+      if (items.length > 0) {
+        const matched = (this.plugin.cards || []).find(
+          c => c?.soundCard && c.audioClip?.paperId === paperId && c.soundCard.sentenceId === cleanId
+        );
+        if (matched && !(matched.soundCard?.phoneticTips?.length)) {
+          void this.plugin.commit?.(draft => {
+            const target = draft.cards.find(c => c.id === matched.id);
+            if (target?.soundCard) {
+              target.soundCard = normalizeSoundCardMeta({ ...target.soundCard, phoneticTips: items }) || target.soundCard;
+              target.updated = Date.now();
+            }
+          }, ['review', 'vocabulary']).catch(() => {});
+        }
+      }
+    } catch (err) {
+      if (this.plugin.lifecycle?.signal?.aborted || err?.name === 'AbortError') {
+        this.phoneticBreakdowns.delete(key);
+        return;
+      }
+      const fallback = analyzeListeningPhoneticsOffline(cleanText);
+      this.phoneticBreakdowns.set(key, fallback.length > 0
+        ? { status: 'ready', source: 'offline', items: fallback }
+        : { status: 'error', error: err?.message || '语音拆解暂时不可用' });
+    }
+    this.notify();
   },
 
   /** @this {Cet6StudyController} */
@@ -1276,6 +1431,8 @@ const CET6_PROPS_METHODS = {
       highlightedQuestionBlockId: this.highlightedQuestionBlockId,
       mistakeByQuestion: this.mistakeMapForPaper(paper.id),
       questionTranslations: this.questionTranslationMap(),
+      savedSoundCardBySentence: this.soundCardMapForPaper(paper.id),
+      phoneticBreakdowns: this.phoneticBreakdownMapForPaper(paper.id),
       answersExpanded: this.listeningAnswersExpanded,
       _inWideLeaf: inWideLeaf,
     };
@@ -1299,9 +1456,6 @@ const CET6_PROPS_METHODS = {
         if (inWideLeaf || hasWide) {
           return this.plugin.closeWideCet6Workspace();
         }
-        if (this.transcriptMode === 'blind') {
-          this.transcriptMode = 'bilingual';
-        }
         return this.plugin.openWideCet6Workspace('listening', paperId);
       }),
       onToggleAutoWideExam: enabled => void this.setAutoWideExam(enabled),
@@ -1318,6 +1472,7 @@ const CET6_PROPS_METHODS = {
         this.audioPlaying = false;
         try { this.audio?.pause(); } catch {}
         this.loopSegmentId = null;
+        this.loopSentence = null;
         this.syncAudioToActiveGroup(false);
         this.notify();
       },
@@ -1329,6 +1484,7 @@ const CET6_PROPS_METHODS = {
         this.audioPlaying = false;
         try { this.audio?.pause(); } catch {}
         this.loopSegmentId = null;
+        this.loopSentence = null;
         this.syncAudioToActiveGroup(false);
         this.notify();
       },
@@ -1349,6 +1505,8 @@ const CET6_PROPS_METHODS = {
           this.listeningSection = grp.section;
           this.listeningGroupId = grp.id;
         }
+        this.loopSegmentId = null;
+        this.loopSentence = null;
         this.syncAudioToActiveGroup(true);
         this.notify();
       },
@@ -1356,7 +1514,10 @@ const CET6_PROPS_METHODS = {
       onExitFullListeningExam: () => this.exitFullListeningExam(),
       onReviewGroupFromFullExam: groupId => this.exitFullListeningExam({ reviewGroupId: groupId }),
       onChangeTranscriptMode: mode => {
+        const pane = mode === 'blind' ? 'questions' : mode;
+        if (this.transcriptMode === mode && this.narrowPane === pane) return;
         this.transcriptMode = mode;
+        this.narrowPane = pane;
         this.notify();
       },
       onToggleHideChinese: hide => {
@@ -1409,7 +1570,14 @@ const CET6_PROPS_METHODS = {
           return;
         }
         this.loopSegmentId = null;
-        this.loopSentence = { id: sentId, segId, startSec, endSec };
+        this.loopSentence = {
+          id: sentId,
+          segId,
+          startSec,
+          endSec,
+          paperId: this.activePaperId,
+          groupId: this.listeningGroupId,
+        };
         this.activeSegmentId = segId;
         this.activeSentenceId = sentId;
         this.seekAudio(startSec);
@@ -1418,6 +1586,7 @@ const CET6_PROPS_METHODS = {
       },
       onChangeNarrowPane: pane => {
         this.narrowPane = pane;
+        if (pane !== 'questions') this.transcriptMode = pane;
         this.notify();
       },
       onTogglePlay: () => this.toggleAudioPlay(),
@@ -1438,6 +1607,21 @@ const CET6_PROPS_METHODS = {
       onSelectSegment: (segId, autoPlay) => {
         this.selectSegment(segId, Boolean(autoPlay));
       },
+      onSaveSoundCard: async payload => {
+        if (!payload) return;
+        const cacheKey = `${payload.paperId || this.activePaperId}::${payload.sentenceId || ''}`;
+        const cachedPhon = this.phoneticBreakdowns?.get(cacheKey);
+        const tips = payload.phoneticTips?.length
+          ? payload.phoneticTips
+          : (cachedPhon?.status === 'ready' && cachedPhon.items?.length
+            ? cachedPhon.items
+            : analyzeListeningPhoneticsOffline(payload.sentenceEn || ''));
+        const res = await this.saveSoundCard({ ...payload, phoneticTips: tips });
+        new Notice(res?.created ? '已收入 FSRS 原声声音卡，明天复习可直接盲听回放' : '已更新该句原声声音卡记录');
+        this.notify();
+      },
+      onAnalyzeSentencePhonetics: (sentenceId, sentenceEn) =>
+        void this.analyzeSentencePhonetics(sentenceId, sentenceEn),
       onSelectSentence: (segId, sentId, startSec) => {
         this.activeSegmentId = segId;
         this.activeSentenceId = sentId;
@@ -1459,6 +1643,7 @@ const CET6_PROPS_METHODS = {
         if (this.audio?.paused) this.toggleAudioPlay();
       },
       onToggleLoopSegment: segId => {
+        this.loopSentence = null;
         this.loopSegmentId = this.loopSegmentId === segId ? null : segId;
         this.notify();
       },
@@ -1479,7 +1664,12 @@ const CET6_PROPS_METHODS = {
       },
       onOpenSourceAudioLink: url => window.open(url, '_blank', 'noopener'),
       onSelectOption: (qNo, key) => {
-        this.userAnswers(this.activePaperId).set(qNo, key);
+        const targetPaperId = this.activePaperId;
+        const ans = this.userAnswers(targetPaperId);
+        if (key) ans.set(qNo, key);
+        else ans.delete(qNo);
+        this.markExamProgressTouched(targetPaperId);
+        this.saveExamProgressDebounced();
         this.notify();
       },
       onSubmitGroupSelfCheck: groupId => {
@@ -1490,13 +1680,16 @@ const CET6_PROPS_METHODS = {
         this.notify();
       },
       onResetGroupSelfCheck: groupId => {
-        const state = this.selfCheckState(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        const state = this.selfCheckState(targetPaperId);
         state.checkedGroupIds = state.checkedGroupIds.filter(id => id !== groupId);
         state.fullSubmitted = false;
-        const doc = this.docCache.get(this.activePaperId);
+        const doc = this.docCache.get(targetPaperId);
         const grp = doc?.listening.groups.find(g => g.id === groupId);
-        const ans = this.userAnswers(this.activePaperId);
+        const ans = this.userAnswers(targetPaperId);
         grp?.questions.forEach(q => ans.delete(q.number));
+        this.markExamProgressTouched(targetPaperId);
+        this.saveExamProgressDebounced();
         this.notify();
       },
       onSubmitFullSelfCheck: () => {
@@ -1505,24 +1698,27 @@ const CET6_PROPS_METHODS = {
         this.notify();
       },
       onResetFullSelfCheck: () => {
-        this.selfCheckByPaper.set(this.activePaperId, { checkedGroupIds: [], fullSubmitted: false });
-        const ans = this.userAnswers(this.activePaperId);
+        const targetPaperId = this.activePaperId;
+        this.selfCheckByPaper.set(targetPaperId, { checkedGroupIds: [], fullSubmitted: false });
+        const ans = this.userAnswers(targetPaperId);
         for (let n = 1; n <= 25; n++) ans.delete(n);
+        this.markExamProgressTouched(targetPaperId);
+        this.saveExamProgressDebounced();
         this.notify();
       },
       onAddWrongListeningToMistakes: questions => safeUi(async () => {
-        for (const q of questions) {
-          await this.addMistakeEntry({
-            paperId: this.activePaperId,
-            questionNumber: q.number,
-            blockId: q.blockId,
-            questionType: 'listening',
-            stemPreview: q.stem || q.options.map(o => `${o.key}) ${o.text}`).join(' / '),
-            myAnswer: q.selectedKey || '未作答',
-            correctAnswer: q.answerKey,
-          });
-        }
-        new Notice(`已将 ${questions.length} 道听力错题加入四六级错题本。`);
+        const targetPaperId = this.activePaperId;
+        const validQs = (questions || []).filter(q => q && q.answerKey);
+        await this.addMistakeEntriesBatch(validQs.map(q => ({
+          paperId: targetPaperId,
+          questionNumber: q.number,
+          blockId: q.blockId,
+          questionType: 'listening',
+          stemPreview: q.stem || q.options.map(o => `${o.key}) ${o.text}`).join(' / '),
+          myAnswer: q.selectedKey || '未作答',
+          correctAnswer: q.answerKey,
+        })));
+        new Notice(`已将 ${validQs.length} 道听力错题加入四六级错题本。`);
       }),
       onPasteTranscript: (paperId, rawText) => safeUi(() => this.savePastedTranscript(paperId, rawText)),
       onJumpToQuestion: (_, blockId) => {
@@ -1533,7 +1729,7 @@ const CET6_PROPS_METHODS = {
       onJumpToSegment: segId => {
         this.activeSegmentId = segId;
         if (this.transcriptMode === 'blind') this.transcriptMode = 'en';
-        this.narrowPane = 'en';
+        this.narrowPane = this.transcriptMode;
         this.notify();
       },
       onAddMistake: (q, type) => safeUi(async () => {
@@ -1708,32 +1904,42 @@ const CET6_PROPS_METHODS = {
         }
       }),
       onRemoveMistake: id => safeUi(async () => {
-        const currentList = this.plugin.mistakes || [];
-        const snapshotIndex = currentList.findIndex(m => m.id === id);
-        const snapshot = snapshotIndex >= 0 ? structuredClone(currentList[snapshotIndex]) : null;
+        /** @type {any} */
+        let snapshot = null;
+        let snapshotIndex = -1;
         await this.plugin.commit(draft => {
-          draft.mistakes = (draft.mistakes || []).filter(m => m.id !== id);
+          const list = Array.isArray(draft.mistakes) ? draft.mistakes : [];
+          snapshotIndex = list.findIndex(m => m.id === id);
+          if (snapshotIndex >= 0) {
+            snapshot = structuredClone(list[snapshotIndex]);
+            list.splice(snapshotIndex, 1);
+          }
+          draft.mistakes = list;
         }, ['exams']);
-        await this.saveMistakeIndex();
+        await this.saveMistakeIndex().catch(err => ciyuDiagLog('cet6:saveMistakeIndexAfterRemove', err));
         if (snapshot) {
-          const label = `${snapshot.session || ''} 第 ${snapshot.questionNumber || ''} 题`.trim();
+          const captured = structuredClone(snapshot);
+          const restoreIdx = snapshotIndex;
+          const label = `${captured.session || ''} 第 ${captured.questionNumber || ''} 题`.trim();
           new Notice(`已移除错题「${label}」`, {
             duration: 7000,
             action: {
               label: '撤销',
               onClick: () => safeUi(async () => {
+                let restored = false;
                 await this.plugin.commit(draft => {
-                  const list = draft.mistakes || [];
-                  if (list.some(m => m.id === snapshot.id)) return;
-                  if (snapshotIndex >= 0 && snapshotIndex <= list.length) {
-                    list.splice(snapshotIndex, 0, snapshot);
+                  const list = Array.isArray(draft.mistakes) ? draft.mistakes : [];
+                  if (list.some(m => m.id === captured.id)) return;
+                  if (restoreIdx >= 0 && restoreIdx <= list.length) {
+                    list.splice(restoreIdx, 0, structuredClone(captured));
                   } else {
-                    list.push(snapshot);
+                    list.push(structuredClone(captured));
                   }
                   draft.mistakes = list;
+                  restored = true;
                 }, ['exams']);
-                await this.saveMistakeIndex();
-                new Notice(`已恢复错题「${label}」`);
+                await this.saveMistakeIndex().catch(err => ciyuDiagLog('cet6:saveMistakeIndexAfterRestore', err));
+                new Notice(restored ? `已恢复错题「${label}」` : `错题「${label}」已存在，已跳过重复恢复。`);
               }),
             },
           });

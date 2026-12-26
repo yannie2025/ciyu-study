@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, observePortalAccessibility } from '../dom';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
@@ -655,18 +655,9 @@ export function createWordMindMapFullscreenOverlay(
   const targetDoc = resolveTargetDocument();
   const srcUiRoot =
     typeof targetDoc?.querySelector === 'function'
-      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-sidebar, .ciyu-ui')
+      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-sidebar, .ciyu-ui.ciyu-wide-study-shell, .ciyu-ui')
       : null;
-  if (srcUiRoot) {
-    if (srcUiRoot.dataset?.reducedTransparency === 'true' || srcUiRoot.classList?.contains?.('ciyu-reduced-transparency')) {
-      backdrop.dataset.reducedTransparency = 'true';
-      backdrop.classList.add('ciyu-reduced-transparency');
-    }
-    if (srcUiRoot.dataset?.reducedMotion === 'true' || srcUiRoot.classList?.contains?.('ciyu-reduced-motion')) {
-      backdrop.dataset.reducedMotion = 'true';
-      backdrop.classList.add('ciyu-reduced-motion');
-    }
-  }
+  const stopPortalSync = observePortalAccessibility(backdrop, srcUiRoot);
   const lastTriggerEl = targetDoc.activeElement as HTMLElement | null;
   let hasInitialFocused = false;
   const onKeyDown = (e: KeyboardEvent) => {
@@ -1610,6 +1601,7 @@ export function createWordMindMapFullscreenOverlay(
       render();
     },
     destroy() {
+      stopPortalSync();
       targetDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
       if (lastTriggerEl?.isConnected) {

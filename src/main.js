@@ -49,9 +49,18 @@ function extractAudioClipFromElement(el) {
   });
 }
 
+// Separate instances attached to the same Vault must not both read the old
+// revision and then race their writes. Instance-level pending queues still
+// serialize UI operations and debounced changes.
+const studySaveQueues = new WeakMap();
+
 class CiyuPlugin extends Plugin {
   async onload() {
     const initialRaw = await this.loadData();
+    this._hasPersistedBaseline = Boolean(initialRaw && typeof initialRaw === 'object' && !Array.isArray(initialRaw));
+    this._futureSchemaLocked = false;
+    this._validateSaveSource(initialRaw, false);
+    this._persistedFields = new Set(Object.keys(initialRaw || {}));
     this.data = initialData(initialRaw);
     this._lastLoadedDiskSig = computeDataQuickSig(initialRaw);
     this._lastWrittenDiskSig = this._lastLoadedDiskSig;
@@ -67,6 +76,7 @@ class CiyuPlugin extends Plugin {
       const primary = WORD_PACKS.find(pack => pack.id === this.settings.dictionaryPacks[0]);
       if (primary) void this.dictionaries?.load(primary.id).catch(err => ciyuDiagLog('init:dictLoad', err));
       void this.cet6Controller?.syncVaultFiles().catch(err => ciyuDiagLog('init:cet6Sync', err));
+      void this.verifyStylePair({ notify: true }).catch(err => ciyuDiagLog('init:stylePair', err));
     });
     this.noteUndo = [];
     /** @type {Set<EntryModal>} */
@@ -272,61 +282,24 @@ class CiyuPlugin extends Plugin {
       });
     }
     this.addSettingTab(new CiyuSettings(this.app, this));
-    this.registerDomEvent(document, 'contextmenu', event => {
-      const target = event.target;
-      if (!(target instanceof HTMLImageElement)) return;
-      if (!target.closest('.markdown-preview-view, .markdown-source-view')) return;
-      if (!detectPlatform().isMacDesktop || typeof Menu === 'undefined') return;
-      const menu = new Menu();
-      menu.addItem(item => {
-        item
-          .setTitle('词屿：识别图片中的单词')
-          .setIcon('search')
-          .onClick(() => {
-            void this.ocrImageElement(target).catch(reportError);
-          });
-      });
-      menu.showAtMouseEvent(event);
-    });
-    const hasActiveTextSelection = () => {
-      try {
-        const sel = document.getSelection?.();
-        return Boolean(sel && !sel.isCollapsed && sel.toString().trim());
-      } catch {
-        return true;
+    this._selectionDocCleanups = new Map();
+    this.bindSelectionDocument(document);
+    const syncStudyViewDocs = () => {
+      for (const leaf of this.app.workspace.getLeavesOfType(VIEW)) {
+        /** @type {any} */ (leaf.view)?.handle?.syncDocument?.();
       }
     };
-    this.registerDomEvent(document, 'mouseup', event => {
-      if (!hasActiveTextSelection()) return;
-      window.requestAnimationFrame(() => {
-        if (!this.lifecycle?.signal.aborted) this.showSelectionButton(event);
-      });
-    });
-    this.registerDomEvent(document, 'dblclick', event => {
-      if (!hasActiveTextSelection()) return;
-      window.requestAnimationFrame(() => {
-        if (!this.lifecycle?.signal.aborted) this.showSelectionButton(event);
-      });
-    });
-    this.registerDomEvent(document, 'mousedown', event => {
-      if (!this.selectionButton?.contains(event.target)) this.removeReadingButton();
-    });
-    this.registerDomEvent(document, 'keydown', event => {
-      if (event.key === 'Escape') this.removeReadingButton();
-    });
-    this.registerDomEvent(document, 'selectionchange', () => {
-      if (!this.selectionButton) return;
-      if (this.selectionView) {
-        if (this.selectionView.getMode() === 'preview' && !this.selectionIn(this.selectionView)?.term) {
-          this.removeReadingButton();
-        }
-      } else {
-        const sel = document.getSelection();
-        if (!sel || sel.isCollapsed || !sel.toString().trim()) {
-          this.removeReadingButton();
-        }
-      }
-    });
+    this.registerEvent(this.app.workspace.on('window-open', (win, windowObj) => {
+      const popDoc = windowObj?.document || win?.doc || null;
+      if (popDoc) this.bindSelectionDocument(popDoc);
+      syncStudyViewDocs();
+    }));
+    this.registerEvent(this.app.workspace.on('window-close', (win, windowObj) => {
+      const popDoc = windowObj?.document || win?.doc || null;
+      if (popDoc) this.unbindSelectionDocument(popDoc);
+      syncStudyViewDocs();
+    }));
+    this.registerEvent(this.app.workspace.on('layout-change', syncStudyViewDocs));
     const dueRefreshSignature = () => {
       const due = this.dueCards();
       return `${localDay()}|${due.length}|${due.map(c => `${c.id}:${c.due}`).join(',')}`;
@@ -375,7 +348,13 @@ class CiyuPlugin extends Plugin {
     }
   }
 
+  verifyStylePair(options = {}) {
+    return verifyPluginStylePair(this, options);
+  }
+
   onunload() {
+    this._stylePairPromise = null;
+    this._stylePairWarned = false;
     this.closeIncidentalReviewPopover?.();
     if (this.updateCheckTimer) {
       window.clearTimeout(this.updateCheckTimer);
@@ -397,6 +376,12 @@ class CiyuPlugin extends Plugin {
     void this.flushTranslationCache().catch(err => ciyuDiagLog('unload:flushTransCache', err));
     void this.cet6Controller?.flushExamProgress?.().catch(err => ciyuDiagLog('unload:flushExamProgress', err));
     this.lifecycle?.abort();
+    if (this._selectionDocCleanups) {
+      for (const cleanup of [...this._selectionDocCleanups.values()]) {
+        try { cleanup(); } catch {}
+      }
+      this._selectionDocCleanups.clear();
+    }
     this.removeReadingButton();
     this.hideDesktopAltHoverPeek();
     this.closeSelection();
@@ -422,30 +407,173 @@ class CiyuPlugin extends Plugin {
   get settings() { return this.data.settings; }
   get cards() { return this.data.cards; }
 
-  async _saveWithConflictMerge(draft) {
-    let finalToSave = draft;
-    if (typeof this.loadData === 'function' && this._lastBaseData) {
-      let diskRaw = null;
-      try {
-        diskRaw = await this.loadData();
-      } catch (err) {
-        ciyuDiagLog('sync:loadBeforeSave', err);
+  // Missing collections in a previously complete snapshot are not deletions.
+  // Legacy stores can omit fields until their first successful upgrade.
+  _validateSaveSource(raw, existing) {
+    if (raw == null) {
+      if (existing) throw new Error('保存前读取为空，已暂停写入。请等待同步完成后重试。');
+      return;
+    }
+    const invalid = () => { throw new Error('本地学习数据不完整或格式异常，已暂停写入。请先检查同步副本。'); };
+    if (typeof raw !== 'object' || Array.isArray(raw)) invalid();
+    if (Number(raw.version || 1) > 1) {
+      this._futureSchemaLocked = true;
+      throw new Error('生词本来自更新版本，已暂停写入以保护数据，请先更新词屿。');
+    }
+    if (raw.version != null && ![0, 1].includes(Number(raw.version))) invalid();
+    const baseline = this._lastBaseData;
+    for (const key of ['cards', 'mistakes', 'settings', 'questionTranslations']) {
+      const value = raw[key];
+      if (value === undefined) {
+        if (existing && (this._persistedFields?.has(key) ||
+          (Array.isArray(baseline?.[key]) && baseline[key].length > 0))) invalid();
+        continue;
       }
-      if (diskRaw && typeof diskRaw === 'object' && Number(diskRaw.version || 1) <= 1) {
-        const diskSig = computeDataQuickSig(diskRaw);
-        if (diskSig !== this._lastWrittenDiskSig && diskSig !== this._lastLoadedDiskSig) {
-          finalToSave = mergePersistedData(this._lastBaseData, draft, initialData(diskRaw));
-          ciyuDiagLog('sync:mergedExternalData', `cards=${finalToSave.cards.length}, mistakes=${finalToSave.mistakes.length}`);
+      if (key === 'cards' || key === 'mistakes') {
+        if (!Array.isArray(value)) invalid();
+        const ids = new Set();
+        for (const item of value) {
+          const id = item?.id;
+          if (typeof id !== 'string' || !id.trim() || ids.has(id)) invalid();
+          if (key === 'cards' && (typeof item.term !== 'string' || typeof item.translation !== 'string')) invalid();
+          ids.add(id);
         }
+      } else if (!value || typeof value !== 'object' || Array.isArray(value)) invalid();
+    }
+  }
+
+  /** @param {((raw: any) => void) | null} [checkDisk] */
+  async _saveWithConflictMerge(draft, checkDisk = null) {
+    const vault = this.app?.vault;
+    const keys = [vault ?? this];
+    if (vault?.adapter && typeof vault.adapter === 'object') keys.push(vault.adapter);
+    const operation = Promise.all(keys.map(key => studySaveQueues.get(key))).then(async () => {
+      // A single origin-wide lock also coordinates cooperating popout realms.
+      // No paths or plugin data are exposed in the lock name.
+      const save = () => this._writeStableSnapshot(draft, checkDisk);
+      let entered = false;
+      try {
+        const locks = globalThis.navigator?.locks;
+        if (locks?.request) return await locks.request('ciyu-study:save', () => {
+          entered = true;
+          return save();
+        });
+      } catch (err) {
+        if (entered) throw err; // never retry an uncertain write
+        ciyuDiagLog('sync:lockUnavailable', err);
+      }
+      return save();
+    });
+    const tail = operation.catch(() => {});
+    for (const key of keys) studySaveQueues.set(key, tail);
+    try {
+      return await operation;
+    } finally {
+      for (const key of keys) if (studySaveQueues.get(key) === tail) studySaveQueues.delete(key);
+    }
+  }
+
+  // The host calls this when another window or sync provider changes the store.
+  // Never write from this hook or replace a locally edited snapshot.
+  async onExternalSettingsChange() {
+    if (!this._lastBaseData || this.lifecycle?.signal.aborted) return;
+    const operation = this.pending.then(async () => {
+      const busy = () => this.lifecycle?.signal.aborted || this._debouncedSaveDirty ||
+        this._pendingDebouncedChanges?.length;
+      if (busy()) return;
+      const raw = await this.loadData();
+      if (busy()) return;
+      this._validateSaveSource(raw, this._hasPersistedBaseline);
+      const sig = computeDataQuickSig(raw);
+      if (!raw || sig === this._lastWrittenDiskSig) return;
+      // Avoid discarding local changes made outside the queued commit path.
+      if (canonicalStableString(this.data) !== canonicalStableString(this._lastBaseData)) return;
+      const data = initialData(raw);
+      this._persistedFields = new Set(Object.keys(raw));
+      this._hasPersistedBaseline = true;
+      this._lastWrittenDiskSig = sig;
+      this._lastBaseData = structuredClone(data);
+      this.data = data;
+      this._cardsVersion = (this._cardsVersion || 0) + 1;
+      this.refresh(['vocabulary', 'review', 'lookup', 'settings', 'exams', 'archive', 'dictionaries']);
+    });
+    this.pending = operation.catch(err => {
+      ciyuDiagLog('sync:externalChange', err);
+      if (!this.lifecycle?.signal.aborted) new Notice('外部数据尚未同步，请检查同步状态后重试。');
+    });
+    return this.pending;
+  }
+
+  /** @param {((raw: any) => void) | null} [checkDisk] */
+  async _writeStableSnapshot(draft, checkDisk = null) {
+    let finalToSave = draft;
+    const existing = this._hasPersistedBaseline ?? Boolean(this._lastBaseData &&
+      [this._lastWrittenDiskSig, this._lastLoadedDiskSig].some(sig => sig && sig !== 'empty'));
+    const canRead = typeof this.loadData === 'function' && Boolean(this._lastBaseData || existing);
+    if (canRead) {
+      const read = async () => {
+        let raw;
+        try { raw = await this.loadData(); }
+        catch (err) {
+          ciyuDiagLog('sync:loadBeforeSave', err);
+          throw new Error('保存前读取本地数据失败，已取消本次写入以保护生词本。');
+        }
+        this._validateSaveSource(raw, existing);
+        return { raw, sig: computeDataQuickSig(raw) };
+      };
+      // Rebase from the original intent on every retry. A final read narrows
+      // the race with a sync provider but cannot implement atomic CAS.
+      let current = await read();
+      for (let attempt = 0; ; attempt++) {
+        const { raw, sig } = current;
+        const changed = raw && this._lastBaseData &&
+          sig !== (this._lastWrittenDiskSig || this._lastLoadedDiskSig);
+        if (changed && checkDisk) checkDisk(raw);
+        finalToSave = changed ? mergePersistedData(this._lastBaseData, draft, initialData(raw)) : draft;
+        const check = await read();
+        if (check.sig === sig) {
+          if (changed) ciyuDiagLog('sync:mergedExternalData', '外部更改已合并');
+          break;
+        }
+        // A field observed in the first read must not silently disappear
+        // during an upgrade or a very first save either.
+        if (current.raw && (!check.raw || ['cards','mistakes','settings','questionTranslations']
+          .some(key => current.raw[key] !== undefined && check.raw[key] === undefined))) {
+          throw new Error('读取期间学习数据不完整，已暂停写入。请同步后重试。');
+        }
+        if (attempt >= 2) throw new Error('其他窗口或设备正在连续更新学习数据，已暂停写入。请同步后重试。');
+        current = check;
       }
     }
     await this.saveData(finalToSave);
-    this._lastWrittenDiskSig = computeDataQuickSig(finalToSave);
+    this._persistedFields = new Set(Object.keys(finalToSave));
+    this._hasPersistedBaseline = true;
+    this._futureSchemaLocked = false;
+    // Reads cannot provide remote CAS. Detect replacement after the host resolves
+    // the write. A conflicting/unknown snapshot must never trigger a second write.
+    let persisted = finalToSave;
+    // Only a session opened through onload has an independent disk baseline.
+    // Memory-only consumers can expose loadData as a view of this.data.
+    if (canRead && this._lastLoadedDiskSig != null) {
+      try {
+        persisted = await this.loadData();
+        this._validateSaveSource(persisted, true);
+        if (JSON.stringify(persisted) !== JSON.stringify(finalToSave) &&
+            canonicalStableString(persisted) !== canonicalStableString(finalToSave)) {
+          throw new Error('保存后检测到其他更新，请核对同步内容。');
+        }
+      } catch (err) {
+        ciyuDiagLog('sync:verifySave', err);
+        throw new Error('写入后未能确认保存结果。已停止写入，请先核对同步内容，避免重复操作。');
+      }
+    }
+    this._lastWrittenDiskSig = computeDataQuickSig(persisted);
     this._lastBaseData = structuredClone(finalToSave);
     return finalToSave;
   }
 
-  commit(change, panels = ['vocabulary', 'review', 'lookup']) {
+  /** @param {((raw: any) => void) | null} [checkDisk] */
+  commit(change, panels = ['vocabulary', 'review', 'lookup'], checkDisk = null) {
     const operation = this.pending.then(async () => {
       if (this._debouncedSaveTimer) {
         globalThis.clearTimeout(this._debouncedSaveTimer);
@@ -454,7 +582,7 @@ class CiyuPlugin extends Plugin {
       const queuedCount = this._pendingDebouncedChanges?.length || 0;
       const draft = structuredClone(this.data);
       const result = change(draft);
-      const saved = await this._saveWithConflictMerge(draft);
+      const saved = await this._saveWithConflictMerge(draft, checkDisk);
       // 并发保护：若写盘期间又有新 commitDebounced 到达，保留并重放到最新 saved，绝不冲掉新修改
       const arrivedWhileSaving = (this._pendingDebouncedChanges || []).slice(queuedCount);
       for (const fn of arrivedWhileSaving) {
@@ -463,6 +591,7 @@ class CiyuPlugin extends Plugin {
       this._pendingDebouncedChanges = arrivedWhileSaving;
       this._debouncedSaveDirty = arrivedWhileSaving.length > 0;
       this.data = saved;
+      this._cardsVersion = (this._cardsVersion || 0) + 1;
       this.refresh(panels);
       return result;
     });
@@ -476,6 +605,7 @@ class CiyuPlugin extends Plugin {
    */
   commitDebounced(change, panels = ['exams'], delayMs = 450) {
     const result = change(this.data);
+    this._cardsVersion = (this._cardsVersion || 0) + 1;
     this._pendingDebouncedChanges ??= [];
     this._pendingDebouncedChanges.push(change);
     this._debouncedSaveDirty = true;
@@ -502,14 +632,28 @@ class CiyuPlugin extends Plugin {
       const snapshot = structuredClone(this.data);
       try {
         const saved = await this._saveWithConflictMerge(snapshot);
+        const arrivedWhileSaving = (this._pendingDebouncedChanges || []).slice();
         if (saved !== snapshot) {
+          for (const fn of arrivedWhileSaving) {
+            try { fn(saved); } catch (err) { ciyuDiagLog('flushPendingSave:replayDebounced', err); }
+          }
           this.data = saved;
           this.refresh(['vocabulary', 'review', 'exams']);
+        }
+        if (arrivedWhileSaving.length > 0) {
+          this._debouncedSaveDirty = true;
+          if (!this._debouncedSaveTimer) {
+            this._debouncedSaveTimer = globalThis.setTimeout(() => {
+              this._debouncedSaveTimer = null;
+              void this.flushPendingSave().catch(err => ciyuDiagLog('commitDebounced:flushFollowup', err));
+            }, 80);
+          }
         }
       } catch (err) {
         this._pendingDebouncedChanges = [...batch, ...(this._pendingDebouncedChanges || [])];
         this._debouncedSaveDirty = this._pendingDebouncedChanges.length > 0;
         ciyuDiagLog('flushPendingSave:save', err);
+        if (!this.lifecycle?.signal.aborted) new Notice('有更改尚未保存，请检查同步或磁盘空间后重试。');
         throw err;
       }
     });
@@ -534,7 +678,7 @@ class CiyuPlugin extends Plugin {
     const parsed = JSON.parse(raw);
     if (parsed && Array.isArray(parsed.entries)) {
       for (const item of parsed.entries.slice(-300)) {
-        if (item?.k && item?.v) {
+        if (item?.k && item?.v && !item.v._fallbackTruncated) {
           const cachedTerm = item.v?.term || '';
           const cachedTrans = item.v?.translation || '';
           if (cachedTerm && cachedTrans && typeof isValidTranslationOutput === 'function') {
@@ -550,7 +694,7 @@ class CiyuPlugin extends Plugin {
     if (parsed && Array.isArray(parsed.lines)) {
       this.sentenceLineCache ??= new Map();
       for (const item of parsed.lines.slice(-300)) {
-        if (item?.k && typeof item?.v === 'string') {
+        if (item?.k && (typeof item?.v === 'string' || (item?.v && typeof item.v === 'object' && typeof item.v.text === 'string'))) {
           this.sentenceLineCache.set(item.k, item.v);
         }
       }
@@ -972,92 +1116,41 @@ class CiyuPlugin extends Plugin {
     return { term, context, view };
   }
 
-  mountSelectionPill(selected, point, view = null) {
-    this.removeReadingButton();
-    const button = document.body.createDiv({
-      cls: 'ciyu-ui ciyu-selection-button',
-    });
-    button.setAttribute('role', 'group');
-    button.setAttribute('aria-label', '词屿划词快捷栏');
-    const lookupBtn = button.createEl('button', {
-      cls: 'ciyu-selection-pill-action',
-      attr: { type: 'button', title: '打开词屿释义浮窗（按住 ⌥/Alt 划词可直出）' },
-    });
-    lookupBtn.append(CiyuUI.createIcon('languages', 'sm'));
-    lookupBtn.createSpan({ text: '翻译' });
-
-    const quickArchiveBtn = button.createEl('button', {
-      cls: 'ciyu-selection-pill-action ciyu-selection-pill-action--archive',
-      attr: { type: 'button', title: '不打开浮窗，直接归档到今日笔记' },
-    });
-    quickArchiveBtn.append(CiyuUI.createIcon('calendar-plus', 'sm'));
-    quickArchiveBtn.createSpan({ text: '归档' });
-
-    const quickAddBtn = button.createEl('button', {
-      cls: 'ciyu-selection-pill-action ciyu-selection-pill-action--add',
-      attr: { type: 'button', title: '不打开浮窗，自动查词库并直接加入生词本' },
-    });
-    quickAddBtn.append(CiyuUI.createIcon('bookmark', 'sm'));
-    quickAddBtn.createSpan({ text: '+ 生词' });
-
-    const speakBtn = button.createEl('button', {
-      cls: 'ciyu-selection-pill-action ciyu-selection-pill-action--icon',
-      attr: { type: 'button', title: '朗读选中词句', 'aria-label': '朗读选中词句' },
-    });
-    speakBtn.append(CiyuUI.createIcon('volume-2', 'sm'));
-
-    const pillEstW = 248;
-    const pillEstH = 36;
-    const hasRect = point && typeof point.top === 'number' && typeof point.bottom === 'number';
-    const centerX = hasRect && typeof point.centerX === 'number'
-      ? point.centerX - pillEstW / 2
-      : (point?.x ?? 24);
-    const x = Math.max(8, Math.min(window.innerWidth - pillEstW - 8, Math.round(centerX)));
-    // 默认锚定在选区正上方 8px 避开下方阅读流，顶部空间不足时自动翻折到选区下方
-    const preferTop = hasRect ? point.top - pillEstH - 8 : (point?.y ?? 64) - pillEstH - 12;
-    const fallbackBottom = hasRect ? point.bottom + 8 : (point?.y ?? 24) + 10;
-    const y = preferTop >= 10
-      ? Math.round(preferTop)
-      : Math.max(8, Math.min(window.innerHeight - pillEstH - 8, Math.round(fallbackBottom)));
-
-    button.style.left = x + 'px';
-    button.style.top = y + 'px';
-    button.addEventListener('mousedown', mouse => mouse.preventDefault());
-    button.addEventListener('mouseup', mouse => mouse.stopPropagation());
-    lookupBtn.addEventListener('click', () => {
-      this.removeReadingButton();
-      this.lookup({ ...selected, point: { x, y: hasRect ? point.bottom + 6 : y + pillEstH + 6 } });
-    });
-    quickArchiveBtn.addEventListener('click', () => {
-      this.removeReadingButton();
-      void this.quickArchiveSelection(selected).catch(reportError);
-    });
-    quickAddBtn.addEventListener('click', () => {
-      this.removeReadingButton();
-      void this.quickAddSelection(selected).catch(reportError);
-    });
-    speakBtn.addEventListener('click', () => {
-      void Promise.resolve(this.speak(selected.term)).catch(reportError);
-    });
-    this.selectionButton = button;
-    this.selectionView = view;
+  bindSelectionDocument(doc) {
+    attachPluginSelectionDocument(this, doc);
   }
 
-  showSelectionPillForProse(term, context, rect, audioClip = null, examSourceLabel = '') {
+  unbindSelectionDocument(doc) {
+    detachPluginSelectionDocument(this, doc);
+  }
+
+  /**
+   * @param {any} selected
+   * @param {any} point
+   * @param {any} [view]
+   */
+  mountSelectionPill(selected, point, view = null) {
+    mountPluginSelectionPill(this, selected, point, view);
+  }
+
+  showSelectionPillForProse(term, context, rect, audioClip = null, examSourceLabel = '', ownerDoc = null) {
     if (this.selectionPopup) {
       this.removeReadingButton();
       return;
     }
     const cleaned = String(term || '').trim();
     if (!cleaned) return;
+    const targetDoc = ownerDoc || document;
+    const targetWin = targetDoc.defaultView || window;
     const point = rect
       ? { x: rect.left, y: rect.bottom, top: rect.top, bottom: rect.bottom, centerX: rect.left + rect.width / 2 }
-      : { x: window.innerWidth / 2 - 110, y: window.innerHeight / 3 };
+      : { x: (targetWin?.innerWidth || 1024) / 2 - 110, y: (targetWin?.innerHeight || 768) / 3 };
     this._lastProsePillStamp = Date.now();
     this.mountSelectionPill({
       term: cleaned,
       context: context || cleaned,
       view: null,
+      ownerDocument: targetDoc,
       audioClip: normalizeAudioClip(audioClip),
       examSourceLabel: examSourceLabel || this.cet6Controller?.activeExamContextLabel?.() || '',
     }, point, null);
@@ -1098,6 +1191,7 @@ class CiyuPlugin extends Plugin {
         term,
         context: proseHost.textContent?.trim() || term,
         view: null,
+        ownerDocument: doc,
         audioClip,
         examSourceLabel: this.cet6Controller?.activeExamContextLabel?.() || '',
       };
@@ -1131,6 +1225,7 @@ class CiyuPlugin extends Plugin {
     if (targetEl.closest('.view-header, .metadata-container, .inline-title')) return;
     const selected = this.selectionIn(view);
     if (!selected?.term) return;
+    const selectedWithDoc = { ...selected, ownerDocument: doc };
     const rect = domSel && domSel.rangeCount > 0 && !domSel.isCollapsed
       ? domSel.getRangeAt(0).getBoundingClientRect()
       : null;
@@ -1139,13 +1234,14 @@ class CiyuPlugin extends Plugin {
       : { x: event.clientX, y: event.clientY };
     // 按住 Option/Alt 划词直出释义浮窗（零点击模式）
     if (event.altKey) {
-      this.lookup({ ...selected, point: { x: point.x, y: point.y } });
+      this.lookup({ ...selectedWithDoc, point: { x: point.x, y: point.y } });
       return;
     }
-    this.mountSelectionPill(selected, point, view);
+    this.mountSelectionPill(selectedWithDoc, point, view);
   }
 
   removeReadingButton() {
+    CiyuUI.disposeGlassPreferences?.(this.selectionButton);
     this.selectionButton?.remove();
     this.selectionButton = null;
     this.selectionView = null;
@@ -1518,16 +1614,32 @@ class CiyuPlugin extends Plugin {
     return 'added';
   }
 
-  editCard(id, entry, source) {
+  editCard(id, entry, source, original = null) {
+    const patch = source === undefined ? { ...entry } : { ...entry, source };
+    const equal = (a, b) => canonicalStableString(a ?? '') === canonicalStableString(b ?? '');
+    if (original) {
+      for (const key of Object.keys(patch)) {
+        if (equal(patch[key], original[key])) delete patch[key];
+      }
+    }
+    const check = data => {
+      const card = data.cards?.find(item => item.id === id);
+      if (!card) throw new Error('这张生词卡已删除。');
+      if (original && Object.keys(patch).some(key =>
+        !equal(card[key], original[key]) && !equal(card[key], patch[key]))) {
+        throw new Error('其他窗口已更改相同字段。请复制本次修改并重新打开词条。');
+      }
+      return card;
+    };
     return this.commit(draft => {
-      const index = draft.cards.findIndex(card => card.id === id);
-      if (index < 0) throw new Error('这张生词卡已删除。');
-      if (draft.cards.some(card => card.id !== id && duplicateKey(card) === duplicateKey(entry))) {
+      const card = check(draft);
+      if (!Object.keys(patch).length) return;
+      const next = { ...card, ...patch, updated: Date.now() };
+      if (draft.cards.some(other => other.id !== id && duplicateKey(other) === duplicateKey(next))) {
         throw new Error('生词本中已有同样的原词和释义。');
       }
-      draft.cards[index] = { ...draft.cards[index], ...entry, updated: Date.now() };
-      if (source !== undefined) draft.cards[index].source = source;
-    });
+      draft.cards[draft.cards.indexOf(card)] = next;
+    }, undefined, original ? check : null);
   }
 
   async quickArchiveSelection(options) {
@@ -1571,18 +1683,23 @@ class CiyuPlugin extends Plugin {
   }
 
   removeCard(id) {
-    const snapshot = this.cards.find(card => card.id === id);
-    const snapshotIndex = this.cards.findIndex(card => card.id === id);
+    let snapshot = null;
+    let snapshotIndex = -1;
     return this.commit(draft => {
-      draft.cards = draft.cards.filter(card => card.id !== id);
+      snapshotIndex = draft.cards.findIndex(card => card.id === id);
+      if (snapshotIndex >= 0) {
+        snapshot = structuredClone(draft.cards[snapshotIndex]);
+        draft.cards.splice(snapshotIndex, 1);
+      }
     }).then(() => {
       if (snapshot) {
         const cloned = structuredClone(snapshot);
+        const restoreIdx = snapshotIndex;
         new Notice(`已删除生词「${cloned.term}」`, {
           duration: 7000,
           action: {
             label: '撤销',
-            onClick: () => void this.restoreCard(cloned, snapshotIndex).catch(reportError),
+            onClick: () => void this.restoreCard(cloned, restoreIdx).catch(reportError),
           },
         });
       }
@@ -1591,47 +1708,55 @@ class CiyuPlugin extends Plugin {
 
   restoreCard(card, index = -1) {
     if (!card?.id) return Promise.resolve();
+    let restored = false;
     return this.commit(draft => {
-      if (draft.cards.some(item => item.id === card.id)) return;
-      if (index >= 0 && index <= draft.cards.length) {
-        draft.cards.splice(index, 0, card);
-      } else {
-        draft.cards.push(card);
-      }
+      const targetKey = duplicateKey(card);
+      if (draft.cards.some(item => item.id === card.id || (targetKey && duplicateKey(item) === targetKey))) return;
+      if (index >= 0 && index <= draft.cards.length) draft.cards.splice(index, 0, card);
+      else draft.cards.push(card);
+      restored = true;
     }).then(() => {
-      new Notice(`已恢复生词「${card.term}」`);
+      new Notice(restored ? `已恢复生词「${card.term}」` : `生词本中已存在相同的「${card.term}」，已跳过重复恢复。`);
     });
   }
 
   removeCardsBatch(ids) {
     const idSet = new Set((ids || []).filter(Boolean));
     if (!idSet.size) return Promise.resolve();
+    /** @type {Array<{ index: number; card: any }>} */
     const snapshots = [];
-    this.cards.forEach((card, index) => {
-      if (idSet.has(card.id)) snapshots.push({ index, card: structuredClone(card) });
-    });
-    if (!snapshots.length) return Promise.resolve();
     return this.commit(draft => {
+      snapshots.length = 0;
+      draft.cards.forEach((card, index) => {
+        if (idSet.has(card.id)) snapshots.push({ index, card: structuredClone(card) });
+      });
+      if (!snapshots.length) return;
       draft.cards = draft.cards.filter(card => !idSet.has(card.id));
     }).then(() => {
-      new Notice(`已批量删除 ${snapshots.length} 个生词`, {
+      if (!snapshots.length) return;
+      const captured = snapshots.map(s => ({ index: s.index, card: structuredClone(s.card) }));
+      new Notice(`已批量删除 ${captured.length} 个生词`, {
         duration: 7000,
         action: {
           label: '撤销',
-          onClick: () => void this.commit(draft => {
-            const existingIds = new Set(draft.cards.map(item => item.id));
-            for (const snap of snapshots) {
-              if (existingIds.has(snap.card.id)) continue;
-              if (snap.index >= 0 && snap.index <= draft.cards.length) {
-                draft.cards.splice(snap.index, 0, snap.card);
-              } else {
-                draft.cards.push(snap.card);
+          onClick: () => {
+            let restoredCount = 0;
+            void this.commit(draft => {
+              const existingIds = new Set(draft.cards.map(item => item.id));
+              const existingKeys = new Set(draft.cards.map(item => duplicateKey(item)).filter(Boolean));
+              for (const snap of captured) {
+                const key = duplicateKey(snap.card);
+                if (existingIds.has(snap.card.id) || (key && existingKeys.has(key))) continue;
+                if (snap.index >= 0 && snap.index <= draft.cards.length) draft.cards.splice(snap.index, 0, snap.card);
+                else draft.cards.push(snap.card);
+                existingIds.add(snap.card.id);
+                if (key) existingKeys.add(key);
+                restoredCount++;
               }
-              existingIds.add(snap.card.id);
-            }
-          }).then(() => {
-            new Notice(`已恢复 ${snapshots.length} 个生词`);
-          }).catch(reportError),
+            }).then(() => {
+              new Notice(restoredCount > 0 ? `已恢复 ${restoredCount} 个生词` : '相关生词已在生词本中存在，已跳过重复恢复。');
+            }).catch(reportError);
+          },
         },
       });
     });
@@ -1706,7 +1831,7 @@ class CiyuPlugin extends Plugin {
       ? this.app.fileManager.generateMarkdownLink(sourceFile, path) : '';
     const renderMarkdownEntry = /** @type {(entry: any, sourceLink?: string, heading?: number, options?: any) => string} */ (/** @type {unknown} */ (markdownEntry));
     const mergeEntry = /** @type {(content: string, entry: any, sourceLink?: string, defaultHeading?: number, options?: any) => { matched: boolean, changed?: boolean, content?: string, blockStart?: number, blockEnd?: number, replacementBlock?: string }} */ (/** @type {unknown} */ (mergeMarkdownWordEntry));
-    const makeBody = blockIndex => '\n' + renderMarkdownEntry(entry, link, 2, { archiveBlock: true, blockIndex });
+    const makeBody = (/** @type {number} */ blockIndex, /** @type {Set<string> | null} */ existingBlockIds = null) => '\n' + renderMarkdownEntry(entry, link, 2, { archiveBlock: true, blockIndex, existingBlockIds });
     await this.ensureFolder(folder);
     let file = this.app.vault.getAbstractFileByPath(path);
     if (!file) {
@@ -1742,8 +1867,9 @@ class CiyuPlugin extends Plugin {
       }
       change.before = before;
       const nextIndex = archiveEntries(before, path).length + 1;
+      const existingBlockIds = typeof collectArchiveBlockIds === 'function' ? collectArchiveBlockIds(before) : null;
       const line = editor.lastLine();
-      editor.replaceRange('\n' + makeBody(nextIndex), { line, ch: editor.getLine(line).length });
+      editor.replaceRange('\n' + makeBody(nextIndex, existingBlockIds), { line, ch: editor.getLine(line).length });
       change.after = editor.getValue();
     } else {
       let changed = true;
@@ -1760,7 +1886,8 @@ class CiyuPlugin extends Plugin {
         }
         change.before = text;
         const nextIndex = archiveEntries(text, path).length + 1;
-        change.after = text.trimEnd() + '\n' + makeBody(nextIndex);
+        const existingBlockIds = typeof collectArchiveBlockIds === 'function' ? collectArchiveBlockIds(text) : null;
+        change.after = text.trimEnd() + '\n' + makeBody(nextIndex, existingBlockIds);
         return change.after;
       });
       if (!changed) return path;
@@ -1919,24 +2046,31 @@ class CiyuPlugin extends Plugin {
     const editor = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
       .find(view => view.file === file && view.getMode() === 'source')?.editor;
     const change = { file };
-    const removeArchiveBlock = /** @type {(content: string, term: string, blockId?: string) => { removed: boolean, content: string }} */ (/** @type {unknown} */ (removeMarkdownArchiveBlock));
+    const removeArchiveBlock = /** @type {(content: string, term: string, blockId?: string) => { removed: boolean, ambiguous?: boolean, matchCount?: number, content: string }} */ (/** @type {unknown} */ (removeMarkdownArchiveBlock));
     if (editor) {
       const before = editor.getValue();
       const res = removeArchiveBlock(before, term, blockId);
+      if (res.ambiguous) throw new Error(`归档笔记中存在 ${res.matchCount || 2} 个同名或同锚点词块「${term}」，为避免误删已中止，请在笔记中手动确认。`);
       if (!res.removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
       change.before = before;
       editor.setValue(res.content);
       change.after = editor.getValue();
     } else {
       let removed = false;
+      let ambiguousCount = 0;
       await this.app.vault.process(file, text => {
         const res = removeArchiveBlock(text, term, blockId);
+        if (res.ambiguous) {
+          ambiguousCount = res.matchCount || 2;
+          return text;
+        }
         if (!res.removed) return text;
         removed = true;
         change.before = text;
         change.after = res.content;
         return res.content;
       });
+      if (ambiguousCount > 0) throw new Error(`归档笔记中存在 ${ambiguousCount} 个同名或同锚点词块「${term}」，为避免误删已中止，请在笔记中手动确认。`);
       if (!removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
     }
     this.noteChange(change);
@@ -2350,5 +2484,6 @@ function editorContext(editor) {
 }
 
 function reportError(error) {
+  if (error?.retainedPaths?.length) { new Notice(error.message, 15000); return; }
   if (error?.name !== 'AbortError') new Notice(error?.message || '操作失败，请重试。');
 }

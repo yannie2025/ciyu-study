@@ -428,10 +428,10 @@ export interface ResultCardCallbacks {
   onEditAll?: (entry: WordEntry) => void;
   onEditEntry?: (entryId: string, patch: WordEntryEditPatch) => void;
   onInsertToNote?: (entry: WordEntry, targetNotePath: string) => void;
-  onAddToVocabulary?: (entry: WordEntry) => void;
-  onSaveToToday?: (entry: WordEntry) => void;
+  onAddToVocabulary?: (entry: WordEntry) => void | boolean | Promise<void | boolean>;
+  onSaveToToday?: (entry: WordEntry) => void | boolean | Promise<void | boolean>;
   /** 一键收词（同步加入生词本 + 记入今日归档，消除保存路径犹豫） */
-  onQuickCollect?: (entry: WordEntry) => void;
+  onQuickCollect?: (entry: WordEntry) => void | boolean | Promise<void | boolean>;
   /** 拆解长难句（主干 / 从句 / 核心生词） */
   onAnalyzeSentenceBreakdown?: (entry: WordEntry) => void;
   /** 将长难句拆解出的核心生词一键收入生词本（绑定当前来源句） */
@@ -607,6 +607,40 @@ export interface SelectionPopoverCallbacks extends ResultCardCallbacks {
 
 /* ==================== 3. 生词本列表 ==================== */
 
+export interface PhoneticBreakdownItem {
+  chunk: string;
+  ipa?: string;
+  type?: string;
+  tip: string;
+}
+
+export interface SoundCardMeta {
+  misheard?: string;
+  causes?: string[];
+  phoneticTips?: PhoneticBreakdownItem[];
+  sentenceId?: string;
+}
+
+export interface SentencePhoneticBreakdownState {
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  source?: 'ai' | 'offline';
+  items?: PhoneticBreakdownItem[];
+  error?: string;
+}
+
+export interface SaveSoundCardPayload {
+  paperId: string;
+  paperTitle: string;
+  sentenceId: string;
+  sentenceEn: string;
+  translationZh: string;
+  startSec: number;
+  endSec: number;
+  misheard?: string;
+  causes?: string[];
+  phoneticTips?: PhoneticBreakdownItem[];
+}
+
 export interface VocabularyItem {
   id: string;
   word: string;
@@ -619,6 +653,7 @@ export interface VocabularyItem {
   sourceNoteTitle?: string;
   searchableDetails?: string[];
   audioClip?: AudioClipRef;
+  soundCard?: SoundCardMeta;
   isPlayingAudioClip?: boolean;
   isSpeaking?: boolean;
   nextReviewLabel: string;
@@ -664,7 +699,7 @@ export interface VocabularyViewCallbacks {
   onAddItem?: (draft: VocabularyDraft) => void | Promise<void>;
   onAutoFillDraft?: (word: string) => Promise<Partial<VocabularyDraft> | null>;
   onOpenQuickImport?: () => void;
-  onEditItem?: (id: string, draft: VocabularyDraft) => void | Promise<void>;
+  onEditItem?: (id: string, draft: VocabularyDraft, opened?: VocabularyDraft) => void | Promise<void>;
   onEditItemDetails?: (id: string) => void;
   onDeleteItem?: (id: string) => void;
   onDeleteItemsBatch?: (ids: string[]) => void | Promise<void>;
@@ -675,7 +710,8 @@ export interface VocabularyViewCallbacks {
   onExportAnki?: () => void;
   onInspectWord?: (word: string, id: string) => void;
   onChangeTypography?: (next: StudyTypographySettings) => void;
-  onExportDocument?: (format: StudyDocFormat) => void | Promise<void>;
+  exportOwner?: object;
+  onExportDocument?: (format: StudyDocFormat, signal?: AbortSignal) => void | Promise<void>;
   onImportDocument?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
 }
 
@@ -767,6 +803,7 @@ export interface ReviewCardItem {
   sourceNotePath?: string;
   sourceNoteTitle?: string;
   audioClip?: AudioClipRef;
+  soundCard?: SoundCardMeta;
   intervals: ReviewIntervalHints;
   /** FSRS-6 当前可提取性百分比（0–100），新词为 null */
   retrievabilityPct?: number | null;
@@ -838,7 +875,7 @@ export interface ReviewViewCallbacks {
   onUndoLastRating?: () => void;
   onEditCard?: (cardId: string) => void;
   onSpeak?: (word: string) => void;
-  onPlayAudioClip?: (clip: AudioClipRef) => void;
+  onPlayAudioClip?: (clip: AudioClipRef, rate?: number) => void;
   onOpenSourceNote?: (notePath: string) => void;
   onRestartPractice?: () => void;
   onStartWarmupReview?: () => void;
@@ -911,7 +948,8 @@ export interface ArchiveViewCallbacks {
     }
   ) => Promise<ArchiveMorphemeSuggestionResult>;
   onChangeTypography?: (next: StudyTypographySettings) => void;
-  onExportDocument?: (format: StudyDocFormat) => void | Promise<void>;
+  exportOwner?: object;
+  onExportDocument?: (format: StudyDocFormat, signal?: AbortSignal) => void | Promise<void>;
   onImportDocument?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
   onStartStubbornReview?: (cardIds: string[]) => void;
 }
@@ -968,6 +1006,8 @@ export interface CiyuUiPreferences {
   glassOpacity?: number;
   colorTheme?: CiyuColorThemeId;
   customTheme?: CiyuCustomThemeColors;
+  /** 可选英文辞书衬线排版（默认关闭，仅用于英文词头/例句/长文） */
+  englishSerif?: boolean;
 }
 
 export interface DiscoveredModel {
@@ -1024,6 +1064,8 @@ export interface SettingsViewProps {
   isMobile?: boolean;
   nativeDictionaries?: boolean;
   cloudApi?: CloudApiConfig;
+  /** 显式授权：仅在本机模型不可用且未启用云端 API 时，允许将选文（最多 500 字）发送至第三方公开翻译接口（默认关闭） */
+  allowPublicFallbackTranslate?: boolean;
   discovery?: { status: 'idle' | 'finding' | 'ready'; models: DiscoveredModel[] };
   inference?: Pick<DiscoveredModel, 'provider' | 'port' | 'model'> | null;
   endpoint: string;
@@ -1097,6 +1139,7 @@ export interface SettingsViewCallbacks {
   onEndpointChange?: (endpoint: string) => void;
   onInstallOllama?: () => void;
   onCloudApiChange?: (patch: Partial<CloudApiConfig>) => void;
+  onTogglePublicFallbackTranslate?: (enabled: boolean) => void;
   onTestCloudApi?: () => void;
   onCheckConnection?: () => void;
   onSelectModel?: (modelId: string) => void;
@@ -1120,6 +1163,7 @@ export interface SettingsViewCallbacks {
   onGlassOpacityChange?: (opacityPercent: number) => void;
   onSelectColorTheme?: (themeId: CiyuColorThemeId) => void;
   onCustomThemeChange?: (colors: CiyuCustomThemeColors) => void;
+  onToggleEnglishSerif?: (enabled: boolean) => void;
   /** 按需从插件目录异步读取完整 CHANGELOG.md，避免冷启动解析全部历史日志 */
   onLoadFullChangelog?: () => Promise<string | null>;
 }
@@ -1597,6 +1641,10 @@ export interface ListeningIntensiveProps {
   mistakeByQuestion: Record<number, MistakeLinkRef>;
   /** 原题块 ID -> 题目与选项中文翻译状态 */
   questionTranslations?: Record<string, QuestionTranslationState>;
+  /** 句子 ID -> 已收入 FSRS 的原声声音卡元信息 */
+  savedSoundCardBySentence?: Record<string, SoundCardMeta>;
+  /** 句子 ID -> 按需单句连读/弱读语音拆解状态 */
+  phoneticBreakdowns?: Record<string, SentencePhoneticBreakdownState>;
   answersExpanded: boolean;
 }
 
@@ -1635,6 +1683,10 @@ export interface ListeningIntensiveCallbacks {
   onSkipShadowingPause?: () => void;
   onSelectSegment?: (segmentId: string, autoPlay?: boolean) => void;
   onSelectSentence?: (segmentId: string, sentenceId: string, startSec?: number) => void;
+  /** 单句一键收入/更新 FSRS 原声听辨声音卡 */
+  onSaveSoundCard?: (payload: SaveSoundCardPayload) => void | Promise<void>;
+  /** 单句按需触发连读/弱读语音拆解（离线规则 + 可选 AI 增强） */
+  onAnalyzeSentencePhonetics?: (sentenceId: string, sentenceEn: string) => void | Promise<void>;
   onReplaySegment?: (segmentId: string) => void;
   onToggleLoopSegment?: (segmentId: string) => void;
   /** 独立操作 1：把完整英文、对照译文、题组范围与来源保存为 Markdown 并链接到试卷 */
@@ -2179,5 +2231,7 @@ export interface CiyuSidebarCallbacks {
 export interface UIComponentHandle<P> {
   readonly element: HTMLElement;
   update(nextProps: P): void;
+  /** 挂载到目标 Document 或在主窗/Popout 间迁移后同步文档级监听 */
+  syncDocument?(): void;
   destroy(): void;
 }

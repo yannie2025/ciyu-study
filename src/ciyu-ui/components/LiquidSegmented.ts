@@ -1,9 +1,43 @@
-import { el } from '../dom';
+import { cancelFrame, el, scheduleFrame } from '../dom';
 import { normalizeDragVelocity } from '../promotion';
 
 const prevLensIndexMap = new Map<string, number>();
 const cachedGeometryMap = new Map<string, Array<{ left: number; width: number }>>();
 const recentGlideMap = new Map<string, { fromIdx: number; toIdx: number; ts: number }>();
+
+let studyPanelSequence = 0;
+const wiredStudyTabs = new WeakSet<HTMLElement>();
+
+/** Shared, automatically activated tabs. The existing click path owns the selection. */
+export function syncStudyTabs(list: HTMLElement, panel: HTMLElement, active: number, label: string): void {
+  const tabs = Array.from(list.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+  if (!tabs.length) return;
+  if (!panel.id) panel.id = `ciyu-study-panel-${++studyPanelSequence}`;
+  if (panel.tagName === 'DIV') panel.setAttribute('role', 'tabpanel');
+  list.setAttribute('aria-label', label);
+  const selected = tabs[active] ? active : 0;
+  tabs.forEach((tab, index) => {
+    tab.tabIndex = index === selected ? 0 : -1;
+    tab.setAttribute('aria-selected', String(index === selected));
+    tab.setAttribute('aria-controls', panel.id);
+  });
+  panel.setAttribute('aria-label', `${label} · ${tabs[selected].textContent}`);
+  if (wiredStudyTabs.has(list)) return;
+  wiredStudyTabs.add(list);
+  list.addEventListener('keydown', (e) => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.metaKey || e.ctrlKey || e.shiftKey) return;
+    const from = tabs.findIndex((tab) => tab === e.target);
+    if (from < 0) return;
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1
+      : e.key === 'ArrowLeft' ? (from + tabs.length - 1) % tabs.length
+      : e.key === 'ArrowRight' ? (from + 1) % tabs.length : -1;
+    if (next < 0 || tabs[next].disabled) return;
+    e.preventDefault();
+    e.stopPropagation();
+    tabs[next].focus({ preventScroll: true });
+    if (tabs[next].tabIndex !== 0) tabs[next].click();
+  });
+}
 
 export interface AttachLiquidLensOptions {
   container: HTMLElement;
@@ -24,17 +58,15 @@ export interface LiquidLensHandle {
 /** 检测当前宿主是否处于「减弱动态效果」无障碍模式 */
 export function isReducedMotionActive(host: HTMLElement): boolean {
   if (host.closest('.ciyu-reduced-motion, [data-reduced-motion="true"]')) return true;
-  return Boolean(
-    typeof window !== 'undefined' &&
-      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches
-  );
+  const win = host.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  return Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 }
 
 /** 跨 Tab 边界轻量触感与光学微脉冲反馈（零重排、自动尊重减弱动态） */
 export function triggerLensBoundaryFeedback(
   lensEl: HTMLElement,
   reducedMotion: boolean,
-  timerRef: { id: number | null }
+  timerRef: { id: number | null; win?: Window | null }
 ): void {
   try {
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
@@ -44,12 +76,20 @@ export function triggerLensBoundaryFeedback(
     // 忽略部分 WebView 的 vibrate 权限限制
   }
   if (reducedMotion) return;
+  const win = lensEl.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
   lensEl.dataset.pulse = 'true';
-  if (timerRef.id !== null) window.clearTimeout(timerRef.id);
-  timerRef.id = window.setTimeout(() => {
-    delete lensEl.dataset.pulse;
-    timerRef.id = null;
-  }, 130);
+  if (timerRef.id !== null) {
+    (timerRef.win ?? win ?? window).clearTimeout(timerRef.id);
+  }
+  const timerWin = win ?? (typeof window !== 'undefined' ? window : null);
+  timerRef.win = timerWin;
+  timerRef.id = timerWin
+    ? timerWin.setTimeout(() => {
+        delete lensEl.dataset.pulse;
+        timerRef.id = null;
+        timerRef.win = null;
+      }, 130)
+    : null;
 }
 
 /**
@@ -307,6 +347,51 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     updateDragLens(clientX, clientY, 0);
   }
 
+  const getHostWin = (): Window | null =>
+    container.ownerDocument?.defaultView ?? (typeof window !== 'undefined' ? window : null);
+  let activeWin: Window | null = null;
+  let holdTimerWin: Window | null = null;
+  let glideTimerWin: Window | null = null;
+  let dragRafWin: Window | null = null;
+
+  const clearHoldTimer = (): void => {
+    if (holdTimer !== null) {
+      (holdTimerWin ?? activeWin ?? getHostWin() ?? window).clearTimeout(holdTimer);
+      holdTimer = null;
+      holdTimerWin = null;
+    }
+  };
+  const scheduleHoldTimer = (fn: () => void, ms: number): void => {
+    clearHoldTimer();
+    const w = activeWin ?? getHostWin() ?? (typeof window !== 'undefined' ? window : null);
+    holdTimerWin = w;
+    holdTimer = w ? w.setTimeout(fn, ms) : null;
+  };
+  const clearGlideTimer = (): void => {
+    if (glideTimer !== null) {
+      (glideTimerWin ?? getHostWin() ?? window).clearTimeout(glideTimer);
+      glideTimer = null;
+      glideTimerWin = null;
+    }
+  };
+  const scheduleGlideTimer = (fn: () => void, ms: number): void => {
+    clearGlideTimer();
+    const w = getHostWin() ?? (typeof window !== 'undefined' ? window : null);
+    glideTimerWin = w;
+    glideTimer = w ? w.setTimeout(fn, ms) : null;
+  };
+  const clearDragRaf = (): void => {
+    if (dragRaf) {
+      if (dragRafWin && typeof dragRafWin.cancelAnimationFrame === 'function') {
+        dragRafWin.cancelAnimationFrame(dragRaf);
+      } else {
+        cancelFrame(container, dragRaf);
+      }
+      dragRaf = null;
+      dragRafWin = null;
+    }
+  };
+
   let lastMoveTime = 0;
   let lastVelocity = 0;
   const onWinMove = (e: PointerEvent) => {
@@ -319,7 +404,8 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       finishPointer(e, true);
       return;
     }
-    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const perfWin = activeWin ?? getHostWin();
+    const now = typeof perfWin?.performance?.now === 'function' ? perfWin.performance.now() : Date.now();
     const dt = lastMoveTime > 0 ? now - lastMoveTime : 16.67;
     lastMoveTime = now;
     const vx = normalizeDragVelocity(e.clientX - lastX, dt);
@@ -327,24 +413,34 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     lastX = e.clientX;
     lastY = e.clientY;
     if (!isDragging && Math.hypot(e.clientX - startX, e.clientY - startY) > 3) {
-      if (holdTimer) {
-        window.clearTimeout(holdTimer);
-        holdTimer = null;
-      }
+      clearHoldTimer();
       enterDrag(e.clientX, e.clientY);
     }
     if (isDragging) {
-      if (dragRaf) cancelAnimationFrame(dragRaf);
+      clearDragRaf();
       const cx = e.clientX;
       const cy = e.clientY;
-      dragRaf = window.requestAnimationFrame(() => {
-        dragRaf = null;
-        if (!container.isConnected) {
-          cleanupLens();
-          return;
-        }
-        if (isDragging) updateDragLens(cx, cy, vx);
-      });
+      const rafWin = activeWin ?? getHostWin();
+      dragRafWin = rafWin;
+      dragRaf = rafWin && typeof rafWin.requestAnimationFrame === 'function'
+        ? rafWin.requestAnimationFrame(() => {
+            dragRaf = null;
+            dragRafWin = null;
+            if (!container.isConnected) {
+              cleanupLens();
+              return;
+            }
+            if (isDragging) updateDragLens(cx, cy, vx);
+          })
+        : scheduleFrame(container, () => {
+            dragRaf = null;
+            dragRafWin = null;
+            if (!container.isConnected) {
+              cleanupLens();
+              return;
+            }
+            if (isDragging) updateDragLens(cx, cy, vx);
+          });
     }
   };
 
@@ -357,14 +453,8 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     if (!pointerDown && !isDragging) return;
     detachWin();
     pointerDown = false;
-    if (holdTimer) {
-      window.clearTimeout(holdTimer);
-      holdTimer = null;
-    }
-    if (dragRaf) {
-      cancelAnimationFrame(dragRaf);
-      dragRaf = null;
-    }
+    clearHoldTimer();
+    clearDragRaf();
     const wasDrag = isDragging;
     isDragging = false;
     delete container.dataset.dragging;
@@ -385,20 +475,25 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     }
   };
 
-  function attachWin(): void {
-    window.addEventListener('pointermove', onWinMove, true);
-    window.addEventListener('pointerup', onWinUp, true);
-    window.addEventListener('mouseup', onWinMouseUp, true);
-    window.addEventListener('pointercancel', onWinCancel, true);
-    window.addEventListener('blur', onWinBlur);
+  function attachWin(win: Window | null): void {
+    detachWin();
+    if (!win) return;
+    activeWin = win;
+    activeWin.addEventListener('pointermove', onWinMove, true);
+    activeWin.addEventListener('pointerup', onWinUp, true);
+    activeWin.addEventListener('mouseup', onWinMouseUp, true);
+    activeWin.addEventListener('pointercancel', onWinCancel, true);
+    activeWin.addEventListener('blur', onWinBlur);
   }
 
   function detachWin(): void {
-    window.removeEventListener('pointermove', onWinMove, true);
-    window.removeEventListener('pointerup', onWinUp, true);
-    window.removeEventListener('mouseup', onWinMouseUp, true);
-    window.removeEventListener('pointercancel', onWinCancel, true);
-    window.removeEventListener('blur', onWinBlur);
+    if (!activeWin) return;
+    activeWin.removeEventListener('pointermove', onWinMove, true);
+    activeWin.removeEventListener('pointerup', onWinUp, true);
+    activeWin.removeEventListener('mouseup', onWinMouseUp, true);
+    activeWin.removeEventListener('pointercancel', onWinCancel, true);
+    activeWin.removeEventListener('blur', onWinBlur);
+    activeWin = null;
   }
 
   container.addEventListener('lostpointercapture', () => {
@@ -409,14 +504,8 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     if (!pointerDown || e.pointerId !== activePointerId) return;
     detachWin();
     pointerDown = false;
-    if (holdTimer) {
-      window.clearTimeout(holdTimer);
-      holdTimer = null;
-    }
-    if (dragRaf) {
-      cancelAnimationFrame(dragRaf);
-      dragRaf = null;
-    }
+    clearHoldTimer();
+    clearDragRaf();
     try {
       if (container.hasPointerCapture?.(e.pointerId)) container.releasePointerCapture(e.pointerId);
     } catch (err) { void err; }
@@ -440,8 +529,9 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       if (!wasDrag) {
         recentGlideMap.set(cacheKey, { fromIdx: prevActive, toIdx: targetIdx, ts: Date.now() });
         container.dataset.gliding = 'true';
-        if (glideTimer) window.clearTimeout(glideTimer);
-        glideTimer = window.setTimeout(() => {
+        scheduleGlideTimer(() => {
+          glideTimer = null;
+          glideTimerWin = null;
           delete container.dataset.gliding;
         }, 170);
       } else {
@@ -455,11 +545,7 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     lens.style.setProperty('--ciyu-lens-settle-ms', `${settleMs}ms`);
     positionLens(targetIdx, false);
     if (changed || (commit && allowReselect && !wasDrag)) {
-      if (typeof requestAnimationFrame === 'function') {
-        window.requestAnimationFrame(() => onSelect(targetIdx));
-      } else {
-        onSelect(targetIdx);
-      }
+      scheduleFrame(container, () => onSelect(targetIdx));
     }
   }
 
@@ -488,10 +574,10 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     try {
       container.setPointerCapture(e.pointerId);
     } catch (err) { void err; }
-    attachWin();
-    if (holdTimer) window.clearTimeout(holdTimer);
-    holdTimer = window.setTimeout(() => {
+    attachWin(getHostWin());
+    scheduleHoldTimer(() => {
       holdTimer = null;
+      holdTimerWin = null;
       if (!container.isConnected) {
         cleanupLens();
         return;
@@ -540,23 +626,27 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     if (initGeom) applyLensGeom(initGeom.left, initGeom.width, true);
   }
 
-  window.requestAnimationFrame(() => {
+  scheduleFrame(container, () => {
     if (!container.isConnected) return;
     if (glideFromIdx !== null) {
       if (!hasCachedMatch) {
         positionLens(glideFromIdx, true);
-        window.requestAnimationFrame(() => {
+        scheduleFrame(container, () => {
           if (!container.isConnected) return;
           container.dataset.gliding = 'true';
           positionLens(currentActive, false);
-          glideTimer = window.setTimeout(() => {
+          scheduleGlideTimer(() => {
+            glideTimer = null;
+            glideTimerWin = null;
             delete container.dataset.gliding;
           }, 170);
         });
       } else {
         container.dataset.gliding = 'true';
         positionLens(currentActive, false);
-        glideTimer = window.setTimeout(() => {
+        scheduleGlideTimer(() => {
+          glideTimer = null;
+          glideTimerWin = null;
           delete container.dataset.gliding;
         }, 170);
       }
@@ -610,10 +700,16 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
     detachWin();
     pointerDown = false;
     isDragging = false;
-    if (holdTimer) { window.clearTimeout(holdTimer); holdTimer = null; }
-    if (glideTimer) { window.clearTimeout(glideTimer); glideTimer = null; }
-    if (pulseTimerRef.id !== null) { window.clearTimeout(pulseTimerRef.id); pulseTimerRef.id = null; }
-    if (dragRaf) { cancelAnimationFrame(dragRaf); dragRaf = null; }
+    delete container.dataset.dragging;
+    delete container.dataset.dragOverflow;
+    clearHoldTimer();
+    clearGlideTimer();
+    if (pulseTimerRef.id !== null) {
+      ((pulseTimerRef as { id: number | null; win?: Window | null }).win ?? getHostWin() ?? window).clearTimeout(pulseTimerRef.id);
+      pulseTimerRef.id = null;
+      (pulseTimerRef as { id: number | null; win?: Window | null }).win = null;
+    }
+    clearDragRaf();
     ro?.disconnect();
     ro = null;
   }
@@ -630,8 +726,9 @@ export function attachLiquidLens(options: AttachLiquidLensOptions): LiquidLensHa
       });
       if (changed && !instant) {
         container.dataset.gliding = 'true';
-        if (glideTimer) window.clearTimeout(glideTimer);
-        glideTimer = window.setTimeout(() => {
+        scheduleGlideTimer(() => {
+          glideTimer = null;
+          glideTimerWin = null;
           delete container.dataset.gliding;
         }, 170);
       }

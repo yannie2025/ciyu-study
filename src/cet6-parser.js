@@ -36,7 +36,12 @@ function ensureCetOverridesLoaded(plugin) {
           const bin = await adapter.readBinary(gzPath);
           if (bin && bin.byteLength > 0) {
             const text = await gunzipBytesToUtf8(bin);
-            parsed = JSON.parse(text);
+            const candidate = JSON.parse(text);
+            if (validateCetOverridesPayload(candidate)) {
+              parsed = candidate;
+            } else {
+              ciyuDiagLog("cetOverrides:gzSchema", new Error("Invalid cet-overrides.json.gz schema"));
+            }
           }
         } catch (err) {
           ciyuDiagLog("cetOverrides:gz", err);
@@ -45,27 +50,22 @@ function ensureCetOverridesLoaded(plugin) {
       if (!parsed && typeof adapter.read === "function") {
         try {
           const text = await adapter.read(jsonPath);
-          parsed = JSON.parse(text);
+          const candidate = JSON.parse(text);
+          if (validateCetOverridesPayload(candidate)) {
+            parsed = candidate;
+          } else {
+            ciyuDiagLog("cetOverrides:jsonSchema", new Error("Invalid cet-overrides.json schema"));
+          }
         } catch (err) {
           ciyuDiagLog("cetOverrides:json", err);
         }
       }
-      if (parsed && typeof parsed === "object") {
-        if (parsed.referenceFallbacks && typeof parsed.referenceFallbacks === "object") {
-          Object.assign(CET6_REFERENCE_FALLBACKS, parsed.referenceFallbacks);
-        }
-        if (parsed.bankedClozeOverrides && typeof parsed.bankedClozeOverrides === "object") {
-          Object.assign(EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, parsed.bankedClozeOverrides);
-        }
-        if (parsed.matchingOverrides && typeof parsed.matchingOverrides === "object") {
-          Object.assign(EXAM_VERIFIED_MATCHING_OVERRIDES, parsed.matchingOverrides);
-        }
-        if (parsed.carefulOverrides && typeof parsed.carefulOverrides === "object") {
-          Object.assign(EXAM_VERIFIED_CAREFUL_OVERRIDES, parsed.carefulOverrides);
-        }
-        if (parsed.carefulPassageOverrides && typeof parsed.carefulPassageOverrides === "object") {
-          Object.assign(EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, parsed.carefulPassageOverrides);
-        }
+      if (parsed && validateCetOverridesPayload(parsed)) {
+        Object.assign(CET6_REFERENCE_FALLBACKS, parsed.referenceFallbacks);
+        Object.assign(EXAM_VERIFIED_BANKED_CLOZE_OVERRIDES, parsed.bankedClozeOverrides);
+        Object.assign(EXAM_VERIFIED_MATCHING_OVERRIDES, parsed.matchingOverrides);
+        Object.assign(EXAM_VERIFIED_CAREFUL_OVERRIDES, parsed.carefulOverrides);
+        Object.assign(EXAM_VERIFIED_CAREFUL_PASSAGE_OVERRIDES, parsed.carefulPassageOverrides);
         _cetOverridesLoaded = true;
         return true;
       }
@@ -144,7 +144,118 @@ const EXAM_VERIFIED_READING_ANSWERS = {
   },
 };
 
-function buildBankedClozeMarkdownSection(override) {
+/**
+ * @param {string} paperId
+ * @param {number} questionNo
+ * @param {Map<number, string> | null} [existingAnchors]
+ */
+function cetCanonicalQuestionBlockId(paperId, questionNo, existingAnchors = null) {
+  const existing = existingAnchors?.get?.(questionNo);
+  if (existing) return existing;
+  const id = String(paperId || '').trim();
+  if (!id) return '';
+  return id.startsWith('cet4-') ? `${id}-q${questionNo}` : `cet6-${id}-q${questionNo}`;
+}
+
+function extractQuestionBlockIdsFromMarkdown(sectionText) {
+  /** @type {Map<number, string>} */
+  const anchors = new Map();
+  let fence = null;
+  for (const rawLine of String(sectionText || '').split('\n')) {
+    const trimmed = rawLine.trim();
+    const fm = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (fm) {
+      if (!fence) fence = fm[1];
+      else if (fm[1][0] === fence[0] && fm[1].length >= fence.length && !fm[2].trim()) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const bankedM = /^-\s+\*\*〔(\d+)〕\*\*[^\n]*?\s+\^([A-Za-z0-9_-]+)\s*$/u.exec(trimmed);
+    if (bankedM) {
+      anchors.set(Number(bankedM[1]), bankedM[2]);
+      continue;
+    }
+    const qM = /^\*\*(\d+)\.\*\*[^\n]*?\s+\^([A-Za-z0-9_-]+)\s*$/u.exec(trimmed);
+    if (qM) {
+      anchors.set(Number(qM[1]), qM[2]);
+    }
+  }
+  return anchors;
+}
+
+function replaceOutsideCodeFences(text, transform) {
+  const lines = String(text || '').split('\n');
+  const out = [];
+  let chunk = [];
+  let fence = null;
+  const flush = () => {
+    if (!chunk.length) return;
+    out.push(transform(chunk.join('\n')));
+    chunk = [];
+  };
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const fm = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (fm) {
+      if (!fence) {
+        flush();
+        fence = fm[1];
+        out.push(line);
+      } else if (fm[1][0] === fence[0] && fm[1].length >= fence.length && !fm[2].trim()) {
+        fence = null;
+        out.push(line);
+      } else {
+        out.push(line);
+      }
+      continue;
+    }
+    if (fence) out.push(line);
+    else chunk.push(line);
+  }
+  flush();
+  return out.join('\n');
+}
+
+function extractUserPreservedBlocks(sectionText) {
+  const preserved = [];
+  const lines = String(sectionText || '').split('\n');
+  let fence = null;
+  let fenceBuf = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const fm = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (fm) {
+      if (!fence) {
+        fence = fm[1];
+        fenceBuf = [line];
+      } else if (fm[1][0] === fence[0] && fm[1].length >= fence.length && !fm[2].trim()) {
+        fenceBuf.push(line);
+        preserved.push(fenceBuf.join('\n'));
+        fence = null;
+        fenceBuf = [];
+      } else {
+        fenceBuf.push(line);
+      }
+      continue;
+    }
+    if (fence) {
+      fenceBuf.push(line);
+      continue;
+    }
+    if (/^>\s*/u.test(trimmed) && !/^>\s*\*\*Directions\*\*/iu.test(trimmed)) {
+      preserved.push(line);
+    }
+  }
+  if (fenceBuf.length) preserved.push(fenceBuf.join('\n'));
+  return preserved;
+}
+
+/**
+ * @param {any} override
+ * @param {string} [paperId]
+ * @param {Map<number, string> | null} [existingAnchors]
+ */
+function buildBankedClozeMarkdownSection(override, paperId = '', existingAnchors = null) {
   const proseMd = override.paragraphs
     .map(p => p.replace(/〔(\d+)〕/g, '**〔$1〕**'))
     .join('\n\n');
@@ -156,6 +267,13 @@ function buildBankedClozeMarkdownSection(override) {
     const c = wb[i + 10];
     wordBankRows.push(`| **${a.key})** ${a.word} | **${b.key})** ${b.word} | **${c.key})** ${c.word} |`);
   }
+  const anchorLines = [];
+  if (paperId || existingAnchors?.size) {
+    for (let n = 26; n <= 35; n++) {
+      const bid = cetCanonicalQuestionBlockId(paperId, n, existingAnchors);
+      if (bid) anchorLines.push(`- **〔${n}〕** 作答区 ^${bid}`);
+    }
+  }
   return [
     '### Section A · 选词填空（26–35）',
     '',
@@ -166,13 +284,22 @@ function buildBankedClozeMarkdownSection(override) {
     '| A–E | F–J | K–O |',
     '| --- | --- | --- |',
     ...wordBankRows,
+    ...(anchorLines.length ? ['', ...anchorLines] : []),
     '',
   ].join('\n');
 }
 
-function buildMatchingMarkdownSection(override) {
+/**
+ * @param {any} override
+ * @param {string} [paperId]
+ * @param {Map<number, string> | null} [existingAnchors]
+ */
+function buildMatchingMarkdownSection(override, paperId = '', existingAnchors = null) {
   const paraLines = override.paragraphs.map(p => `**${p.letter})** ${p.text}`);
-  const qLines = override.questions.map(q => `**${q.number}.** ${q.statement}`);
+  const qLines = override.questions.map(q => {
+    const bid = cetCanonicalQuestionBlockId(paperId, q.number, existingAnchors);
+    return `**${q.number}.** ${q.statement}${bid ? ` ^${bid}` : ''}`;
+  });
   return [
     '### Section B · 段落匹配（36–45）',
     '',
@@ -181,13 +308,19 @@ function buildMatchingMarkdownSection(override) {
   ].join('\n');
 }
 
-function buildCarefulMarkdownSection(override) {
+/**
+ * @param {any} override
+ * @param {string} [paperId]
+ * @param {Map<number, string> | null} [existingAnchors]
+ */
+function buildCarefulMarkdownSection(override, paperId = '', existingAnchors = null) {
   const out = ['### Section C · 仔细阅读（46–55）', ''];
   for (const ps of override) {
     out.push(`#### ${ps.title}`, '');
     for (const para of ps.paragraphs) out.push(para, '');
     for (const q of ps.questions) {
-      out.push(`**${q.number}.** ${q.stem}`, '');
+      const bid = cetCanonicalQuestionBlockId(paperId, q.number, existingAnchors);
+      out.push(`**${q.number}.** ${q.stem}${bid ? ` ^${bid}` : ''}`, '');
       for (const opt of q.options) out.push(`- **${opt.key})** ${opt.text}`);
       out.push('');
     }
@@ -232,16 +365,18 @@ function patchVerifiedListeningAnswersInMarkdown(markdown, paperId) {
   if (typeof markdown !== 'string' || !markdown) {
     return { changed: false, content: markdown };
   }
+  const hasCrlf = markdown.includes('\r\n');
   const id = String(paperId || '').trim();
-  let next = markdown;
+  let next = hasCrlf ? markdown.replace(/\r\n/g, '\n') : markdown;
   let changed = false;
 
   const replaceBlock = (heading, calloutTitle, startNo, seq) => {
     if (!seq) return;
     const escapedHeading = heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const escapedTitle = calloutTitle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    // 仅匹配托管的答案折叠表格行（> | ...），绝不吞并紧跟其后的用户个人引用行（> 个人反思）
     const blockRe = new RegExp(
-      `### ${escapedHeading}\\s*\\n\\s*> \\[!check\\]- ${escapedTitle}\\n(?:>[^\\n]*(?:\\n|$))+`,
+      `### ${escapedHeading}\\s*\\n\\s*> \\[!check\\]- ${escapedTitle}\\n(?:>[ \\t]*\\|[^\\n]*(?:\\n|$))+`,
       'u'
     );
     const match = next.match(blockRe);
@@ -276,10 +411,22 @@ function patchVerifiedListeningAnswersInMarkdown(markdown, paperId) {
     const secARe = /### Section A · 选词填空（26–35）[\s\S]*?(?=\n### Section B · 段落匹配)/u;
     const m = next.match(secARe);
     if (m) {
-      const expectedSecA = buildBankedClozeMarkdownSection(bankedOverride);
-      if (m[0] !== expectedSecA) {
-        next = next.replace(secARe, () => expectedSecA);
-        changed = true;
+      const existing = m[0];
+      const firstParaProbe = String(bankedOverride.paragraphs?.[0] || '').replace(/〔\d+〕/g, '').trim().slice(0, 40);
+      const firstWordProbe = String(bankedOverride.wordBank?.[0]?.word || '').trim();
+      const alreadyHasOverrideContent = Boolean(firstParaProbe && existing.includes(firstParaProbe))
+        && Boolean(firstWordProbe && existing.includes(firstWordProbe));
+      if (!alreadyHasOverrideContent) {
+        const existingAnchors = extractQuestionBlockIdsFromMarkdown(existing);
+        const preservedUser = extractUserPreservedBlocks(existing);
+        let expectedSecA = buildBankedClozeMarkdownSection(bankedOverride, id, existingAnchors);
+        if (preservedUser.length) {
+          expectedSecA = expectedSecA.trimEnd() + '\n\n' + preservedUser.join('\n\n') + '\n';
+        }
+        if (existing !== expectedSecA) {
+          next = next.replace(secARe, () => expectedSecA);
+          changed = true;
+        }
       }
     }
   }
@@ -288,10 +435,22 @@ function patchVerifiedListeningAnswersInMarkdown(markdown, paperId) {
     const secBRe = /### Section B · 段落匹配（36–45）[\s\S]*?(?=\n### Section C · 仔细阅读)/u;
     const m = next.match(secBRe);
     if (m) {
-      const expectedSecB = buildMatchingMarkdownSection(matchingOverride);
-      if (m[0] !== expectedSecB) {
-        next = next.replace(secBRe, () => expectedSecB);
-        changed = true;
+      const existing = m[0];
+      const firstParaProbe = String(matchingOverride.paragraphs?.[0]?.text || '').trim().slice(0, 36);
+      const firstQProbe = String(matchingOverride.questions?.[0]?.statement || '').trim().slice(0, 36);
+      const alreadyHasOverrideContent = Boolean(firstParaProbe && existing.includes(firstParaProbe))
+        && Boolean(firstQProbe && existing.includes(firstQProbe));
+      if (!alreadyHasOverrideContent) {
+        const existingAnchors = extractQuestionBlockIdsFromMarkdown(existing);
+        const preservedUser = extractUserPreservedBlocks(existing);
+        let expectedSecB = buildMatchingMarkdownSection(matchingOverride, id, existingAnchors);
+        if (preservedUser.length) {
+          expectedSecB = expectedSecB.trimEnd() + '\n\n' + preservedUser.join('\n\n') + '\n';
+        }
+        if (existing !== expectedSecB) {
+          next = next.replace(secBRe, () => expectedSecB);
+          changed = true;
+        }
       }
     }
   }
@@ -300,47 +459,43 @@ function patchVerifiedListeningAnswersInMarkdown(markdown, paperId) {
     const secCRe = /### Section C · 仔细阅读（46–55）[\s\S]*?(?=\n## Part IV)/u;
     const m = next.match(secCRe);
     if (m) {
-      const expectedSecC = buildCarefulMarkdownSection(carefulOverride);
-      if (m[0] !== expectedSecC) {
-        next = next.replace(secCRe, () => expectedSecC);
-        changed = true;
+      const existing = m[0];
+      const alreadyHasOverrideContent = Array.isArray(carefulOverride) && carefulOverride.length > 0 && carefulOverride.every(ps => {
+        const p0 = String(ps?.paragraphs?.[0] || '').trim().slice(0, 36);
+        const q0 = String(ps?.questions?.[0]?.stem || '').trim().slice(0, 32);
+        return Boolean(p0 && existing.includes(p0)) && Boolean(q0 && existing.includes(q0));
+      });
+      if (!alreadyHasOverrideContent) {
+        const existingAnchors = extractQuestionBlockIdsFromMarkdown(existing);
+        const preservedUser = extractUserPreservedBlocks(existing);
+        let expectedSecC = buildCarefulMarkdownSection(carefulOverride, id, existingAnchors);
+        if (preservedUser.length) {
+          expectedSecC = expectedSecC.trimEnd() + '\n\n' + preservedUser.join('\n\n') + '\n';
+        }
+        if (existing !== expectedSecC) {
+          next = next.replace(secCRe, () => expectedSecC);
+          changed = true;
+        }
       }
     }
   }
-  // 顺手清理旧版下载笔记中的 3 类解析残留：假空格百分比（32%/35%）、Directions 泄漏、段落匹配尾部「如下。」
-  const cleanedFakePct = next.replace(/\*\*〔(2[6-9]|3[0-5])〕\*\*%/gu, '$1%');
-  if (cleanedFakePct !== next) {
-    next = cleanedFakePct;
-    changed = true;
-  }
-  const cleanedDirLeak = next.replace(
+  // 顺手清理旧版下载笔记中的解析残留（跳过代码围栏，不误伤用户代码块）
+  const applyOutsideFences = fn => {
+    const updated = replaceOutsideCodeFences(next, fn);
+    if (updated !== next) {
+      next = updated;
+      changed = true;
+    }
+  };
+  applyOutsideFences(seg => seg.replace(/\*\*〔(2[6-9]|3[0-5])〕\*\*%/gu, '$1%'));
+  applyOutsideFences(seg => seg.replace(
     /(### Section A · 选词填空（26–35）\n\n)(?:Directions:\s*)?(?:In this section[\s\S]{0,200}?)?(?:(?:you are required to\s+)?select\s+)?one word for each blank[\s\S]*?more than once\.\s*/iu,
     '$1'
-  );
-  if (cleanedDirLeak !== next) {
-    next = cleanedDirLeak;
-    changed = true;
-  }
-  const cleanedMatchingTail = next.replace(/(\*\*(?:3[6-9]|4[0-5])\.\*\*[^\n]*?)\s*(?:如下|点及论据|整涵盖论点与案例)[。.]?(?=(?:\s+\^[A-Za-z0-9_-]+)?\n)/gu, '$1');
-  if (cleanedMatchingTail !== next) {
-    next = cleanedMatchingTail;
-    changed = true;
-  }
-  const cleanedListeningSecTail = next.replace(/(-\s*\*\*[A-D]\)\*\*[^\n]*?)\s+Section [ABC]\s+(?:Passages|Recordings|Long Conversations|Conversations|News Reports|Lectures(?:\s+or\s+Talks)?)(?:\s+Questions\s+\d+\s+(?:to|and)\s+\d+)?(?=\n)/giu, '$1');
-  if (cleanedListeningSecTail !== next) {
-    next = cleanedListeningSecTail;
-    changed = true;
-  }
-  const cleanedTransFooter = next.replace(/\s*本资源根据\d{4}年\d{1,2}月[四六]级真题[（(]第[一二三123]套[）)]内容整理[\s\S]*?无商业用途[。.]?/gu, '');
-  if (cleanedTransFooter !== next) {
-    next = cleanedTransFooter;
-    changed = true;
-  }
-  const cleanedOcrTypos = next.replace(/of your eO\s*>?\s*ssay\./gu, 'of your essay.').replace(/从周期开始/gu, '从周朝开始');
-  if (cleanedOcrTypos !== next) {
-    next = cleanedOcrTypos;
-    changed = true;
-  }
+  ));
+  applyOutsideFences(seg => seg.replace(/(\*\*(?:3[6-9]|4[0-5])\.\*\*[^\n]*?)\s*(?:如下|点及论据|整涵盖论点与案例)[。.]?(?=(?:\s+\^[A-Za-z0-9_-]+)?\n)/gu, '$1'));
+  applyOutsideFences(seg => seg.replace(/(-\s*\*\*[A-D]\)\*\*[^\n]*?)\s+Section [ABC]\s+(?:Passages|Recordings|Long Conversations|Conversations|News Reports|Lectures(?:\s+or\s+Talks)?)(?:\s+Questions\s+\d+\s+(?:to|and)\s+\d+)?(?=\n)/giu, '$1'));
+  applyOutsideFences(seg => seg.replace(/\s*本资源根据\d{4}年\d{1,2}月[四六]级真题[（(]第[一二三123]套[）)]内容整理[\s\S]*?无商业用途[。.]?/gu, ''));
+  applyOutsideFences(seg => seg.replace(/of your eO\s*>?\s*ssay\./gu, 'of your essay.').replace(/从周期开始/gu, '从周朝开始'));
   // 顺手修复旧版下载笔记中 Section B 段落匹配被上游截断的 Q36–45 题干及末段尾部（以及被吞并的 P) 段）
   if (!matchingOverride) {
     const secBRe = /(### Section B · 段落匹配（36–45）\n\n)([\s\S]*?)(\n+### Section C · 仔细阅读)/u;
@@ -399,7 +554,8 @@ function patchVerifiedListeningAnswersInMarkdown(markdown, paperId) {
       }
     }
   }
-  return { changed, content: next };
+  if (!changed) return { changed: false, content: markdown };
+  return { changed: true, content: hasCrlf ? next.replace(/\n/g, '\r\n') : next };
 }
 
 function cet6Text(value) {
@@ -566,7 +722,7 @@ function parseCet6PaperStructured(paper, html) {
     if (!Number.isInteger(n) || n < min || n > max || answers.has(n) || (answer && (answer.length !== 1 || !letters.includes(answer)))) {
       throw new Error('来源的题号或答案无法校验。');
     }
-    answers.set(n, answer || 'A');
+    answers.set(n, answer || '');
     const expPlain = cet6PlainText(node.querySelector('.explain'));
     if (expPlain) explanations.set(n, expPlain);
     return n;
@@ -602,7 +758,7 @@ function parseCet6PaperStructured(paper, html) {
       blockId: `cet6-${paper.id}-q${n}`,
       stem,
       options: ['A', 'B', 'C', 'D'].map(k => options.find(o => o.key === k)),
-      answerKey: answers.get(n) || 'A',
+      answerKey: answers.get(n) || '',
       explanation: explanations.get(n) || undefined,
     };
   };
@@ -749,13 +905,13 @@ function parseCet6PaperStructured(paper, html) {
     wordBank = bankedOverride.wordBank.map(w => ({ ...w }));
     for (let i = 0; i < 10; i++) {
       const n = 26 + i;
-      const ansKey = bankedOverride.answers[i] || 'A';
+      const ansKey = bankedOverride.answers[i] || '';
       answers.set(n, ansKey);
       bankedQuestions.push({
         number: n,
         blockId: `cet6-${paper.id}-q${n}`,
         answerKey: ansKey,
-        answerWord: wordBank.find(w => w.key === ansKey)?.word || ansKey,
+        answerWord: ansKey ? (wordBank.find(w => w.key === ansKey)?.word || ansKey) : '',
         explanation: undefined,
       });
     }
@@ -772,12 +928,12 @@ function parseCet6PaperStructured(paper, html) {
     }
     for (const blank of banked.querySelectorAll('.blank')) {
       const n = record(blank, 26, 35, 'ABCDEFGHIJKLMNO');
-      const ansKey = answers.get(n) || 'A';
+      const ansKey = answers.get(n) || '';
       bankedQuestions.push({
         number: n,
         blockId: `cet6-${paper.id}-q${n}`,
         answerKey: ansKey,
-        answerWord: wordBank.find(w => w.key === ansKey)?.word || ansKey,
+        answerWord: ansKey ? (wordBank.find(w => w.key === ansKey)?.word || ansKey) : '',
         explanation: explanations.get(n),
       });
     }
@@ -819,7 +975,7 @@ function parseCet6PaperStructured(paper, html) {
         number: n,
         blockId: `cet6-${paper.id}-q${n}`,
         statement,
-        answerKey: answers.get(n) || 'A',
+        answerKey: answers.get(n) || '',
         explanation: explanations.get(n),
       };
     });
@@ -1123,7 +1279,7 @@ function formatCet6PaperFromDoc(paper, doc) {
     for (let n = Number(start); n <= Number(end); n += 5) {
       const rowEnd = Math.min(n + 4, Number(end));
       const row = [];
-      for (let current = n; current <= rowEnd; current++) row.push(`${current}. ${doc.answers.get(current)}`);
+      for (let current = n; current <= rowEnd; current++) row.push(`${current}. ${doc.answers.get(current) || '待核验'}`);
       lines.push(`| ${n}–${rowEnd} | ${row.join(' · ')} |`);
     }
     out.push(`### ${label}答案（${start}–${end}）`, cet6Callout('展开' + label + '答案', lines.join('\n')));

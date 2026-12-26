@@ -88,13 +88,32 @@ class LookupSession {
     this.wordMeta = null;
     this._suggestSeq = 0;
     this._suggestTimer = null;
+    this._ocrSeq = 0;
+    this._ocrCapturing = false;
     this._lastAutoSpokenTerm = '';
     /** @type {(() => void) | null} */
     this.onUpdate = null;
+    this.disposed = false;
   }
 
   update() {
+    if (this.disposed) return;
     this.onUpdate?.();
+  }
+
+  dispose() {
+    this.disposed = true;
+    this._ocrSeq++;
+    this._ocrCapturing = false;
+    this.ocrBusy = false;
+    this.clearPendingSuggestions();
+    this.request?.abort();
+    this.breakdownRequest?.abort();
+    this.morphemeRequest?.abort();
+    this.mindMapRequest?.abort();
+    this.countabilityRequest?.abort();
+    this.isStreaming = false;
+    this.onUpdate = null;
   }
 
   clearPendingSuggestions() {
@@ -226,9 +245,14 @@ class LookupSession {
       return;
     }
     this.request?.abort();
+    this.breakdownRequest?.abort();
     this.morphemeRequest?.abort();
     this.mindMapRequest?.abort();
     this.countabilityRequest?.abort();
+    this._ocrSeq++;
+    this.ocrBusy = false;
+    this.isStreaming = false;
+    this.sentenceBreakdown = null;
     this.query = query;
     this.status = 'empty';
     this.entry = null;
@@ -255,6 +279,9 @@ class LookupSession {
   cancel() {
     this.request?.abort();
     this.breakdownRequest?.abort();
+    this._ocrSeq++;
+    this.ocrBusy = false;
+    this.isStreaming = false;
     if (this.status !== 'loading') return;
     if (this.enrichment) {
       const { previous, provider } = this.enrichment;
@@ -293,6 +320,9 @@ class LookupSession {
     }
     this.request?.abort();
     this.breakdownRequest?.abort();
+    this._ocrSeq++;
+    this.ocrBusy = false;
+    this.isStreaming = false;
     this.sentenceBreakdown = null;
     const request = new AbortController();
     this.request = request;
@@ -389,10 +419,12 @@ class LookupSession {
             this.suggestionsKind = 'correction';
           }
         } catch {
+          if (request.signal.aborted || this.plugin.lifecycle.signal.aborted || this.request !== request || this.disposed) return;
           this.resetPinyinSuggestions();
           this.suggestions = [];
           this.suggestionsKind = 'correction';
         }
+        if (request.signal.aborted || this.plugin.lifecycle.signal.aborted || this.request !== request || this.disposed) return;
         this.status = 'miss';
         this.update();
         return;
@@ -404,11 +436,23 @@ class LookupSession {
         const settings = this.plugin.settings;
         const sentenceOnly = sentence && !detailed;
         const cloudActive = Boolean(resolveCloudRoute(settings));
-        const key = JSON.stringify([settings.port, settings.model, settings.inference, settings.cloudApi?.enabled ? settings.cloudApi.model : '', term, context, detailed, sentenceOnly]);
+        const endpointKey = cloudActive
+          ? String(settings.cloudApi?.baseUrl || '').trim()
+          : String(settings.baseUrl || ('http://127.0.0.1:' + (settings.port || 11434))).trim();
+        const key = JSON.stringify([endpointKey, settings.port, settings.model, settings.inference, settings.cloudApi?.enabled ? settings.cloudApi.model : '', term, context, detailed, sentenceOnly]);
         const cache = this.plugin.modelCache;
         const lineCache = this.plugin.sentenceLineCache || (this.plugin.sentenceLineCache = new Map());
-        const lineModelScope = `${settings.model || ''}|${settings.cloudApi?.enabled ? settings.cloudApi.model : ''}`;
+        const lineModelScope = `${endpointKey}|${settings.model || ''}|${settings.cloudApi?.enabled ? settings.cloudApi.model : ''}`;
+        const publicFallbackAllowed = typeof isPublicFallbackTranslateAuthorized === 'function'
+          ? isPublicFallbackTranslateAuthorized(settings)
+          : (settings?.allowPublicFallbackTranslate === true && !cloudActive);
         let entry = cache?.get(key);
+        if (entry?._fallbackTruncated) {
+          cache?.delete(key);
+          entry = null;
+        } else if (entry?._isPublicFallback && !publicFallbackAllowed) {
+          entry = null;
+        }
         if (entry?.translation && typeof sanitizeTranslationOutput === 'function') {
           const zhToEnCache = typeof isChineseSourceText === 'function' && isChineseSourceText(term);
           const sanitizeTrans = /** @type {(term: string, translation: string, zhToEn?: boolean) => string} */ (/** @type {unknown} */ (sanitizeTranslationOutput));
@@ -421,14 +465,24 @@ class LookupSession {
             entry = { ...entry, translation: cleanedCached };
           }
         }
-        let usedKeylessFallback = false;
+        let usedKeylessFallback = Boolean(entry?._isPublicFallback);
+        let cachedProviderLabel = typeof entry?._cachedProvider === 'string' ? entry._cachedProvider : '';
 
-        // 按行缓存秒出：多行选项/句子若全部命中历史单行译文，0ms 直接返回
+        // 按行缓存秒出：多行选项/句子若全部命中历史单行译文，0ms 直接返回（并严格保留真实来源）
         if (!entry && sentenceOnly) {
           const srcLines = term.split('\n').map(l => l.trim()).filter(Boolean);
           if (srcLines.length >= 2 && srcLines.every(l => lineCache.has(`${lineModelScope}|${l}`))) {
-            const cachedZh = srcLines.map(l => lineCache.get(`${lineModelScope}|${l}`)).join('\n');
-            entry = entryFields({ term, translation: cachedZh, context });
+            const rawItems = srcLines.map(l => lineCache.get(`${lineModelScope}|${l}`));
+            const anyPublic = rawItems.some(v => v && typeof v === 'object' && v.isPublicFallback);
+            if (!anyPublic || publicFallbackAllowed) {
+              const cachedZh = rawItems.map(v => (typeof v === 'string' ? v : String(v?.text || ''))).join('\n');
+              const firstProv = rawItems.find(v => v && typeof v === 'object' && v.provider)?.provider || '';
+              if (cachedZh.trim()) {
+                entry = entryFields({ term, translation: cachedZh, context });
+                usedKeylessFallback = anyPublic;
+                cachedProviderLabel = firstProv;
+              }
+            }
           }
         }
 
@@ -436,7 +490,7 @@ class LookupSession {
           try {
             const onPartial = sentenceOnly
               ? partialZh => {
-                if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
+                if (request.signal.aborted || this.plugin.lifecycle.signal.aborted || this.request !== request || this.disposed) return;
                 this.isStreaming = true;
                 this.resultProvider = cloudActive ? '云端流式翻译 · 生成中…' : '本地流式翻译 · 生成中…';
                 this.entry = entryFields({ term, translation: partialZh, context });
@@ -449,14 +503,17 @@ class LookupSession {
           } catch (modelErr) {
             if (
               !request.signal.aborted
+              && !this.plugin.lifecycle.signal.aborted
+              && this.request === request
               && !cloudActive
               && !detailed
+              && publicFallbackAllowed
               && typeof window !== 'undefined'
               && typeof freeKeylessTranslateEnToZh === 'function'
             ) {
               try {
-                const callKeylessTranslate = /** @type {(term: string, context?: string) => Promise<any>} */ (/** @type {unknown} */ (freeKeylessTranslateEnToZh));
-                entry = await callKeylessTranslate(term, context);
+                const callKeylessTranslate = /** @type {(term: string, context?: string, options?: any) => Promise<any>} */ (/** @type {unknown} */ (freeKeylessTranslateEnToZh));
+                entry = await callKeylessTranslate(term, context, { signal: request.signal, settings });
                 usedKeylessFallback = true;
               } catch {
                 throw modelErr;
@@ -466,25 +523,42 @@ class LookupSession {
             }
           }
         }
+        if (request.signal.aborted || this.plugin.lifecycle.signal.aborted || this.request !== request || this.disposed) return;
         this.isStreaming = false;
         this.sentenceBreakdown = null;
-        if (request.signal.aborted || this.plugin.lifecycle.signal.aborted) return;
-        cache?.set(key, entry);
-        if (cache?.size > 260) cache.delete(cache.keys().next().value);
-        if (sentenceOnly && entry?.translation) {
-          const srcLines = term.split('\n').map(l => l.trim()).filter(Boolean);
-          const zhLines = entry.translation.split('\n').map(l => l.trim()).filter(Boolean);
-          if (srcLines.length >= 1 && srcLines.length === zhLines.length) {
-            srcLines.forEach((l, i) => lineCache.set(`${lineModelScope}|${l}`, zhLines[i]));
-            while (lineCache.size > 300) lineCache.delete(lineCache.keys().next().value);
+        const isTruncatedFallback = Boolean(usedKeylessFallback && entry?.fallbackTruncated);
+        const providerLabel = cachedProviderLabel || (
+          usedKeylessFallback
+            ? (entry?.fallbackProvider === 'google'
+              ? (isTruncatedFallback ? '公共在线兜底翻译（Google · 已授权 · 仅前500字）' : '公共在线兜底翻译（Google · 已授权）')
+              : (isTruncatedFallback ? '公共在线兜底翻译（MyMemory · 已授权 · 仅前500字）' : '公共在线兜底翻译（MyMemory · 已授权）'))
+            : cloudActive
+            ? (detailed ? '云端 AI' : sentenceOnly ? '云端整句翻译' : '云端快速翻译')
+            : (detailed ? '本地 AI' : sentenceOnly ? '本地整句翻译' : '本地快速翻译')
+        );
+        if (!isTruncatedFallback) {
+          cache?.set(key, {
+            ...entry,
+            _cachedProvider: providerLabel,
+            _isPublicFallback: usedKeylessFallback,
+            _fallbackTruncated: false,
+          });
+          if (cache?.size > 260) cache.delete(cache.keys().next().value);
+          if (sentenceOnly && entry?.translation) {
+            const srcLines = term.split('\n').map(l => l.trim()).filter(Boolean);
+            const zhLines = entry.translation.split('\n').map(l => l.trim()).filter(Boolean);
+            if (srcLines.length >= 1 && srcLines.length === zhLines.length) {
+              srcLines.forEach((l, i) => lineCache.set(`${lineModelScope}|${l}`, {
+                text: zhLines[i],
+                provider: providerLabel,
+                isPublicFallback: usedKeylessFallback,
+              }));
+              while (lineCache.size > 300) lineCache.delete(lineCache.keys().next().value);
+            }
           }
+          this.plugin.savePersistentTranslationCacheDebounced?.();
         }
-        this.plugin.savePersistentTranslationCacheDebounced?.();
-        this.resultProvider = usedKeylessFallback
-          ? '免 Key 在线整句翻译'
-          : cloudActive
-          ? (detailed ? '云端 AI' : sentenceOnly ? '云端整句翻译' : '云端快速翻译')
-          : (detailed ? '本地 AI' : sentenceOnly ? '本地整句翻译' : '本地快速翻译');
+        this.resultProvider = providerLabel;
         this.setEntry(previous ? { ...entry, forms: previous.forms, pronunciation: previous.pronunciation || entry.pronunciation } : entry);
       }
       this.plugin.recentQueries = [term, ...(this.plugin.recentQueries || []).filter(value => value !== term)].slice(0, 10);
@@ -1061,6 +1135,7 @@ class LookupSession {
     this.clearPendingSuggestions();
     this.request?.abort();
     this.breakdownRequest?.abort();
+    this.isStreaming = false;
     this.sentenceBreakdown = null;
     const request = new AbortController();
     this.request = request;
@@ -1192,10 +1267,34 @@ class LookupSession {
   /** @returns {import('./ciyu-ui/types').LookupViewProps} */
   props() {
     const key = this.entry ? duplicateKey(this.entry) : '';
-    const vocabCardByNorm = (this.reverseResult || this.wordMindMap || this.entry)
-      ? new Map(this.plugin.cards.map(card => [dictionaryKey(card.term || ''), card]))
-      : null;
-    const vocabTerms = vocabCardByNorm ? new Set(vocabCardByNorm.keys()) : null;
+    let vocabCardByNorm = null;
+    let vocabCardByDupKey = null;
+    if (this.reverseResult || this.wordMindMap || this.entry) {
+      const cards = Array.isArray(this.plugin.cards) ? this.plugin.cards : [];
+      const len = cards.length;
+      const version = Number(this.plugin._cardsVersion || 0);
+      const firstCard = len > 0 ? cards[0] : null;
+      const lastCard = len > 0 ? cards[len - 1] : null;
+      const boundarySig = `${version}:${len}:${firstCard?.id || ''}:${firstCard?.updated || 0}:${lastCard?.id || ''}:${lastCard?.updated || 0}`;
+      const cached = this.plugin._vocabLookupCache;
+      if (cached && cached.cardsRef === cards && cached.boundarySig === boundarySig) {
+        vocabCardByNorm = cached.byNorm;
+        vocabCardByDupKey = cached.byDupKey;
+      } else {
+        const byNorm = new Map();
+        const byDupKey = new Map();
+        for (let i = 0; i < len; i++) {
+          const card = cards[i];
+          byNorm.set(dictionaryKey(card.term || ''), card);
+          const dk = duplicateKey(card);
+          if (!byDupKey.has(dk)) byDupKey.set(dk, card);
+        }
+        this.plugin._vocabLookupCache = { cardsRef: cards, boundarySig, byNorm, byDupKey };
+        vocabCardByNorm = byNorm;
+        vocabCardByDupKey = byDupKey;
+      }
+    }
+    const vocabTerms = vocabCardByNorm;
     let reverseResult = null;
     if (this.reverseResult) {
       reverseResult = {
@@ -1291,7 +1390,7 @@ class LookupSession {
       ocrBusy: Boolean(this.ocrBusy),
       ocrResult: this.ocrResult || null,
       result: this.entry && (() => {
-        const matchedCard = this.plugin.cards.find(card => duplicateKey(card) === key);
+        const matchedCard = vocabCardByDupKey ? (vocabCardByDupKey.get(key) || null) : null;
         const encCount = Math.max(
           matchedCard ? 1 : 0,
           (matchedCard?.encounters?.length || 0) + (matchedCard ? 1 : 0),
@@ -1357,10 +1456,18 @@ class LookupSession {
    */
   async analyzeSentenceBreakdown() {
     const sentence = clean(this.entry?.term || '', 1200);
-    if (!sentence) return;
+    const targetEntryId = this.id;
+    if (!sentence || !targetEntryId) return;
     this.breakdownRequest?.abort();
     const req = new AbortController();
     this.breakdownRequest = req;
+    const isStale = () => (
+      req.signal.aborted
+      || this.breakdownRequest !== req
+      || this.id !== targetEntryId
+      || this.disposed
+      || this.plugin.lifecycle.signal.aborted
+    );
     const settings = this.plugin.settings;
     const hasAi = Boolean(resolveCloudRoute(settings) || settings.inference || settings.model);
     const vocabSet = new Set(this.plugin.cards.map(c => dictionaryKey(c.term || '')));
@@ -1371,27 +1478,58 @@ class LookupSession {
         const primaryPack = this.plugin.settings.dictionaryPacks?.[0] || 'common';
         dictMap = await this.plugin.dictionaries?.load?.(primaryPack);
       } catch {}
+      const entriesSource = (dictMap && typeof dictMap === 'object' && dictMap.entries && typeof dictMap.entries === 'object')
+        ? dictMap.entries
+        : dictMap;
       const syncLookup = word => {
         const k = dictionaryKey(word);
-        const raw = dictMap instanceof Map ? dictMap.get(k) : dictMap?.[k];
+        if (!k || !entriesSource) return null;
+        let raw = null;
+        try {
+          raw = entriesSource instanceof Map
+            ? entriesSource.get(k)
+            : (Object.prototype.hasOwnProperty.call(entriesSource, k) ? entriesSource[k] : null);
+        } catch {
+          return null;
+        }
         if (!raw) return null;
+        let phonetic = '';
+        let rawTranslation = '';
+        let displayWordStr = word;
+        let examBoost = 0;
+        if (Array.isArray(raw)) {
+          phonetic = typeof raw[0] === 'string' ? raw[0] : '';
+          rawTranslation = typeof raw[1] === 'string' ? raw[1] : '';
+        } else if (typeof raw === 'string') {
+          rawTranslation = raw;
+        } else if (typeof raw === 'object') {
+          displayWordStr = typeof raw.w === 'string' && raw.w ? raw.w : word;
+          phonetic = typeof raw.p === 'string' ? raw.p : (typeof raw.phonetic === 'string' ? raw.phonetic : '');
+          rawTranslation = typeof raw.t === 'string' ? raw.t : (typeof raw.translation === 'string' ? raw.translation : '');
+          examBoost = raw.tag ? 10 : 0;
+        } else {
+          return null;
+        }
+        if (!rawTranslation) return null;
         const meaningZh = typeof compactDictGloss === 'function'
-          ? compactDictGloss(raw.t || raw.translation || '')
-          : String(raw.t || raw.translation || '').split(/\r?\n/u)[0];
+          ? compactDictGloss(rawTranslation)
+          : String(rawTranslation).split(/\r?\n/u)[0];
         if (!meaningZh) return null;
         return {
-          word: raw.w || word,
-          phonetic: raw.p || raw.phonetic || '',
+          word: displayWordStr,
+          phonetic,
           meaningZh,
           inVocabulary: vocabSet.has(k),
-          examBoost: raw.tag ? 10 : 0,
+          examBoost,
         };
       };
       return analyzeSentenceBreakdownOffline(sentence, syncLookup);
     };
 
     if (!hasAi) {
-      this.sentenceBreakdown = await runOffline();
+      const offlineRes = await runOffline();
+      if (isStale()) return;
+      this.sentenceBreakdown = offlineRes;
       this.update();
       return;
     }
@@ -1400,7 +1538,7 @@ class LookupSession {
     try {
       const analyzeBreakdown = /** @type {(settings: any, sentence: string, signal?: AbortSignal) => Promise<any>} */ (/** @type {unknown} */ (analyzeSentenceBreakdownWithModel));
       const res = await analyzeBreakdown(settings, sentence, req.signal);
-      if (req.signal.aborted || this.plugin.lifecycle.signal.aborted || clean(this.entry?.term || '', 1200) !== sentence) return;
+      if (isStale() || clean(this.entry?.term || '', 1200) !== sentence) return;
       res.keyWords = (res.keyWords || []).map(kw => ({
         ...kw,
         inVocabulary: vocabSet.has(dictionaryKey(kw.word || '')),
@@ -1408,9 +1546,11 @@ class LookupSession {
       this.sentenceBreakdown = res;
       this.update();
     } catch (err) {
-      if (req.signal.aborted || clean(this.entry?.term || '', 1200) !== sentence) return;
+      if (isStale() || clean(this.entry?.term || '', 1200) !== sentence) return;
       // 模型暂不可用时自动降级到 0ms 离线拆解，绝不卡死用户
-      this.sentenceBreakdown = await runOffline();
+      const offlineRes = await runOffline();
+      if (isStale() || clean(this.entry?.term || '', 1200) !== sentence) return;
+      this.sentenceBreakdown = offlineRes;
       this.update();
     }
   }
@@ -1423,11 +1563,17 @@ class LookupSession {
   }
 
   async runAction(name, displayedEntry, execute) {
-    if (displayedEntry.id !== this.id || this.runningActions.has(name)) return;
+    if (displayedEntry.id !== this.id || this.runningActions.has(name)) return false;
     this.runningActions.add(name);
-    try { await execute(this.entry, displayedEntry.id); }
-    catch (error) { reportError(error); }
-    finally { this.runningActions.delete(name); }
+    try {
+      const res = await execute(this.entry, displayedEntry.id);
+      return res === false ? false : true;
+    } catch (error) {
+      reportError(error);
+      return false;
+    } finally {
+      this.runningActions.delete(name);
+    }
   }
 
   async openNative(term, provider) {
@@ -1450,13 +1596,22 @@ class LookupSession {
     }
   }
 
-  async runImageOcr(bytes, sourceLabel = '图片识词') {
-    if (this.ocrBusy) return;
+  /**
+   * @param {Uint8Array} bytes
+   * @param {string} [sourceLabel]
+   * @param {number} [inheritedSeq]
+   */
+  async runImageOcr(bytes, sourceLabel = '图片识词', inheritedSeq = undefined) {
+    if (this.disposed || this.ocrBusy) return;
+    const mySeq = typeof inheritedSeq === 'number' ? inheritedSeq : ++this._ocrSeq;
+    const isStale = () =>
+      this.disposed || Boolean(this.plugin.lifecycle?.signal?.aborted) || mySeq !== this._ocrSeq;
     this.ocrBusy = true;
     this.update();
     try {
       const runRecognizeImage = /** @type {(plugin: any, bytes: Uint8Array) => Promise<{ lines: string[], text: string, words: string[] }>} */ (/** @type {unknown} */ (recognizeImageBytes));
       const res = await runRecognizeImage(this.plugin, bytes);
+      if (isStale()) return;
       const text = (res?.text || '').trim();
       const words = Array.isArray(res?.words) ? res.words : [];
       if (!text && words.length === 0) {
@@ -1468,6 +1623,7 @@ class LookupSession {
       const singleLine = text.replace(/\s+/gu, ' ').trim();
       if (words.length === 1 && singleLine.length <= 40) {
         this.ocrResult = null;
+        this.ocrBusy = false;
         this.update();
         await this.search(words[0]);
         return;
@@ -1480,21 +1636,30 @@ class LookupSession {
         new Notice('已识别图片文字，可点击「整段翻译」查看译文。');
       }
     } catch (error) {
-      reportError(error);
+      if (!isStale()) reportError(error);
     } finally {
-      this.ocrBusy = false;
-      this.update();
+      if (mySeq === this._ocrSeq) {
+        this.ocrBusy = false;
+        if (!this.disposed) this.update();
+      }
     }
   }
 
   async captureImageOcr() {
-    if (this.ocrBusy) return;
+    if (this.disposed || this.ocrBusy || this._ocrCapturing) return;
+    const capSeq = ++this._ocrSeq;
+    this._ocrCapturing = true;
     try {
       const bytes = await captureScreenImageBytes();
-      if (!bytes) return;
-      await this.runImageOcr(bytes, '截图识词');
+      if (!bytes || this.disposed || Boolean(this.plugin.lifecycle?.signal?.aborted) || capSeq !== this._ocrSeq) {
+        return;
+      }
+      this._ocrCapturing = false;
+      await this.runImageOcr(bytes, '截图识词', capSeq);
     } catch (error) {
-      reportError(error);
+      if (!this.disposed && capSeq === this._ocrSeq) reportError(error);
+    } finally {
+      this._ocrCapturing = false;
     }
   }
 
@@ -1668,21 +1833,24 @@ class LookupSession {
         if (targetKind === 'archive') {
           const date = localDay();
           const folder = this.plugin.settings.archiveFolder;
+          const sourceSnapshot = this.source;
           const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
-          await this.plugin.archive(enriched, this.source);
+          await this.plugin.archive(enriched, sourceSnapshot);
           const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
-          this.saved = { id, date, folder };
-          if (currentHit) {
-            this.archivedMatch = {
-              date: currentHit.date,
-              notePath: currentHit.notePath,
-              term: currentHit.term,
-              blockId: currentHit.blockId,
-              line: currentHit.line,
-              isToday: currentHit.isToday,
-            };
+          if (this.id === id && !this.disposed) {
+            this.saved = { id, date, folder };
+            if (currentHit) {
+              this.archivedMatch = {
+                date: currentHit.date,
+                notePath: currentHit.notePath,
+                term: currentHit.term,
+                blockId: currentHit.blockId,
+                line: currentHit.line,
+                isToday: currentHit.isToday,
+              };
+            }
+            this.update();
           }
-          this.update();
           this.plugin.notifyArchiveWithJump(
             existingBefore
               ? `已将选中的 ${pickedCount} 个词根/派生词模块归类写入「${enriched.term}」词块。`
@@ -1866,21 +2034,24 @@ class LookupSession {
         if (targetKind === 'archive') {
           const date = localDay();
           const folder = this.plugin.settings.archiveFolder;
+          const sourceSnapshot = this.source;
           const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
-          await this.plugin.archive(enriched, this.source);
+          await this.plugin.archive(enriched, sourceSnapshot);
           const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
-          this.saved = { id, date, folder };
-          if (currentHit) {
-            this.archivedMatch = {
-              date: currentHit.date,
-              notePath: currentHit.notePath,
-              term: currentHit.term,
-              blockId: currentHit.blockId,
-              line: currentHit.line,
-              isToday: currentHit.isToday,
-            };
+          if (this.id === id && !this.disposed) {
+            this.saved = { id, date, folder };
+            if (currentHit) {
+              this.archivedMatch = {
+                date: currentHit.date,
+                notePath: currentHit.notePath,
+                term: currentHit.term,
+                blockId: currentHit.blockId,
+                line: currentHit.line,
+                isToday: currentHit.isToday,
+              };
+            }
+            this.update();
           }
-          this.update();
           this.plugin.notifyArchiveWithJump(
             existingBefore
               ? `已将「${enriched.term}」的词源演变与记忆钩子合并写入归档。`
@@ -1981,21 +2152,25 @@ class LookupSession {
           if (targetKind === 'archive') {
             const date = localDay();
             const folder = this.plugin.settings.archiveFolder;
+            const sourceSnapshot = this.source;
+            const addonSig = this.currentArchiveAddonSig();
             const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
-            await this.plugin.archive(enriched, this.source);
+            await this.plugin.archive(enriched, sourceSnapshot);
             const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
-            this.saved = { id, date, folder };
-            if (currentHit) {
-              this.archivedMatch = {
-                date: currentHit.date,
-                notePath: currentHit.notePath,
-                term: currentHit.term,
-                blockId: currentHit.blockId,
-                line: currentHit.line,
-                isToday: currentHit.isToday,
-              };
+            if (this.id === id && !this.disposed) {
+              this.saved = { id, date, folder, sig: addonSig };
+              if (currentHit) {
+                this.archivedMatch = {
+                  date: currentHit.date,
+                  notePath: currentHit.notePath,
+                  term: currentHit.term,
+                  blockId: currentHit.blockId,
+                  line: currentHit.line,
+                  isToday: currentHit.isToday,
+                };
+              }
+              this.update();
             }
-            this.update();
             this.plugin.notifyArchiveWithJump(
               existingBefore
                 ? `已将${scopeLabel}（${fmtLabel}）归类写入「${enriched.term}」词块。`
@@ -2052,21 +2227,25 @@ class LookupSession {
           if (targetKind === 'archive') {
             const date = localDay();
             const folder = this.plugin.settings.archiveFolder;
+            const sourceSnapshot = this.source;
+            const addonSig = this.currentArchiveAddonSig();
             const existingBefore = await this.plugin.findArchivedWord?.(enriched.term);
-            await this.plugin.archive(enriched, this.source);
+            await this.plugin.archive(enriched, sourceSnapshot);
             const currentHit = await this.plugin.findArchivedWord?.(enriched.term);
-            this.saved = { id, date, folder };
-            if (currentHit) {
-              this.archivedMatch = {
-                date: currentHit.date,
-                notePath: currentHit.notePath,
-                term: currentHit.term,
-                blockId: currentHit.blockId,
-                line: currentHit.line,
-                isToday: currentHit.isToday,
-              };
+            if (this.id === id && !this.disposed) {
+              this.saved = { id, date, folder, sig: addonSig };
+              if (currentHit) {
+                this.archivedMatch = {
+                  date: currentHit.date,
+                  notePath: currentHit.notePath,
+                  term: currentHit.term,
+                  blockId: currentHit.blockId,
+                  line: currentHit.line,
+                  isToday: currentHit.isToday,
+                };
+              }
+              this.update();
             }
-            this.update();
             this.plugin.notifyArchiveWithJump(
               existingBefore
                 ? `已将选中的 ${pickedCount} 条可数性情景合并写入「${enriched.term}」词块。`
@@ -2109,6 +2288,8 @@ class LookupSession {
       onQuickCollect: displayed => this.runAction('quick_collect', displayed, async (entry, id) => {
         const date = localDay();
         const folder = this.plugin.settings.archiveFolder;
+        const sourceSnapshot = this.source;
+        const addonSig = this.currentArchiveAddonSig();
         const payload = this.entryWithSelectedCountability(
           this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
         );
@@ -2117,27 +2298,39 @@ class LookupSession {
         }
         const key = duplicateKey(payload);
         const alreadyInVocab = this.plugin.cards.some(c => duplicateKey(c) === key);
+        let vocabAdded = false;
+        let vocabFailed = false;
         if (!alreadyInVocab) {
-          try { await this.plugin.addCard(payload, this.source); } catch (err) { ciyuDiagLog('quickCollect:addCard', err); }
+          try {
+            await this.plugin.addCard(payload, sourceSnapshot);
+            vocabAdded = true;
+          } catch (err) {
+            vocabFailed = true;
+            ciyuDiagLog('quickCollect:addCard', err);
+          }
         }
-        await this.plugin.archive(payload, this.source);
+        await this.plugin.archive(payload, sourceSnapshot);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);
-        this.saved = { id, date, folder, sig: this.currentArchiveAddonSig() };
-        if (currentHit) {
-          this.archivedMatch = {
-            date: currentHit.date,
-            notePath: currentHit.notePath,
-            term: currentHit.term,
-            blockId: currentHit.blockId,
-            line: currentHit.line,
-            isToday: currentHit.isToday,
-          };
+        if (this.id === id && !this.disposed) {
+          this.saved = { id, date, folder, sig: addonSig };
+          if (currentHit) {
+            this.archivedMatch = {
+              date: currentHit.date,
+              notePath: currentHit.notePath,
+              term: currentHit.term,
+              blockId: currentHit.blockId,
+              line: currentHit.line,
+              isToday: currentHit.isToday,
+            };
+          }
+          this.update();
         }
-        this.update();
         new Notice(
-          alreadyInVocab
-            ? `已更新「${payload.term}」至今日归档（生词本已有记录）`
-            : `已收词「${payload.term}」（生词本 + 今日归档）`
+          vocabFailed
+            ? `已写入今日归档「${payload.term}」（加入生词本失败，请稍后重试）`
+            : vocabAdded
+            ? `已收词「${payload.term}」（生词本 + 今日归档）`
+            : `已更新「${payload.term}」至今日归档（生词本已有记录）`
         );
       }),
       onAnalyzeSentenceBreakdown: () => safeUi(() => this.analyzeSentenceBreakdown()),
@@ -2195,6 +2388,8 @@ class LookupSession {
       onSaveToToday: displayed => this.runAction('archive', displayed, async (entry, id) => {
         const date = localDay();
         const folder = this.plugin.settings.archiveFolder;
+        const sourceSnapshot = this.source;
+        const addonSig = this.currentArchiveAddonSig();
         const payload = this.entryWithSelectedCountability(
           this.entryWithSelectedMindMap(this.entryWithSelectedMorphemes(entry), 'list')
         );
@@ -2203,23 +2398,25 @@ class LookupSession {
         }
         const autoVocab = this.plugin.settings.archiveAutoAddVocab !== false;
         let addedToVocab = false;
+        let autoVocabFailed = false;
         if (autoVocab) {
           const key = duplicateKey(payload);
           const existingVocab = this.plugin.cards.find(c => duplicateKey(c) === key);
           if (!existingVocab) {
             try {
-              await this.plugin.addCard(payload, this.source);
+              await this.plugin.addCard(payload, sourceSnapshot);
               addedToVocab = true;
             } catch (err) {
+              autoVocabFailed = true;
               ciyuDiagLog('archive:autoAddVocab', err);
             }
-          } else if ((!existingVocab.context && payload.context) || (!existingVocab.source && this.source)) {
+          } else if ((!existingVocab.context && payload.context) || (!existingVocab.source && sourceSnapshot)) {
             try {
               await this.plugin.commit(draft => {
                 const target = draft.cards.find(c => duplicateKey(c) === key);
                 if (!target) return;
                 if (!target.context && payload.context) target.context = payload.context;
-                if (!target.source && this.source) target.source = this.source;
+                if (!target.source && sourceSnapshot) target.source = sourceSnapshot;
                 target.updated = Date.now();
               });
             } catch (err) {
@@ -2228,26 +2425,33 @@ class LookupSession {
           }
         }
         const existingBefore = await this.plugin.findArchivedWord?.(payload.term);
-        await this.plugin.archive(payload, this.source);
+        await this.plugin.archive(payload, sourceSnapshot);
         const currentHit = await this.plugin.findArchivedWord?.(payload.term);
-        this.saved = { id, date, folder, sig: this.currentArchiveAddonSig() };
-        if (currentHit) {
-          this.archivedMatch = {
-            date: currentHit.date,
-            notePath: currentHit.notePath,
-            term: currentHit.term,
-            blockId: currentHit.blockId,
-            line: currentHit.line,
-            isToday: currentHit.isToday,
-          };
+        if (this.id === id && !this.disposed) {
+          this.saved = { id, date, folder, sig: addonSig };
+          if (currentHit) {
+            this.archivedMatch = {
+              date: currentHit.date,
+              notePath: currentHit.notePath,
+              term: currentHit.term,
+              blockId: currentHit.blockId,
+              line: currentHit.line,
+              isToday: currentHit.isToday,
+            };
+          }
+          this.lastActivityDay = localDay();
+          this.update();
         }
-        this.lastActivityDay = localDay();
-        this.update();
         const hubAfterSave = this.plugin.computeTodayHub?.();
         const progressTag = hubAfterSave
           ? `（今日 ${hubAfterSave.todayCollectedCount + hubAfterSave.todayReviewedCount}/${hubAfterSave.dailyGoalWords}）`
           : '';
-        if (existingBefore?.isToday) {
+        if (autoVocabFailed) {
+          this.plugin.notifyArchiveWithJump(
+            `已保存「${payload.term}」到今日归档（加入生词本失败，请稍后手动补加）`,
+            currentHit || existingBefore
+          );
+        } else if (existingBefore?.isToday) {
           this.plugin.notifyArchiveWithJump(
             addedToVocab
               ? `「${payload.term}」已更新今日归档并加入生词本${progressTag}`

@@ -125,6 +125,7 @@ const DEFAULT_SETTINGS = {
     model: 'Qwen/Qwen2.5-7B-Instruct',
     apiKey: '',
   },
+  allowPublicFallbackTranslate: false,
   sidebarWidthPx: 0,
   githubRepo: 'yannie2025/ciyu-study',
   autoCheckUpdates: true,
@@ -134,7 +135,7 @@ const DEFAULT_SETTINGS = {
   hideExamTab: false,
   tactileSoundEnabled: true,
   onboardingDone: false,
-  useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true,
+  useContext: true, reduceTransparency: false, liquidGlass: true, glassOpacity: 68, reducedMotion: false, edgeRefraction: true, englishSerif: true,
 };
 
 function speechAudioCandidates(term, accent = 'us') {
@@ -174,7 +175,59 @@ function formatPhoneticDisplay(raw) {
   if (/^\[.*\]$/u.test(text) || /\/[^/]+\//u.test(text) || /\[[^\]]+\]/u.test(text)) {
     return text;
   }
-  return `/${text}/`;
+  const inner = text.replace(/^\/+|\/+$/gu, '').trim();
+  return inner ? `/${inner}/` : '';
+}
+
+function extractJsonObject(raw) {
+  const text = String(raw ?? '').trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/giu, '').trim();
+  if (!text) return null;
+  try {
+    const direct = JSON.parse(text);
+    if (direct && typeof direct === 'object') return direct;
+  } catch {}
+  const start = text.indexOf('{');
+  const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try {
+      const sliced = JSON.parse(text.slice(start, end + 1));
+      if (sliced && typeof sliced === 'object') return sliced;
+    } catch {}
+  }
+  return null;
+}
+
+function isPlainJsonObject(value) {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function validateCountabilityRulesPayload(data) {
+  return isPlainJsonObject(data)
+    && isPlainJsonObject(data.curated) && Object.keys(data.curated).length > 0
+    && isPlainJsonObject(data.uncountable) && Object.keys(data.uncountable).length > 0
+    && isPlainJsonObject(data.exactPlurals) && Object.keys(data.exactPlurals).length > 0;
+}
+
+function validateRootsCorePayload(data) {
+  return isPlainJsonObject(data)
+    && isPlainJsonObject(data.specials)
+    && Array.isArray(data.roots) && data.roots.length > 0
+    && data.roots.some(r => isPlainJsonObject(r) && typeof r.id === 'string' && r.id.trim().length > 0);
+}
+
+function validateCetTimingsPayload(data) {
+  return isPlainJsonObject(data)
+    && isPlainJsonObject(data.sentenceTimings) && Object.keys(data.sentenceTimings).length > 0
+    && isPlainJsonObject(data.questionTimings) && Object.keys(data.questionTimings).length > 0;
+}
+
+function validateCetOverridesPayload(data) {
+  return isPlainJsonObject(data)
+    && isPlainJsonObject(data.referenceFallbacks) && Object.keys(data.referenceFallbacks).length > 0
+    && isPlainJsonObject(data.bankedClozeOverrides)
+    && isPlainJsonObject(data.matchingOverrides)
+    && isPlainJsonObject(data.carefulOverrides)
+    && isPlainJsonObject(data.carefulPassageOverrides);
 }
 
 function normalizeStructuredSelection(value, limit = 2000) {
@@ -205,6 +258,45 @@ function normalizeAudioClip(raw) {
   return clip;
 }
 
+function normalizePhoneticTips(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const chunk = clean(String(item.chunk || ''), 64);
+    const tip = clean(String(item.tip || ''), 90);
+    if (!chunk || !tip) continue;
+    const key = chunk.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const ipa = clean(String(item.ipa || ''), 48) || undefined;
+    const type = clean(String(item.type || ''), 24) || undefined;
+    out.push({ chunk, ...(ipa ? { ipa } : {}), ...(type ? { type } : {}), tip });
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+function normalizeSoundCardMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const misheard = clean(String(raw.misheard || ''), 160) || undefined;
+  const causes = Array.isArray(raw.causes)
+    ? [...new Set(raw.causes.map(c => clean(String(c || ''), 24)).filter(Boolean))].slice(0, 4)
+    : [];
+  const phoneticTips = normalizePhoneticTips(raw.phoneticTips);
+  const sentenceId = clean(String(raw.sentenceId || ''), 96) || undefined;
+  if (!misheard && !causes.length && !phoneticTips.length && !sentenceId && raw.enabled !== true) {
+    return null;
+  }
+  return {
+    ...(misheard ? { misheard } : {}),
+    ...(causes.length ? { causes } : {}),
+    ...(phoneticTips.length ? { phoneticTips } : {}),
+    ...(sentenceId ? { sentenceId } : {}),
+  };
+}
+
 function entryFields(raw = {}) {
   const result = {};
   for (const field of Object.keys(FIELD_LABELS)) {
@@ -220,6 +312,8 @@ function entryFields(raw = {}) {
   }
   const audioClip = normalizeAudioClip(raw.audioClip);
   if (audioClip) result.audioClip = audioClip;
+  const soundCard = normalizeSoundCardMeta(raw.soundCard);
+  if (soundCard) result.soundCard = soundCard;
   if (typeof raw.examSourceLabel === 'string' && raw.examSourceLabel.trim()) {
     result.examSourceLabel = clean(raw.examSourceLabel, 80);
   }
@@ -259,7 +353,9 @@ function initialData(raw) {
   if (typeof settings.miniPeekBar !== 'boolean') settings.miniPeekBar = true;
   if (typeof settings.hideExamTab !== 'boolean') settings.hideExamTab = false;
   if (typeof settings.tactileSoundEnabled !== 'boolean') settings.tactileSoundEnabled = true;
+  settings.allowPublicFallbackTranslate = data.settings?.allowPublicFallbackTranslate === true;
   return {
+    ...data,
     version: 1,
     settings,
     cards: Array.isArray(data.cards) ? data.cards : [],
@@ -270,10 +366,35 @@ function initialData(raw) {
   };
 }
 
+function parseSyncTimestampMs(val) {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num > 0) return num;
+    const parsed = Date.parse(val);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return 0;
+}
+
+function canonicalStableValue(val) {
+  if (val === null || val === undefined || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map(canonicalStableValue);
+  const out = {};
+  for (const k of Object.keys(val).sort()) {
+    if (val[k] !== undefined) out[k] = canonicalStableValue(val[k]);
+  }
+  return out;
+}
+
+function canonicalStableString(val) {
+  return JSON.stringify(canonicalStableValue(val));
+}
+
 function computeDataQuickSig(raw) {
   if (!raw || typeof raw !== 'object') return 'empty';
   let h = 0x811c9dc5;
-  const feed = s => {
+  const feedStr = s => {
     const str = String(s ?? '');
     for (let i = 0; i < str.length; i++) {
       h ^= str.charCodeAt(i);
@@ -282,72 +403,276 @@ function computeDataQuickSig(raw) {
     h ^= 0x1f;
     h = Math.imul(h, 0x01000193);
   };
+  const feedVal = v => {
+    if (v === null) { feedStr('null'); return; }
+    if (v === undefined) { feedStr('undef'); return; }
+    const t = typeof v;
+    if (t !== 'object') { feedStr(`${t}:${v}`); return; }
+    if (Array.isArray(v)) {
+      feedStr(`[${v.length}`);
+      for (let i = 0; i < v.length; i++) feedVal(v[i]);
+      feedStr(']');
+      return;
+    }
+    const keys = Object.keys(v).sort();
+    feedStr(`{${keys.length}`);
+    for (const k of keys) {
+      if (v[k] === undefined) continue;
+      feedStr(k);
+      feedVal(v[k]);
+    }
+    feedStr('}');
+  };
   const cards = Array.isArray(raw.cards) ? raw.cards : [];
   const mistakes = Array.isArray(raw.mistakes) ? raw.mistakes : [];
-  feed(cards.length);
-  for (const c of cards) {
-    feed(c?.id || '');
-    feed(c?.term || '');
-    feed(c?.updatedAt || c?.lastReviewedAt || c?.createdAt || '');
-    feed(c?.dueDate || '');
-    feed(c?.repetitions ?? c?.fsrs?.reps ?? 0);
-    feed(c?.note || '');
-  }
-  feed(mistakes.length);
-  for (const m of mistakes) {
-    feed(m?.id || '');
-    feed(m?.updatedAt || m?.createdAt || '');
-    feed(m?.wrongCount ?? 0);
-    feed(m?.mastered ? 1 : 0);
-  }
   const qt = raw.questionTranslations && typeof raw.questionTranslations === 'object' ? raw.questionTranslations : {};
   const qtKeys = Object.keys(qt).sort();
-  feed(qtKeys.length);
-  for (const k of qtKeys) feed(k);
-  const st = raw.settings && typeof raw.settings === 'object' ? raw.settings : {};
-  const stKeys = Object.keys(st).sort();
-  feed(stKeys.length);
-  for (const k of stKeys) {
-    const v = st[k];
-    feed(k);
-    feed(v && typeof v === 'object' ? JSON.stringify(v) : String(v ?? ''));
-  }
+  feedVal(raw);
   return `${cards.length}:${mistakes.length}:${qtKeys.length}:${(h >>> 0).toString(36)}`;
+}
+
+function cardLastReviewAt(card) {
+  const reviews = Array.isArray(card?.reviews) ? card.reviews : [];
+  let latest = parseSyncTimestampMs(card?.fsrs?.lastReview);
+  for (const r of reviews) {
+    const at = parseSyncTimestampMs(r?.at);
+    if (at > latest) latest = at;
+  }
+  latest = Math.max(latest, parseSyncTimestampMs(card?.lastReviewedAt));
+  return latest;
 }
 
 function cardProgressRank(card) {
   if (!card || typeof card !== 'object') return { ts: 0, reps: 0 };
   const ts = Math.max(
-    Date.parse(card.updatedAt || '') || 0,
-    Date.parse(card.lastReviewedAt || '') || 0,
-    Date.parse(card.createdAt || '') || 0
+    parseSyncTimestampMs(card.updated),
+    cardLastReviewAt(card),
+    parseSyncTimestampMs(card.created),
+    parseSyncTimestampMs(card.updatedAt),
+    parseSyncTimestampMs(card.createdAt)
   );
-  const reps = Math.max(Number(card.repetitions) || 0, Number(card.fsrs?.reps) || 0, Number(card.reviewCount) || 0);
+  const reps = Math.max(
+    Array.isArray(card.reviews) ? card.reviews.length : 0,
+    Number(card.fsrs?.reps) || 0,
+    Number(card.repetitions) || 0,
+    Number(card.reviewCount) || 0
+  );
   return { ts, reps };
 }
 
-function mergeTwoCards(localCard, diskCard) {
+function mergeConflictTextField(newerVal, olderVal) {
+  const a = String(newerVal ?? '').trim();
+  const b = String(olderVal ?? '').trim();
+  if (!a) return b;
+  if (!b || a === b) return a;
+  if (a.includes(b)) return a;
+  if (b.includes(a)) return b;
+  return `${a}\n[冲突保留] ${b}`;
+}
+
+function unionUniqueItems(primaryArr, secondaryArr, maxLen = 64) {
+  const out = [];
+  const seen = new Set();
+  for (const item of [...(Array.isArray(primaryArr) ? primaryArr : []), ...(Array.isArray(secondaryArr) ? secondaryArr : [])]) {
+    const key = typeof item === 'string' ? item.trim() : canonicalStableString(item);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(structuredClone(item));
+    if (out.length >= maxLen) break;
+  }
+  return out;
+}
+
+function mergeTwoCards(localCard, diskCard, baseCard = null) {
+  const SCHEDULE_KEYS = new Set(['due', 'step', 'fsrs', 'reviews', 'dueDate', 'repetitions', 'reviewCount', 'lastReviewedAt']);
+  const MERGE_TEXT_KEYS = new Set(['translation', 'note', 'context']);
+  const MERGE_ARRAY_KEYS = new Set(['examples', 'forms', 'derivatives', 'phrases', 'roots', 'collocations', 'encounters']);
+
   const lr = cardProgressRank(localCard);
   const dr = cardProgressRank(diskCard);
-  const winner = (dr.ts > lr.ts || (dr.ts === lr.ts && dr.reps > lr.reps)) ? diskCard : localCard;
-  const loser = winner === diskCard ? localCard : diskCard;
-  const merged = structuredClone(winner);
-  if (!merged.note && loser.note) merged.note = loser.note;
-  if (!merged.audioClip && loser.audioClip) merged.audioClip = structuredClone(loser.audioClip);
-  if (!merged.context && loser.context) merged.context = loser.context;
-  const encA = Array.isArray(winner.encounters) ? winner.encounters : [];
-  const encB = Array.isArray(loser.encounters) ? loser.encounters : [];
-  if (encA.length || encB.length) {
-    const seen = new Set();
-    const out = [];
-    for (const e of [...encA, ...encB]) {
-      const k = typeof e === 'string' ? e : `${e?.sentence || ''}|${e?.source || ''}`;
-      if (!k || seen.has(k)) continue;
-      seen.add(k);
-      out.push(structuredClone(e));
-      if (out.length >= 12) break;
+  const localContentTs = Math.max(parseSyncTimestampMs(localCard.updated), parseSyncTimestampMs(localCard.updatedAt), parseSyncTimestampMs(localCard.created), parseSyncTimestampMs(localCard.createdAt));
+  const diskContentTs = Math.max(parseSyncTimestampMs(diskCard.updated), parseSyncTimestampMs(diskCard.updatedAt), parseSyncTimestampMs(diskCard.created), parseSyncTimestampMs(diskCard.createdAt));
+  const diskContentNewer = diskContentTs > localContentTs;
+
+  const baseObj = baseCard && typeof baseCard === 'object' ? baseCard : null;
+  const merged = structuredClone(diskContentNewer ? diskCard : localCard);
+
+  // 1. Content & unknown fields: 3-way per-field merge against baseCard
+  const allKeys = new Set([
+    ...Object.keys(baseObj || {}),
+    ...Object.keys(localCard || {}),
+    ...Object.keys(diskCard || {}),
+  ]);
+  for (const key of allKeys) {
+    if (SCHEDULE_KEYS.has(key) || key === 'id' || key === 'created' || key === 'updated' || key === 'updatedAt') continue;
+    const lv = localCard[key];
+    const dv = diskCard[key];
+    const bv = baseObj ? baseObj[key] : undefined;
+    const ls = canonicalStableString(lv);
+    const ds = canonicalStableString(dv);
+    if (ls === ds) {
+      if (lv !== undefined) merged[key] = structuredClone(lv);
+      else delete merged[key];
+      continue;
     }
-    merged.encounters = out;
+    if (baseObj) {
+      const bs = canonicalStableString(bv);
+      const lChanged = ls !== bs;
+      const dChanged = ds !== bs;
+      if (lChanged && !dChanged) {
+        if (lv !== undefined) merged[key] = structuredClone(lv);
+        else delete merged[key];
+        continue;
+      }
+      if (dChanged && !lChanged) {
+        if (dv !== undefined) merged[key] = structuredClone(dv);
+        else delete merged[key];
+        continue;
+      }
+    }
+    // Both sides changed (or no baseCard): resolve without silent data loss
+    if (MERGE_TEXT_KEYS.has(key)) {
+      const primary = diskContentNewer ? dv : lv;
+      const secondary = diskContentNewer ? lv : dv;
+      merged[key] = mergeConflictTextField(primary, secondary);
+    } else if (MERGE_ARRAY_KEYS.has(key)) {
+      const primary = diskContentNewer ? dv : lv;
+      const secondary = diskContentNewer ? lv : dv;
+      merged[key] = unionUniqueItems(primary, secondary, key === 'encounters' ? 12 : 64);
+    } else if (key === 'audioClip') {
+      merged[key] = structuredClone(diskContentNewer ? (dv || lv) : (lv || dv));
+    } else if (key === 'soundCard') {
+      const pri = diskContentNewer ? (dv || lv) : (lv || dv);
+      const sec = diskContentNewer ? (lv || dv) : (dv || lv);
+      const combined = normalizeSoundCardMeta({
+        sentenceId: pri?.sentenceId || sec?.sentenceId,
+        misheard: pri?.misheard || sec?.misheard,
+        causes: [...(pri?.causes || []), ...(sec?.causes || [])],
+        phoneticTips: (pri?.phoneticTips?.length ? pri.phoneticTips : sec?.phoneticTips) || [],
+      });
+      if (combined) merged[key] = combined;
+    } else {
+      const chosen = diskContentNewer ? (dv !== undefined ? dv : lv) : (lv !== undefined ? lv : dv);
+      if (chosen !== undefined) merged[key] = structuredClone(chosen);
+    }
+  }
+
+  // 2. Schedule & review history domain: merged independently from content edits
+  const pickScheduleChanged = side => {
+    if (!baseObj) return true;
+    for (const k of SCHEDULE_KEYS) {
+      if (canonicalStableString(side[k]) !== canonicalStableString(baseObj[k])) return true;
+    }
+    return false;
+  };
+  const lSchedChanged = pickScheduleChanged(localCard);
+  const dSchedChanged = pickScheduleChanged(diskCard);
+  let schedWinner = localCard;
+  if (dSchedChanged && !lSchedChanged) {
+    schedWinner = diskCard;
+  } else if (lSchedChanged && !dSchedChanged) {
+    schedWinner = localCard;
+  } else {
+    const lRevAt = cardLastReviewAt(localCard);
+    const dRevAt = cardLastReviewAt(diskCard);
+    if (dRevAt > lRevAt || (dRevAt === lRevAt && dr.reps > lr.reps) || (dRevAt === lRevAt && dr.reps === lr.reps && dr.ts > lr.ts)) {
+      schedWinner = diskCard;
+    } else {
+      schedWinner = localCard;
+    }
+  }
+  for (const k of SCHEDULE_KEYS) {
+    if (k === 'reviews') continue;
+    if (schedWinner[k] !== undefined) merged[k] = structuredClone(schedWinner[k]);
+    else if (localCard[k] === undefined && diskCard[k] === undefined) delete merged[k];
+  }
+  // Union review logs chronologically without duplicates
+  const revA = Array.isArray(localCard.reviews) ? localCard.reviews : [];
+  const revB = Array.isArray(diskCard.reviews) ? diskCard.reviews : [];
+  if (revA.length || revB.length || Array.isArray(merged.reviews)) {
+    const revSeen = new Set();
+    const revOut = [];
+    for (const r of [...revA, ...revB]) {
+      if (!r || typeof r !== 'object') continue;
+      const rk = `${r.at ?? ''}|${r.grade ?? ''}|${r.due ?? ''}`;
+      if (revSeen.has(rk)) continue;
+      revSeen.add(rk);
+      revOut.push(structuredClone(r));
+    }
+    revOut.sort((a, b) => parseSyncTimestampMs(a.at) - parseSyncTimestampMs(b.at));
+    merged.reviews = revOut;
+  }
+
+  // 3. Preserve earliest created & latest updated timestamps
+  const cA = parseSyncTimestampMs(localCard.created);
+  const cB = parseSyncTimestampMs(diskCard.created);
+  if (cA || cB) merged.created = (cA && cB) ? Math.min(cA, cB) : (cA || cB);
+  const uA = parseSyncTimestampMs(localCard.updated);
+  const uB = parseSyncTimestampMs(diskCard.updated);
+  if (uA || uB) merged.updated = Math.max(uA, uB);
+  if (localCard.updatedAt || diskCard.updatedAt) {
+    const ua = parseSyncTimestampMs(localCard.updatedAt);
+    const ub = parseSyncTimestampMs(diskCard.updatedAt);
+    merged.updatedAt = ub > ua ? diskCard.updatedAt : (localCard.updatedAt || diskCard.updatedAt);
+  }
+
+  return merged;
+}
+
+function mergeTwoMistakes(localM, diskM, baseM = null) {
+  const lTs = Math.max(parseSyncTimestampMs(localM.updated), parseSyncTimestampMs(localM.updatedAt), parseSyncTimestampMs(localM.createdAt));
+  const dTs = Math.max(parseSyncTimestampMs(diskM.updated), parseSyncTimestampMs(diskM.updatedAt), parseSyncTimestampMs(diskM.createdAt));
+  const diskNewer = dTs > lTs;
+  const baseObj = baseM && typeof baseM === 'object' ? baseM : null;
+  const merged = structuredClone(diskNewer ? diskM : localM);
+
+  const allKeys = new Set([
+    ...Object.keys(baseObj || {}),
+    ...Object.keys(localM || {}),
+    ...Object.keys(diskM || {}),
+  ]);
+  for (const key of allKeys) {
+    if (key === 'id') continue;
+    const lv = localM[key];
+    const dv = diskM[key];
+    const bv = baseObj ? baseObj[key] : undefined;
+    const ls = canonicalStableString(lv);
+    const ds = canonicalStableString(dv);
+    if (ls === ds) {
+      if (lv !== undefined) merged[key] = structuredClone(lv);
+      else delete merged[key];
+      continue;
+    }
+    if (baseObj) {
+      const bs = canonicalStableString(bv);
+      const lChanged = ls !== bs;
+      const dChanged = ds !== bs;
+      if (lChanged && !dChanged) {
+        if (lv !== undefined) merged[key] = structuredClone(lv);
+        else delete merged[key];
+        continue;
+      }
+      if (dChanged && !lChanged) {
+        if (dv !== undefined) merged[key] = structuredClone(dv);
+        else delete merged[key];
+        continue;
+      }
+    }
+    // Both sides changed (or no baseM)
+    if (key === 'note') {
+      merged.note = mergeConflictTextField(diskNewer ? dv : lv, diskNewer ? lv : dv);
+    } else if (key === 'causeTags') {
+      merged.causeTags = unionUniqueItems(diskNewer ? dv : lv, diskNewer ? lv : dv, 12);
+    } else if (key === 'wrongCount') {
+      if (typeof lv === 'number' || typeof dv === 'number') {
+        merged.wrongCount = Math.max(Number(lv) || 0, Number(dv) || 0);
+      }
+    } else if (key === 'retestStep' || key === 'retestStreak' || key === 'retestDue') {
+      merged[key] = Math.max(Number(lv) || 0, Number(dv) || 0);
+    } else {
+      const chosen = diskNewer ? (dv !== undefined ? dv : lv) : (lv !== undefined ? lv : dv);
+      if (chosen !== undefined) merged[key] = structuredClone(chosen);
+    }
   }
   return merged;
 }
@@ -355,9 +680,9 @@ function mergeTwoCards(localCard, diskCard) {
 /**
  * 方案 2：Mac + iPad 多端 iCloud data.json 三方字段级智能冲突合并
  * - 保留两端各自新增的生词与错题
- * - 尊重单端明确删除（基线存在、一端删除、对端未改）
- * - 同一词条双端均修改时，按更新时间戳/复习次数取新并无损合并笔记、例句遭遇与原声片段
- * - 设置项逐字段对比基线，保留两端各自改过的不同开关
+ * - 尊重单端明确删除（基线存在、一端删除、对端未改）；编辑与删除冲突优先保留编辑方
+ * - 同一词条内容域与 FSRS 调度域分域合并，合并复习历史，双端同字段文本冲突无损保留双方内容
+ * - 错题与设置项逐字段对比基线，保留两端各自改过的不同字段与未知字段
  */
 function mergePersistedData(baseData, localDraft, diskData) {
   const base = initialData(baseData || {});
@@ -372,9 +697,9 @@ function mergePersistedData(baseData, localDraft, diskData) {
     ...Object.keys(disk.settings || {}),
   ]);
   for (const key of allSettingKeys) {
-    const baseStr = JSON.stringify(base.settings?.[key]);
-    const localStr = JSON.stringify(local.settings?.[key]);
-    const diskStr = JSON.stringify(disk.settings?.[key]);
+    const baseStr = canonicalStableString(base.settings?.[key]);
+    const localStr = canonicalStableString(local.settings?.[key]);
+    const diskStr = canonicalStableString(disk.settings?.[key]);
     if (localStr !== baseStr) {
       mergedSettings[key] = structuredClone(local.settings[key]);
     } else if (diskStr !== baseStr) {
@@ -395,7 +720,7 @@ function mergePersistedData(baseData, localDraft, diskData) {
     const dk = duplicateKey(card);
     if (seenDupKeys.has(dk)) {
       const idx = seenDupKeys.get(dk);
-      mergedCardList[idx] = mergeTwoCards(mergedCardList[idx], card);
+      mergedCardList[idx] = mergeTwoCards(mergedCardList[idx], card, baseCards.get(card.id) || null);
       seenCardIds.add(card.id);
       return;
     }
@@ -408,14 +733,14 @@ function mergePersistedData(baseData, localDraft, diskData) {
     const dc = diskCards.get(lc.id);
     const bc = baseCards.get(lc.id);
     if (dc) {
-      const lChanged = !bc || JSON.stringify(lc) !== JSON.stringify(bc);
-      const dChanged = !bc || JSON.stringify(dc) !== JSON.stringify(bc);
-      if (lChanged && dChanged) pushMergedCard(mergeTwoCards(lc, dc));
+      const lChanged = !bc || canonicalStableString(lc) !== canonicalStableString(bc);
+      const dChanged = !bc || canonicalStableString(dc) !== canonicalStableString(bc);
+      if (lChanged && dChanged) pushMergedCard(mergeTwoCards(lc, dc, bc || null));
       else if (dChanged) pushMergedCard(dc);
       else pushMergedCard(lc);
     } else if (bc) {
       // Existed in base, removed on disk: keep only if modified locally
-      if (JSON.stringify(lc) !== JSON.stringify(bc)) pushMergedCard(lc);
+      if (canonicalStableString(lc) !== canonicalStableString(bc)) pushMergedCard(lc);
     } else {
       pushMergedCard(lc);
     }
@@ -425,7 +750,7 @@ function mergePersistedData(baseData, localDraft, diskData) {
     const bc = baseCards.get(dc.id);
     if (bc) {
       // Existed in base, deleted locally: honor deletion unless modified on disk
-      if (JSON.stringify(dc) !== JSON.stringify(bc)) pushMergedCard(dc);
+      if (canonicalStableString(dc) !== canonicalStableString(bc)) pushMergedCard(dc);
     } else {
       // Newly added on other device
       pushMergedCard(dc);
@@ -443,15 +768,13 @@ function mergePersistedData(baseData, localDraft, diskData) {
     const dm = diskMistakes.get(lm.id);
     const bm = baseMistakes.get(lm.id);
     if (dm) {
-      const lTs = Date.parse(lm.updatedAt || lm.createdAt || '') || 0;
-      const dTs = Date.parse(dm.updatedAt || dm.createdAt || '') || 0;
-      const picked = dTs > lTs ? dm : lm;
-      mergedMistakes.push({
-        ...structuredClone(picked),
-        wrongCount: Math.max(Number(lm.wrongCount) || 0, Number(dm.wrongCount) || 0),
-      });
+      const lChanged = !bm || canonicalStableString(lm) !== canonicalStableString(bm);
+      const dChanged = !bm || canonicalStableString(dm) !== canonicalStableString(bm);
+      if (lChanged && dChanged) mergedMistakes.push(mergeTwoMistakes(lm, dm, bm || null));
+      else if (dChanged) mergedMistakes.push(structuredClone(dm));
+      else mergedMistakes.push(structuredClone(lm));
       seenMistakeIds.add(lm.id);
-    } else if (!bm || JSON.stringify(lm) !== JSON.stringify(bm)) {
+    } else if (!bm || canonicalStableString(lm) !== canonicalStableString(bm)) {
       mergedMistakes.push(structuredClone(lm));
       seenMistakeIds.add(lm.id);
     }
@@ -459,19 +782,35 @@ function mergePersistedData(baseData, localDraft, diskData) {
   for (const dm of disk.mistakes) {
     if (seenMistakeIds.has(dm.id) || localMistakes.has(dm.id)) continue;
     const bm = baseMistakes.get(dm.id);
-    if (!bm || JSON.stringify(dm) !== JSON.stringify(bm)) {
+    if (!bm || canonicalStableString(dm) !== canonicalStableString(bm)) {
       mergedMistakes.push(structuredClone(dm));
       seenMistakeIds.add(dm.id);
     }
   }
 
-  // 4. Question translations union
-  const mergedQt = {
-    ...(disk.questionTranslations || {}),
-    ...(local.questionTranslations || {}),
-  };
+  // 4. Question translations union (3-way preserving remote edits)
+  const mergedQt = { ...(disk.questionTranslations || {}) };
+  const allQtKeys = new Set([
+    ...Object.keys(base.questionTranslations || {}),
+    ...Object.keys(local.questionTranslations || {}),
+    ...Object.keys(disk.questionTranslations || {}),
+  ]);
+  for (const k of allQtKeys) {
+    const bStr = canonicalStableString(base.questionTranslations?.[k]);
+    const lStr = canonicalStableString(local.questionTranslations?.[k]);
+    const dStr = canonicalStableString(disk.questionTranslations?.[k]);
+    if (lStr !== bStr) {
+      if (local.questionTranslations?.[k] !== undefined) mergedQt[k] = structuredClone(local.questionTranslations[k]);
+      else delete mergedQt[k];
+    } else if (dStr !== bStr) {
+      if (disk.questionTranslations?.[k] !== undefined) mergedQt[k] = structuredClone(disk.questionTranslations[k]);
+      else delete mergedQt[k];
+    }
+  }
 
   return initialData({
+    ...disk,
+    ...local,
     version: 1,
     settings: mergedSettings,
     cards: mergedCardList,
@@ -968,13 +1307,33 @@ function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
   if (!Array.isArray(dueCards) || dueCards.length <= 2) {
     return Array.isArray(dueCards) ? [...dueCards] : [];
   }
-  const scored = dueCards.map((card, idx) => {
-    const metrics = cardMemoryMetrics(card, now);
-    const r = metrics.retrievability === null ? 0.62 : metrics.retrievability;
-    const src = String(card?.source || '').toLowerCase();
-    const stem = String(card?.term || '').toLowerCase().replace(/[^a-z]/gu, '').slice(0, 4);
-    return { card, idx, r, src, stem };
-  });
+  const scored = new Array(dueCards.length);
+  for (let idx = 0; idx < dueCards.length; idx++) {
+    const card = dueCards[idx];
+    const ex = card?.fsrs;
+    let r = 0.62;
+    if (ex && typeof ex === 'object' && Number.isFinite(ex.stability) && Number.isFinite(ex.difficulty)) {
+      const stab = Math.max(0.1, Number(ex.stability));
+      const lastRev = Number.isFinite(ex.lastReview) ? Number(ex.lastReview) : 0;
+      const elapsedDays = lastRev > 0 ? Math.max(0, (now - lastRev) / 86_400_000) : 0;
+      r = clampFsrsNumber(fsrsForgettingCurve(elapsedDays, stab), 0, 1);
+    } else {
+      const state = migrateLegacyFsrsState(card);
+      if (state) {
+        const elapsedDays = state.lastReview > 0 ? Math.max(0, (now - state.lastReview) / 86_400_000) : 0;
+        r = clampFsrsNumber(fsrsForgettingCurve(elapsedDays, state.stability), 0, 1);
+      }
+    }
+    const src = card?.source ? String(card.source).toLowerCase() : '';
+    const rawTerm = card?.term ? String(card.term) : '';
+    let stem = '';
+    for (let k = 0; k < rawTerm.length && stem.length < 4; k++) {
+      let cc = rawTerm.charCodeAt(k);
+      if (cc >= 65 && cc <= 90) cc += 32;
+      if (cc >= 97 && cc <= 122) stem += String.fromCharCode(cc);
+    }
+    scored[idx] = { card, idx, r, src, stem };
+  }
 
   // 选 1 张最适合开场热身的顺手词（R 最高但未完全过期溢出，优先 0.65–0.95）
   let warmupIdx = 0;
@@ -1003,27 +1362,254 @@ function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
     [closer] = scored.splice(closerIdx, 1);
   }
 
-  // 中段贪心交错：尽量避免连续两卡来自同一篇笔记或相同前 4 字母词干
+  // 中段贪心交错（NEW-291-08）：常规分布走双向链表 O(1) 摘除 + 单调下界早停；
+  // 一旦命中极端长前缀扫描（pos > 64），惰性切换至零分配 Int32Array 线段树 O(log N) 跳转，
+  // 兼顾常规分布极致速度与极端分布 O(N log N) 上界，且与全量扫描 100% 数学逐位等价。
+  const n = scored.length;
   const middle = [];
-  let prev = warmup;
-  while (scored.length > 0) {
-    let pickIdx = 0;
-    let bestPenalty = Infinity;
-    for (let i = 0; i < scored.length; i++) {
-      const cand = scored[i];
-      let penalty = 0;
-      if (prev.src && cand.src && prev.src === cand.src) penalty += 2;
-      if (prev.stem.length >= 4 && cand.stem === prev.stem) penalty += 3;
-      // 保留原始到期先后作为轻微决胜序
-      penalty += i * 0.001;
-      if (penalty < bestPenalty) {
-        bestPenalty = penalty;
-        pickIdx = i;
+  if (n > 0) {
+    const prevLink = new Int32Array(n);
+    const nextLink = new Int32Array(n);
+    const alive = new Uint8Array(n);
+    const srcCounts = new Map();
+    const stemCounts = new Map();
+    for (let i = 0; i < n; i++) {
+      prevLink[i] = i - 1;
+      nextLink[i] = i + 1 < n ? i + 1 : -1;
+      alive[i] = 1;
+      const item = scored[i];
+      if (item.src) srcCounts.set(item.src, (srcCounts.get(item.src) || 0) + 1);
+      if (item.stem.length >= 4) stemCounts.set(item.stem, (stemCounts.get(item.stem) || 0) + 1);
+    }
+    let head = 0;
+    let remaining = n;
+    let prev = warmup;
+    let switchToSegTree = false;
+
+    while (remaining > 0) {
+      let minBase = 0;
+      if (prev.src && srcCounts.get(prev.src) === remaining) minBase += 2;
+      if (prev.stem.length >= 4 && stemCounts.get(prev.stem) === remaining) minBase += 3;
+      let bestNode = head;
+      let bestPenalty = Infinity;
+      let pos = 0;
+      for (let u = head; u !== -1; u = nextLink[u], pos++) {
+        if (bestPenalty <= minBase + pos * 0.001) break;
+        if (pos === 64 && remaining > 128) {
+          switchToSegTree = true;
+          break;
+        }
+        const cand = scored[u];
+        let penalty = 0;
+        if (prev.src && cand.src && prev.src === cand.src) penalty += 2;
+        if (prev.stem.length >= 4 && cand.stem === prev.stem) penalty += 3;
+        penalty += pos * 0.001;
+        if (penalty < bestPenalty) {
+          bestPenalty = penalty;
+          bestNode = u;
+        }
+      }
+      if (switchToSegTree) break;
+      const pLink = prevLink[bestNode];
+      const nLink = nextLink[bestNode];
+      if (pLink === -1) head = nLink;
+      else nextLink[pLink] = nLink;
+      if (nLink !== -1) prevLink[nLink] = pLink;
+      alive[bestNode] = 0;
+      remaining--;
+      const picked = scored[bestNode];
+      if (picked.src) srcCounts.set(picked.src, (srcCounts.get(picked.src) || 1) - 1);
+      if (picked.stem.length >= 4) stemCounts.set(picked.stem, (stemCounts.get(picked.stem) || 1) - 1);
+      middle.push(picked);
+      prev = picked;
+    }
+
+    if (remaining > 0) {
+      const rem = [];
+      for (let u = head; u !== -1; u = nextLink[u]) rem.push(scored[u]);
+      const m = rem.length;
+      const srcToId = new Map();
+      const stemToId = new Map();
+      const srcIds = new Int32Array(m);
+      const stemIds = new Int32Array(m);
+      let nextSrcId = 1;
+      let nextStemId = 1;
+      for (let i = 0; i < m; i++) {
+        const item = rem[i];
+        if (item.src) {
+          let sid = srcToId.get(item.src);
+          if (!sid) {
+            sid = nextSrcId++;
+            srcToId.set(item.src, sid);
+          }
+          srcIds[i] = sid;
+        }
+        if (item.stem.length >= 4) {
+          let tid = stemToId.get(item.stem);
+          if (!tid) {
+            tid = nextStemId++;
+            stemToId.set(item.stem, tid);
+          }
+          stemIds[i] = tid;
+        }
+      }
+
+      let size = 1;
+      while (size < m) size <<= 1;
+      const cnt = new Int32Array(size << 1);
+      const uSrc = new Int32Array(size << 1);
+      const uStem = new Int32Array(size << 1);
+      const stackNode = new Int32Array(64);
+      const stackPos = new Int32Array(64);
+      const MIXED = -1;
+      const EMPTY = -2;
+      uSrc.fill(EMPTY);
+      uStem.fill(EMPTY);
+
+      for (let i = 0; i < m; i++) {
+        const idx = size + i;
+        cnt[idx] = 1;
+        uSrc[idx] = srcIds[i];
+        uStem[idx] = stemIds[i];
+      }
+      for (let p = size - 1; p >= 1; p--) {
+        const l = p << 1;
+        const r = l | 1;
+        const cl = cnt[l];
+        const cr = cnt[r];
+        cnt[p] = cl + cr;
+        if (cl === 0 && cr === 0) continue;
+        if (cl === 0) {
+          uSrc[p] = uSrc[r];
+          uStem[p] = uStem[r];
+        } else if (cr === 0) {
+          uSrc[p] = uSrc[l];
+          uStem[p] = uStem[l];
+        } else {
+          uSrc[p] = uSrc[l] === uSrc[r] ? uSrc[l] : MIXED;
+          uStem[p] = uStem[l] === uStem[r] ? uStem[l] : MIXED;
+        }
+      }
+
+      const findFirstAlive = () => {
+        let p = 1;
+        while (p < size) {
+          const l = p << 1;
+          p = cnt[l] > 0 ? l : (l | 1);
+        }
+        return p - size;
+      };
+      const findFirstDiff = (arr, forbid, maxPosExcl) => {
+        if (cnt[1] === 0 || arr[1] === forbid) return -1;
+        let p = 1;
+        let pos = 0;
+        while (p < size) {
+          const l = p << 1;
+          const r = l | 1;
+          if (cnt[l] > 0 && arr[l] !== forbid) {
+            p = l;
+          } else {
+            pos += cnt[l];
+            if (pos >= maxPosExcl) return -1;
+            p = r;
+          }
+        }
+        return ((p - size) * 65536) + pos;
+      };
+      const findFirstDiffBoth = (forbidSrc, forbidStem, maxPosExcl) => {
+        let top = 0;
+        stackNode[top] = 1;
+        stackPos[top] = 0;
+        top++;
+        while (top > 0) {
+          top--;
+          const p = stackNode[top];
+          const pos = stackPos[top];
+          if (cnt[p] === 0 || pos >= maxPosExcl) continue;
+          if (uSrc[p] === forbidSrc || uStem[p] === forbidStem) continue;
+          if (p >= size) return ((p - size) * 65536) + pos;
+          const l = p << 1;
+          const r = l | 1;
+          const rightPos = pos + cnt[l];
+          if (cnt[r] > 0 && rightPos < maxPosExcl && uSrc[r] !== forbidSrc && uStem[r] !== forbidStem) {
+            stackNode[top] = r;
+            stackPos[top] = rightPos;
+            top++;
+          }
+          if (cnt[l] > 0 && uSrc[l] !== forbidSrc && uStem[l] !== forbidStem) {
+            stackNode[top] = l;
+            stackPos[top] = pos;
+            top++;
+          }
+        }
+        return -1;
+      };
+      const removeIdx = (leafIdx) => {
+        let p = size + leafIdx;
+        cnt[p] = 0;
+        uSrc[p] = EMPTY;
+        uStem[p] = EMPTY;
+        for (p >>= 1; p >= 1; p >>= 1) {
+          const l = p << 1;
+          const r = l | 1;
+          const cl = cnt[l];
+          const cr = cnt[r];
+          cnt[p] = cl + cr;
+          if (cl === 0 && cr === 0) {
+            uSrc[p] = EMPTY;
+            uStem[p] = EMPTY;
+          } else if (cl === 0) {
+            uSrc[p] = uSrc[r];
+            uStem[p] = uStem[r];
+          } else if (cr === 0) {
+            uSrc[p] = uSrc[l];
+            uStem[p] = uStem[l];
+          } else {
+            uSrc[p] = uSrc[l] === uSrc[r] ? uSrc[l] : MIXED;
+            uStem[p] = uStem[l] === uStem[r] ? uStem[l] : MIXED;
+          }
+        }
+      };
+
+      let prevSrcId = prev.src ? (srcToId.get(prev.src) || 0) : 0;
+      let prevStemId = prev.stem.length >= 4 ? (stemToId.get(prev.stem) || 0) : 0;
+      const evalCand = (idx, pos) => {
+        let penalty = 0;
+        if (prevSrcId !== 0 && srcIds[idx] === prevSrcId) penalty += 2;
+        if (prevStemId !== 0 && stemIds[idx] === prevStemId) penalty += 3;
+        return penalty + pos * 0.001;
+      };
+
+      for (let step = 0; step < m; step++) {
+        const headIdx = findFirstAlive();
+        let bestNode = headIdx;
+        let bestPos = 0;
+        let bestPenalty = evalCand(headIdx, 0);
+
+        const considerPacked = (packed) => {
+          if (packed < 0) return;
+          const pos = packed % 65536;
+          const idx = (packed - pos) / 65536;
+          const pen = evalCand(idx, pos);
+          if (pen < bestPenalty || (pen === bestPenalty && pos < bestPos)) {
+            bestPenalty = pen;
+            bestNode = idx;
+            bestPos = pos;
+          }
+        };
+
+        if (bestPenalty > 0) {
+          if (prevSrcId !== 0) considerPacked(findFirstDiff(uSrc, prevSrcId, Math.ceil(bestPenalty * 1000)));
+          if (bestPenalty > 0 && prevStemId !== 0) considerPacked(findFirstDiff(uStem, prevStemId, Math.ceil(bestPenalty * 1000)));
+          if (bestPenalty > 0 && prevSrcId !== 0 && prevStemId !== 0) considerPacked(findFirstDiffBoth(prevSrcId, prevStemId, Math.ceil(bestPenalty * 1000)));
+        }
+
+        removeIdx(bestNode);
+        middle.push(rem[bestNode]);
+        prevSrcId = srcIds[bestNode];
+        prevStemId = stemIds[bestNode];
       }
     }
-    const [picked] = scored.splice(pickIdx, 1);
-    middle.push(picked);
-    prev = picked;
   }
 
   const ordered = [warmup, ...middle];
@@ -1272,15 +1858,53 @@ function markdownInline(text) {
   return text.replace(/\s+/gu, ' ').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/[\\*`_~\[\]{}#|^$!=:@]/g, '\\$&');
 }
 
-function wordBlockId(term) {
-  const base = normalizeWordHeadingKey(term)
+/**
+ * @param {string} term
+ * @param {Set<string> | string[] | null} [existingIds]
+ */
+function wordBlockId(term, existingIds = null) {
+  const normalized = normalizeWordHeadingKey(term);
+  const base = normalized
     .replace(/[^a-z0-9]+/gu, '-')
     .replace(/^-+|-+$/gu, '')
     .slice(0, 42);
-  if (base) return `ciyu-${base}`;
-  let hash = 0;
-  for (const ch of String(term || '')) hash = ((hash << 5) - hash + (ch.codePointAt(0) ?? 0)) | 0;
-  return `ciyu-w${Math.abs(hash).toString(36)}`;
+  let hash = 0x811c9dc5;
+  const hashInput = normalized || String(term || '');
+  for (let i = 0; i < hashInput.length; i++) {
+    hash ^= hashInput.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  const hashTag = (hash >>> 0).toString(36).slice(0, 6);
+  const candidate = base ? `ciyu-${base}` : `ciyu-w${hashTag}`;
+  const used = existingIds instanceof Set
+    ? existingIds
+    : Array.isArray(existingIds)
+    ? new Set(existingIds)
+    : null;
+  if (!used || !used.has(candidate)) return candidate;
+  const suffixed = `${candidate}-${hashTag}`;
+  if (!used.has(suffixed)) return suffixed;
+  let seq = 2;
+  while (used.has(`${suffixed}-${seq}`)) seq++;
+  return `${suffixed}-${seq}`;
+}
+
+function collectArchiveBlockIds(content) {
+  const ids = new Set();
+  let fence = null;
+  for (const rawLine of String(content || '').split('\n')) {
+    const trimmed = rawLine.replace(/\r$/u, '').trim();
+    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    const m = /^\^([A-Za-z0-9-]+)$/u.exec(trimmed);
+    if (m) ids.add(m[1]);
+  }
+  return ids;
 }
 
 function formatDerivativeBullet(rawItem) {
@@ -1381,7 +2005,7 @@ function markdownEntry(entry, sourceLink = '', heading = 3, options = {}) {
   }
   if (sourceLink) lines.push(`- **来源笔记**：${sourceLink}`);
   if (entry.mindmapMermaid) lines.push('', entry.mindmapMermaid);
-  if (archiveBlock) lines.push('', `^${wordBlockId(entry.term)}`);
+  if (archiveBlock) lines.push('', `^${wordBlockId(entry.term, options.existingBlockIds || null)}`);
   return lines.join('\n').trimEnd() + '\n';
 }
 
@@ -1689,10 +2313,32 @@ function removeMarkdownArchiveBlock(content, term, blockId = '') {
     blocks[b].endLine = end;
   }
 
-  const targetIdx = blocks.findIndex(b => {
-    if (targetBlockId && b.blockId === targetBlockId) return true;
-    return targetKey && normalizeWordHeadingKey(b.rawHeading) === targetKey;
-  });
+  const keyMatches = targetKey
+    ? blocks.map((b, idx) => ({ b, idx })).filter(({ b }) => normalizeWordHeadingKey(b.rawHeading) === targetKey)
+    : [];
+  const idMatches = targetBlockId
+    ? blocks.map((b, idx) => ({ b, idx })).filter(({ b }) => b.blockId === targetBlockId)
+    : [];
+
+  let targetIdx = -1;
+  if (targetKey && targetBlockId) {
+    const exactMatches = keyMatches.filter(({ b }) => b.blockId === targetBlockId);
+    if (exactMatches.length === 1) {
+      targetIdx = exactMatches[0].idx;
+    } else if (exactMatches.length > 1) {
+      return { removed: false, ambiguous: true, matchCount: exactMatches.length, content };
+    } else if (keyMatches.length === 1) {
+      targetIdx = keyMatches[0].idx;
+    } else if (keyMatches.length > 1) {
+      return { removed: false, ambiguous: true, matchCount: keyMatches.length, content };
+    }
+  } else if (targetKey) {
+    if (keyMatches.length === 1) targetIdx = keyMatches[0].idx;
+    else if (keyMatches.length > 1) return { removed: false, ambiguous: true, matchCount: keyMatches.length, content };
+  } else if (targetBlockId) {
+    if (idMatches.length === 1) targetIdx = idMatches[0].idx;
+    else if (idMatches.length > 1) return { removed: false, ambiguous: true, matchCount: idMatches.length, content };
+  }
   if (targetIdx < 0) return { removed: false, content };
 
   const victim = blocks[targetIdx];

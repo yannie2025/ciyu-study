@@ -1,0 +1,157 @@
+name: Ciyu UI regression
+
+on:
+  pull_request:
+  workflow_dispatch:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-macos:
+    name: macOS Full Release Verification
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Prepare diagnostics directory & environment snapshot
+        run: |
+          mkdir -p ci-diagnostics/visual
+          node -e '
+            const fs = require("node:fs");
+            const os = require("node:os");
+            const { execFileSync } = require("node:child_process");
+            const { findChrome } = require("./scripts/chrome-probe.cjs");
+            let chromeBin = null, chromeVersion = null, error = null;
+            try {
+              chromeBin = findChrome({ requireBrowser: true });
+              chromeVersion = execFileSync(chromeBin, ["--version"], { encoding: "utf8" }).trim();
+            } catch (e) { error = e.message; }
+            fs.writeFileSync("ci-diagnostics/environment.json", JSON.stringify({
+              runner: "macos-latest",
+              platform: process.platform,
+              arch: process.arch,
+              release: os.release(),
+              node: process.version,
+              chromeBin,
+              chromeVersion,
+              error
+            }, null, 2));
+            if (error) process.exit(1);
+          '
+      - name: Typecheck
+        run: npm run typecheck 2>&1 | tee ci-diagnostics/typecheck.log
+      - name: Build preview
+        run: npm run preview:build
+      - name: Run Node tests
+        run: npm run test:unit 2>&1 | tee ci-diagnostics/node-tests.log
+      - name: Run real Chrome CDP visual & interactive gate
+        env:
+          CIYU_VISUAL_OUTPUT: ci-diagnostics/visual
+        run: node scripts/visual/run.cjs
+      - name: Package & verify native universal binaries
+        run: |
+          node scripts/package.cjs
+          node scripts/verify-native.cjs dist/ciyu-study ci-diagnostics/native-provenance.json
+          shasum -a 256 dist/ciyu-study/main.js dist/ciyu-study/styles.css dist/ciyu-study-plugin-latest.zip ciyu-study-plugin-install.zip > ci-diagnostics/hashes.sha256
+      - name: Upload success diagnostics
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ciyu-verify-macos-pass
+          path: ci-diagnostics/
+          retention-days: 14
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ciyu-verify-macos-fail
+          path: ci-diagnostics/
+          retention-days: 30
+
+  verify-linux:
+    name: Linux Cross-Platform Regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install deterministic serif/CJK fonts and Chromium
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-core fonts-noto-cjk fonts-liberation fonts-dejavu-core
+          CHROME="$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || command -v chromium-browser || true)"
+          if [ -z "$CHROME" ]; then
+            sudo apt-get install -y --no-install-recommends chromium-browser || sudo apt-get install -y --no-install-recommends chromium
+            CHROME="$(command -v chromium-browser || command -v chromium || command -v google-chrome-stable || true)"
+          fi
+          echo "CHROME_BIN=$CHROME" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: npm ci
+      - name: Prepare diagnostics directory & environment snapshot
+        run: |
+          mkdir -p ci-diagnostics/visual
+          node -e '
+            const fs = require("node:fs");
+            const os = require("node:os");
+            const { execFileSync } = require("node:child_process");
+            const { findChrome } = require("./scripts/chrome-probe.cjs");
+            let chromeBin = null, chromeVersion = null, fonts = "", error = null;
+            try {
+              chromeBin = findChrome({ requireBrowser: true });
+              chromeVersion = execFileSync(chromeBin, ["--version"], { encoding: "utf8" }).trim();
+              fonts = execFileSync("fc-list", [":", "family"], { encoding: "utf8" }).split("\n").slice(0, 60).join(", ");
+            } catch (e) { error = e.message; }
+            fs.writeFileSync("ci-diagnostics/environment.json", JSON.stringify({
+              runner: "ubuntu-latest",
+              platform: process.platform,
+              arch: process.arch,
+              release: os.release(),
+              node: process.version,
+              chromeBin,
+              chromeVersion,
+              fontsSample: fonts,
+              error
+            }, null, 2));
+            if (error) process.exit(1);
+          '
+      - name: Typecheck
+        run: npm run typecheck 2>&1 | tee ci-diagnostics/typecheck.log
+      - name: Build preview
+        run: npm run preview:build
+      - name: Run Node tests
+        run: npm run test:unit 2>&1 | tee ci-diagnostics/node-tests.log
+      - name: Run real Chrome CDP visual & interactive gate
+        env:
+          CIYU_VISUAL_OUTPUT: ci-diagnostics/visual
+        run: node scripts/visual/run.cjs
+      - name: Record hashes
+        run: shasum -a 256 dist/ciyu-study/main.js dist/ciyu-study/styles.css > ci-diagnostics/hashes.sha256
+      - name: Upload success diagnostics
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ciyu-verify-linux-pass
+          path: ci-diagnostics/
+          retention-days: 14
+      - name: Upload failure evidence
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ciyu-verify-linux-fail
+          path: ci-diagnostics/
+          retention-days: 30

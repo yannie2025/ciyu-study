@@ -1092,30 +1092,51 @@ async function translateSentencePlainWithModel(settings, text, signal) {
   return /[\p{Script=Han}]/u.test(cleaned) ? cleaned : '';
 }
 
+function createTranslateAbortError() {
+  const err = new Error('已取消翻译请求。');
+  err.name = 'AbortError';
+  return err;
+}
+
+function isPublicFallbackTranslateAuthorized(settings) {
+  if (!settings || settings.allowPublicFallbackTranslate !== true) return false;
+  if (typeof resolveCloudRoute === 'function' && resolveCloudRoute(settings)) return false;
+  return true;
+}
+
 async function translateQuestionWithModel(settings, question, signal) {
+  if (signal?.aborted) throw createTranslateAbortError();
   const stem = clean(String(question?.stem || ''), 400);
   const options = Array.isArray(question?.options) ? question.options : [];
   if (!stem && !options.length) {
     throw new Error('当前题目没有可翻译的内容。');
   }
 
+  const allowPublic = isPublicFallbackTranslateAuthorized(settings);
   const translateOne = async text => {
+    if (signal?.aborted) throw createTranslateAbortError();
     try {
       const primary = await translateSentencePlainWithModel(settings, text, signal);
       if (primary) return primary;
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') throw createTranslateAbortError();
       // 单条失败时走一次重试兜底，避免整题漏翻某一项
     }
+    if (signal?.aborted) throw createTranslateAbortError();
     try {
       const retry = await translateSentencePlainWithModel(settings, text, signal);
       if (retry) return retry;
-    } catch {
-      // 忽略重试失败，继续兜底
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') throw createTranslateAbortError();
+      // 忽略重试失败，仅在明确授权公共兜底时继续
     }
+    if (signal?.aborted) throw createTranslateAbortError();
+    if (!allowPublic) return '';
     try {
-      const online = await freeKeylessTranslateEnToZh(text, '');
+      const online = await freeKeylessTranslateEnToZh(text, '', { signal, settings });
       return clean(String(online?.translation || ''), 400);
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || err?.name === 'AbortError') throw createTranslateAbortError();
       return '';
     }
   };
@@ -1123,67 +1144,266 @@ async function translateQuestionWithModel(settings, question, signal) {
   const stemZh = stem ? await translateOne(stem) : '';
   const optionsZh = {};
   for (const opt of options) {
+    if (signal?.aborted) throw createTranslateAbortError();
     if (!opt?.key || !opt?.text) continue;
     const zh = await translateOne(opt.text);
     if (zh) optionsZh[opt.key] = zh;
   }
+  if (signal?.aborted) throw createTranslateAbortError();
   if (!stemZh && Object.keys(optionsZh).length === 0) {
-    throw new Error('模型未返回中文译文，请重试或在设置中切换更大的本地模型。');
+    throw new Error('模型未返回中文译文，请重试或在设置中配置本地模型 / 云端 API。');
   }
   return { stemZh, optionsZh };
 }
 
-async function freeKeylessTranslateEnToZh(term, context = '') {
+/** 0ms 离线英语连读/弱读/失爆拆解引擎（零联网、零幻觉，跨平台兜底与离线直出） */
+function analyzeListeningPhoneticsOffline(sentence) {
+  const raw = clean(String(sentence || ''), 500);
+  if (!raw) return [];
+  const items = [];
+  const seen = new Set();
+  const push = (chunk, ipa, type, tip) => {
+    const key = chunk.toLowerCase().replace(/‿/gu, ' ');
+    if (seen.has(key) || items.length >= 4) return;
+    seen.add(key);
+    items.push({ chunk, ipa, type, tip });
+  };
+
+  // 1. 高频固定弱读缩合与连读短语
+  /** @type {Array<[RegExp, string, string, string, string]>} */
+  const fixedPatterns = [
+    [/\bnot\s+at\s+all\b/iu, 'not‿at‿all', '/nɒt‿əˈtɔːl/', '连读', '辅元连读，常听成 not a tall'],
+    [/\bwould\s+have\s+been\b/iu, 'would have been', '/ˈwʊdəv bɪn/', '弱读', 'have 击穿 /h/ 弱读成 /əv/'],
+    [/\bcould\s+have\s+been\b/iu, 'could have been', '/ˈkʊdəv bɪn/', '弱读', 'have 击穿 /h/ 弱读成 /əv/'],
+    [/\bshould\s+have\s+been\b/iu, 'should have been', '/ˈʃʊdəv bɪn/', '弱读', 'have 击穿 /h/ 弱读成 /əv/'],
+    [/\bwould\s+have\b/iu, 'would‿have', '/ˈwʊdəv/', '弱读', 'have 弱读成 /əv/，易误听成 would of'],
+    [/\bcould\s+have\b/iu, 'could‿have', '/ˈkʊdəv/', '弱读', 'have 弱读成 /əv/，常一带而过'],
+    [/\bshould\s+have\b/iu, 'should‿have', '/ˈʃʊdəv/', '弱读', 'have 弱读成 /əv/，常一带而过'],
+    [/\bgoing\s+to\b/iu, 'going to', '/ˈɡɒnə/', '缩合', '语速快时常缩读接近 gonna'],
+    [/\bwant\s+to\b/iu, 'want to', '/ˈwɒnə/', '缩合', 'nt + t 合并常弱读接近 wanna'],
+    [/\bused\s+to\b/iu, 'used‿to', '/ˈjuːstə/', '同化', 'd 遇 t 清化合并，不单独发 /d/'],
+    [/\bsupposed\s+to\b/iu, 'supposed‿to', '/səˈpəʊstə/', '同化', 'd 遇 t 合并，尾音弱化'],
+    [/\ba\s+lot\s+of\b/iu, 'a lot‿of', '/əˈlɒtəv/', '连读', 't 与 of 连读弱化，of 读 /əv/'],
+    [/\bkind\s+of\b/iu, 'kind‿of', '/ˈkaɪndəv/', '弱读', 'of 弱读成 /əv/，常连成一个节奏单位'],
+    [/\bsort\s+of\b/iu, 'sort‿of', '/ˈsɔːtəv/', '弱读', 'of 弱读成 /əv/，t 常轻弹'],
+    [/\bout\s+of\b/iu, 'out‿of', '/ˈaʊtəv/', '连读', 't 与 of 辅元连读，of 极轻'],
+    [/\bin\s+front\s+of\b/iu, 'in front‿of', '/ɪnˈfrʌntəv/', '连读', 'front 与 of 连读，重音仅在 front'],
+    [/\bas\s+well\s+as\b/iu, 'as well‿as', '/əzˈweləz/', '弱读', '两端 as 均弱读成 /əz/'],
+    [/\bhave\s+to\b/iu, 'have‿to', '/ˈhæftə/', '同化', 'v 遇清辅音 t 清化成 /f/，to 读 /tə/'],
+    [/\bhas\s+to\b/iu, 'has‿to', '/ˈhæstə/', '同化', 'z 遇 t 清化成 /s/，to 读 /tə/'],
+    [/\bfor\s+a\b/iu, 'for‿a', '/fərə/', '弱读', 'for 与 a 均弱读，快速滑过'],
+  ];
+  for (const [re, chunk, ipa, type, tip] of fixedPatterns) {
+    if (re.test(raw)) push(chunk, ipa, type, tip);
+  }
+
+  // 2. 辅元连读（前词单辅音收尾 + 后词元音开头）与失去爆破（爆破音 + 辅音）
+  const tokens = raw.match(/[A-Za-z]+(?:'[A-Za-z]+)?/gu) || [];
+  const plosiveEnd = /[tdpbkg]$/iu;
+  const consEnd = /[bcdfghjklmnpqrstvwxz]$/iu;
+  const vowelStart = /^[aeiou]/iu;
+  const consStart = /^[bcdfghjklmnpqrstvwxyz]/iu;
+  const silentE = /(?:[bcdfghjklmnpqrstvwxz]e)$/iu;
+
+  for (let i = 0; i < tokens.length - 1 && items.length < 4; i++) {
+    const a = tokens[i];
+    const b = tokens[i + 1];
+    if (a.length < 2 || b.length < 2) continue;
+    const al = a.toLowerCase();
+    const bl = b.toLowerCase();
+    if (seen.has(`${al} ${bl}`)) continue;
+    if ((consEnd.test(al) || silentE.test(al)) && vowelStart.test(bl) && !/^(?:the|to|a)$/u.test(al)) {
+      const endChar = silentE.test(al) ? al[al.length - 2] : al[al.length - 1];
+      push(`${a}‿${b}`, '', '连读', `尾辅音 /${endChar}/ 与 ${b} 词首元音直接连读`);
+      continue;
+    }
+    if (plosiveEnd.test(al) && consStart.test(bl) && !/^(?:it|at|to)$/u.test(al)) {
+      const endChar = al[al.length - 1];
+      push(`${a}‿${b}`, '', '失爆', `词尾爆破音 /${endChar}/ 遇后续辅音失去爆破，只留口型`);
+    }
+  }
+
+  // 3. 高频功能词弱读兜底
+  const weakForms = [
+    ['for', '/fə/', '介词 for 弱读成 /fə/，几乎不重读'],
+    ['that', '/ðət/', '连词 that 弱读成 /ðət/，元音央化'],
+    ['from', '/frəm/', '介词 from 弱读成 /frəm/'],
+    ['were', '/wə/', '系动词 were 弱读成 /wə/'],
+    ['can', '/kən/', '情态词 can 弱读成 /kən/，与重读 can\'t 区分'],
+    ['been', '/bɪn/', '助动词 been 常弱读成短音 /bɪn/'],
+  ];
+  const lowerSet = new Set(tokens.map(t => t.toLowerCase()));
+  for (const [w, ipa, tip] of weakForms) {
+    if (items.length >= 3) break;
+    if (lowerSet.has(w)) push(w, ipa, '弱读', tip);
+  }
+  return items;
+}
+
+/** 单句按需语音拆解：优先调用已配置的云端 / 本地模型，离线或不可用时零延迟降级到规则拆解 */
+async function analyzeListeningPhoneticsWithModel(settings, sentence, signal) {
+  const cleanSent = clean(String(sentence || ''), 500);
+  if (!cleanSent) return { source: 'offline', items: [] };
+  const offlineItems = analyzeListeningPhoneticsOffline(cleanSent);
+
+  const cloudRoute = typeof resolveCloudRoute === 'function' ? resolveCloudRoute(settings) : null;
+  const hasLocal = Boolean(settings?.model && (settings?.port || settings?.inference?.baseUrl));
+  if (!cloudRoute && !hasLocal) {
+    return { source: 'offline', items: offlineItems };
+  }
+
+  const format = {
+    type: 'object',
+    required: ['items'],
+    additionalProperties: false,
+    properties: {
+      items: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['chunk', 'ipa', 'type', 'tip'],
+          additionalProperties: false,
+          properties: {
+            chunk: { type: 'string' },
+            ipa: { type: 'string' },
+            type: { type: 'string' },
+            tip: { type: 'string' },
+          },
+        },
+      },
+    },
+  };
+  const instruction =
+    '你是四六级听力语音学教练。给定一句英文听力原文，挑出 2-4 处最容易导致中国考生听不清的真实语音现象（辅元连读、功能词弱读、爆破音失爆、缩合或同化）。' +
+    '只返回严格 JSON：{"items":[{"chunk":"词组(连读处可用‿连接)","ipa":"/音标/","type":"连读|弱读|失爆|缩合|同化","tip":"<=20字极简中文提示，说明为什么易听错"}]}。' +
+    '严禁编造原句中不存在的单词。';
+  const messages = [
+    { role: 'system', content: instruction },
+    { role: 'user', content: cleanSent },
+  ];
+
+  try {
+    const timeout = createTimeoutSignal(15_000);
+    const combinedSignal = combineAbortSignals(signal, timeout);
+    const route = cloudRoute || settings.inference;
+    const usingCloud = Boolean(cloudRoute);
+    const usingCompatible = usingCloud || route?.provider === 'openai';
+    const reply = usingCloud
+      ? await serviceRequest(route, resolveOpenAiChatPath(route.baseUrl), {
+        model: route.model, messages, stream: false, temperature: 0.15, max_tokens: 320,
+        response_format: { type: 'json_object' },
+      }, { signal: combinedSignal })
+      : usingCompatible
+      ? await serviceRequest(route, '/v1/chat/completions', {
+        model: route.model, messages, stream: false, temperature: 0.15, max_tokens: 320,
+        response_format: { type: 'json_schema', json_schema: { name: 'listening_phonetics', strict: true, schema: format } },
+      }, { signal: combinedSignal })
+      : await serviceRequest(settings, '/api/chat', {
+        model: settings.model, stream: false, format, keep_alive: '15m',
+        options: { temperature: 0.15, num_ctx: 1536, num_predict: 320 }, messages,
+      }, { signal: combinedSignal });
+    const output = usingCompatible ? reply?.choices?.[0]?.message?.content : reply?.message?.content;
+    const parsed = JSON.parse(String(output || '').trim().replace(/^`{3}(?:json)?\s*|\s*`{3}$/gi, ''));
+    const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+    const sentWords = new Set((cleanSent.toLowerCase().match(/[a-z]+(?:'[a-z]+)?/gu) || []));
+    const verified = normalizePhoneticTips(rawItems).filter(it => {
+      const ws = it.chunk.toLowerCase().replace(/‿/gu, ' ').match(/[a-z]+(?:'[a-z]+)?/gu) || [];
+      return ws.length > 0 && ws.every(w => sentWords.has(w));
+    }).slice(0, 4);
+    if (verified.length > 0) {
+      return { source: 'ai', items: verified };
+    }
+  } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') throw err;
+    ciyuDiagLog('model:listeningPhoneticsFallback', err);
+  }
+  return { source: 'offline', items: offlineItems };
+}
+
+/**
+ * @param {string} term
+ * @param {string} [context]
+ * @param {any} [options]
+ */
+async function freeKeylessTranslateEnToZh(term, context = '', options = undefined) {
+  const signal = options && typeof options === 'object'
+    ? (typeof options.aborted === 'boolean' ? options : options.signal)
+    : undefined;
+  const settings = options && typeof options === 'object' && typeof options.aborted !== 'boolean'
+    ? options.settings
+    : undefined;
+  if (signal?.aborted) throw createTranslateAbortError();
+  if (settings !== undefined && !isPublicFallbackTranslateAuthorized(settings)) {
+    throw new Error('未开启「允许公共在线翻译兜底」授权，已阻止发送至第三方公开接口。');
+  }
   if (typeof requestUrl !== 'function') {
     throw new Error('当前环境不支持在线翻译请求。');
   }
-  const source = clean(term, 500).replace(/\s+/gu, ' ').trim();
+  const normalizedFull = String(term ?? '').replace(/\s+/gu, ' ').trim();
+  const source = clean(normalizedFull, 500).trim();
   if (!source) throw new Error('待翻译内容为空。');
+  const fallbackTruncated = normalizedFull.length > source.length;
   const zhToEn = isChineseSourceText(source);
   const myMemoryPair = zhToEn ? 'zh-CN|en' : 'en|zh-CN';
   const sl = zhToEn ? 'zh-CN' : 'en';
   const tl = zhToEn ? 'en' : 'zh-CN';
   const validReply = txt => (zhToEn ? /[a-zA-Z]{2,}/u.test(txt) : /[\p{Script=Han}]/u.test(txt));
 
-  // 1. 优先 MyMemory 免费免 Key 公开接口（国内与 iPadOS 均直连稳定）
+  // 1. 优先 MyMemory 免费免 Key 公开接口（仅在显式授权后触发）
+  if (signal?.aborted) throw createTranslateAbortError();
   try {
     const res = await requestUrl({
       url: `https://api.mymemory.translated.net/get?q=${encodeURIComponent(source)}&langpair=${myMemoryPair}`,
       method: 'GET',
       throw: false,
     });
+    if (signal?.aborted) throw createTranslateAbortError();
     if (res?.status === 200) {
       const data = res.json || (res.text ? JSON.parse(res.text) : null);
       const text = clean(String(data?.responseData?.translatedText || ''), 800).trim();
       if (text && validReply(text) && !/MYMEMORY WARNING/iu.test(text)) {
-        return entryFields({ term: source, translation: text, context });
+        return {
+          ...entryFields({ term: source, translation: text, context }),
+          fallbackProvider: 'mymemory',
+          fallbackTruncated,
+          fallbackLength: source.length,
+        };
       }
     }
   } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') throw createTranslateAbortError();
     ciyuDiagLog('model:freeTranslateMyMemory', err);
   }
 
-  // 2. 备用公开翻译接口
+  // 2. 备用公开翻译接口（仅在显式授权且未取消时触发）
+  if (signal?.aborted) throw createTranslateAbortError();
   try {
     const res = await requestUrl({
       url: `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${sl}&tl=${tl}&dt=t&q=${encodeURIComponent(source)}`,
       method: 'GET',
       throw: false,
     });
+    if (signal?.aborted) throw createTranslateAbortError();
     if (res?.status === 200) {
       const data = res.json || (res.text ? JSON.parse(res.text) : null);
       const joined = Array.isArray(data?.[0])
         ? data[0].map(seg => (Array.isArray(seg) ? String(seg[0] || '') : '')).join('').trim()
         : '';
       if (joined && validReply(joined)) {
-        return entryFields({ term: source, translation: joined, context });
+        return {
+          ...entryFields({ term: source, translation: joined, context }),
+          fallbackProvider: 'google',
+          fallbackTruncated,
+          fallbackLength: source.length,
+        };
       }
     }
   } catch (err) {
+    if (signal?.aborted || err?.name === 'AbortError') throw createTranslateAbortError();
     ciyuDiagLog('model:freeTranslateGoogle', err);
   }
 
-  throw new Error('免 Key 在线翻译暂不可用，请检查网络或配置云端 API / Ollama。');
+  throw new Error('公共在线翻译兜底暂不可用，请检查网络或配置云端 API / Ollama。');
 }
 
 async function discoverLocalModels(settings, signal) {

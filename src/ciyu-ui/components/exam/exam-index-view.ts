@@ -314,6 +314,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
         const listenBtn = el('button', 'ciyu-apple-row-icon-btn');
         listenBtn.type = 'button';
         listenBtn.title = '逐段精听与原文对照';
+        listenBtn.setAttribute('aria-label', `精听 ${paper.title}`);
         listenBtn.appendChild(createIcon('headphones', 'sm'));
         listenBtn.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -326,6 +327,7 @@ export function renderExamIndexView(params: ExamIndexRenderParams): void {
           const noteBtn = el('button', 'ciyu-apple-row-icon-btn ciyu-apple-row-icon-btn--ghost');
           noteBtn.type = 'button';
           noteBtn.title = '打开 Markdown 笔记';
+          noteBtn.setAttribute('aria-label', `打开 ${paper.title} 笔记`);
           noteBtn.appendChild(createIcon('file-text', 'sm'));
           noteBtn.addEventListener('click', (e) => {
             e.stopPropagation();

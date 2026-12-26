@@ -195,6 +195,7 @@ const sidebarState: CiyuSidebarProps = {
     reducedTransparency: !initialGlass,
     reducedMotion: params.get('reducedMotion') === 'true',
     edgeRefraction: true,
+    englishSerif: params.get('englishSerif') !== 'false',
   },
   lookup: {
     query: 'experience',
@@ -364,6 +365,7 @@ const sidebarState: CiyuSidebarProps = {
       reducedTransparency: !initialGlass,
       reducedMotion: false,
       edgeRefraction: true,
+      englishSerif: params.get('englishSerif') !== 'false',
     },
   },
   examBank: {
@@ -860,8 +862,7 @@ const listeningCallbacks = {
   },
   onChangeTranscriptMode(mode: ListeningIntensiveProps['transcriptMode']) {
     listeningState.transcriptMode = mode;
-    if (mode === 'en') listeningState.narrowPane = 'en';
-    if (mode === 'bilingual') listeningState.narrowPane = 'bilingual';
+    listeningState.narrowPane = mode === 'blind' ? 'questions' : mode;
     logEvent('listening.onChangeTranscriptMode', { mode });
     syncAll();
   },
@@ -931,6 +932,7 @@ const listeningCallbacks = {
   },
   onChangeNarrowPane(pane: ListeningIntensiveProps['narrowPane']) {
     listeningState.narrowPane = pane;
+    if (pane !== 'questions') listeningState.transcriptMode = pane;
     logEvent('listening.onChangeNarrowPane', {
       pane,
       preservedTimeSec: listeningState.currentTimeSec,
@@ -2173,6 +2175,17 @@ const sidebarHandle = createCiyuSidebar(sidebarState, {
         preferences: {
           ...sidebarState.settings.preferences,
           edgeRefraction: enabled,
+        },
+      };
+      syncAll();
+    },
+    onToggleEnglishSerif(enabled) {
+      sidebarState.preferences.englishSerif = enabled;
+      sidebarState.settings = {
+        ...sidebarState.settings,
+        preferences: {
+          ...sidebarState.settings.preferences,
+          englishSerif: enabled,
         },
       };
       syncAll();

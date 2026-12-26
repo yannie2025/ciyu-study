@@ -348,6 +348,7 @@ class IpadPencilController {
     this.lastHoverX = 0;
     this.lastHoverY = 0;
     this.lastHoverWord = '';
+    this._hoverSeq = 0;
     this.highlightEl = null;
     this.highlightOriginEl = null;
     this.highlightHoldUntil = 0;
@@ -395,6 +396,13 @@ class IpadPencilController {
     on(document, 'pointerdown', e => this.handlePointerDown(e), { capture: true, passive: false });
     on(document, 'pointerup', e => this.handlePointerUp(e), true);
     on(document, 'pointercancel', () => this.handlePointerCancel(), true);
+    on(document, 'pointerleave', e => {
+      if (e.pointerType === 'pen') {
+        this.clearHoverTimer();
+        this.hideWordHighlight();
+        this.hidePeek();
+      }
+    }, true);
     // 全局屏蔽 Obsidian 移动端「右滑调出左侧目录」手势 + iPadOS Apple Pencil (touchType === 'stylus') 拖选长句防原生滚屏劫持
     if (detectPlatform().isMobile) {
       on(window, 'touchstart', e => {
@@ -716,6 +724,7 @@ class IpadPencilController {
   }
 
   clearHoverTimer() {
+    this._hoverSeq = (this._hoverSeq || 0) + 1;
     if (this.hoverTimer) {
       clearTimeout(this.hoverTimer);
       this.hoverTimer = null;
@@ -1206,15 +1215,27 @@ class IpadPencilController {
       this.clearHoverTimer();
       const cx = e.clientX;
       const cy = e.clientY;
+      const seq = ++this._hoverSeq;
       this.hoverTimer = setTimeout(() => {
         this.hoverTimer = null;
-        void this.showPeekAt(cx, cy);
+        void this.showPeekAt(cx, cy, seq);
       }, 280);
     }
   }
 
-  async showPeekAt(clientX, clientY) {
+  async showPeekAt(clientX, clientY, seq) {
+    const mySeq = typeof seq === 'number' ? seq : ++this._hoverSeq;
+    const isStaleHover = (/** @type {any} */ anchorEl = null) =>
+      this.destroyed ||
+      mySeq !== this._hoverSeq ||
+      Boolean(this.tapStart) ||
+      Boolean(this.swipeActive) ||
+      Boolean(this.penTouchingReadable) ||
+      Date.now() < this.highlightHoldUntil ||
+      Boolean(anchorEl && !anchorEl.isConnected);
+    if (isStaleHover()) return;
     const hit = wordAndSentenceAtPoint(document, clientX, clientY);
+    if (isStaleHover(hit?.anchorEl)) return;
     if (!hit) {
       this.hideWordHighlight();
       this.hidePeek();
@@ -1228,11 +1249,13 @@ class IpadPencilController {
     let meaning = '点击「详查」查看完整释义与词根';
     try {
       const dictHit = await this.plugin.dictionaries?.findAnyPack(hit.word, '');
+      if (isStaleHover(hit.anchorEl)) return;
       if (dictHit?.entry) {
         phonetic = dictHit.entry.pronunciation || '';
         meaning = dictHit.entry.translation.split(/\r?\n/u).filter(Boolean).slice(0, 2).join('；');
       }
     } catch {}
+    if (isStaleHover(hit.anchorEl)) return;
 
     this.renderPeekCard(hit, phonetic, meaning, clientX, clientY);
   }
@@ -1247,12 +1270,14 @@ class IpadPencilController {
       node.classList.add('ciyu-reduced-motion');
       node.dataset.reducedMotion = 'true';
     }
+    const useSerif = (this.plugin?._serifPreview?.value ?? s?.englishSerif) !== false;
+    node.setAttribute('data-ciyu-serif', useSerif ? 'true' : 'false');
   }
 
   renderPeekCard(hit, phonetic, meaning, clientX, clientY) {
     this.hidePeek();
     const card = document.createElement('div');
-    card.className = 'ciyu-ui ciyu-pencil-peek';
+    card.className = 'ciyu-ui cyu ciyu-pencil-peek';
     if (document.body.classList.contains('theme-dark')) card.dataset.theme = 'dark';
     this.applyAccessibilityFlags(card);
 
@@ -1379,6 +1404,7 @@ class IpadPencilController {
   }
 
   hidePeek() {
+    this._hoverSeq = (this._hoverSeq || 0) + 1;
     this.lastHoverWord = '';
     if (this.peekEl) {
       this.peekEl.remove();
@@ -1392,7 +1418,7 @@ class IpadPencilController {
 
     const isSentence = text.includes('\n') || text.split(/\s+/u).length >= 3 || /[.!?]/u.test(text);
     const bar = document.createElement('div');
-    bar.className = 'ciyu-ui ciyu-range-action-bar';
+    bar.className = 'ciyu-ui cyu ciyu-range-action-bar';
     if (document.body.classList.contains('theme-dark')) bar.dataset.theme = 'dark';
     this.applyAccessibilityFlags(bar);
     bar.addEventListener('pointerdown', ev => ev.stopPropagation());
@@ -1794,7 +1820,7 @@ class IpadPencilController {
     this.hideDock();
     const isSentence = text.split(/\s+/u).length >= 4 || /[.!?]/u.test(text);
     const bar = document.createElement('div');
-    bar.className = 'ciyu-ui ciyu-ipad-dock-bar';
+    bar.className = 'ciyu-ui cyu ciyu-ipad-dock-bar';
     if (document.body.classList.contains('theme-dark')) bar.dataset.theme = 'dark';
     this.applyAccessibilityFlags(bar);
 

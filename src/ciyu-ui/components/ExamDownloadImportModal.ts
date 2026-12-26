@@ -1,4 +1,5 @@
-import { el, applyCssProps } from '../dom';
+import { el, applyCssProps, scheduleFrame } from '../dom';
+import { disposeGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
@@ -185,10 +186,10 @@ export function createExamDownloadImportModal(
     }
 
     if (!wasOpen) {
-      lastTriggerEl = document.activeElement as HTMLElement | null;
+      lastTriggerEl = (backdrop.ownerDocument ?? document).activeElement as HTMLElement | null;
     }
-    const previousFocusKey = dialog.contains(document.activeElement)
-      ? (document.activeElement as HTMLElement | null)?.dataset?.focusKey
+    const previousFocusKey = dialog.contains((backdrop.ownerDocument ?? document).activeElement)
+      ? ((backdrop.ownerDocument ?? document).activeElement as HTMLElement | null)?.dataset?.focusKey
       : undefined;
 
     const sameTab = lastRenderedTab === props.activeTab;
@@ -612,7 +613,7 @@ export function createExamDownloadImportModal(
 
     if (!wasOpen) {
       wasOpen = true;
-      window.requestAnimationFrame(() => {
+      scheduleFrame(dialog, () => {
         const firstFocus =
           dialog.querySelector<HTMLElement>('.ciyu-apple-seg-btn[aria-selected="true"]') ??
           dialog.querySelector<HTMLElement>('input:not([disabled]), button:not([disabled])');
@@ -639,6 +640,7 @@ export function createExamDownloadImportModal(
       tabLensHandle?.destroy?.();
       tabLensHandle = null;
       boundDoc.removeEventListener('keydown', onDocumentKeyDown, true);
+      disposeGlassPreferences(backdrop);
       backdrop.remove();
     },
   };

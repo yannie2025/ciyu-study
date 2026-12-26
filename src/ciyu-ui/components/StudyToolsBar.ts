@@ -1,3 +1,4 @@
+import { showCiyuToast } from '../toast';
 import { el, runAsync } from '../dom';
 import { createIcon } from '../icons';
 import { attachLiquidLens } from './LiquidSegmented';
@@ -21,8 +22,8 @@ export interface StudyTypographyPresetMeta {
 export const UI_STUDY_TYPOGRAPHY_PRESETS: ReadonlyArray<StudyTypographyPresetMeta> = [
   {
     id: 'memory-editorial',
-    label: '记忆黄金',
-    hint: '推荐 · 词头醒目、中文舒适行距',
+    label: '六级考卷',
+    hint: '推荐 · Times New Roman 词头、中文清晰黑体',
     termFont: '"SF Pro Display", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
     bodyFont: '"SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif',
     termSize: 16,
@@ -31,8 +32,8 @@ export const UI_STUDY_TYPOGRAPHY_PRESETS: ReadonlyArray<StudyTypographyPresetMet
   },
   {
     id: 'apple-clean',
-    label: '极简现代',
-    hint: '紧凑高效无衬线',
+    label: '紧凑考卷',
+    hint: '紧凑高密度行距，英文随六级考卷体',
     termFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
     bodyFont: '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
     termSize: 15,
@@ -41,10 +42,10 @@ export const UI_STUDY_TYPOGRAPHY_PRESETS: ReadonlyArray<StudyTypographyPresetMet
   },
   {
     id: 'book-serif',
-    label: '纸质词典',
-    hint: '书刊衬线护眼阅读',
-    termFont: 'Georgia, "Times New Roman", "Songti SC", "SimSun", serif',
-    bodyFont: '"Songti SC", "Noto Serif CJK SC", Georgia, "SimSun", serif',
+    label: '纸质真题',
+    hint: 'Times New Roman + 宋体书刊排印',
+    termFont: '"Times New Roman", Times, "Liberation Serif", "PingFang SC", "Microsoft YaHei", serif',
+    bodyFont: '"Times New Roman", "Songti SC", "Noto Serif CJK SC", "SimSun", serif',
     termSize: 16.5,
     bodySize: 14,
     lineHeight: 1.72,
@@ -97,6 +98,7 @@ export function applyStudyTypographyVars(
   const preset =
     UI_STUDY_TYPOGRAPHY_PRESETS.find((p) => p.id === t.preset) ??
     UI_STUDY_TYPOGRAPHY_PRESETS[0];
+  target.dataset.studyPreset = preset.id;
   target.style.setProperty('--ciyu-study-term-font', preset.termFont);
   target.style.setProperty('--ciyu-study-body-font', preset.bodyFont);
   target.style.setProperty('--ciyu-study-term-size', `${t.termSize}px`);
@@ -243,10 +245,27 @@ export function buildTypographyPanel(
   return panel;
 }
 
+// The plugin lifecycle owns the task. Drawers are short-lived subscribers.
+interface ExportChannel {
+  task: { format: StudyDocFormat; controller: AbortController } | null;
+  subscribers: Set<() => void>;
+}
+const exportChannels = new WeakMap<object, Map<string, ExportChannel>>();
+function exportChannel(owner: object, scope: string): ExportChannel {
+  let channels = exportChannels.get(owner);
+  if (!channels) exportChannels.set(owner, channels = new Map());
+  let channel = channels.get(scope);
+  if (!channel) channels.set(scope, channel = { task: null, subscribers: new Set() });
+  return channel;
+}
+
 export function buildDocExchangePanel(options: {
+  owner: object;
+  scope: 'vocabulary' | 'archive';
+  onCleanup: (dispose: () => void) => void;
   scopeLabel: string;
   hasRecords: boolean;
-  onExport?: (format: StudyDocFormat) => void | Promise<void>;
+  onExport?: (format: StudyDocFormat, signal?: AbortSignal) => void | Promise<void>;
   onImport?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
 }): HTMLElement {
   const panel = el('div', 'ciyu-surface ciyu-study-tool-drawer');
@@ -260,9 +279,20 @@ export function buildDocExchangePanel(options: {
     { id: 'ppt-images', label: 'PPT 照片集', tip: '生成 16:9 高清卡片照片（.png）+ 相册索引' },
     { id: 'pptx', label: 'PPTX 演示稿', tip: '同时导出标准 .pptx 与 16:9 照片集' },
   ];
-  let exportingFormat: StudyDocFormat | null = null;
+  const channel = exportChannel(options.owner, options.scope);
+  const publish = () => channel.subscribers.forEach(sync => sync());
+  const cancel = el('button', 'ciyu-mini-btn', '取消导出');
+  cancel.type = 'button';
+  cancel.hidden = true;
+  cancel.addEventListener('click', () => {
+    channel.task?.controller.abort();
+    publish();
+  });
   const exportBtns: Array<{ id: StudyDocFormat; label: string; btn: HTMLButtonElement }> = [];
   const syncExportButtons = () => {
+    const exportingFormat = channel.task?.format ?? null;
+    cancel.hidden = !channel.task;
+    cancel.disabled = Boolean(channel.task?.controller.signal.aborted);
     for (const item of exportBtns) {
       const isThisBusy = exportingFormat === item.id;
       item.btn.disabled = !options.hasRecords || exportingFormat !== null;
@@ -278,20 +308,31 @@ export function buildDocExchangePanel(options: {
     btn.addEventListener(
       'click',
       runAsync(async () => {
-        if (exportingFormat !== null || !options.onExport) return;
-        exportingFormat = f.id;
-        syncExportButtons();
+        if (channel.task || !options.onExport) return;
+        const controller = new AbortController();
+        channel.task = { format: f.id, controller };
         try {
-          await options.onExport(f.id);
+          publish();
+          await options.onExport(f.id, controller.signal);
+        } catch (error) {
+          // Direct consumers may not use the plugin's safeUi wrapper.
+          const failure = error as { name?: string; retainedPaths?: string[]; message?: string } | null;
+          if (failure?.name !== 'AbortError' || failure.retainedPaths?.length) {
+            showCiyuToast(failure?.message || '导出失败，请重试。', { tone: 'error' });
+          }
         } finally {
-          exportingFormat = null;
-          syncExportButtons();
+          channel.task = null;
+          publish();
         }
       })
     );
     exportBtns.push({ id: f.id, label: f.label, btn });
     exportPills.appendChild(btn);
   }
+  channel.subscribers.add(syncExportButtons);
+  options.onCleanup(() => channel.subscribers.delete(syncExportButtons));
+  syncExportButtons();
+  exportPills.appendChild(cancel);
   exportRow.appendChild(exportPills);
 
   const importRow = el('div', 'ciyu-study-tool-row');
@@ -306,8 +347,14 @@ export function buildDocExchangePanel(options: {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
-    const buf = await file.arrayBuffer();
-    await options.onImport?.(file.name, new Uint8Array(buf));
+    try {
+      const buf = await file.arrayBuffer();
+      await options.onImport?.(file.name, new Uint8Array(buf));
+    } catch (error) {
+      if ((error as { name?: string } | null)?.name !== 'AbortError') {
+        showCiyuToast('无法导入「' + file.name + '」，请确认文件已下载且可读取后重试。', { tone: 'error' });
+      }
+    }
   }));
 
   const importBtn = el('button', 'ciyu-mini-btn ciyu-mini-btn--accent');

@@ -9,10 +9,6 @@
 /* 1. 宽屏顶栏：macOS 风格单行标题 + 液态玻璃分段胶囊 */
 .ciyu-ui .ciyu-wide-study-header {
   contain: layout style;
-  padding: 10px 20px;
-  gap: 12px;
-  background: color-mix(in srgb, var(--ciyu-canvas-bg) 84%, transparent);
-  border-bottom: 0.5px solid var(--ciyu-border-subtle);
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-wide-study-header {
@@ -188,55 +184,27 @@
   color: var(--ciyu-text-primary);
 }
 
-/* 3. 题组胶囊去双层重框 + Apple Podcasts 风格双排精简播放器 */
-.ciyu-ui.ciyu-ui .ciyu-group-pill {
-  border: none;
-  background: rgba(118, 118, 128, 0.08);
-  box-shadow: none;
-  padding: 5px 12px;
-  border-radius: var(--ciyu-radius-pill);
-}
-
-.ciyu-ui.ciyu-ui .ciyu-group-pill[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--ciyu-accent) 13%, transparent);
-  color: var(--ciyu-accent-text, var(--ciyu-accent));
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-group-pill {
-  background: rgba(255, 255, 255, 0.08);
-}
-
+/* 题组样式由 exam-core 统一管理。 */
 .ciyu-ui .ciyu-audio-bar {
   border-radius: var(--ciyu-radius-md);
   padding: 13px 16px 11px;
   border: 0.5px solid rgba(15, 23, 42, 0.07);
   background: rgba(255, 255, 255, 0.84);
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 1px 0.75px 0 rgba(96, 205, 255, 0.24),
-    inset -1px -0.75px 0 rgba(255, 152, 186, 0.18),
-    0 8px 26px rgba(15, 23, 42, 0.06);
+  box-shadow: inset 0 1px #fff, 0 4px 14px rgba(15,23,42,.06);
 }
 
 :is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-audio-bar {
   background: rgba(30, 32, 38, 0.92);
-  border-color: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.08);
   box-shadow:
-    inset 0 0.5px 0 rgba(255, 255, 255, 0.14),
+    inset 0 0.5px 0 rgba(255, 255, 255, 0.10),
     0 10px 28px rgba(0, 0, 0, 0.42);
 }
 
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-section-tabs {
-  background: rgba(30, 32, 38, 0.9);
-  border-color: rgba(255, 255, 255, 0.1);
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-section-tab {
-  color: rgba(235, 235, 245, 0.78);
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-section-tab small {
-  color: rgba(235, 235, 245, 0.56);
+.ciyu-ui.ciyu-ui .ciyu-liquid-seg-host:is(.ciyu-result-tabbar, .ciyu-review-mode-seg, .ciyu-vocab-seg, .ciyu-section-tabs, .ciyu-listening-mode-seg) {
+  background: var(--ciyu-reading-subtle);
+  border-color: var(--ciyu-border-subtle);
+  box-shadow: none;
 }
 
 .ciyu-ui.ciyu-ui.ciyu-reduced-transparency .ciyu-audio-bar,
@@ -247,31 +215,23 @@
 }
 
 .ciyu-ui .ciyu-apple-audio-tools {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: 8px;
   padding-top: 9px;
   margin-top: 2px;
   border-top: 0.5px solid var(--ciyu-border-subtle);
-}
-
-.ciyu-ui .ciyu-apple-audio-right {
-  gap: 5px;
 }
 
 .ciyu-ui.ciyu-ui .ciyu-apple-audio-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 27px;
-  min-height: 27px;
+  min-height: 32px;
   padding: 0 10px;
   border-radius: var(--ciyu-radius-pill);
   border: none;
-  background: rgba(118, 118, 128, 0.085);
+  background: transparent;
   box-shadow: none;
-  font-size: var(--ciyu-text-xs);
+  font-size: var(--ciyu-text-phonetic);
   font-weight: 500;
   color: var(--ciyu-text-secondary);
   font-variant-numeric: tabular-nums;
@@ -292,16 +252,7 @@
 .ciyu-ui.ciyu-ui .ciyu-apple-rate-trigger {
   font-weight: 600;
   color: var(--ciyu-text-primary);
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-apple-audio-pill {
-  background: rgba(255, 255, 255, 0.1);
-  color: rgba(235, 235, 245, 0.86);
-}
-
-:is(.theme-dark .ciyu-ui.ciyu-ui, .ciyu-ui.ciyu-ui[data-theme="dark"]) .ciyu-apple-audio-pill:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: var(--ciyu-text-primary);
+  background: var(--ciyu-reading-subtle);
 }
 
 /* 4. 去套娃做题纸面：无蓝框大说明条，每题仅用 0.5px 发丝线分隔 */
@@ -941,6 +892,7 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  width: 100%;
 }
 
 .ciyu-ui .ciyu-training-drawer-head {
@@ -1140,10 +1092,6 @@
 }
 
 /* 3. 听力进度条声学切点刻度 + 编辑级温润读物纸面质感 */
-.ciyu-ui .ciyu-scrubber-track {
-  position: relative;
-}
-
 .ciyu-ui .ciyu-scrubber-tick {
   position: absolute;
   top: 50%;
@@ -1175,16 +1123,7 @@
   background: var(--ciyu-warning-vivid);
 }
 
-.ciyu-ui .ciyu-segment-item,
-.ciyu-ui .ciyu-segment-item[data-active="true"][data-has-sentences="true"] {
-  background: color-mix(in srgb, var(--ciyu-warning) 2.6%, var(--ciyu-reading-bg));
-}
-
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-segment-item,
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-segment-item[data-active="true"][data-has-sentences="true"] {
-  background: var(--ciyu-reading-bg);
-}
-
+/* C4 精听段落与长文阅读（保持透明纸面无套娃，行高 1.68） */
 .ciyu-ui .ciyu-segment-en {
   line-height: 1.68;
 }
@@ -1250,9 +1189,10 @@
 
 .ciyu-ui .ciyu-directions-body {
   margin: 0;
-  padding: 8px 10px;
-  border-radius: var(--ciyu-radius-sm);
-  background: var(--ciyu-reading-subtle);
+  padding: 2px 0 2px 12px;
+  border-radius: 0;
+  border-left: 2px solid var(--ciyu-border-outer);
+  background: transparent;
 }
 
 /* 3. 今日冲刺包：复习通关页错题接力卡 */
@@ -1831,16 +1771,13 @@
 }
 
 .ciyu-ui .ciyu-kw-option {
-  padding: 0 2px;
-  border-radius: var(--ciyu-radius-xs);
   border: none;
-  background: rgba(255, 159, 10, 0.11);
   border-bottom: 1.5px solid rgba(255, 159, 10, 0.36);
   color: inherit;
+  padding: 0 1px;
 }
 
 :is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-kw-option {
-  background: rgba(255, 179, 64, 0.13);
   border-bottom-color: rgba(255, 179, 64, 0.36);
 }
 
@@ -1992,12 +1929,10 @@
   width: min(760px, 100%);
   max-height: calc(100vh - 40px);
   overflow-y: auto;
-  border-radius: var(--ciyu-radius-md);
+  border-radius: var(--ciyu-radius-sheet);
   padding: 26px 32px 24px;
   color: var(--ciyu-text-primary);
   background: linear-gradient(160deg, rgba(24, 25, 33, 0.94) 0%, rgba(11, 12, 16, 0.97) 100%);
-  backdrop-filter: blur(24px) saturate(175%);
-  -webkit-backdrop-filter: blur(24px) saturate(175%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
     0 42px 110px rgba(6, 10, 22, 0.56),
@@ -2721,11 +2656,6 @@
 
 }
 
-.ciyu-ui .ciyu-question-card {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 108px;
-}
-
 .ciyu-ui .ciyu-wide-study-body {
   overscroll-behavior: contain;
 }
@@ -2851,8 +2781,8 @@
 
 .ciyu-ui .ciyu-bc-para {
   margin: 0;
-  font-size: var(--ciyu-text-sm);
-  line-height: 1.82;
+  font-size: var(--ciyu-text-md);
+  line-height: 1.78;
   color: var(--ciyu-text-primary);
 }
 
@@ -4057,6 +3987,7 @@
   margin-top: 12px;
   padding-top: 10px;
   border-top: 0.5px solid var(--ciyu-border-subtle);
+  flex-wrap: wrap;
 }
 
 .ciyu-ui .ciyu-listen-group-nav-spacer {
@@ -4068,6 +3999,12 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
+  white-space: normal;
+  height: auto;
+  min-height: 36px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+  text-align: left;
 }
 
 .ciyu-ui .ciyu-blind-hero {
@@ -4356,7 +4293,26 @@
 
 .ciyu-ui .ciyu-section-sub-time {
   font-variant-numeric: tabular-nums;
-  opacity: 0.78;
+  color: var(--ciyu-text-meta);
+}
+
+/* B4 (R08) 考试与精听交互控件在减弱动态下禁用按压缩放 */
+:is(.ciyu-ui.ciyu-ui.ciyu-reduced-motion, .ciyu-ui.ciyu-ui[data-reduced-motion="true"]) :is(.ciyu-apple-autowide-pill, .ciyu-apple-audio-pill, .ciyu-section-tab, .ciyu-scrubber-tick) {
+  transition: none;
+}
+
+:is(.ciyu-ui.ciyu-ui.ciyu-reduced-motion, .ciyu-ui.ciyu-ui[data-reduced-motion="true"]) :is(.ciyu-apple-autowide-pill, .ciyu-apple-audio-pill):active {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ciyu-ui.ciyu-ui :is(.ciyu-apple-autowide-pill, .ciyu-apple-audio-pill, .ciyu-section-tab, .ciyu-scrubber-tick) {
+    transition: none;
+  }
+
+  .ciyu-ui.ciyu-ui :is(.ciyu-apple-autowide-pill, .ciyu-apple-audio-pill):active {
+    transform: none;
+  }
 }
 
 .ciyu-ui .ciyu-section-sub-time::before {
@@ -4379,11 +4335,8 @@
   }
 }
 
-/* 5. 播放器底部控制区统一流式 2 行排布（1× 不再孤立独占第一行） */
+/* 播放工具随可用宽度换行。 */
 .ciyu-ui .ciyu-apple-audio-tools--flow {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -4421,6 +4374,7 @@
 .ciyu-ui .ciyu-transcript-card {
   border-radius: var(--ciyu-radius-md);
   border-color: var(--ciyu-border-subtle);
+  background: var(--ciyu-reading-bg-solid);
 }
 
 .ciyu-ui .ciyu-question-item {
@@ -4447,4 +4401,91 @@
   .ciyu-ui .ciyu-archive-block .ciyu-archive-block-actions {
     gap: 6px;
   }
+}
+
+/* Keep each transport and section in the DOM. A long group list wraps as a unit. */
+@container ciyu-root (width >= 960px) {
+  .ciyu-ui .ciyu-listening-view[data-companion-role="full"] {
+    padding: 6px 18px 14px;
+  }
+}
+
+@container ciyu-listening-pane (width >= 920px) {
+  .ciyu-ui .ciyu-section-nav {
+    flex-flow: row wrap;
+    justify-content: space-between;
+  }
+
+  .ciyu-ui .ciyu-section-tabs {
+    width: 65%;
+    min-width: 680px;
+  }
+
+  .ciyu-ui.ciyu-ui .ciyu-section-tab {
+    flex-direction: row;
+    gap: 7px;
+    font-size: var(--ciyu-text-phonetic);
+  }
+
+  .ciyu-ui .ciyu-group-pill:only-child .ciyu-badge--neutral {
+    display: none;
+  }
+
+  .ciyu-ui .ciyu-audio-bar:not(.ciyu-full-exam-hud) {
+    flex-flow: row wrap;
+    align-items: center;
+    gap: 16px;
+    padding: 10px 16px;
+  }
+
+  .ciyu-ui .ciyu-audio-bar:not(.ciyu-full-exam-hud) .ciyu-audio-main {
+    flex: 1 1 410px;
+    min-width: 0;
+  }
+
+  .ciyu-ui .ciyu-apple-audio-tools--flow {
+    width: auto;
+    margin: 0;
+    padding: 2px 0 2px 12px;
+    border: none;
+    border-left: .5px solid var(--ciyu-border-subtle);
+  }
+
+  .ciyu-ui .ciyu-transcript-card {
+    padding: 13px 18px;
+  }
+
+  .ciyu-ui .ciyu-transcript-sticky-head {
+    margin-inline: -18px;
+    padding-inline: 18px;
+  }
+
+  .ciyu-ui .ciyu-question-card {
+    padding: 19px 20px;
+  }
+}
+
+.ciyu-ui .ciyu-question-card .ciyu-option-btn:where([aria-pressed="false"]:not(:hover,.ciyu-option-btn--correct,.ciyu-option-btn--wrong,.ciyu-option-btn--eliminated)) {
+  border-color: transparent;
+  background: transparent;
+}
+
+.ciyu-ui .ciyu-listening-view .ciyu-directions-toggle {
+  font-style: italic;
+  color: var(--ciyu-text-meta);
+}
+
+.ciyu-ui .ciyu-question-card .ciyu-option-key {
+  font-size: var(--ciyu-text-md);
+  min-width: 1.45em;
+}
+
+.ciyu-ui .ciyu-question-card .ciyu-option-en {
+  font-size: var(--ciyu-text-morpheme);
+}
+
+.ciyu-ui .ciyu-question-card .ciyu-question-stem {
+  font-size: var(--ciyu-text-morpheme);
+  font-weight: 650;
+  line-height: 1.42;
 }

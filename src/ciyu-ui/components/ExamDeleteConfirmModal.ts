@@ -1,4 +1,5 @@
 import { el } from '../dom';
+import { disposeGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
@@ -387,6 +388,7 @@ export function createExamDeleteConfirmModal(
     },
     destroy() {
       boundDoc.removeEventListener('keydown', onKeyDown, true);
+      disposeGlassPreferences(backdrop);
       backdrop.remove();
     },
   };

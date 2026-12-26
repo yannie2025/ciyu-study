@@ -1,4 +1,4 @@
-import { el } from '../../dom';
+import { el, scrollBehaviorFor } from '../../dom';
 import { createIcon } from '../../icons';
 import {
   computeClipWindow,
@@ -15,6 +15,7 @@ import type {
 export interface FullExamWorkspaceContext {
   root: HTMLElement;
   props: ListeningIntensiveProps;
+  getProps: () => ListeningIntensiveProps;
   callbacks: ListeningIntensiveCallbacks;
   scoreCalcWrongs: Set<number>;
   eliminatedOptions: Set<string>;
@@ -46,6 +47,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
   const {
     root,
     props,
+    getProps,
     callbacks,
     scoreCalcWrongs,
     eliminatedOptions,
@@ -120,13 +122,16 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
       `答题卡 ${answeredCount}/${allExamQuestions.length} ${narrowSheetExpanded ? '▴' : '▾'}`
     );
     sheetToggleBtn.type = 'button';
+    sheetToggleBtn.dataset.ciyuFullSheetToggle = '1';
     sheetToggleBtn.setAttribute('aria-expanded', String(narrowSheetExpanded));
     sheetToggleBtn.addEventListener('click', () => {
       narrowSheetExpanded = !narrowSheetExpanded;
       setNarrowSheetExpanded(narrowSheetExpanded);
       hud.dataset.sheetExpanded = String(narrowSheetExpanded);
       sheetToggleBtn.setAttribute('aria-expanded', String(narrowSheetExpanded));
-      sheetToggleBtn.textContent = `答题卡 ${answeredCount}/${allExamQuestions.length} ${narrowSheetExpanded ? '▴' : '▾'}`;
+      const liveQs = getProps().groups.flatMap((g) => g.questions);
+      const liveAnswered = liveQs.filter((q) => Boolean(q.selectedKey)).length;
+      sheetToggleBtn.textContent = `答题卡 ${liveAnswered}/${liveQs.length} ${narrowSheetExpanded ? '▴' : '▾'}`;
     });
     hudActions.appendChild(sheetToggleBtn);
   }
@@ -152,7 +157,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
     const targetId = locateBtn.dataset.targetGroupId || props.fullExamActiveGroupId;
     if (!targetId) return;
     const targetEl = root.querySelector<HTMLElement>(`[data-full-exam-group="${targetId}"]`);
-    targetEl?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    targetEl?.scrollIntoView({ behavior: scrollBehaviorFor(targetEl), block: 'start' });
   });
   hudActions.appendChild(locateBtn);
 
@@ -162,7 +167,8 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
   guardSlot.hidden = true;
 
   const triggerFullSubmit = () => {
-    const missing = allExamQuestions.filter((q) => !q.selectedKey);
+    const liveQs = getProps().groups.flatMap((g) => g.questions);
+    const missing = liveQs.filter((q) => !q.selectedKey);
     if (missing.length === 0) {
       guardSlot.replaceChildren();
       guardSlot.hidden = true;
@@ -188,7 +194,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
       guardSlot.replaceChildren();
       guardSlot.hidden = true;
       const targetEl = root.querySelector<HTMLElement>(`[data-exam-qno="${firstMissingNo}"]`);
-      targetEl?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+      targetEl?.scrollIntoView?.({ behavior: scrollBehaviorFor(targetEl), block: 'center' });
     });
     const cancelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
     cancelBtn.type = 'button';
@@ -215,6 +221,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
       `交卷判分 (${answeredCount}/${allExamQuestions.length})`
     );
     submitBtn.type = 'button';
+    submitBtn.dataset.ciyuFullSubmit = '1';
     submitBtn.addEventListener('click', triggerFullSubmit);
     hudActions.appendChild(submitBtn);
   } else if (fullGraded) {
@@ -274,6 +281,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
     const back5 = el('button', 'ciyu-transport-step-btn');
     back5.type = 'button';
     back5.title = '后退 5 秒（快捷键 ←）';
+    back5.setAttribute('aria-label', '后退 5 秒');
     back5.appendChild(createIcon('rewind-solid', 'md'));
     back5.addEventListener('click', () => callbacks.onStepSkip?.(-5));
 
@@ -288,6 +296,7 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
     const fwd5 = el('button', 'ciyu-transport-step-btn');
     fwd5.type = 'button';
     fwd5.title = '前进 5 秒（快捷键 →）';
+    fwd5.setAttribute('aria-label', '前进 5 秒');
     fwd5.appendChild(createIcon('fast-forward-solid', 'md'));
     fwd5.addEventListener('click', () => callbacks.onStepSkip?.(5));
     transport.append(back5, playBtn, fwd5);
@@ -365,13 +374,14 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
         const dotBtn = el('button', cls, String(q.number));
         dotBtn.type = 'button';
         dotBtn.dataset.examDotGroup = grp.id;
+        dotBtn.dataset.examDotQno = String(q.number);
         dotBtn.dataset.live = String(isLiveGrp);
         dotBtn.title = isAns
           ? `第 ${q.number} 题（已选 ${q.selectedKey}）`
           : `第 ${q.number} 题（未作答）`;
         dotBtn.addEventListener('click', () => {
           const target = root.querySelector<HTMLElement>(`[data-exam-qno="${q.number}"]`);
-          target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          target?.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'center' });
         });
         strip.appendChild(dotBtn);
       }
@@ -387,13 +397,15 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
   if (examFinished && !fullGraded) {
     const doneBar = el('div', 'ciyu-selfcheck-bar ciyu-full-exam-done-bar');
     const lead = el('div', 'ciyu-banner-main');
+    const doneLeadStrong = el(
+      'strong',
+      undefined,
+      `整套听力已播完！当前已作答 ${answeredCount} / ${allExamQuestions.length} 题，准备好即可交卷判分。`
+    );
+    doneLeadStrong.dataset.ciyuFullDoneText = '1';
     lead.append(
       createIcon('check-circle-2', 'sm'),
-      el(
-        'strong',
-        undefined,
-        `整套听力已播完！当前已作答 ${answeredCount} / ${allExamQuestions.length} 题，准备好即可交卷判分。`
-      )
+      doneLeadStrong
     );
     const acts = el('div', 'ciyu-toolbar-actions');
     if (callbacks.onSubmitFullSelfCheck) {
@@ -476,14 +488,17 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
       const cleanGrpTitle = grpTitleHasRange || !grp.questionRange
         ? grp.title.replace(/-/gu, '–')
         : `${grp.title} · ${grp.questionRange}`;
+      const grpMetaEl = el(
+        'span',
+        'ciyu-apple-subbar-meta',
+        timeTag ? `${timeTag} · ${grpAnswered}/${grp.questions.length}` : `${grpAnswered}/${grp.questions.length}`
+      );
+      grpMetaEl.dataset.ciyuFullGrpMeta = grp.id;
+      grpMetaEl.dataset.timeTag = timeTag;
       grpLeft.append(
         el('h4', 'ciyu-session-title', cleanGrpTitle),
         el('span', 'ciyu-full-exam-live-pill', '正在播放'),
-        el(
-          'span',
-          'ciyu-apple-subbar-meta',
-          timeTag ? `${timeTag} · ${grpAnswered}/${grp.questions.length}` : `${grpAnswered}/${grp.questions.length}`
-        )
+        grpMetaEl
       );
 
       const grpRight = el('div', 'ciyu-paper-actions');
@@ -553,6 +568,8 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
           }
           const optBtn = el('button', optCls);
           optBtn.type = 'button';
+          optBtn.dataset.qNo = String(q.number);
+          optBtn.dataset.optKey = opt.key;
           optBtn.title = '左键选择 · 右键划掉排除项';
           optBtn.setAttribute('aria-pressed', String(chosen));
           optBtn.append(
@@ -569,7 +586,8 @@ export function renderFullExamWorkspace(ctx: FullExamWorkspaceContext): void {
             e.preventDefault();
             if (eliminatedOptions.has(elimKey)) eliminatedOptions.delete(elimKey);
             else eliminatedOptions.add(elimKey);
-            optBtn.classList.toggle('ciyu-option-btn--eliminated', eliminatedOptions.has(elimKey) && !chosen);
+            const isChosenNow = optBtn.getAttribute('aria-pressed') === 'true';
+            optBtn.classList.toggle('ciyu-option-btn--eliminated', eliminatedOptions.has(elimKey) && !isChosenNow);
           });
           optList.appendChild(optBtn);
         }

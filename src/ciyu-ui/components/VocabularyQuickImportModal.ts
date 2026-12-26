@@ -1,4 +1,5 @@
 import { el, formatPhonetic } from '../dom';
+import { disposeGlassPreferences } from '../glass';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
@@ -247,7 +248,7 @@ export function createVocabularyQuickImportModal(
       return;
     }
     if (!wasOpen) {
-      lastTriggerEl = document.activeElement as HTMLElement | null;
+      lastTriggerEl = (backdrop.ownerDocument ?? document).activeElement as HTMLElement | null;
     }
 
     const busy = Boolean(props.busy);
@@ -550,6 +551,7 @@ export function createVocabularyQuickImportModal(
       tabLensHandle?.destroy?.();
       tabLensHandle = null;
       boundDoc.removeEventListener('keydown', onKeyDown, true);
+      disposeGlassPreferences(backdrop);
       backdrop.remove();
     },
   };

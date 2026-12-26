@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, scheduleFrame } from '../dom';
 import { createIcon } from '../icons';
 import { showCiyuToast } from '../toast';
 import { attachLiquidLens } from './LiquidSegmented';
@@ -321,8 +321,8 @@ export function createListeningScoreCalculator(options: ListeningScoreCalcOption
     ringPctEl.textContent = `${clampedPct}%`;
     if (!ringInitialized) {
       ringInitialized = true;
-      window.requestAnimationFrame(() => {
-        window.requestAnimationFrame(() => {
+      scheduleFrame(ringArc, () => {
+        scheduleFrame(ringArc, () => {
           ringArc.setAttribute('stroke-dashoffset', nextOffset.toFixed(2));
         });
       });

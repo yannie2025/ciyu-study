@@ -1,4 +1,4 @@
-import { el, writeVaultStorage } from '../../dom';
+import { el, scheduleFrame, writeVaultStorage } from '../../dom';
 import { createIcon } from '../../icons';
 import { toggleAppleMenu, type AppleMenuItem } from '../AppleMenu';
 import {
@@ -245,7 +245,7 @@ export function buildBankedClozeSection(ctx: BankedClozeContext): HTMLElement {
         state.activeBankedNo = no;
         callbacks.onSelectBankedBlank?.(no);
         render();
-        window.requestAnimationFrame(() => scrollToQuestionNumber(no));
+        scheduleFrame(lb, () => scrollToQuestionNumber(no));
       });
       ca.appendChild(lb);
     }

@@ -1,4 +1,4 @@
-import { el } from '../../dom';
+import { el, scrollBehaviorFor } from '../../dom';
 import { createIcon } from '../../icons';
 import type {
   ExamChoiceQuestion,
@@ -18,6 +18,7 @@ export interface QuestionsColumnContext {
   getArmedResetKey: () => string | null;
   armListeningReset: (key: string) => void;
   clearListeningReset: () => void;
+  findScrollHost: () => HTMLElement | null;
 }
 
 /** 精听左栏：当前题组自查作答、核对判分、一键加错题、解析对照与底部切组导航 */
@@ -33,6 +34,7 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
     getArmedResetKey,
     armListeningReset,
     clearListeningReset,
+    findScrollHost,
   } = ctx;
 
   const props = getProps();
@@ -111,6 +113,7 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
         `交全卷 (${totalAnswered}/${allQuestions.length})`
       );
       checkAllBtn.type = 'button';
+      checkAllBtn.dataset.ciyuSubmitAll = '1';
       checkAllBtn.addEventListener('click', () => callbacks.onSubmitFullSelfCheck?.());
       qHeadRight.appendChild(checkAllBtn);
     }
@@ -121,15 +124,17 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
   const cleanGroupTitle = titleAlreadyHasRange || !activeGroup.questionRange
     ? activeGroup.title.replace(/-/gu, '–')
     : `${activeGroup.title} · ${activeGroup.questionRange}`;
+  const grpMeta = el(
+    'span',
+    'ciyu-apple-subbar-meta',
+    isGroupChecked
+      ? '已核对'
+      : `${groupAnswered}/${activeGroup.questions.length}`
+  );
+  if (!isGroupChecked) grpMeta.dataset.ciyuGrpAnswered = '1';
   qTitleWrap.append(
     el('h4', 'ciyu-session-title', cleanGroupTitle),
-    el(
-      'span',
-      'ciyu-apple-subbar-meta',
-      isGroupChecked
-        ? '已核对'
-        : `${groupAnswered}/${activeGroup.questions.length}`
-    )
+    grpMeta
   );
   qHead.append(qTitleWrap, qHeadRight);
   questionCol.appendChild(qHead);
@@ -474,6 +479,8 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
       const optBtn = el('div', optCls);
       optBtn.setAttribute('role', 'button');
       optBtn.tabIndex = 0;
+      optBtn.dataset.qNo = String(q.number);
+      optBtn.dataset.optKey = opt.key;
       optBtn.setAttribute('aria-pressed', String(chosen));
       optBtn.title = eliminated ? '已排除（右键恢复 / 左键选择）' : '左键选择 · 右键划掉排除干扰项';
       const optBody = el('div', 'ciyu-option-body');
@@ -657,8 +664,8 @@ export function buildQuestionsColumn(ctx: QuestionsColumnContext): HTMLElement {
       const navFoot = el('div', 'ciyu-listen-group-nav-foot');
       const jumpToGroup = (targetId: string) => {
         callbacks.onSelectGroup?.(targetId);
-        const scroller = root.closest<HTMLElement>('.ciyu-wide-study-body, .ciyu-sidebar-body');
-        scroller?.scrollTo?.({ top: 0, behavior: 'smooth' });
+        const scroller = findScrollHost();
+        scroller?.scrollTo?.({ top: 0, behavior: scrollBehaviorFor(scroller) });
       };
       if (prevGrp) {
         const prevBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm ciyu-listen-group-nav-btn');

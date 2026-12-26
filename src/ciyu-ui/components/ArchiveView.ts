@@ -1,4 +1,4 @@
-import { applyCssProps, el, formatPhonetic, runAsync } from '../dom';
+import { applyCssProps, el, formatPhonetic, runAsync, scheduleFrame, scrollBehaviorFor } from '../dom';
 import { toggleAppleMenu, type AppleMenuItem } from './AppleMenu';
 import { createIcon } from '../icons';
 import { buildRetentionTrendCard } from './RetentionTrendCard';
@@ -213,6 +213,7 @@ export function createArchiveView(
   let visibleGroupLimit = 10;
   let loadMoreObserver: IntersectionObserver | null = null;
   let searchDebounceTimer: number | null = null;
+  let searchWindow: Window | null = null;
 
   const root = el('section', 'ciyu-archive-view');
 
@@ -232,7 +233,7 @@ export function createArchiveView(
   searchClearBtn.hidden = true;
   searchClearBtn.addEventListener('click', () => {
     if (searchDebounceTimer !== null) {
-      window.clearTimeout(searchDebounceTimer);
+      searchWindow?.clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
     }
     archiveSearchQuery = '';
@@ -245,9 +246,11 @@ export function createArchiveView(
   searchInput.addEventListener('input', () => {
     const val = searchInput.value;
     searchClearBtn.hidden = val.length === 0;
-    if (searchDebounceTimer !== null) window.clearTimeout(searchDebounceTimer);
-    searchDebounceTimer = window.setTimeout(() => {
+    if (searchDebounceTimer !== null) searchWindow?.clearTimeout(searchDebounceTimer);
+    searchWindow = searchInput.ownerDocument?.defaultView ?? window;
+    searchDebounceTimer = searchWindow.setTimeout(() => {
       searchDebounceTimer = null;
+      searchWindow = null;
       archiveSearchQuery = val;
       visibleGroupLimit = 10;
       renderContent();
@@ -279,12 +282,12 @@ export function createArchiveView(
     });
   }
 
-  let typoCleanup: (() => void) | null = null;
+  let drawerCleanup: (() => void) | null = null;
 
   function render(): void {
     applyStudyTypographyVars(root, props.typography);
-    typoCleanup?.();
-    typoCleanup = null;
+    drawerCleanup?.();
+    drawerCleanup = null;
     topHost.replaceChildren();
 
     // 苹果原生极简单行工具栏：左统计信息，右工具菜单
@@ -344,13 +347,16 @@ export function createArchiveView(
           resolveUiTypography(props.typography),
           (next) => callbacks.onChangeTypography?.(next),
           (fn) => {
-            typoCleanup = fn;
+            drawerCleanup = fn;
           }
         )
       );
     } else if (activeToolDrawer === 'doc') {
       topHost.appendChild(
         buildDocExchangePanel({
+          owner: callbacks.exportOwner ?? callbacks,
+          scope: 'archive',
+          onCleanup: fn => { drawerCleanup = fn; },
           scopeLabel: '每日归档',
           hasRecords: totalCount > 0,
           onExport: callbacks.onExportDocument,
@@ -631,7 +637,7 @@ export function createArchiveView(
                 `.ciyu-archive-group[data-archive-date="${cell.date}"]`
               );
               if (target) {
-                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                target.scrollIntoView({ behavior: scrollBehaviorFor(target), block: 'start' });
                 target.classList.remove('ciyu-archive-group--pulse');
                 void target.offsetWidth;
                 target.classList.add('ciyu-archive-group--pulse');
@@ -645,7 +651,7 @@ export function createArchiveView(
               if (idx >= 0 && idx + 1 > visibleGroupLimit) {
                 visibleGroupLimit = idx + 2;
                 renderContent();
-                window.requestAnimationFrame(scrollAndPulse);
+                scheduleFrame(root, scrollAndPulse);
                 return;
               }
             }
@@ -1396,11 +1402,11 @@ export function createArchiveView(
     },
     destroy() {
       if (searchDebounceTimer !== null) {
-        window.clearTimeout(searchDebounceTimer);
+        searchWindow?.clearTimeout(searchDebounceTimer);
         searchDebounceTimer = null;
       }
-      typoCleanup?.();
-      typoCleanup = null;
+      drawerCleanup?.();
+      drawerCleanup = null;
       loadMoreObserver?.disconnect();
       loadMoreObserver = null;
       suggestAbort?.abort();

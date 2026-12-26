@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, scheduleFrame, scrollBehaviorFor } from '../dom';
 import { createIcon } from '../icons';
 import { resolveTargetDocument } from '../keyboard';
 import { attachLiquidLens, type LiquidLensHandle } from './LiquidSegmented';
@@ -370,10 +370,10 @@ export function createPaperCompanionView(
             focusedCarefulNo = targetNo;
           }
           render();
-          window.requestAnimationFrame(() => {
+          scheduleFrame(bodyHost, () => {
             bodyHost
               .querySelector<HTMLElement>(`[data-q-no="${targetNo}"]`)
-              ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+              ?.scrollIntoView({ behavior: scrollBehaviorFor(bodyHost), block: 'center' });
           });
         });
         confirmActs.appendChild(locBtn);
@@ -508,11 +508,11 @@ export function createPaperCompanionView(
       }
     }
     if (mapped === 'careful' && typeof detail.carefulPassageIdx === 'number') {
-      window.requestAnimationFrame(() => {
+      scheduleFrame(bodyHost, () => {
         const targetGrp = bodyHost.querySelector<HTMLElement>(
           `[data-pc-careful-passage="${detail.carefulPassageIdx}"]`
         );
-        targetGrp?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        targetGrp?.scrollIntoView({ behavior: scrollBehaviorFor(targetGrp), block: 'start' });
       });
     }
   };

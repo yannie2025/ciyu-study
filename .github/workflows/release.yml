@@ -35,10 +35,7 @@ jobs:
         run: npm ci
 
       - name: Typecheck, build, and test
-        run: |
-          npm run typecheck
-          npm run preview:build
-          npm test
+        run: npm run verify
 
       - name: Prepare release assets
         id: prep
@@ -49,10 +46,9 @@ jobs:
             echo "Tag ($TAG) does not match manifest.json version ($MANIFEST_VER)" >&2
             exit 1
           fi
-          cp LICENSE dist/ciyu-study/LICENSE
-          cp CHANGELOG.md dist/ciyu-study/CHANGELOG.md
+          node scripts/package.cjs
           mkdir -p release-assets
-          (cd dist && zip -rq ../release-assets/ciyu-study-plugin.zip ciyu-study)
+          cp dist/ciyu-study-plugin-latest.zip release-assets/ciyu-study-plugin.zip
           cp dist/ciyu-study/main.js release-assets/main.js
           cp dist/ciyu-study/manifest.json release-assets/manifest.json
           cp dist/ciyu-study/styles.css release-assets/styles.css
@@ -69,16 +65,7 @@ jobs:
             release-assets/ciyu-study-plugin.zip
 
       - name: Extract release notes from CHANGELOG.md
-        run: |
-          node -e "
-            const fs = require('node:fs');
-            const tag = process.env.TAG;
-            const md = fs.readFileSync('CHANGELOG.md', 'utf8');
-            const re = new RegExp('(^## v' + tag.replace(/\./g, '\\\\.') + '[\\\\s\\\\S]*?)(?=\\n## v|$)', 'm');
-            const m = md.match(re);
-            const body = m ? m[1].trim() : 'Release v' + tag;
-            fs.writeFileSync('release-notes.md', body + '\n');
-          "
+        run: node scripts/release-notes.cjs "$TAG" CHANGELOG.md release-notes.md
         env:
           TAG: ${{ steps.prep.outputs.tag }}
 

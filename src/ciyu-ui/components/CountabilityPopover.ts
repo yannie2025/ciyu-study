@@ -1,4 +1,4 @@
-import { el, syncPortalAccessibility } from '../dom';
+import { el, observePortalAccessibility } from '../dom';
 import { createIcon } from '../icons';
 import { consumeEscapeEvent, resolveTargetDocument } from '../keyboard';
 import type {
@@ -380,7 +380,8 @@ export function buildCountabilityBadge(
 export function createCountabilityPopover(
   initialEntry: WordEntry,
   initialCallbacks: ResultCardCallbacks,
-  onClose: () => void
+  onClose: () => void,
+  hostEl?: HTMLElement | null
 ): CountabilityPopoverHandle {
   let entry = initialEntry;
   let callbacks = initialCallbacks;
@@ -397,13 +398,12 @@ export function createCountabilityPopover(
     if (e.target === backdrop) onClose();
   });
 
-  const targetDoc = resolveTargetDocument();
-  syncPortalAccessibility(
-    backdrop,
-    typeof targetDoc.querySelector === 'function'
-      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
-      : null
-  );
+  const targetDoc = resolveTargetDocument(hostEl ?? undefined);
+  const hostRoot = (hostEl?.closest?.('.ciyu-ui') as HTMLElement | null)
+    || (typeof targetDoc.querySelector === 'function'
+      ? targetDoc.querySelector<HTMLElement>('.ciyu-ui.ciyu-sidebar, .ciyu-ui.ciyu-wide-study-shell, .ciyu-ui.ciyu-root, .ciyu-ui[data-reduced-transparency]')
+      : null);
+  const stopPortalSync = observePortalAccessibility(backdrop, hostRoot);
   const lastTriggerEl = targetDoc.activeElement as HTMLElement | null;
   let hasInitialFocused = false;
   const onKeyDown = (e: KeyboardEvent) => {
@@ -715,6 +715,9 @@ export function createCountabilityPopover(
   }
 
   render();
+  if (backdrop.ownerDocument !== targetDoc && typeof targetDoc.adoptNode === 'function') {
+    targetDoc.adoptNode(backdrop);
+  }
   targetDoc.body?.appendChild(backdrop);
 
   return {
@@ -728,6 +731,7 @@ export function createCountabilityPopover(
       render();
     },
     destroy() {
+      stopPortalSync();
       targetDoc.removeEventListener('keydown', onKeyDown, true);
       backdrop.remove();
       if (lastTriggerEl?.isConnected) {

@@ -54,30 +54,44 @@ class CiyuCet6WorkspaceView extends ItemView {
   }
 
   async onOpen() {
+    clearTimeout(this._closeRefresh);
+    const generation = this._openGeneration = (this._openGeneration || 0) + 1;
     this.contentEl.addClass('ciyu-view-host');
-    this.shell = this.contentEl.createDiv({ cls: 'ciyu-ui ciyu-wide-study-shell' });
+    this.shell = this.contentEl.createDiv({ cls: 'ciyu-ui cyu ciyu-wide-study-shell' });
     this.detachProMotion = CiyuUI.attachAdaptiveProMotion?.(this.shell, () => {
-      if (this.shell) CiyuUI.applyGlassPreferences(this.shell, appearance(this.plugin.settings));
+      if (this.shell) CiyuUI.applyGlassPreferences(this.shell, appearance(this.plugin.settings, this.plugin));
     });
     this.header = this.shell.createDiv({ cls: 'ciyu-wide-study-header' });
     this.body = this.shell.createDiv({ cls: 'ciyu-wide-study-body' });
-    await this.plugin.cet6Controller.syncVaultFiles();
+    try {
+      await this.plugin.cet6Controller.syncVaultFiles();
+    } catch (err) {
+      if (this._openGeneration !== generation) return;
+      this.releaseView();
+      throw err;
+    }
+    if (this._openGeneration !== generation || this.plugin.lifecycle?.signal.aborted) return;
     if (this.plugin.cet6Controller.subView === 'listening' || this.plugin.cet6Controller.subView === 'paper') {
       void this.plugin.cet6Controller.ensurePaperLoaded(this.plugin.cet6Controller.activePaperId);
     }
     this.render();
   }
 
-  async onClose() {
-    this._wideLensHandle?.destroy?.();
-    this._wideLensHandle = null;
-    this._wideTitleEl = null;
-    this._wideNavHost = null;
-    this._wideNavBtns = null;
+  releaseView() {
+    this._openGeneration = (this._openGeneration || 0) + 1;
     this.detachProMotion?.();
     this.detachProMotion = null;
+    CiyuUI.disposeGlassPreferences?.(this.shell);
     this.destroyHandles();
-    setTimeout(() => {
+    this.shell?.remove?.();
+    this.shell = this.header = this.body = null;
+  }
+
+  async onClose() {
+    this.releaseView();
+    clearTimeout(this._closeRefresh);
+    this._closeRefresh = setTimeout(() => {
+      if (this.plugin.lifecycle?.signal.aborted) return;
       this.plugin.cet6Controller?.notify();
       this.plugin.refresh?.(['exams']);
     }, 50);
@@ -104,9 +118,9 @@ class CiyuCet6WorkspaceView extends ItemView {
   render() {
     if (!this.shell || !this.header || !this.body) return;
     const ctrl = this.plugin.cet6Controller;
-    const appPrefs = appearance(this.plugin.settings);
+    const appPrefs = appearance(this.plugin.settings, this.plugin);
     const ct = appPrefs.customTheme;
-    const appSig = `${appPrefs.liquidGlass ? 1 : 0}|${appPrefs.reducedTransparency ? 1 : 0}|${appPrefs.reducedMotion ? 1 : 0}|${appPrefs.edgeRefraction ? 1 : 0}|${appPrefs.glassOpacity}|${appPrefs.colorTheme}|${ct ? `${ct.accent},${ct.canvasBg},${ct.surfaceBg},${ct.textPrimary}` : ''}`;
+    const appSig = `${appPrefs.liquidGlass ? 1 : 0}|${appPrefs.reducedTransparency ? 1 : 0}|${appPrefs.reducedMotion ? 1 : 0}|${appPrefs.edgeRefraction ? 1 : 0}|${appPrefs.glassOpacity}|${appPrefs.colorTheme}|${appPrefs.englishSerif ? 1 : 0}|${ct ? `${ct.accent},${ct.canvasBg},${ct.surfaceBg},${ct.textPrimary}` : ''}`;
     if (this._lastAppearanceSig !== appSig) {
       this._lastAppearanceSig = appSig;
       CiyuUI.applyProMotionToRoot?.(this.shell);

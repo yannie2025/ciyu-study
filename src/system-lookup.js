@@ -2,6 +2,90 @@ function pluginDirectory(plugin) {
   return plugin.manifest.dir || plugin.app.vault.configDir + '/plugins/' + plugin.manifest.id;
 }
 
+const CIYU_STYLE_PAIR_TOKEN = '__CIYU_STYLE_PAIR_TOKEN__';
+
+function parseStylePairToken(source) {
+  const prefix = ['ciyu', 'style', 'v1'].join('-') + ':';
+  const raw = String(source || '');
+  const hits = [];
+  let idx = raw.indexOf(prefix);
+  while (idx >= 0) {
+    let end = idx + prefix.length;
+    while (end < raw.length && !/[\s"'`\\;,)<>]/u.test(raw[end])) end++;
+    hits.push(raw.slice(idx + prefix.length, end));
+    idx = raw.indexOf(prefix, end);
+  }
+  if (hits.length === 0) return { status: 'legacy', digest: null };
+  if (hits.length > 1) return { status: 'invalid', reason: 'duplicate', digest: null };
+  const digest = hits[0];
+  if (!/^[0-9a-f]{64}$/u.test(digest)) return { status: 'invalid', reason: 'malformed', digest: null };
+  return { status: 'valid', digest };
+}
+
+async function sha256Utf8Hex(text) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || typeof subtle.digest !== 'function' || typeof TextEncoder !== 'function') {
+    return null;
+  }
+  const encoded = new TextEncoder().encode(String(text ?? ''));
+  const digestBuf = await subtle.digest('SHA-256', encoded);
+  const bytes = new Uint8Array(digestBuf);
+  let hex = '';
+  for (let i = 0; i < bytes.length; i++) hex += bytes[i].toString(16).padStart(2, '0');
+  return hex;
+}
+
+async function verifyPluginStylePair(plugin, options = {}) {
+  const force = Boolean(options?.force);
+  const notify = options?.notify !== false;
+  if (!force && plugin._stylePairPromise) return plugin._stylePairPromise;
+  const runCheck = async () => {
+    const parsed = parseStylePairToken(CIYU_STYLE_PAIR_TOKEN);
+    if (parsed.status === 'legacy') return { status: 'legacy' };
+    if (parsed.status === 'invalid') return { status: 'mismatch', reason: parsed.reason };
+    const expected = parsed.digest;
+    const adapter = plugin.app?.vault?.adapter;
+    if (!adapter || typeof adapter.read !== 'function') {
+      return { status: 'unavailable', reason: 'no-adapter-read', expected };
+    }
+    if (plugin.lifecycle?.signal?.aborted) {
+      return { status: 'unavailable', reason: 'aborted', expected };
+    }
+    let cssText;
+    try {
+      const cssPath = normalizePath(`${pluginDirectory(plugin)}/styles.css`);
+      cssText = await adapter.read(cssPath);
+    } catch (err) {
+      ciyuDiagLog('stylePair:read', err);
+      return { status: 'unavailable', reason: 'read-failed', expected };
+    }
+    if (plugin.lifecycle?.signal?.aborted) {
+      return { status: 'unavailable', reason: 'aborted', expected };
+    }
+    if (typeof cssText !== 'string') {
+      return { status: 'unavailable', reason: 'invalid-css', expected };
+    }
+    const actual = await sha256Utf8Hex(cssText);
+    if (plugin.lifecycle?.signal?.aborted) {
+      return { status: 'unavailable', reason: 'aborted', expected };
+    }
+    if (!actual) {
+      return { status: 'unavailable', reason: 'no-webcrypto', expected };
+    }
+    if (actual === expected) {
+      return { status: 'matched', expected, actual };
+    }
+    if (notify && !plugin._stylePairWarned && !plugin.lifecycle?.signal?.aborted) {
+      plugin._stylePairWarned = true;
+      new Notice('检测到词屿 main.js 与 styles.css 版本未配对，建议重新覆盖安装完整插件包并重载。', 8000);
+    }
+    return { status: 'mismatch', expected, actual };
+  };
+  const promise = runCheck();
+  plugin._stylePairPromise = promise;
+  return promise;
+}
+
 function nativeQuery(term, provider, plugin) {
   const query = clean(term, MAX_SELECTION);
   if (!query) throw new Error('请先输入或选中要查询的词句。');

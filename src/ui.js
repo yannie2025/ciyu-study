@@ -8,6 +8,24 @@ function reviewTimestamp(timestamp) {
   });
 }
 
+// Share the editor-first source of truth between the archive view and exports.
+function archiveReader(app) {
+  const editors = new Map();
+  for (const leaf of app.workspace?.getLeavesOfType?.('markdown') || []) {
+    const view = leaf.view;
+    const path = view?.file?.path;
+    if (path && !editors.has(path) && view.getMode?.() === 'source' && view.editor) {
+      editors.set(path, view.editor);
+    }
+  }
+  return async file => {
+    const editor = editors.get(file.path);
+    const content = editor ? editor.getValue() : await app.vault.cachedRead(file);
+    if (typeof content !== 'string') throw new Error('归档内容不可读。');
+    return content;
+  };
+}
+
 function archiveEntries(content, filePath) {
   const lines = content.split(/\r?\n/u);
   let current = null;
@@ -176,9 +194,7 @@ class StudyView extends ItemView {
       this.lookupSession.lastActivityDay &&
       this.lookupSession.lastActivityDay !== todayStr
     ) {
-      this.lookupSession.request?.abort();
-      this.lookupSession.breakdownRequest?.abort();
-      this.lookupSession.onUpdate = null;
+      this.lookupSession.dispose();
       this.lookupSession = new LookupSession(this.plugin);
       this.lookupSession.onUpdate = () => this.refresh();
       return true;
@@ -191,6 +207,7 @@ class StudyView extends ItemView {
     this.contentEl.addClass('ciyu-view-host');
     this.handle = CiyuUI.createCiyuSidebar(this.props(), this.callbacks());
     this.contentEl.appendChild(this.handle.element);
+    this.handle.syncDocument?.();
     if (typeof pinRightSidebarOnIpad === 'function') {
       requestAnimationFrame(() => pinRightSidebarOnIpad(this.plugin));
     }
@@ -199,9 +216,10 @@ class StudyView extends ItemView {
   }
 
   async onClose() {
-    this.lookupSession.request?.abort();
-    this.lookupSession.breakdownRequest?.abort();
-    this.lookupSession.onUpdate = null;
+    this.reviewSessionGen = (this.reviewSessionGen || 0) + 1;
+    this.ratingPending = false;
+    this.lastReviewUndo = null;
+    this.lookupSession.dispose();
     this.handle?.destroy();
     this.handle = null;
     setTimeout(() => this.plugin.cet6Controller?.notify(), 50);
@@ -209,19 +227,21 @@ class StudyView extends ItemView {
 
   show(tab, session) {
     if (session && session !== this.lookupSession) {
-      this.lookupSession.request?.abort();
-      this.lookupSession.onUpdate = null;
+      this.lookupSession.dispose();
       this.lookupSession = session;
       this.lookupSession.onUpdate = () => this.refresh();
     } else if (tab === 'lookup' && !session) {
       this.resetIfStaleDay();
     }
     if (tab === 'review' && this.tab !== 'review') {
+      this.reviewSessionGen = (this.reviewSessionGen || 0) + 1;
+      this.ratingPending = false;
       this.reviewCard = null;
       this.revealed = false;
       this.ratings = [];
       this.relearnQueue = [];
       this.effortFeedback = '';
+      this.lastReviewUndo = null;
       void this.plugin.cet6Controller?.ensureExamSentenceCorpus?.().then(() => {
         if (this.tab === 'review') this.refresh();
       }).catch(() => {});
@@ -236,12 +256,15 @@ class StudyView extends ItemView {
    */
   startCustomReviewQueue(cards = [], feedbackText) {
     if (!Array.isArray(cards) || !cards.length) return;
+    this.reviewSessionGen = (this.reviewSessionGen || 0) + 1;
+    this.ratingPending = false;
     this.tab = 'review';
     this.reviewCard = null;
     this.revealed = false;
     this.ratings = [];
     this.relearnQueue = cards.map(c => ({ id: c.id, afterCount: 0 }));
     this.effortFeedback = feedbackText || `已开启顽固词专项狙击（共 ${cards.length} 词），逐个攻克！`;
+    this.lastReviewUndo = null;
     this.refresh();
   }
 
@@ -267,13 +290,11 @@ class StudyView extends ItemView {
   async loadArchive() {
     const reading = {};
     this.archiveReading = reading;
-    const markdownLeaves = this.app.workspace.getLeavesOfType('markdown');
+    const read = archiveReader(this.app);
     const groups = await Promise.all(this.plugin.archiveFiles().map(async file => {
-      const editor = markdownLeaves.map(leaf => leaf.view)
-        .find(view => view.file === file && view.getMode() === 'source')?.editor;
       let content;
       try {
-        content = editor ? editor.getValue() : await this.app.vault.cachedRead(file);
+        content = await read(file);
       } catch {
         return null;
       }
@@ -297,7 +318,23 @@ class StudyView extends ItemView {
     const readyRelearn = this.relearnQueue.find(entry => entry.afterCount <= totalReviewed)
       || (due.length === 0 ? this.relearnQueue[0] : null);
 
-    const shapedDue = shapeFlowReviewQueue(due, now);
+    const todayKey = localDay(new Date(now));
+    const dueSig = `${due.length}:${due.map(c => {
+      const f = c.fsrs;
+      return `${c.id}@${c.due}|${c.term || ''}|${c.source || ''}|${f ? `${f.stability}|${f.difficulty}|${f.reps}|${f.lapses}|${f.lastReview}` : `${c.step ?? ''}|${c.stability ?? ''}`}`;
+    }).join('\n')}`;
+    let orderedIds;
+    if (this._shapedDueCache && this._shapedDueCache.signature === dueSig && this._shapedDueCache.day === todayKey) {
+      orderedIds = this._shapedDueCache.orderedIds;
+    } else {
+      orderedIds = shapeFlowReviewQueue(due, now).map(c => c.id);
+      this._shapedDueCache = { signature: dueSig, day: todayKey, orderedIds };
+    }
+    const shapedDue = [];
+    for (const id of orderedIds) {
+      const live = cardMap.get(id);
+      if (live) shapedDue.push(live);
+    }
     const previous = this.reviewCard;
     let card = null;
     let isRelearn = false;
@@ -337,16 +374,19 @@ class StudyView extends ItemView {
     for (const r of this.relearnQueue) pendingDueIds.add(r.id);
 
     // 跨夜睡眠巩固提示（Mazza et al. 2016：睡前学 + 睡眠 + 次日重学可省约 50% 重复练习）
-    const todayStr = localDay(new Date(now));
-    const learnedTodayCount = this.plugin.cards.filter(c => {
-      const createdToday = localDay(new Date(c.created || 0)) === todayStr;
-      const reviewedToday = Array.isArray(c.reviews) && c.reviews.length > 0
-        && localDay(new Date(c.reviews[c.reviews.length - 1].at || 0)) === todayStr;
-      return (createdToday || reviewedToday) && c.due > now;
-    }).length;
-    const sleepConsolidationHint = !card && learnedTodayCount > 0
-      ? `今日巩固了 ${learnedTodayCount} 个词条，跨夜睡眠巩固后明晨复习效率最高（研究显示可减少约一半重学次数）。`
-      : '';
+    let sleepConsolidationHint = '';
+    if (!card) {
+      const todayStr = todayKey;
+      const learnedTodayCount = this.plugin.cards.filter(c => {
+        const createdToday = localDay(new Date(c.created || 0)) === todayStr;
+        const reviewedToday = Array.isArray(c.reviews) && c.reviews.length > 0
+          && localDay(new Date(c.reviews[c.reviews.length - 1].at || 0)) === todayStr;
+        return (createdToday || reviewedToday) && c.due > now;
+      }).length;
+      if (learnedTodayCount > 0) {
+        sleepConsolidationHint = `今日巩固了 ${learnedTodayCount} 个词条，跨夜睡眠巩固后明晨复习效率最高（研究显示可减少约一半重学次数）。`;
+      }
+    }
 
     let examCountdownLabel = '';
     if (scheduleOpts.examTargetDate) {
@@ -406,6 +446,7 @@ class StudyView extends ItemView {
           sourceNotePath: card.source,
           sourceNoteTitle: card.source?.split('/').pop(),
           audioClip: cardClip || undefined,
+          soundCard: card.soundCard || undefined,
           retrievabilityPct: metrics.retrievability === null ? null : Math.round(metrics.retrievability * 100),
           stabilityDays: metrics.stability,
           isRelearn,
@@ -446,8 +487,15 @@ class StudyView extends ItemView {
         sourceSentence: card.context, sourceNotePath: card.source,
         sourceNoteTitle: card.source?.split('/').pop(), nextReviewLabel: '下次 ' + reviewTimestamp(card.due),
         dueToday: card.due <= nowMs, createdAt: new Date(card.created).toISOString(),
-        searchableDetails: [...(card.countability || []), ...(card.derivatives || []), ...(card.phrases || [])],
+        searchableDetails: [
+          ...(card.countability || []),
+          ...(card.derivatives || []),
+          ...(card.phrases || []),
+          ...(card.soundCard?.causes || []),
+          ...(card.soundCard?.misheard ? [card.soundCard.misheard] : []),
+        ],
         audioClip: card.audioClip || undefined,
+        soundCard: card.soundCard || undefined,
         isPlayingAudioClip: Boolean(card.audioClip && playingClipKey === `${card.audioClip.paperId}:${card.audioClip.startSec}:${card.audioClip.endSec}`),
         isSpeaking: this.plugin.spokenTerm === card.term,
       }));
@@ -711,14 +759,26 @@ class StudyView extends ItemView {
           };
         },
         onAddItem: async draft => this.plugin.addCard(vocabularyDraft(draft), this.validateSource(draft.sourceNotePath)),
-        onEditItem: async (id, draft) => {
-          const card = this.cardById(id);
-          const source = draft.sourceNotePath === card.source ? card.source : this.validateSource(draft.sourceNotePath);
-          await this.plugin.editCard(id, vocabularyDraft(draft, card), source);
+        onEditItem: async (id, draft, opened) => {
+          const before = opened || draft;
+          const source = !opened || draft.sourceNotePath !== before.sourceNotePath
+            ? this.validateSource(draft.sourceNotePath) : undefined;
+          const fields = d => ({
+            term: d.word, translation: d.meaningZh, pronunciation: d.phonetic,
+            partOfSpeech: d.partOfSpeech, context: d.sourceSentence,
+          });
+          const original = opened ? { ...fields(before), source: before.sourceNotePath } : null;
+          const normalized = vocabularyDraft(draft);
+          const changes = {};
+          const submitted = fields(draft);
+          for (const key of Object.keys(submitted)) {
+            if (!original || submitted[key] !== original[key]) changes[key] = normalized[key];
+          }
+          await this.plugin.editCard(id, changes, source, original);
         },
         onEditItemDetails: id => safeUi(() => {
           const card = this.cardById(id);
-          this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry));
+          this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry, undefined, card));
         }),
         onDeleteItem: id => safeUi(() => this.plugin.removeCard(id)),
         onDeleteItemsBatch: ids => safeUi(() => this.plugin.removeCardsBatch(ids)),
@@ -745,8 +805,11 @@ class StudyView extends ItemView {
             draft.settings.studyTypography = cleanTypo;
           }, ['vocabulary', 'archive']);
         }),
-        onExportDocument: format => safeUi(async () => {
-          const res = await exportStudyDocument(this.plugin, { scope: 'vocabulary', format });
+        exportOwner: this.plugin.lifecycle ?? this.plugin,
+        onExportDocument: (format, signal) => safeUi(async () => {
+          const lifecycle = this.plugin.lifecycle;
+          const res = await exportStudyDocument(this.plugin, { scope: 'vocabulary', format, signal });
+          if (lifecycle?.signal.aborted) return;
           const msg = res.photoCount
             ? `已导出生词本（${res.count} 词，${res.photoCount} 张 PPT 照片）：${res.path}`
             : `已导出生词本（${res.count} 词）：${res.path}`;
@@ -780,23 +843,44 @@ class StudyView extends ItemView {
         onReveal: () => {
           this.revealed = true;
           this.refresh();
-          const revealBtn = this.handle?.element.querySelector('[data-tab-panel="review"] [role="toolbar"] button');
-          if (isDomElement(revealBtn)) revealBtn.focus();
+          // Focus the group, not its first rating. Space retains the 220 ms guard.
+          const ratings = this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-rating-grid');
+          if (isDomElement(ratings)) ratings.focus();
         },
         onRate: (id, grade) => safeUi(async () => {
           const card = this.reviewCard;
           if (card?.id !== id || !this.revealed || this.ratingPending) return;
+          const sessionGen = this.reviewSessionGen || 0;
+          const opToken = (this._activeRatingToken = (this._activeRatingToken || 0) + 1);
           const wasRelearn = Boolean(this.reviewCardIsRelearn);
           const prevMetrics = cardMemoryMetrics(card, Date.now());
-          const prevCardSnapshot = structuredClone(card);
+          const prevSchedule = {
+            step: card.step,
+            due: card.due,
+            hasFsrs: Object.prototype.hasOwnProperty.call(card, 'fsrs') && card.fsrs !== undefined,
+            fsrs: card.fsrs !== undefined ? structuredClone(card.fsrs) : undefined,
+            reviews: structuredClone(card.reviews || []),
+          };
           const prevRatings = [...this.ratings];
           const prevRelearnQueue = structuredClone(this.relearnQueue || []);
           const prevEffortFeedback = this.effortFeedback || '';
           this.ratingPending = true;
           try {
             const updated = await this.plugin.rateCard(id, card.due, grade, { allowRelearn: wasRelearn });
+            if ((this.reviewSessionGen || 0) !== sessionGen || this.tab !== 'review' || !this.handle) {
+              return;
+            }
+            const appliedReviews = Array.isArray(updated?.reviews) ? updated.reviews : [];
             this.lastReviewUndo = {
-              card: prevCardSnapshot,
+              cardId: id,
+              term: card.term,
+              sessionGen,
+              prevSchedule,
+              appliedEvent: {
+                due: updated?.due,
+                reviewsLen: appliedReviews.length,
+                lastReview: appliedReviews.length ? structuredClone(appliedReviews[appliedReviews.length - 1]) : null,
+              },
               ratings: prevRatings,
               relearnQueue: prevRelearnQueue,
               effortFeedback: prevEffortFeedback,
@@ -823,45 +907,101 @@ class StudyView extends ItemView {
             const nextBtn = this.handle?.element.querySelector('[data-tab-panel="review"] .ciyu-flashcard .ciyu-btn--primary, [data-tab-panel="review"] .ciyu-state-card button');
             if (isDomElement(nextBtn)) nextBtn.focus();
           } finally {
-            this.ratingPending = false;
+            if (this._activeRatingToken === opToken) {
+              this.ratingPending = false;
+            }
           }
         }),
         onUndoLastRating: () => safeUi(async () => {
           const snap = this.lastReviewUndo;
           if (!snap || this.ratingPending) return;
+          const sessionGen = this.reviewSessionGen || 0;
+          if (snap.sessionGen !== undefined && snap.sessionGen !== sessionGen) {
+            this.lastReviewUndo = null;
+            return;
+          }
+          const opToken = (this._activeRatingToken = (this._activeRatingToken || 0) + 1);
           this.ratingPending = true;
           try {
+            let outcome = 'reverted';
             await this.plugin.commit(draft => {
-              const idx = draft.cards.findIndex(c => c.id === snap.card.id);
-              if (idx >= 0) draft.cards[idx] = structuredClone(snap.card);
-              else draft.cards.push(structuredClone(snap.card));
+              const idx = draft.cards.findIndex(c => c.id === snap.cardId);
+              if (idx < 0) {
+                outcome = 'deleted';
+                return;
+              }
+              const curCard = draft.cards[idx];
+              const curReviews = Array.isArray(curCard.reviews) ? curCard.reviews : [];
+              const curLast = curReviews.length ? curReviews[curReviews.length - 1] : null;
+              const applied = snap.appliedEvent;
+              if (
+                applied
+                && (
+                  curCard.due !== applied.due
+                  || curReviews.length !== applied.reviewsLen
+                  || (applied.lastReview && (!curLast || curLast.at !== applied.lastReview.at || curLast.grade !== applied.lastReview.grade))
+                )
+              ) {
+                outcome = 'superseded';
+                return;
+              }
+              const restored = {
+                ...curCard,
+                step: snap.prevSchedule.step,
+                due: snap.prevSchedule.due,
+                reviews: structuredClone(snap.prevSchedule.reviews),
+              };
+              if (snap.prevSchedule.hasFsrs) {
+                restored.fsrs = structuredClone(snap.prevSchedule.fsrs);
+              } else {
+                delete restored.fsrs;
+              }
+              draft.cards[idx] = restored;
             });
+            if ((this.reviewSessionGen || 0) !== sessionGen || this.tab !== 'review' || !this.handle) {
+              return;
+            }
+            this.lastReviewUndo = null;
+            if (outcome === 'deleted') {
+              this.refresh();
+              new Notice(`「${snap.term}」已被删除，已取消撤销评分以避免复活已删除词条。`);
+              return;
+            }
+            if (outcome === 'superseded') {
+              this.refresh();
+              new Notice(`「${snap.term}」已有更新的复习评分记录，已取消撤销以避免覆盖新进度。`);
+              return;
+            }
             this.ratings = [...snap.ratings];
             this.relearnQueue = structuredClone(snap.relearnQueue || []);
             this.effortFeedback = snap.effortFeedback || '';
-            this.reviewCard = this.plugin.cards.find(c => c.id === snap.card.id) || snap.card;
+            this.reviewCard = this.plugin.cards.find(c => c.id === snap.cardId) || null;
             this.revealed = true;
-            this.lastReviewUndo = null;
             this.refresh();
-            new Notice(`已撤销「${snap.card.term}」的上次评分`);
+            new Notice(`已撤销「${snap.term}」的上次评分`);
           } finally {
-            this.ratingPending = false;
+            if (this._activeRatingToken === opToken) {
+              this.ratingPending = false;
+            }
           }
         }),
         onEditCard: id => safeUi(() => {
           const card = this.cardById(id);
-          this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry));
+          this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry, undefined, card));
         }),
         onSpeak: term => safeUi(() => this.plugin.speak(term)),
-        onPlayAudioClip: clip => safeUi(() => this.plugin.cet6Controller?.playAudioSlice?.(clip)),
+        onPlayAudioClip: (clip, rate) => safeUi(() => this.plugin.cet6Controller?.playAudioSlice?.(clip, rate)),
         onOpenSourceNote: openSource,
       onMarkWordWiseKnown: term => safeUi(() => this.plugin.markWordWiseKnown(term)),
         onRestartPractice: () => {
+          this.reviewSessionGen = (this.reviewSessionGen || 0) + 1;
+          this.ratingPending = false;
           this.ratings = [];
           this.relearnQueue = [];
           this.effortFeedback = '';
           this.reviewCard = null;
           this.revealed = false;
+          this.lastReviewUndo = null;
           this.refresh();
         },
         onStartWarmupReview: () => safeUi(() => {
@@ -1021,8 +1161,11 @@ class StudyView extends ItemView {
             draft.settings.studyTypography = cleanTypo;
           }, ['vocabulary', 'archive']);
         }),
-        onExportDocument: format => safeUi(async () => {
-          const res = await exportStudyDocument(this.plugin, { scope: 'archive', format });
+        exportOwner: this.plugin.lifecycle ?? this.plugin,
+        onExportDocument: (format, signal) => safeUi(async () => {
+          const lifecycle = this.plugin.lifecycle;
+          const res = await exportStudyDocument(this.plugin, { scope: 'archive', format, signal });
+          if (lifecycle?.signal.aborted) return;
           const msg = res.photoCount
             ? `已导出每日归档（${res.count} 条，${res.photoCount} 张 PPT 照片）：${res.path}`
             : `已导出每日归档（${res.count} 条）：${res.path}`;

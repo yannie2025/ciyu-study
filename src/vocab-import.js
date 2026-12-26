@@ -186,7 +186,7 @@ class VocabImportController {
       this.handle.update({ ...this.state });
     }
     if (this.state.open) {
-      CiyuUI.applyGlassPreferences(this.handle.element, appearance(this.plugin.settings));
+      CiyuUI.applyGlassPreferences(this.handle.element, appearance(this.plugin.settings, this.plugin));
     }
   }
 

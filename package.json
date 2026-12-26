@@ -1,13 +1,22 @@
 {
   "name": "ciyu-study",
-  "version": "2.7.7",
+  "version": "2.9.4",
   "private": true,
   "scripts": {
     "build": "node scripts/build.cjs",
-    "test": "node scripts/build.cjs && node --test",
+    "package": "npm run test:visual && node scripts/package.cjs",
+    "test": "npm run test:unit && node scripts/visual/run.cjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.core.json --noEmit && tsc -p tsconfig.core-strict.json --noEmit",
     "preview:build": "node scripts/build-preview.cjs",
-    "preview": "node scripts/serve-preview.cjs"
+    "preview": "node scripts/serve-preview.cjs",
+    "test:unit": "node scripts/build.cjs && node --test",
+    "test:visual": "node scripts/build.cjs && node scripts/visual/run.cjs",
+    "verify": "npm run typecheck && npm run preview:build && npm test",
+    "perf": "node scripts/perf/run.cjs",
+    "perf:review": "node scripts/perf/review-queue.cjs",
+    "perf:export": "node scripts/perf/export.cjs",
+    "perf:scroll": "node scripts/perf/scrolling.cjs",
+    "perf:lifecycle": "node scripts/perf/lifecycle.cjs"
   },
   "engines": {
     "node": ">=20"

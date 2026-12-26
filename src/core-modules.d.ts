@@ -141,6 +141,7 @@ declare module 'zlib' {
   export const gunzipSync: any;
   export const gzipSync: any;
   export const inflateRawSync: any;
+  export function deflateRaw(data: Uint8Array, options: { level: number }, callback: (error: Error | null, result: Uint8Array) => void): void;
   export const deflateRawSync: any;
 }
 declare module 'child_process' {

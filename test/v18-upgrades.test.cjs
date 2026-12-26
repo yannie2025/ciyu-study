@@ -244,15 +244,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.7 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.9.4 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.7.7');
-  assert.equal(pkg.version, '2.7.7');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.7.7');
+  assert.equal(manifest.version, '2.9.4');
+  assert.equal(pkg.version, '2.9.4');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.9.4');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -265,13 +265,15 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.7.7 and matches manifes
     '2.4.0', '2.4.1', '2.4.2', '2.4.3', '2.4.4', '2.4.5', '2.4.6', '2.4.7', '2.4.8', '2.4.9', '2.4.10',
     '2.5.0', '2.5.1', '2.5.2', '2.5.3', '2.5.4', '2.5.5', '2.5.6', '2.5.7', '2.5.8', '2.5.9', '2.5.10',
     '2.6.0', '2.6.1', '2.6.2', '2.6.3', '2.6.4', '2.6.5', '2.6.6', '2.6.7', '2.6.8', '2.6.9', '2.6.10',
-    '2.7.0', '2.7.1', '2.7.2', '2.7.3', '2.7.4', '2.7.5', '2.7.6', '2.7.7',
+    '2.7.0', '2.7.1', '2.7.2', '2.7.3', '2.7.4', '2.7.5', '2.7.6', '2.7.7', '2.7.8', '2.7.9', '2.7.10',
+    '2.8.0', '2.8.1', '2.8.2', '2.8.3', '2.8.4', '2.8.5', '2.8.6', '2.8.7', '2.8.8', '2.8.9', '2.8.10',
+    '2.9.0', '2.9.1', '2.9.2', '2.9.3', '2.9.4',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.7.7');
+  assert.equal(parsed[0].version, '2.9.4');
 
   // Popout cross-realm guard: zero instanceof Node/HTMLElement/Element across entire src/
   const srcDir = path.join(__dirname, '../src');
@@ -880,13 +882,13 @@ test('Final 4-Cut polish: zero regex lookbehinds across src/, onboarding & vocab
   assert.equal(s2.isNewBest, true);
   assert.equal(s2.bestScore, 39.1);
 
-  // 4. Cut 4: Tier-aware CSS shadowed declaration pruning & zero dead legacy classes
+  // 4. Cut 4: Tier-aware CSS shadowed declaration pruning (without elevating tier-1 specificity to tier-2: P2-01) & zero dead legacy classes
   const { optimizeMinifiedCss } = require(path.join(__dirname, '../scripts/optimize-css.cjs'));
   const shadowSample =
     '.ciyu-ui .ciyu-x{color:red;padding:8px}.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{color:blue}';
   assert.equal(
     optimizeMinifiedCss(shadowSample),
-    '.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{padding:8px;color:blue}'
+    '.ciyu-ui .ciyu-x{padding:8px}.ciyu-ui .ciyu-other{margin:0}.ciyu-ui.ciyu-ui .ciyu-x{color:blue}'
   );
   const compiledCss = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
   assert.equal(compiledCss.includes('.ciyu-action-btn'), false, 'Dead .ciyu-action-btn must be removed');
@@ -1379,8 +1381,7 @@ test('Unified phonetic /.../ formatting across UI components, Markdown archive &
   assert.ok(ipadSrc.includes('formatPhoneticDisplay(phonetic)'), 'ipad-pencil.js peek card must format phonetics via formatPhoneticDisplay()');
 });
 
-test('v2.7.7 final craft guards: 100% icon-button aria-label, reduced-transparency overlay fallbacks, WebKit backdrop prefix & Popout-safe Scroll-Spy', () => {
-  // 1. Every created .ciyu-icon-btn and .ciyu-apple-circle-btn in src/ciyu-ui/ must declare an accessible aria-label
+test('v2.7.7–v2.7.8 final craft guards: 100% ALL icon-button aria-label, reduced-transparency fallbacks, reduced-motion scrolls & Popout-safe rAF', () => {
   const walkTs = (dir) => {
     const out = [];
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
@@ -1390,37 +1391,59 @@ test('v2.7.7 final craft guards: 100% icon-button aria-label, reduced-transparen
     }
     return out;
   };
+  const uiTsFiles = walkTs(path.join(__dirname, '../src/ciyu-ui'));
+
+  // 1. Variable-anchored check: EVERY icon-only <button> (any class name) in src/ciyu-ui/ must declare aria-label
   const missingAria = [];
-  for (const fp of walkTs(path.join(__dirname, '../src/ciyu-ui'))) {
+  for (const fp of uiTsFiles) {
     const lines = readFileSync(fp, 'utf8').split('\n');
     lines.forEach((line, idx) => {
-      if (!/el\(\s*'button'/.test(line)) return;
-      const callSig = lines.slice(idx, Math.min(lines.length, idx + 5)).join('\n');
-      const closeIdx = callSig.indexOf(');');
-      const head = closeIdx >= 0 ? callSig.slice(0, closeIdx) : callSig;
-      if (!head.includes('ciyu-icon-btn') && !head.includes('ciyu-apple-circle-btn')) return;
-      const win = lines.slice(idx, Math.min(lines.length, idx + 14)).join('\n');
-      if (!win.includes('aria-label') && !win.includes('ariaLabel')) {
-        missingAria.push(`${path.relative(path.join(__dirname, '..'), fp)}:${idx + 1}`);
+      const m = /const\s+(\w+)\s*=\s*el\(\s*['"]button['"]/.exec(line);
+      if (!m) return;
+      const v = m[1];
+      const callChunk = lines.slice(idx, idx + 6).join(' ');
+      const endIdx = callChunk.indexOf(');');
+      const callExpr = endIdx >= 0 ? callChunk.slice(0, endIdx) : callChunk;
+      const open = callExpr.indexOf('el(') + 3;
+      let depth = 0, commas = 0, inStr = null;
+      for (let k = open; k < callExpr.length; k++) {
+        const c = callExpr[k];
+        if (inStr) { if (c === '\\') k++; else if (c === inStr) inStr = null; continue; }
+        if (c === '\'' || c === '"' || c === '`') { inStr = c; continue; }
+        if (c === '(' || c === '[' || c === '{') depth++;
+        else if (c === ')' || c === ']' || c === '}') depth--;
+        else if (c === ',' && depth === 0) commas++;
+      }
+      if (commas >= 2) return;
+      const blk = lines.slice(idx, Math.min(lines.length, idx + 20)).join('\n');
+      const vLines = lines.slice(idx, Math.min(lines.length, idx + 22)).filter(x => x.includes(v)).join('\n');
+      const hasIcon = new RegExp(`\\b${v}\\.(?:appendChild|append)\\([^;]*createIcon\\(`).test(blk);
+      const hasText =
+        new RegExp(`\\b${v}\\.textContent\\s*=`).test(vLines) ||
+        new RegExp(`\\b${v}\\.append\\([^;]*(?:el\\(\\s*['"]span|['"][^'"]+['"])`).test(blk) ||
+        new RegExp(`\\b${v}\\.appendChild\\([^;]*el\\(\\s*['"]span`).test(blk);
+      const hasAria = new RegExp(`\\b${v}\\.setAttribute\\(\\s*['"]aria-label['"]`).test(vLines);
+      if (hasIcon && !hasText && !hasAria) {
+        missingAria.push(`${path.relative(path.join(__dirname, '..'), fp)}:${idx + 1} (${v})`);
       }
     });
   }
-  assert.deepEqual(missingAria, [], `All icon-only buttons must set aria-label (missing: ${missingAria.join(', ')})`);
+  assert.deepEqual(missingAria, [], `Every icon-only button across src/ciyu-ui/ must set aria-label (missing: ${missingAria.join(', ')})`);
 
-  // 2. Compiled styles.css must include reduced-transparency solid fallbacks for all 7 overlays and WebKit backdrop prefix in base.css
+  // 2. Compiled styles.css must include reduced-transparency solid fallbacks for all 7 overlays (direct or :is()-factored) & dynamic jumper fade
   const css = readFileSync(path.join(__dirname, '../dist/ciyu-study/styles.css'), 'utf8');
-  for (const selectorPart of [
-    '.ciyu-reduced-transparency .ciyu-cn-popover',
-    '.ciyu-reduced-transparency .ciyu-rings-modal-card',
-    '.ciyu-reduced-transparency.ciyu-shortcuts-overlay',
-    '.ciyu-reduced-transparency.ciyu-palette-overlay',
-    '.ciyu-reduced-transparency.ciyu-pencil-peek',
-    '.ciyu-reduced-transparency.ciyu-range-action-bar',
-    '.ciyu-reduced-transparency.ciyu-ipad-dock-bar',
-    '.ciyu-paper-jumper[data-fade-right=true]',
-    '.ciyu-paper-jumper[data-fade-left=true]',
+  for (const rx of [
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-cn-popover/,
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-rings-modal-card/,
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-shortcuts-overlay/,
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-palette-overlay/,
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-pencil-peek/,
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-range-action-bar/,
+    /\.ciyu-reduced-transparency[^}]*\.ciyu-ipad-dock-bar/,
+    /\.ciyu-paper-jumper\[data-fade-right=true\]/,
+    /\.ciyu-paper-jumper\[data-fade-left=true\]/,
   ]) {
-    assert.ok(css.includes(selectorPart), `Compiled styles.css must include "${selectorPart}"`);
+    assert.match(css, rx, `Compiled styles.css must match ${rx}`);
   }
   const baseCss = readFileSync(path.join(__dirname, '../src/ciyu-ui/styles/base.css'), 'utf8');
   assert.ok(
@@ -1428,9 +1451,27 @@ test('v2.7.7 final craft guards: 100% icon-button aria-label, reduced-transparen
     'base.css liquid lens drag rule must include -webkit-backdrop-filter for Safari/WKWebView'
   );
 
-  // 3. Exam paper header Scroll-Spy & dynamic jumper fade must use Popout-safe targetWin rAF + cleanup
-  const headerSrc = readFileSync(path.join(__dirname, '../src/ciyu-ui/components/exam/exam-paper-header.ts'), 'utf8');
-  assert.ok(headerSrc.includes('const targetWin = doc.defaultView || window;'), 'exam-paper-header must resolve Popout-safe targetWin');
-  assert.ok(headerSrc.includes('targetWin.cancelAnimationFrame(spyRaf);'), 'exam-paper-header must cancel spyRaf on targetWin');
-  assert.ok(headerSrc.includes('targetWin.cancelAnimationFrame(fadeRaf);'), 'exam-paper-header must cancel fadeRaf on targetWin');
+  // 3. Zero hardcoded behavior: 'smooth' across src/ciyu-ui/ & runtime scrollBehaviorFor respects reducedMotion
+  const badSmooth = [];
+  for (const fp of uiTsFiles) {
+    if (fp.endsWith('/dom.ts')) continue;
+    const src = readFileSync(fp, 'utf8');
+    if (/behavior\s*:\s*['"]smooth['"]/.test(src)) {
+      badSmooth.push(path.relative(path.join(__dirname, '..'), fp));
+    }
+  }
+  assert.deepEqual(badSmooth, [], `All programmatic scrolls must use scrollBehaviorFor() instead of hardcoded smooth (found: ${badSmooth.join(', ')})`);
+  assert.equal(runtime.CiyuUI.scrollBehaviorFor({ closest: () => ({ dataset: { reducedMotion: 'true' } }) }), 'auto');
+  assert.equal(runtime.CiyuUI.scrollBehaviorFor({ closest: () => ({ dataset: { reducedMotion: 'false' }, classList: { contains: () => false } }) }), 'smooth');
+
+  // 4. Zero direct window.requestAnimationFrame inside src/ciyu-ui/components/ (except ListeningRingsModal targetWin fallback)
+  const badWinRaf = [];
+  for (const fp of walkTs(path.join(__dirname, '../src/ciyu-ui/components'))) {
+    if (fp.endsWith('ListeningRingsModal.ts')) continue;
+    const src = readFileSync(fp, 'utf8');
+    if (/window\.requestAnimationFrame/.test(src)) {
+      badWinRaf.push(path.relative(path.join(__dirname, '..'), fp));
+    }
+  }
+  assert.deepEqual(badWinRaf, [], `UI components must use Popout-safe scheduleFrame() instead of window.requestAnimationFrame (found: ${badWinRaf.join(', ')})`);
 });

@@ -1,4 +1,4 @@
-import { el } from '../dom';
+import { el, observePortalAccessibility } from '../dom';
 import { createIcon, type IconName } from '../icons';
 
 export type AppleMenuItem =
@@ -69,19 +69,8 @@ export function toggleAppleMenu(
   const menu = el('div', 'ciyu-ui ciyu-apple-menu');
   menu.setAttribute('role', 'menu');
   // 注意：Obsidian 会将任意元素的 aria-label 自动渲染成黑色悬浮提示条，故外层菜单容器不设 aria-label
-  if (isDark) menu.dataset.theme = 'dark';
-  if (hostCiyu) {
-    if (hostCiyu.dataset.reducedTransparency === 'true' || hostCiyu.classList.contains('ciyu-reduced-transparency')) {
-      menu.dataset.reducedTransparency = 'true';
-      menu.classList.add('ciyu-reduced-transparency');
-    }
-    if (hostCiyu.dataset.reducedMotion === 'true' || hostCiyu.classList.contains('ciyu-reduced-motion')) {
-      menu.dataset.reducedMotion = 'true';
-      menu.classList.add('ciyu-reduced-motion');
-    }
-    const accent = getComputedStyle(hostCiyu).getPropertyValue('--ciyu-accent').trim();
-    if (accent) menu.style.setProperty('--ciyu-accent', accent);
-  }
+  const stopPortalSync = hostCiyu ? observePortalAccessibility(menu, hostCiyu) : () => {};
+  if (isDark && !menu.dataset.theme) menu.dataset.theme = 'dark';
   if (options.minWidth) {
     menu.style.minWidth = `${options.minWidth}px`;
   }
@@ -245,6 +234,7 @@ export function toggleAppleMenu(
     anchor,
     menu,
     cleanup: () => {
+      stopPortalSync();
       window.clearTimeout(timer);
       doc.removeEventListener('pointerdown', onPointerDown, true);
       doc.removeEventListener('keydown', onKeyDown, true);
