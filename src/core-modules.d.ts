@@ -138,6 +138,7 @@ declare module 'crypto' {
   export const createHash: any;
 }
 declare module 'zlib' {
+  export const crc32: ((data: Uint8Array) => number) | undefined;
   export const gunzipSync: any;
   export const gzipSync: any;
   export const inflateRawSync: any;

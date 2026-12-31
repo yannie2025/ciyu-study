@@ -590,7 +590,7 @@ test('Stage A4 / A5: Compiled CSS <= 410,000 B hard gate, zero syntax warnings, 
   const manifest = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'manifest.json'), 'utf8'));
   const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
   assert.equal(manifest.version, pkg.version);
-  assert.equal(manifest.version, '2.9.4');
+  assert.equal(manifest.version, '2.9.6');
   assert.equal(manifest.isDesktopOnly, false);
 
   // Verify A4 universal zero-specificity alias bridge is present
@@ -1040,4 +1040,128 @@ test('OPT-C2: the compact stylesheet fits the 395000 byte budget and every priva
   const definitions=new Set(Array.from(css.matchAll(/(--cz\w):/g),m=>m[1]));
   assert.ok(definitions.size>0 && definitions.size<=40);
   for(const [,name] of css.matchAll(/var\((--cz\w)\)/g))assert.ok(definitions.has(name),name);
+});
+
+test('Performance: root descendant rules keep their individual class selectors and order', () => {
+  for (const root of ['.ciyu-ui', '.ciyu-ui.ciyu-ui']) {
+    for (const suffix of ['', ':hover', ' button']) {
+      const css = `${root} .ciyu-a${suffix},${root} .ciyu-b${suffix}{color:red}`;
+      assert.equal(optimizeMinifiedCss(css), css);
+    }
+  }
+});
+
+test('Performance: vocabulary batches reuse SVG markup and keep independent rows through the last item', () => {
+  const { extractPublishedUi } = require('../scripts/visual/fixture-loader.cjs');
+  const ui = extractPublishedUi(fs.readFileSync(path.join(PROJECT_ROOT, 'dist/ciyu-study/main.js'), 'utf8'));
+  const html = `<!doctype html><body><script>${ui}</script><script>
+    const items = Array.from({length:81}, (_, i) => ({
+      id: String(i), word: 'word'+i, meaningZh: '词', dueToday: false, nextReviewLabel: '明天'
+    }));
+    const spoken = [];
+    const view = CiyuUI.createVocabularyView({items, searchQuery:'', dueTodayCount:0},
+      {onSpeak: word => spoken.push(word)});
+    const host = view.element;
+    document.body.appendChild(host);
+    const more = host.querySelector('.ciyu-vocab-load-more button');
+    const rows = () => [...host.querySelectorAll('.ciyu-vocab-item')];
+    const first = rows()[0];
+    const counts = [rows().length];
+    let parses = 0;
+    const parse = DOMParser.prototype.parseFromString;
+    DOMParser.prototype.parseFromString = function(...args) { parses++; return parse.apply(this,args); };
+    more.click();
+    counts.push(rows().length);
+    more.click();
+    counts.push(rows().length);
+    const buttons = [...host.querySelectorAll('[data-vocab-speak-id]')];
+    buttons[0].click();
+    buttons[80].click();
+    const svg = buttons.map(btn => btn.querySelector('svg'));
+    document.title = JSON.stringify({ counts, parses, spoken, sameFirst: first === rows()[0],
+      unique: new Set(rows().map(row => row.dataset.vocabId)).size, finished: !more.isConnected,
+      icons: new Set(svg).size === 81 && svg.every(icon => icon && icon.isEqualNode(svg[0])) });
+    view.destroy();
+  </script></body>`;
+  const dump = dumpChromeHtml(findChrome({ requireBrowser: true }), html);
+  const title = /<title>([^<]+)<\/title>/.exec(dump);
+  assert.ok(title, 'Chromium must evaluate the vocabulary list');
+  assert.deepEqual(JSON.parse(title[1].replace(/&quot;/g, '"')), {
+    counts: [40, 80, 81], parses: 0, spoken: ['word0', 'word80'],
+    sameFirst: true, unique: 81, finished: true, icons: true,
+  });
+});
+
+test('Host: long vocabulary groups preserve the boundary, partial tail, row order and focus', () => {
+  const { extractPublishedUi } = require('../scripts/visual/fixture-loader.cjs');
+  const ui = extractPublishedUi(fs.readFileSync(path.join(PROJECT_ROOT, 'dist/ciyu-study/main.js'), 'utf8'));
+  const css = fs.readFileSync(path.join(PROJECT_ROOT, 'dist/ciyu-study/styles.css'), 'utf8');
+  const html = `<!doctype html><style>${css}</style><body class="ciyu-ui cyu"><script>${ui}</script><script>
+    const items = Array.from({length:201}, (_, i) => ({
+      id:String(i), word:'word'+i, meaningZh:'词', dueToday:false, nextReviewLabel:'明天'
+    }));
+    const result = [];
+    for (const count of [200,201]) {
+      const v = CiyuUI.createVocabularyView({items:items.slice(0,count), searchQuery:'', dueTodayCount:0}, {});
+      document.body.appendChild(v.element);
+      const list = v.element.querySelector('.ciyu-vocab-list');
+      const first = list.querySelector('.ciyu-vocab-word');
+      const more = v.element.querySelector('.ciyu-vocab-load-more button');
+      for(let i=0; i<6 && more.isConnected; i++) more.click();
+      const rows = [...list.querySelectorAll('.ciyu-vocab-item')];
+      const last = rows.at(-1).querySelector('.ciyu-vocab-word');
+      last.focus();
+      result.push([list.tagName,list.children.length,rows.length,
+        rows.every((r,i)=>r.dataset.vocabId===String(i)),document.activeElement===last,
+        !more.isConnected, first===list.querySelector('.ciyu-vocab-word'),
+        getComputedStyle(rows[8],'::before').content!=='none']);
+      if (count===201) result.push([list.getAttribute('role'),list.lastElementChild.children.length,
+        getComputedStyle(list.firstElementChild).contentVisibility, getComputedStyle(rows[0]).contentVisibility]);
+      v.destroy();v.element.remove();
+    }
+    document.title=JSON.stringify(result);
+  </script></body>`;
+  const dump = dumpChromeHtml(findChrome({requireBrowser:true}), html);
+  assert.deepEqual(JSON.parse(/<title>([^<]+)<\/title>/.exec(dump)[1]), [
+    ['UL',200,200,true,true,true,true,true], ['DIV',26,201,true,true,true,true,true],
+    ['list',1,'auto','visible'],
+  ]);
+});
+
+test('Host: continued editing keeps required and optional fields visible in a short dialog', () => {
+  const { extractPublishedUi } = require('../scripts/visual/fixture-loader.cjs');
+  const ui = extractPublishedUi(fs.readFileSync(path.join(PROJECT_ROOT, 'dist/ciyu-study/main.js'), 'utf8'));
+  const css = fs.readFileSync(path.join(PROJECT_ROOT, 'dist/ciyu-study/styles.css'), 'utf8');
+  const html = `<!doctype html><style>${css}</style><body><script>${ui}</script><script>
+    const editor = CiyuUI.createEntryEditorModal({
+      open: true, title: '编辑词条', values: { term: 'iris', translation: '鸢尾' }
+    });
+    document.body.append(editor.element);
+    const dialog = editor.element.querySelector('.ciyu-entry-editor-dialog');
+    dialog.style.maxHeight = '360px';
+    const escape = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    queueMicrotask(() => {
+      const result = [];
+      for (const name of ['translation', 'otherMeanings', 'roots', 'note']) {
+        const field = () => dialog.querySelector('[data-entry-field="' + name + '"]');
+        const group = field().closest('details');
+        if (group) group.open = true;
+        field().value = '合成样例';
+        field().dispatchEvent(new Event('input', { bubbles: true }));
+        escape();
+        escape();
+        const target = field();
+        const box = target.getBoundingClientRect();
+        const body = dialog.querySelector('.ciyu-modal-body').getBoundingClientRect();
+        const hit = y => document.elementFromPoint(box.left + box.width / 2, y) === target;
+        result.push(document.activeElement === target && target.value === '合成样例' &&
+          box.top >= body.top + 6 && box.bottom <= body.bottom - 6 &&
+          hit(box.top + 4) && hit(box.bottom - 4));
+      }
+      document.title = JSON.stringify(result);
+      editor.destroy();
+    });
+  </script></body>`;
+  const dump = dumpChromeHtml(findChrome({requireBrowser:true}), html);
+  assert.deepEqual(JSON.parse(/<title>([^<]+)<\/title>/.exec(dump)[1]), [true, true, true, true]);
 });

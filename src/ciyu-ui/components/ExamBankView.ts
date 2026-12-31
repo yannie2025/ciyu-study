@@ -603,10 +603,8 @@ export function createExamBankView(
     }
 
     // 4. 下载进度 / 部分成功 / 失败重试状态条
-    const failedIds = props.sessions
-      .flatMap((s) => s.papers)
-      .filter((p) => p.status === 'error')
-      .map((p) => p.id);
+    const failed = allPapers.filter((p) => p.status === 'error');
+    const failedIds = failed.map((p) => p.id);
 
     if (props.overallStatus === 'downloading') {
       const banner = el('div', 'ciyu-banner ciyu-banner--info');
@@ -627,17 +625,14 @@ export function createExamBankView(
       }
       headHost.appendChild(banner);
     } else if (props.overallStatus === 'partial' && failedIds.length > 0) {
-      // 极轻 1 行失败重试条（消除大橙块对视觉层级的轰炸）
+      const first = failed[0];
+      const target = failed.length === 1
+        ? `${first.year}.${first.month.replace(/\D/g, '').padStart(2, '0')} 第 ${first.setNumber} 套`
+        : `${failed.length} 套`;
       const retryStrip = el('div', 'ciyu-bank-inline-retry');
       retryStrip.setAttribute('role', 'status');
-      retryStrip.appendChild(
-        el(
-          'span',
-          'ciyu-bank-inline-retry-text',
-          `● ${failedIds.length} 套下载超时未完成`
-        )
-      );
-      const retryBtn = el('button', 'ciyu-bank-inline-retry-btn', '一键重试');
+      retryStrip.appendChild(el('span', 'ciyu-bank-inline-retry-text', `● ${target}导入失败`));
+      const retryBtn = el('button', 'ciyu-bank-inline-retry-btn', failed.length === 1 ? '重试' : '重试失败项');
       retryBtn.type = 'button';
       retryBtn.addEventListener('click', () => callbacks.onRetryFailedPapers?.(failedIds));
       retryStrip.appendChild(retryBtn);

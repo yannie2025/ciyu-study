@@ -282,6 +282,30 @@ function addMistakeRetestDays(now, days) {
   return /** @type {any} */ (addLocalDays)(now, days);
 }
 
+// 先检查整份进度，再恢复到界面。跳过坏字段会导致下一次保存时把它们永久删掉。
+function isValidExamProgress(data) {
+  if (!isPlainJsonObject(data) || (data.v !== undefined && data.v !== 1)) return false;
+  const { answers, gradedPapers = [], scoreHistory = {} } = data;
+  if (data.activePaperId !== undefined && typeof data.activePaperId !== 'string') return false;
+  if (data.activePaperSection !== undefined && typeof data.activePaperSection !== 'string') return false;
+  if (!isPlainJsonObject(answers) || !isPlainJsonObject(scoreHistory)) return false;
+  if (!Array.isArray(gradedPapers) || gradedPapers.some(id => typeof id !== 'string' || !id)) return false;
+  for (const paper of Object.values(answers)) {
+    if (!isPlainJsonObject(paper)) return false;
+    for (const [q, key] of Object.entries(paper)) {
+      if (!/^[1-9]\d*$/u.test(q) || !Number.isSafeInteger(Number(q)) || typeof key !== 'string' || !key) return false;
+    }
+  }
+  for (const list of Object.values(scoreHistory)) {
+    if (!Array.isArray(list)) return false;
+    for (const item of list) {
+      if (!Number.isFinite(item?.score)) return false;
+      if (['correct', 'total', 'at'].some(k => item[k] !== undefined && !Number.isFinite(item[k]))) return false;
+    }
+  }
+  return true;
+}
+
 /**
  * 六级闭环学习控制器（题库下载 / 批量删除与回收站撤销 / 扩展内听力自查与播放器 / 忠实原卷做题 / 错题双向块跳转）
  */
@@ -317,7 +341,10 @@ class Cet6StudyController {
     this._localActivePaperTouched = false;
     this._localActiveSectionTouched = false;
     this._localTouchedPapers = new Set();
+    this._savedPaperId = this.activePaperId;
+    this._examProgressWrite = Promise.resolve();
     this._examProgressDirty = false;
+    this._examSaveWarned = false;
     this._paperNavSeq = 0;
 
     this.listeningSection = 'A';
@@ -454,6 +481,7 @@ class Cet6StudyController {
     const catalog = this.activeCatalog(next);
     const preferred = this.lastPaperByLevel[next];
     this.activePaperId = catalog.some(p => p.id === preferred) ? preferred : catalog[0].id;
+    this._localActivePaperTouched = true;
     this.selectedPaperIds = catalog.slice(0, 3).map(p => p.id);
     this.listeningSection = 'A';
     this.listeningGroupId = '';
@@ -535,13 +563,12 @@ class Cet6StudyController {
     this.notify();
   }
 
-  setActiveSection(section) {
+  setActiveSection(section, notify = true) {
     if (!section) return;
     this.activePaperSection = section;
     this._localActiveSectionTouched = true;
-    this._examProgressDirty = true;
     this.saveExamProgressDebounced();
-    this.notify();
+    if (notify) this.notify();
   }
 
   markExamProgressTouched(paperId) {
@@ -557,58 +584,69 @@ class Cet6StudyController {
     return `${dir.replace(/\/+$/u, '')}/exam-progress.json`;
   }
 
-  async loadExamProgress() {
+  setUserAnswer(paperId, qNo, key = '') {
+    const answers = this.userAnswers(paperId);
+    if (key) answers.set(qNo, key);
+    else answers.delete(qNo);
+    // 首次读取可能慢于点击。清空也算修改，不能被磁盘旧答案填回。
+    this._pendingAnswerEdits?.add(paperId + ':' + qNo);
+    return answers;
+  }
+
+  loadExamProgress() {
+    const edits = new Set();
+    this._pendingAnswerEdits = edits;
+    this._examProgressLoad = this._readExamProgress(edits).finally(() => {
+      if (this._pendingAnswerEdits === edits) this._pendingAnswerEdits = null;
+    });
+    return this._examProgressLoad;
+  }
+
+  _hasPendingExamProgress() {
+    return this._examProgressDirty || this.activePaperId !== this._savedPaperId;
+  }
+
+  async _readExamProgress(edits) {
     const adapter = this.plugin?.app?.vault?.adapter;
     if (!adapter?.exists || !adapter?.read) return;
     const p = this.examProgressFilePath();
     if (!(await adapter.exists(p))) return;
-    if (this.plugin?.lifecycle?.signal?.aborted) return;
-    const raw = await adapter.read(p);
-    if (this.plugin?.lifecycle?.signal?.aborted) return;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return;
+    // 卸载前已排队的保存仍须读完整份旧档，包括只切换过试卷的情况。
+    if (this.plugin?.lifecycle?.signal?.aborted && !this._hasPendingExamProgress()) return;
+    const parsed = JSON.parse(await adapter.read(p));
+    if (this._pendingAnswerEdits !== edits) return;
+    if (this.plugin?.lifecycle?.signal?.aborted && !this._hasPendingExamProgress()) return;
+    if (!isValidExamProgress(parsed)) throw new Error('无法识别试卷进度文件。');
+    const { activePaperId, activePaperSection, answers, gradedPapers = [], scoreHistory = {}, ...extra } = parsed;
+    this._examProgressExtra = extra;
+    // 已在当前卷作答或切换分区时，迟到的读档不能让下一题写进另一张卷。
+    const keepPaper = this._localActivePaperTouched || this._hasPendingExamProgress();
+    this._savedPaperId = activePaperId || this._savedPaperId;
     const touchedPapers = this._localTouchedPapers || new Set();
-    if (!this._localActivePaperTouched && typeof parsed.activePaperId === 'string' && parsed.activePaperId) {
-      this.activePaperId = parsed.activePaperId;
+    if (!keepPaper && activePaperId) this.activePaperId = activePaperId;
+    if (!this._localActiveSectionTouched && activePaperSection && (!activePaperId || activePaperId === this.activePaperId)) {
+      this.activePaperSection = activePaperSection;
     }
-    if (!this._localActiveSectionTouched && typeof parsed.activePaperSection === 'string' && parsed.activePaperSection) {
-      this.activePaperSection = parsed.activePaperSection;
-    }
-    if (parsed.answers && typeof parsed.answers === 'object') {
-      for (const [pid, obj] of Object.entries(parsed.answers)) {
-        if (!obj || typeof obj !== 'object' || touchedPapers.has(pid)) continue;
-        const map = this.userAnswers(pid);
-        for (const [qStr, ansKey] of Object.entries(obj)) {
-          const qNo = Number(qStr);
-          if (Number.isInteger(qNo) && qNo > 0 && typeof ansKey === 'string' && ansKey) {
-            map.set(qNo, ansKey);
-          }
-        }
+    for (const [pid, obj] of Object.entries(answers)) {
+      const map = this.userAnswers(pid);
+      for (const [qStr, ansKey] of Object.entries(obj)) {
+        const qNo = Number(qStr);
+        if (!edits.has(pid + ':' + qNo)) map.set(qNo, ansKey);
       }
     }
-    if (Array.isArray(parsed.gradedPapers)) {
-      for (const pid of parsed.gradedPapers) {
-        if (typeof pid === 'string' && pid && !touchedPapers.has(pid)) this.gradedPapers.add(pid);
-      }
+    for (const pid of gradedPapers) {
+      if (!touchedPapers.has(pid)) this.gradedPapers.add(pid);
     }
-    if (parsed.scoreHistory && typeof parsed.scoreHistory === 'object') {
-      for (const [pid, arr] of Object.entries(parsed.scoreHistory)) {
-        if (!Array.isArray(arr)) continue;
-        const cleanArr = arr
-          .filter(it => it && typeof it.score === 'number' && Number.isFinite(it.score))
-          .slice(-10)
-          .map(it => ({
-            score: Number(it.score),
-            correct: Number(it.correct || 0),
-            total: Number(it.total || 55),
-            at: Number(it.at || 0),
-          }));
-        if (cleanArr.length && !this.paperScoreHistory.has(pid)) {
-          this.paperScoreHistory.set(pid, cleanArr);
-        }
-      }
+    for (const [pid, arr] of Object.entries(scoreHistory)) {
+      if (!arr.length) continue;
+      // 启动时可能已经交卷。保留新成绩，重复读取时不重复添加同一次记录。
+      const local = this.paperScoreHistory.get(pid) || [];
+      const history = arr.slice(-10).map(it => ({ correct: 0, total: 55, at: 0, ...it }));
+      const earlier = history.filter(old => !local.some(item =>
+        item.at === old.at && item.score === old.score && item.correct === old.correct));
+      this.paperScoreHistory.set(pid, [...earlier, ...local].slice(-10));
     }
-    this.plugin.refresh?.(['lookup', 'exams']);
+    if (!this.plugin?.lifecycle?.signal?.aborted) this.plugin.refresh?.(['lookup', 'exams']);
   }
 
   saveExamProgressDebounced() {
@@ -628,37 +666,57 @@ class Cet6StudyController {
     if (this.plugin?.lifecycle?.signal?.aborted) return;
     const adapter = this.plugin?.app?.vault?.adapter;
     if (!adapter?.write) return;
-    const answers = {};
-    let hasAny = false;
+    // 先等启动读取，再串行写。读失败时保留原文件，写失败后允许下一次保存。
+    const write = this._examProgressWrite.then(async () => {
+      await this._examProgressLoad;
+      if (!this._hasPendingExamProgress()) return;
+      try {
+        await this._writeExamProgress(adapter);
+        this._examSaveWarned = false;
+      } catch (err) {
+        // 连续失败只提醒一次，读档失败由启动流程单独提示。
+        if (!this._examSaveWarned && !this.destroyed && !this.plugin?.lifecycle?.signal?.aborted) {
+          this._examSaveWarned = true;
+          new Notice('试卷进度保存失败，最近的作答可能尚未保存。请先不要退出，检查磁盘空间和同步状态。');
+        }
+        throw err;
+      }
+    });
+    this._examProgressWrite = write.catch(() => { this._examProgressDirty = true; });
+    return write;
+  }
+
+  async _writeExamProgress(adapter) {
+    const answers = Object.create(null);
     for (const [pid, map] of this.userAnswersByPaper.entries()) {
       if (!(map instanceof Map) || map.size === 0) continue;
       const obj = {};
       for (const [qNo, k] of map.entries()) {
         if (k) obj[String(qNo)] = k;
       }
-      if (Object.keys(obj).length > 0) {
-        answers[pid] = obj;
-        hasAny = true;
-      }
+      if (Object.keys(obj).length > 0) answers[pid] = obj;
     }
     const gradedPapers = [...this.gradedPapers];
-    const scoreHistory = {};
+    const scoreHistory = Object.create(null);
     for (const [pid, arr] of this.paperScoreHistory.entries()) {
       if (Array.isArray(arr) && arr.length > 0) scoreHistory[pid] = arr.slice(-10);
     }
-    if (!this._examProgressDirty && !hasAny && gradedPapers.length === 0 && Object.keys(scoreHistory).length === 0) return;
+    const activePaperId = this.activePaperId;
+    // 等待写入时仍可能有新作答，不能等写完才清除标记。
+    this._examProgressDirty = false;
     await adapter.write(
       this.examProgressFilePath(),
       JSON.stringify({
+        ...this._examProgressExtra,
         v: 1,
-        activePaperId: this.activePaperId,
+        activePaperId,
         activePaperSection: this.activePaperSection,
         answers,
         gradedPapers,
         scoreHistory,
       })
     );
-    this._examProgressDirty = false;
+    this._savedPaperId = activePaperId;
   }
 
   computeObjectiveScore497(paperId) {

@@ -313,7 +313,7 @@
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
 }
 
-.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item {
+.ciyu-ui .ciyu-vocab-list .ciyu-vocab-item {
   position: relative;
   border: none;
   border-radius: 0;
@@ -324,15 +324,16 @@
   transition: background 140ms ease;
 }
 
-.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item:hover {
+.ciyu-ui .ciyu-vocab-list .ciyu-vocab-item:hover {
   background: rgba(118, 118, 128, 0.05);
 }
 
-:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-vocab-list > .ciyu-vocab-item:hover {
+:is(.theme-dark .ciyu-ui, .ciyu-ui[data-theme="dark"]) .ciyu-vocab-list .ciyu-vocab-item:hover {
   background: rgba(255, 255, 255, 0.04);
 }
 
-.ciyu-ui .ciyu-vocab-list > .ciyu-vocab-item + .ciyu-vocab-item::before {
+.ciyu-ui .ciyu-vocab-list .ciyu-vocab-item + .ciyu-vocab-item::before,
+.ciyu-ui .ciyu-vocab-list > ul + ul > :first-child::before {
   content: "";
   position: absolute;
   top: 0;
@@ -3953,6 +3954,7 @@
 }
 
 .ciyu-ui .ciyu-editor-fold {
+  flex: none;
   border-radius: var(--ciyu-radius-md);
   overflow: hidden;
 }

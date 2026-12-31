@@ -725,6 +725,8 @@ function compressSelectorList(sel) {
     items = next;
   }
 
+  // 根作用域覆盖整棵视图。保留末尾的类名，避免浏览器对每个滚入视口的节点都尝试匹配 :is(...)。
+  const isUiRoot = pref => pref === '.ciyu-ui' || pref === '.ciyu-ui.ciyu-ui';
   // Factor common prefix across >= 2 equal-specificity selectors (descendant or compound .ciyu-* + optional pseudo)
   const byCommonPrefix = new Map();
   for (let i = 0; i < items.length; i++) {
@@ -736,6 +738,7 @@ function compressSelectorList(sel) {
     const m = mDesc || mComp;
     if (!m) continue;
     const pref = m[1];
+    if (mDesc && isUiRoot(pref)) continue;
     const sep = mDesc ? ' ' : '';
     const cls = m[2];
     const pseudo = m[3] || '';
@@ -785,6 +788,7 @@ function compressSelectorList(sel) {
       }
       if (spPos <= 0) continue;
       const pref = it.slice(0, spPos);
+      if (isUiRoot(pref)) continue;
       const rest = it.slice(spPos + 1).trim();
       if (!rest || rest.startsWith('>') || rest.startsWith('+') || rest.startsWith('~')) continue;
       const sp = calcBranchSpecificity(rest);

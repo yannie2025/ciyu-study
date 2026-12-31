@@ -38,7 +38,7 @@ function archiveEntries(content, filePath) {
   for (let line = 0; line < lines.length; line++) {
     const rawLine = lines[line];
     const text = rawLine.trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(text);
+    const marker = markdownFenceMarker(text);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
@@ -73,7 +73,8 @@ function archiveEntries(content, filePath) {
     } else if (current && text) {
       const blockAnchor = /^\^([A-Za-z0-9-]+)$/u.exec(text);
       if (blockAnchor) {
-        current.blockId = blockAnchor[1];
+        current.blockId ||= blockAnchor[1];
+        current = null;
         lastListField = '';
         continue;
       }
@@ -319,13 +320,18 @@ class StudyView extends ItemView {
       || (due.length === 0 ? this.relearnQueue[0] : null);
 
     const todayKey = localDay(new Date(now));
-    const dueSig = `${due.length}:${due.map(c => {
+    // 只比较排卡用到的值。旧卡靠复习记录估算记忆强度，不能只看到期时间。
+    const dueSig = due.map(c => {
       const f = c.fsrs;
-      return `${c.id}@${c.due}|${c.term || ''}|${c.source || ''}|${f ? `${f.stability}|${f.difficulty}|${f.reps}|${f.lapses}|${f.lastReview}` : `${c.step ?? ''}|${c.stability ?? ''}`}`;
-    }).join('\n')}`;
+      const reviews = c.reviews;
+      return [c.id, c.due, c.term, c.source, f?.stability, f?.difficulty, f?.lastReview,
+        c.step, c.created, reviews?.length, reviews?.[reviews.length - 1]?.at];
+    });
+    const cache = this._shapedDueCache;
     let orderedIds;
-    if (this._shapedDueCache && this._shapedDueCache.signature === dueSig && this._shapedDueCache.day === todayKey) {
-      orderedIds = this._shapedDueCache.orderedIds;
+    if (cache?.day === todayKey && cache.signature.length === dueSig.length &&
+        dueSig.every((row, i) => row.every((value, j) => value === cache.signature[i][j]))) {
+      orderedIds = cache.orderedIds;
     } else {
       orderedIds = shapeFlowReviewQueue(due, now).map(c => c.id);
       this._shapedDueCache = { signature: dueSig, day: todayKey, orderedIds };
@@ -638,6 +644,10 @@ class StudyView extends ItemView {
 
   callbacks() {
     const openSource = path => safeUi(() => this.plugin.openSource(path));
+    const draftFields = d => ({
+      term: d.word, translation: d.meaningZh, pronunciation: d.phonetic,
+      partOfSpeech: d.partOfSpeech, context: d.sourceSentence,
+    });
     const openModelSettings = () => {
       this.requestedSettingsCategory = 'model';
       this.show('settings');
@@ -763,22 +773,30 @@ class StudyView extends ItemView {
           const before = opened || draft;
           const source = !opened || draft.sourceNotePath !== before.sourceNotePath
             ? this.validateSource(draft.sourceNotePath) : undefined;
-          const fields = d => ({
-            term: d.word, translation: d.meaningZh, pronunciation: d.phonetic,
-            partOfSpeech: d.partOfSpeech, context: d.sourceSentence,
-          });
-          const original = opened ? { ...fields(before), source: before.sourceNotePath } : null;
+          const original = opened ? { ...draftFields(before), source: before.sourceNotePath } : null;
           const normalized = vocabularyDraft(draft);
           const changes = {};
-          const submitted = fields(draft);
+          const submitted = draftFields(draft);
           for (const key of Object.keys(submitted)) {
             if (!original || submitted[key] !== original[key]) changes[key] = normalized[key];
           }
           await this.plugin.editCard(id, changes, source, original);
         },
-        onEditItemDetails: id => safeUi(() => {
+        onEditItemDetails: (id, draft, opened, onSaved) => safeUi(() => {
           const card = this.cardById(id);
-          this.plugin.editEntry(card, entry => this.plugin.editCard(id, entry, undefined, card));
+          const initial = { ...card };
+          const original = { ...card };
+          const before = draftFields(opened);
+          // 未改字段使用当前值。已改字段保留打开简易编辑时的基准，交给 editCard 做冲突检查。
+          for (const [key, value] of Object.entries(draftFields(draft))) {
+            if (value === before[key]) continue;
+            initial[key] = value;
+            original[key] = before[key];
+          }
+          this.plugin.editEntry(initial, async entry => {
+            await this.plugin.editCard(id, entry, undefined, original);
+            onSaved();
+          });
         }),
         onDeleteItem: id => safeUi(() => this.plugin.removeCard(id)),
         onDeleteItemsBatch: ids => safeUi(() => this.plugin.removeCardsBatch(ids)),

@@ -244,15 +244,15 @@ test('regression: findAnyPack / analyzeWordFamily / ensureSuggestIndex / missing
   }
 });
 
-test('CHANGELOG.md parses cleanly with v1.8.0 through v2.9.4 and matches manifest version', () => {
+test('CHANGELOG.md parses cleanly with v1.8.0 through v2.9.6 and matches manifest version', () => {
   const manifest = JSON.parse(readFileSync(path.join(__dirname, '../manifest.json'), 'utf8'));
   const pkg = JSON.parse(readFileSync(path.join(__dirname, '../package.json'), 'utf8'));
   const versions = JSON.parse(readFileSync(path.join(__dirname, '../versions.json'), 'utf8'));
   const md = readFileSync(path.join(__dirname, '../CHANGELOG.md'), 'utf8');
   const parsed = runtime.CiyuUI.parseChangelogMarkdown(md);
-  assert.equal(manifest.version, '2.9.4');
-  assert.equal(pkg.version, '2.9.4');
-  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.9.4');
+  assert.equal(manifest.version, '2.9.6');
+  assert.equal(pkg.version, '2.9.6');
+  assert.equal(runtime.CiyuUI.CIYU_VERSION, '2.9.6');
   for (const v of [
     '1.8.0', '1.8.1', '1.8.2', '1.8.3', '1.8.4', '1.8.5', '1.8.6', '1.8.7',
     '1.8.8', '1.8.9', '1.8.10',
@@ -267,13 +267,14 @@ test('CHANGELOG.md parses cleanly with v1.8.0 through v2.9.4 and matches manifes
     '2.6.0', '2.6.1', '2.6.2', '2.6.3', '2.6.4', '2.6.5', '2.6.6', '2.6.7', '2.6.8', '2.6.9', '2.6.10',
     '2.7.0', '2.7.1', '2.7.2', '2.7.3', '2.7.4', '2.7.5', '2.7.6', '2.7.7', '2.7.8', '2.7.9', '2.7.10',
     '2.8.0', '2.8.1', '2.8.2', '2.8.3', '2.8.4', '2.8.5', '2.8.6', '2.8.7', '2.8.8', '2.8.9', '2.8.10',
-    '2.9.0', '2.9.1', '2.9.2', '2.9.3', '2.9.4',
+    '2.9.0', '2.9.1', '2.9.2', '2.9.3', '2.9.4', '2.9.5', '2.9.6',
   ]) {
     assert.equal(versions[v], manifest.minAppVersion, `versions.json must map ${v}`);
     const entry = parsed.find(item => item.version === v);
     assert.ok(entry && entry.highlights.length >= 1, `CHANGELOG.md must parse entry for v${v}`);
   }
-  assert.equal(parsed[0].version, '2.9.4');
+  assert.equal(parsed[0].version, '2.9.6');
+  assert.equal(runtime.CiyuUI.CIYU_CHANGELOG[0].version, manifest.version);
 
   // Popout cross-realm guard: zero instanceof Node/HTMLElement/Element across entire src/
   const srcDir = path.join(__dirname, '../src');

@@ -4,7 +4,8 @@ import {
   inferCountabilityBadgeFromLines,
   parseCountabilityLine,
 } from './CountabilityPopover';
-import { createIcon } from '../icons';
+import { createIcon, type IconName } from '../icons';
+import { consumeEscapeEvent, hasBlockingOverlay, isImeComposing } from '../keyboard';
 import { attachLiquidLens, syncStudyTabs, type LiquidLensHandle } from './LiquidSegmented';
 import {
   applyStudyTypographyVars,
@@ -29,10 +30,13 @@ export function createVocabularyView(
   callbacks: VocabularyViewCallbacks = {}
 ): UIComponentHandle<VocabularyViewProps> {
   let props = initialProps;
-  let editorMode: null | { type: 'add' } | { type: 'edit'; item: VocabularyItem } = null;
   let activeToolDrawer: null | 'typo' | 'doc' = null;
   let statusFilter: 'all' | 'due' | 'learned' = 'all';
   let sortMode: 'recent' | 'due' | 'alpha' = 'recent';
+  let editorMode: null | { type: 'add' } | {
+    type: 'edit'; item: VocabularyItem; trigger: HTMLButtonElement | null; fromMenu: boolean;
+    scrollTop: number; offset: number; query: string; filter: string; sort: string;
+  } = null;
   let compactDensity = true;
   let visibleLimit = 40;
   let loadMoreObserver: IntersectionObserver | null = null;
@@ -87,15 +91,29 @@ export function createVocabularyView(
   clearBtn.setAttribute('aria-label', '清除搜索');
   clearBtn.appendChild(createIcon('x', 'sm'));
   clearBtn.hidden = initialProps.searchQuery.length === 0;
-  clearBtn.addEventListener('click', () => {
+  function clearSearch(): void {
     if (searchDebounceTimer !== null) {
       searchWindow?.clearTimeout(searchDebounceTimer);
       searchDebounceTimer = null;
+      searchWindow = null;
     }
     searchInput.value = '';
     clearBtn.hidden = true;
     callbacks.onSearchChange?.('');
     searchInput.focus();
+  }
+  clearBtn.addEventListener('click', clearSearch);
+  searchInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented || hasBlockingOverlay(searchInput.ownerDocument)) return;
+    if (isImeComposing(e)) {
+      // 原生 search 输入框会把选字时的 Esc 当成清空整个查询。
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+    if (!searchInput.value) return;
+    consumeEscapeEvent(e);
+    clearSearch();
   });
 
   searchInput.addEventListener('input', () => {
@@ -126,7 +144,15 @@ export function createVocabularyView(
 
   let drawerCleanup: (() => void) | null = null;
 
+  function toggleDocDrawer(): void {
+    activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+    renderSummary();
+    const target = activeToolDrawer ? '.ciyu-study-tool-drawer' : 'button[aria-label="生词本工具菜单"]';
+    summaryHost.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+  }
+
   function renderSummary(): void {
+    const keepDocFocus = summaryHost.querySelector('.ciyu-study-tool-drawer')?.contains(root.ownerDocument.activeElement);
     drawerCleanup?.();
     drawerCleanup = null;
     summaryHost.replaceChildren();
@@ -204,22 +230,22 @@ export function createVocabularyView(
     moreBtn.appendChild(createIcon('sliders', 'sm'));
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      const docBusy = !!summaryHost.querySelector('.ciyu-study-tool-drawer[aria-busy="true"]');
       const moreItems: AppleMenuItem[] = [
         {
           label: '文档互导',
           subtitle: '导出或导入 PDF · Word · PPT',
           icon: 'file-text',
           checked: activeToolDrawer === 'doc',
-          onSelect: () => {
-            activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
-            renderSummary();
-          },
+          disabled: docBusy,
+          onSelect: toggleDocDrawer,
         },
         {
           label: '排版 Aa',
           subtitle: '切换字体预设、字号与行距',
           icon: 'sliders',
           checked: activeToolDrawer === 'typo',
+          disabled: docBusy,
           onSelect: () => {
             activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
             renderSummary();
@@ -255,6 +281,7 @@ export function createVocabularyView(
         buildDocExchangePanel({
           owner: callbacks.exportOwner ?? callbacks,
           scope: 'vocabulary',
+          onClose: toggleDocDrawer,
           onCleanup: fn => { drawerCleanup = fn; },
           scopeLabel: '生词本',
           hasRecords: props.items.length > 0,
@@ -262,18 +289,75 @@ export function createVocabularyView(
           onImport: callbacks.onImportDocument,
         })
       );
+      if (keepDocFocus) summaryHost.querySelector<HTMLElement>('.ciyu-study-tool-drawer')?.focus({ preventScroll: true });
     }
   }
 
+  function startEdit(item: VocabularyItem, trigger: HTMLButtonElement, fromMenu: boolean): void {
+    const body = root.closest<HTMLElement>('.ciyu-sidebar-body');
+    editorMode = {
+      type: 'edit', item, trigger, fromMenu, query: props.searchQuery, filter: statusFilter, sort: sortMode,
+      scrollTop: body?.scrollTop ?? 0,
+      offset: trigger.getBoundingClientRect().top - (body?.getBoundingClientRect().top ?? 0),
+    };
+    if (confirmingDeleteId !== null) clearConfirmDelete();
+    renderEditor();
+  }
+
+  function closeEditor(): void {
+    const origin = editorMode;
+    editorMode = null;
+    renderEditor();
+    if (origin?.type !== 'edit' || !root.isConnected || root.closest('[hidden]') || batchMode ||
+      origin.query !== props.searchQuery || origin.filter !== statusFilter || origin.sort !== sortMode) return;
+    const trigger = origin.trigger;
+    if (!trigger?.isConnected) {
+      searchInput.focus({ preventScroll: true });
+      return;
+    }
+    const body = root.closest<HTMLElement>('.ciyu-sidebar-body');
+    if (body) {
+      // 先回到附近，再用原按钮的位置校正长列表的估算行高。
+      body.scrollTop = origin.scrollTop;
+      const align = () => {
+        if (editorMode || !trigger.isConnected || root.closest('[hidden]')) return;
+        const bounds = body.getBoundingClientRect();
+        const button = trigger.getBoundingClientRect();
+        if (!(bounds.bottom > bounds.top && button.height > 0)) return;
+        const dock = body.parentElement?.querySelector('.ciyu-floating-tab-dock');
+        const dockTop = dock?.getBoundingClientRect().top ?? bounds.bottom;
+        const bottom = dockTop > bounds.top ? Math.min(dockTop, bounds.bottom) : bounds.bottom;
+        const first = Math.max(bounds.top, stickySearchHost.getBoundingClientRect().bottom);
+        const last = Math.max(first, bottom - button.height);
+        let top = bounds.top + origin.offset;
+        // 只有搜索框或底栏挡住按钮时才挪动，空间足够就留出 8 像素。
+        if (top < first) top = Math.min(first + 8, last);
+        else if (top > last) top = Math.max(first, last - 8);
+        const delta = button.top - top;
+        if (Math.abs(delta) >= 0.5) body.scrollTop += delta;
+      };
+      align();
+      scheduleFrame(body, align);
+    }
+    trigger.focus({ preventScroll: true });
+  }
+
+  let editorResize: ResizeObserver | undefined;
   function renderEditor(): void {
+    editorResize?.disconnect();
+    editorResize = undefined;
     const generation = ++editorGeneration;
     editorHost.replaceChildren();
+    stickySearchHost.style.position = editorMode?.type === 'edit' ? 'static' : '';
     if (!editorMode) return;
 
     const isEdit = editorMode.type === 'edit';
     const current = editorMode.type === 'edit' ? editorMode.item : null;
 
     const form = el('form', 'ciyu-surface ciyu-inline-editor');
+    form.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && isImeComposing(e)) e.stopPropagation();
+    });
 
     const title = el(
       'strong',
@@ -390,10 +474,7 @@ export function createVocabularyView(
     const actions = el('div', 'ciyu-form-actions');
     const cancelBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '取消');
     cancelBtn.type = 'button';
-    cancelBtn.addEventListener('click', () => {
-      editorMode = null;
-      renderEditor();
-    });
+    cancelBtn.addEventListener('click', closeEditor);
 
     const submitBtn = el(
       'button',
@@ -402,49 +483,115 @@ export function createVocabularyView(
     );
     submitBtn.type = 'submit';
     actions.append(cancelBtn, submitBtn);
+
+    // 悬浮底栏会挡住表单底部。出现校验提示后重新测量，优先露出提示和操作按钮。
+    function positionEditor(showActions: boolean, active?: Element): void {
+      const body = root.closest<HTMLElement>('.ciyu-sidebar-body');
+      if (!isEdit || !body || !form.isConnected || root.closest('[hidden]')) return;
+      const bounds = body.getBoundingClientRect();
+      const dock = body.parentElement?.querySelector('.ciyu-floating-tab-dock');
+      const bottom = dock?.getBoundingClientRect().top || bounds.bottom;
+      const space = bottom - bounds.top;
+      if (form.getBoundingClientRect().height > space - 8) {
+        form.style.gap = '5px';
+        form.style.paddingBlock = '7px';
+        form.querySelectorAll<HTMLElement>('.ciyu-field').forEach(field => { field.style.gap = '2px'; });
+      }
+      const rect = form.getBoundingClientRect();
+      if (showActions) {
+        body.scrollTop += Math.max(0, rect.bottom - bottom + 3);
+      } else {
+        const inset = Math.max(3, Math.min(12, (space - rect.height) / 2));
+        let shift = rect.top - bounds.top - inset;
+        // 缩小后表单放不下时，先让正在输入的字段露出来。
+        if (active) {
+          const field = active.getBoundingClientRect();
+          shift = Math.max(shift, Math.min(field.top - bounds.top, field.bottom - bottom + 4));
+        }
+        body.scrollTop += shift;
+      }
+    }
+    const showError = (text: string) => {
+      let message = form.querySelector<HTMLElement>('[role="alert"]');
+      if (!message) {
+        message = el('span', 'ciyu-toggle-desc');
+        message.setAttribute('role', 'alert');
+        form.insertBefore(message, actions);
+      }
+      message.textContent = text;
+      positionEditor(true);
+    };
     if (isEdit && current && callbacks.onEditItemDetails) {
       const fullEdit = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '编辑全部字段');
       fullEdit.type = 'button';
       fullEdit.addEventListener('click', () => {
-        editorMode = null;
-        renderEditor();
-        callbacks.onEditItemDetails?.(current.id);
+        if (submitBtn.disabled || generation !== editorGeneration) return;
+        const draft = readDraft();
+        if (draft.sourceNotePath !== opened.sourceNotePath) {
+          showError('来源路径已改，请先保存或还原路径。');
+          sourceInput.focus();
+          return;
+        }
+        form.querySelector('[role="alert"]')?.remove();
+        fullEdit.focus({ preventScroll: true });
+        callbacks.onEditItemDetails?.(current.id, draft, opened, () => {
+          if (generation === editorGeneration) closeEditor();
+        });
       });
       actions.insertBefore(fullEdit, submitBtn);
     }
 
-    const readDraft = (): VocabularyDraft => ({
-        word: wordInput.value.trim(),
-        phonetic: phoneticInput.value.trim(),
-        partOfSpeech: posInput.value.trim(),
-        meaningZh: meaningInput.value.trim(),
-        sourceNotePath: sourceInput.value.trim(),
-        sourceSentence: sentenceInput.value.trim(),
+    const readInputs = (): VocabularyDraft => ({
+      word: wordInput.value.trim(),
+      phonetic: phoneticInput.value.trim(),
+      partOfSpeech: posInput.value.trim(),
+      meaningZh: meaningInput.value.trim(),
+      sourceNotePath: sourceInput.value.trim(),
+      sourceSentence: sentenceInput.value.trim(),
     });
-    const opened = readDraft();
+    // 单行输入框会去掉换行。保留原文作冲突检查，未动过的字段也沿用原文。
+    const displayed = readInputs();
+    const opened = { ...displayed };
+    const keys = Object.keys(displayed) as Array<keyof VocabularyDraft>;
+    if (current) {
+      for (const key of keys) opened[key] = current[key] ?? '';
+    }
+    const readDraft = () => {
+      const draft = readInputs();
+      for (const key of keys) {
+        if (draft[key] === displayed[key]) draft[key] = opened[key];
+      }
+      return draft;
+    };
+    function setSaving(saving: boolean): void {
+      // 保存的是提交那一刻的内容，等待期间不能让后来输入的字随表单消失。
+      for (const field of [wordInput, posInput, phoneticInput, meaningInput, sourceInput, sentenceInput]) {
+        field.readOnly = saving;
+      }
+      form.querySelectorAll('button').forEach(button => { button.disabled = saving; });
+    }
     form.addEventListener('submit', runAsync(async (e) => {
       e.preventDefault();
       const draft = readDraft();
       if (!draft.word || !draft.meaningZh) return;
       if (submitBtn.disabled) return;
-      form.querySelector('[data-fill-error]')?.remove();
-      submitBtn.disabled = true;
+      const doc = form.ownerDocument;
+      const fromButton = doc.activeElement === submitBtn;
+      form.querySelector('[role="alert"]')?.remove();
+      setSaving(true);
       try {
         if (isEdit && current) await callbacks.onEditItem?.(current.id, draft, opened);
         else await callbacks.onAddItem?.(draft);
         if (generation !== editorGeneration) return;
-        editorMode = null;
-        renderEditor();
+        closeEditor();
       } catch (error) {
-        let message = form.querySelector<HTMLElement>('[role="alert"]');
-        if (!message) {
-          message = el('p', 'ciyu-toggle-desc');
-          message.setAttribute('role', 'alert');
-          form.insertBefore(message, actions);
-        }
-        message.textContent = error instanceof Error ? error.message : '保存失败。';
+        showError(error instanceof Error ? error.message : '保存失败。');
       } finally {
-        submitBtn.disabled = false;
+        setSaving(false);
+        if (fromButton && form.isConnected && doc.hasFocus() && doc.activeElement === doc.body &&
+          !root.closest('[hidden]') && !hasBlockingOverlay(doc)) {
+          submitBtn.focus({ preventScroll: true });
+        }
       }
     }));
 
@@ -459,7 +606,29 @@ export function createVocabularyView(
     );
     editorHost.appendChild(form);
     scheduleFrame(wordInput, () => {
-      if (generation === editorGeneration && wordInput.isConnected) wordInput.focus();
+      if (generation !== editorGeneration || !wordInput.isConnected || root.closest('[hidden]')) return;
+      positionEditor(false);
+      const body = isEdit && root.closest<HTMLElement>('.ciyu-sidebar-body');
+      const Observer = wordInput.ownerDocument.defaultView?.ResizeObserver;
+      if (body && Observer) {
+        let height = body.clientHeight;
+        let placedAt = body.scrollTop;
+        // 拉矮侧栏时复用打开表单的紧凑间距。已手动滚动或离开表单时保留当前位置。
+        editorResize = new Observer(() => {
+          const next = body.clientHeight;
+          if (!next) return;
+          const shorter = next < height;
+          height = next;
+          const active = form.ownerDocument.activeElement;
+          if (!shorter || generation !== editorGeneration || body.scrollTop !== placedAt ||
+            !active || !form.contains(active)) return;
+          positionEditor(false, active);
+          placedAt = body.scrollTop;
+        });
+        editorResize.observe(body);
+      }
+      if (hasBlockingOverlay(wordInput.ownerDocument)) return;
+      wordInput.focus({ preventScroll: isEdit && !!root.closest('.ciyu-sidebar-body') });
     });
   }
 
@@ -752,6 +921,7 @@ export function createVocabularyView(
   function renderList(): void {
     loadMoreObserver?.disconnect();
     loadMoreObserver = null;
+    if (editorMode?.type === 'edit') editorMode.trigger = null;
     listHost.replaceChildren();
 
     const q = props.searchQuery.trim().toLowerCase();
@@ -822,12 +992,7 @@ export function createVocabularyView(
       } else if (q) {
         const clearSearchBtn = el('button', 'ciyu-btn ciyu-btn--primary ciyu-btn--sm', '清空搜索');
         clearSearchBtn.type = 'button';
-        clearSearchBtn.addEventListener('click', () => {
-          searchInput.value = '';
-          clearBtn.hidden = true;
-          callbacks.onSearchChange?.('');
-          searchInput.focus();
-        });
+        clearSearchBtn.addEventListener('click', clearSearch);
         emptyActions.appendChild(clearSearchBtn);
       } else if (isDueCleared || isLearnedEmpty) {
         const showAllBtn = el(
@@ -863,10 +1028,23 @@ export function createVocabularyView(
       return;
     }
 
-    const ul = el(
-      'ul',
+    const grouped = filtered.length > 200;
+    const list = el(
+      grouped ? 'div' : 'ul',
       compactDensity ? 'ciyu-vocab-list ciyu-vocab-list--compact' : 'ciyu-vocab-list'
     );
+    if (grouped) list.setAttribute('role', 'list');
+
+    // 同一列表只解析一次各个小图标。每行复制独立节点，按钮和事件仍属于该词条。
+    const rowIcons = new Map<IconName, HTMLSpanElement>();
+    const rowIcon = (name: IconName) => {
+      let icon = rowIcons.get(name);
+      if (!icon) {
+        icon = createIcon(name, 'sm');
+        rowIcons.set(name, icon);
+      }
+      return icon.cloneNode(true);
+    };
 
     const buildVocabRow = (item: VocabularyItem): HTMLLIElement => {
       const li = el(
@@ -874,6 +1052,7 @@ export function createVocabularyView(
         batchMode ? 'ciyu-vocab-item ciyu-vocab-item--selectable' : 'ciyu-vocab-item'
       );
       li.dataset.vocabId = item.id;
+      if (grouped) li.setAttribute('role', 'listitem');
 
       const top = el('div', 'ciyu-vocab-top');
       const titleArea = el('div', 'ciyu-word-title-wrap');
@@ -955,7 +1134,7 @@ export function createVocabularyView(
         speakIconBtn.dataset.vocabWord = item.word;
         speakIconBtn.title = item.isSpeaking ? '停止朗读' : `朗读「${item.word}」`;
         speakIconBtn.setAttribute('aria-label', item.isSpeaking ? `停止朗读 ${item.word}` : `朗读 ${item.word}`);
-        speakIconBtn.appendChild(createIcon('volume-2', 'sm'));
+        speakIconBtn.appendChild(rowIcon('volume-2'));
         speakIconBtn.addEventListener('click', () => callbacks.onSpeak?.(item.word));
         tools.appendChild(speakIconBtn);
       }
@@ -963,13 +1142,8 @@ export function createVocabularyView(
       editBtn.type = 'button';
       editBtn.title = '编辑词条';
       editBtn.setAttribute('aria-label', `编辑 ${item.word}`);
-      editBtn.appendChild(createIcon('pencil', 'sm'));
-      editBtn.addEventListener('click', () => {
-        editorMode = { type: 'edit', item };
-        clearConfirmDelete();
-        renderEditor();
-        renderList();
-      });
+      editBtn.appendChild(rowIcon('pencil'));
+      editBtn.addEventListener('click', () => startEdit(item, editBtn, false));
 
       const isArmed = confirmingDeleteId === item.id;
       if (isArmed) li.classList.add('ciyu-actions-pinned');
@@ -984,7 +1158,7 @@ export function createVocabularyView(
       delBtn.title = isArmed ? `再次点击确认删除「${item.word}」` : '双击垃圾桶删除词条';
       delBtn.setAttribute('aria-label', isArmed ? `再次点击确认删除 ${item.word}` : `删除 ${item.word}`);
       delBtn.setAttribute('aria-pressed', String(isArmed));
-      delBtn.appendChild(createIcon('trash-2', 'sm'));
+      delBtn.appendChild(rowIcon('trash-2'));
 
       const confirmBar = el('div', 'ciyu-confirm-bar ciyu-vocab-confirm-bar');
       confirmBar.setAttribute('role', 'alertdialog');
@@ -1033,7 +1207,7 @@ export function createVocabularyView(
       touchMoreBtn.title = `更多操作（${item.word}）`;
       touchMoreBtn.setAttribute('aria-label', `更多操作 ${item.word}`);
       touchMoreBtn.setAttribute('aria-haspopup', 'menu');
-      touchMoreBtn.appendChild(createIcon('more-horizontal', 'sm'));
+      touchMoreBtn.appendChild(rowIcon('more-horizontal'));
       touchMoreBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         const menuItems: AppleMenuItem[] = [
@@ -1041,12 +1215,7 @@ export function createVocabularyView(
             label: '编辑词条',
             subtitle: '修改释义、例句、可数性或笔记',
             icon: 'pencil',
-            onSelect: () => {
-              editorMode = { type: 'edit', item };
-              clearConfirmDelete();
-              renderEditor();
-              renderList();
-            },
+            onSelect: () => startEdit(item, touchMoreBtn, true),
           },
         ];
         if (item.sourceNotePath && callbacks.onOpenSourceNote) {
@@ -1072,6 +1241,10 @@ export function createVocabularyView(
 
       if (!batchMode) {
         tools.append(editBtn, delBtn, touchMoreBtn);
+        // 保存会刷新列表。只认原词条的 ID，不能按原序号猜测焦点。
+        if (editorMode?.type === 'edit' && editorMode.item.id === item.id) {
+          editorMode.trigger = editorMode.fromMenu ? touchMoreBtn : editBtn;
+        }
       }
       top.append(titleArea, tools);
 
@@ -1114,7 +1287,7 @@ export function createVocabularyView(
           ? `播放原声例句 · ${item.audioClip.paperTitle}`
           : '播放真题原声例句片段';
         clipBtn.append(
-          createIcon(item.isPlayingAudioClip ? 'volume-2' : 'play', 'sm'),
+          rowIcon(item.isPlayingAudioClip ? 'volume-2' : 'play'),
           el('span', undefined, '原声')
         );
         clipBtn.addEventListener('click', (e) => {
@@ -1128,7 +1301,7 @@ export function createVocabularyView(
         noteBtn.type = 'button';
         noteBtn.title = `跳转到来源笔记：${item.sourceNotePath}`;
         noteBtn.append(
-          createIcon('file-text', 'sm'),
+          rowIcon('file-text'),
           el('span', undefined, formatCleanSourceLabel(item.sourceNoteTitle, item.sourceNotePath))
         );
         noteBtn.addEventListener('click', () =>
@@ -1153,13 +1326,27 @@ export function createVocabularyView(
       return li;
     };
 
-    // 120Hz 渐进分批渲染：首屏先挂载 40 条，滚近底部无感追加，1500+ 生词丝滑零卡顿
+    // 长列表每 8 行共用一次可见性判断，5,000 行只需检查 625 组。保留原行和按键焦点。
+    const appendRows = (rows: VocabularyItem[]) => {
+      if (!grouped) {
+        list.append(...rows.map(buildVocabRow));
+        return;
+      }
+      for (let i = 0; i < rows.length; i += 8) {
+        const part = rows.slice(i, i + 8);
+        const group = el('ul');
+        group.setAttribute('role', 'presentation');
+        // 每组用自己的坐标，避免长列表末端的圆形按钮只剩图标能点。
+        group.style.translate = '0';
+        group.style.containIntrinsicBlockSize = `auto ${128 * part.length}px`;
+        group.append(...part.map(buildVocabRow));
+        list.appendChild(group);
+      }
+    };
     const initialSlice = filtered.slice(0, visibleLimit);
     let renderedCount = initialSlice.length;
-    for (const item of initialSlice) {
-      ul.appendChild(buildVocabRow(item));
-    }
-    listHost.appendChild(ul);
+    appendRows(initialSlice);
+    listHost.appendChild(list);
 
     if (renderedCount < filtered.length) {
       const loadMoreWrap = el('div', 'ciyu-vocab-load-more');
@@ -1171,9 +1358,7 @@ export function createVocabularyView(
       loadMoreBtn.type = 'button';
       const appendNextBatch = () => {
         const nextBatch = filtered.slice(renderedCount, renderedCount + 40);
-        for (const item of nextBatch) {
-          ul.appendChild(buildVocabRow(item));
-        }
+        appendRows(nextBatch);
         renderedCount += nextBatch.length;
         visibleLimit = Math.max(visibleLimit, renderedCount);
         if (renderedCount >= filtered.length) {
@@ -1282,6 +1467,7 @@ export function createVocabularyView(
     },
     destroy() {
       ++editorGeneration;
+      editorResize?.disconnect();
       if (searchDebounceTimer !== null) {
         searchWindow?.clearTimeout(searchDebounceTimer);
         searchDebounceTimer = null;

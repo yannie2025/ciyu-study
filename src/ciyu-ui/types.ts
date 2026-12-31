@@ -700,7 +700,7 @@ export interface VocabularyViewCallbacks {
   onAutoFillDraft?: (word: string) => Promise<Partial<VocabularyDraft> | null>;
   onOpenQuickImport?: () => void;
   onEditItem?: (id: string, draft: VocabularyDraft, opened?: VocabularyDraft) => void | Promise<void>;
-  onEditItemDetails?: (id: string) => void;
+  onEditItemDetails?: (id: string, draft: VocabularyDraft, opened: VocabularyDraft, onSaved: () => void) => void;
   onDeleteItem?: (id: string) => void;
   onDeleteItemsBatch?: (ids: string[]) => void | Promise<void>;
   onPromoteItemsDue?: (ids: string[]) => void | Promise<void>;

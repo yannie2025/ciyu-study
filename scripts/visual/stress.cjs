@@ -77,4 +77,109 @@ main(async () => {
     }
     fs.writeFileSync('stress.json', JSON.stringify({ refFonts, records }, null, 2));
     assert.ok(records.every(x => !x.flaws.length && !x.extra.length));
+
+    // Check both a single-row tail group and a fully expanded 5,000-word list.
+    const pressEnd = async () => {
+        for (const type of ['keyDown', 'keyUp'])
+            await call('Input.dispatchKeyEvent', { type, key: 'End', code: 'End', windowsVirtualKeyCode: 35 });
+    };
+    for (const count of [401, 5000]) {
+        await page('vocabulary', 'light', 320, 640);
+        await call('Emulation.setDeviceMetricsOverride', { width: 961, height: 600, deviceScaleFactor: 1, mobile: false });
+        const initial = await run('(' + (async count => {
+            const state = P.sidebarState;
+            const item = state.vocabulary.items[0];
+            const items = Array.from({ length: count }, (_, i) => ({ ...item, id: 'row-' + i, word: 'word-' + i }));
+            state.vocabulary = { ...state.vocabulary, items, searchQuery: '' };
+            P.syncAll();
+            const body = side.querySelector('.ciyu-sidebar-body');
+            body.tabIndex = -1;
+            body.focus({ preventScroll: true });
+            for (let i = 0; i < 6; i++) side.querySelector('.ciyu-vocab-load-more button').click();
+            await delay(250);
+            const list = side.querySelector('.ciyu-vocab-list');
+            return [list.querySelectorAll('.ciyu-vocab-item').length, getComputedStyle(list.lastElementChild).contentVisibility];
+        }).toString() + ')(' + count + ')');
+        assert.deepEqual(initial, [280, 'visible']);
+        await pressEnd();
+        const loaded = await ex(async () => {
+            await delay(650);
+            const body = side.querySelector('.ciyu-sidebar-body');
+            const list = side.querySelector('.ciyu-vocab-list');
+            const batch = list.querySelectorAll('.ciyu-vocab-item').length;
+            body.scrollTop = 0;
+            for (let i = batch; i < P.sidebarState.vocabulary.items.length; i += 40)
+                side.querySelector('.ciyu-vocab-load-more button')?.click();
+            await delay(300);
+            const end = (el, opts = {}) => el.dispatchEvent(new KeyboardEvent('keydown',
+                { key: 'End', cancelable: true, bubbles: true, ...opts }));
+            const input = side.querySelector('.ciyu-vocab-sticky-search input');
+            const ignored = end(input) && end(body, { shiftKey: true }) && end(body, { isComposing: true });
+            return { batch, first: getComputedStyle(list.firstElementChild).contentVisibility,
+                rows: list.querySelectorAll('.ciyu-vocab-item').length, ignored, top: body.scrollTop };
+        });
+        assert.deepEqual(loaded, { batch: 320, first: 'auto', rows: count, ignored: true, top: 0 });
+        await pressEnd();
+        const end = await ex(async () => {
+            const body = side.querySelector('.ciyu-sidebar-body');
+            const instant = body.scrollTop > body.scrollHeight / 2;
+            await delay(750);
+            const last = side.querySelector('.ciyu-vocab-list').lastElementChild.lastElementChild.querySelector('.ciyu-vocab-word');
+            const edit = last.closest('.ciyu-vocab-item').querySelector('button[title="编辑词条"]');
+            const box = r(edit);
+            const hits = [box.top + 2, box.top + box.height / 2, box.bottom - 2].map(y =>
+                edit.contains(document.elementFromPoint(box.left + box.width / 2, y)));
+            return { instant, hits, gap: body.scrollHeight - body.clientHeight - body.scrollTop, word: last.textContent,
+                visible: r(last).top >= r(body).top && r(last).bottom <= r(side.querySelector('.ciyu-floating-tab-dock')).top };
+        });
+        assert.equal(end.word, 'word-' + (count - 1));
+        assert.ok(end.instant && end.visible && Math.abs(end.gap) <= 1, 'First End must reach the last word: ' + JSON.stringify(end));
+        assert.deepEqual(end.hits, [true, true, true], 'Last edit button must respond beyond its icon: ' + count);
+    }
+
+    // Native search inputs can clear the entire query on Escape during composition.
+    await ex(() => {
+        const query = side.querySelector('.ciyu-vocab-sticky-search input');
+        query.focus();
+        query.value = 'iris';
+        query.setSelectionRange(4, 4);
+    });
+    await call('Input.imeSetComposition', { text: '花', selectionStart: 1, selectionEnd: 1 });
+    for (const type of ['keyDown', 'keyUp'])
+        await call('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 229 });
+    await call('Input.insertText', { text: '鸢尾' });
+    assert.deepEqual(await ex(() => {
+        const query = side.querySelector('.ciyu-vocab-sticky-search input');
+        return [query === document.activeElement, query.value, query.selectionStart, query.selectionEnd];
+    }), [true, 'iris鸢尾', 6, 6]);
+
+    // A shorter window must not hide the field that is still receiving text.
+    const resized = await ex(async () => {
+        const editor = CiyuUI.createEntryEditorModal({
+            open: true, title: '编辑词条', values: { term: 'iris', translation: '鸢尾花' }
+        });
+        document.body.append(editor.element);
+        const dialog = editor.element.querySelector('.ciyu-entry-editor-dialog');
+        const input = dialog.querySelector('[data-entry-field="translation"]');
+        const body = dialog.querySelector('.ciyu-modal-body');
+        const layout = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+        await layout();
+        input.focus();
+        input.setSelectionRange(1, 2);
+        dialog.style.maxHeight = '280px';
+        await layout();
+        const result = {
+            focused: document.activeElement === input,
+            selected: input.value.slice(input.selectionStart, input.selectionEnd),
+            visible: r(input).top >= r(body).top && r(input).bottom <= r(body).bottom,
+        };
+        body.scrollTop = 0;
+        result.outOfView = r(input).bottom > r(body).bottom;
+        dialog.style.maxHeight = '330px';
+        await layout();
+        result.manualScroll = body.scrollTop;
+        editor.destroy();
+        return result;
+    });
+    assert.deepEqual(resized, { focused: true, selected: '尾', visible: true, outOfView: true, manualScroll: 0 });
 });

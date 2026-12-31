@@ -58,7 +58,6 @@ class CiyuPlugin extends Plugin {
   async onload() {
     const initialRaw = await this.loadData();
     this._hasPersistedBaseline = Boolean(initialRaw && typeof initialRaw === 'object' && !Array.isArray(initialRaw));
-    this._futureSchemaLocked = false;
     this._validateSaveSource(initialRaw, false);
     this._persistedFields = new Set(Object.keys(initialRaw || {}));
     this.data = initialData(initialRaw);
@@ -90,7 +89,10 @@ class CiyuPlugin extends Plugin {
     this._stubbornReviewIds = null;
     this.recentQueries = [];
     void this.loadPersistentTranslationCache().catch(err => ciyuDiagLog('init:transCacheLoad', err));
-    void this.cet6Controller?.loadExamProgress?.().catch(err => ciyuDiagLog('init:examProgressLoad', err));
+    void this.cet6Controller.loadExamProgress().catch(err => {
+      ciyuDiagLog('init:examProgressLoad', err);
+      if (!this.lifecycle?.signal.aborted) new Notice('试卷进度读取失败，已暂停保存答题记录。请检查同步文件后重新加载词屿。');
+    });
     this.speechAudioCache = new Map();
     this.speechSeq = 0;
     this.speechAudio = null;
@@ -366,13 +368,13 @@ class CiyuPlugin extends Plugin {
     }
     if (this._debouncedSaveTimer) {
       globalThis.clearTimeout(this._debouncedSaveTimer);
-      this._debouncedSaveTimer = null;
+      // 只提前保存仍在等待的设置，不重放已经尝试过的写入。
+      void this.flushPendingSave(this._debouncedSaveTimer).catch(err => ciyuDiagLog('unload:flushSave', err));
     }
     if (this._transCacheSaveTimer) {
       globalThis.clearTimeout(this._transCacheSaveTimer);
       this._transCacheSaveTimer = null;
     }
-    void this.flushPendingSave().catch(err => ciyuDiagLog('unload:flushSave', err));
     void this.flushTranslationCache().catch(err => ciyuDiagLog('unload:flushTransCache', err));
     void this.cet6Controller?.flushExamProgress?.().catch(err => ciyuDiagLog('unload:flushExamProgress', err));
     this.lifecycle?.abort();
@@ -417,7 +419,6 @@ class CiyuPlugin extends Plugin {
     const invalid = () => { throw new Error('本地学习数据不完整或格式异常，已暂停写入。请先检查同步副本。'); };
     if (typeof raw !== 'object' || Array.isArray(raw)) invalid();
     if (Number(raw.version || 1) > 1) {
-      this._futureSchemaLocked = true;
       throw new Error('生词本来自更新版本，已暂停写入以保护数据，请先更新词屿。');
     }
     if (raw.version != null && ![0, 1].includes(Number(raw.version))) invalid();
@@ -444,13 +445,14 @@ class CiyuPlugin extends Plugin {
 
   /** @param {((raw: any) => void) | null} [checkDisk] */
   async _saveWithConflictMerge(draft, checkDisk = null) {
+    const pendingTimer = this._debouncedSaveTimer;
     const vault = this.app?.vault;
     const keys = [vault ?? this];
     if (vault?.adapter && typeof vault.adapter === 'object') keys.push(vault.adapter);
     const operation = Promise.all(keys.map(key => studySaveQueues.get(key))).then(async () => {
       // A single origin-wide lock also coordinates cooperating popout realms.
       // No paths or plugin data are exposed in the lock name.
-      const save = () => this._writeStableSnapshot(draft, checkDisk);
+      const save = () => this._writeStableSnapshot(draft, checkDisk, pendingTimer);
       let entered = false;
       try {
         const locks = globalThis.navigator?.locks;
@@ -504,8 +506,11 @@ class CiyuPlugin extends Plugin {
     return this.pending;
   }
 
-  /** @param {((raw: any) => void) | null} [checkDisk] */
-  async _writeStableSnapshot(draft, checkDisk = null) {
+  /**
+   * @param {((raw: any) => void) | null} [checkDisk]
+   * @param {ReturnType<typeof globalThis.setTimeout> | null} [pendingTimer]
+   */
+  async _writeStableSnapshot(draft, checkDisk = null, pendingTimer = null) {
     let finalToSave = draft;
     const existing = this._hasPersistedBaseline ?? Boolean(this._lastBaseData &&
       [this._lastWrittenDiskSig, this._lastLoadedDiskSig].some(sig => sig && sig !== 'empty'));
@@ -545,10 +550,14 @@ class CiyuPlugin extends Plugin {
         current = check;
       }
     }
+    // 校验失败时保留设置的定时保存。开始写盘后结果可能不确定，不能由旧定时器自动重写。
+    if (pendingTimer && this._debouncedSaveTimer === pendingTimer) {
+      globalThis.clearTimeout(pendingTimer);
+      this._debouncedSaveTimer = null;
+    }
     await this.saveData(finalToSave);
     this._persistedFields = new Set(Object.keys(finalToSave));
     this._hasPersistedBaseline = true;
-    this._futureSchemaLocked = false;
     // Reads cannot provide remote CAS. Detect replacement after the host resolves
     // the write. A conflicting/unknown snapshot must never trigger a second write.
     let persisted = finalToSave;
@@ -575,10 +584,6 @@ class CiyuPlugin extends Plugin {
   /** @param {((raw: any) => void) | null} [checkDisk] */
   commit(change, panels = ['vocabulary', 'review', 'lookup'], checkDisk = null) {
     const operation = this.pending.then(async () => {
-      if (this._debouncedSaveTimer) {
-        globalThis.clearTimeout(this._debouncedSaveTimer);
-        this._debouncedSaveTimer = null;
-      }
       const queuedCount = this._pendingDebouncedChanges?.length || 0;
       const draft = structuredClone(this.data);
       const result = change(draft);
@@ -610,25 +615,30 @@ class CiyuPlugin extends Plugin {
     this._pendingDebouncedChanges.push(change);
     this._debouncedSaveDirty = true;
     this.refresh(panels);
-    if (this._debouncedSaveTimer) {
-      globalThis.clearTimeout(this._debouncedSaveTimer);
-    }
-    this._debouncedSaveTimer = globalThis.setTimeout(() => {
-      this._debouncedSaveTimer = null;
-      void this.flushPendingSave().catch(err => ciyuDiagLog('commitDebounced:flush', err));
-    }, Math.max(80, delayMs));
+    this._scheduleDebouncedSave(Math.max(80, delayMs));
     return result;
   }
 
-  flushPendingSave() {
+  _scheduleDebouncedSave(delayMs) {
+    if (this._debouncedSaveTimer) globalThis.clearTimeout(this._debouncedSaveTimer);
+    const timer = globalThis.setTimeout(async () => {
+      await this.pending;
+      return this.flushPendingSave(timer).catch(err => ciyuDiagLog('commitDebounced:flush', err));
+    }, delayMs);
+    this._debouncedSaveTimer = timer;
+  }
+
+  /** @param {ReturnType<typeof globalThis.setTimeout> | null} [timer] */
+  flushPendingSave(timer = null) {
     if (!this._debouncedSaveDirty) return this.pending;
-    this._debouncedSaveDirty = false;
-    if (this._debouncedSaveTimer) {
-      globalThis.clearTimeout(this._debouncedSaveTimer);
-      this._debouncedSaveTimer = null;
-    }
     const operation = this.pending.then(async () => {
+      // 等待期间可能又排入了一次提交。轮到写入时再检查定时器是否仍有效。
+      if (timer && this._debouncedSaveTimer !== timer) return;
+      this._debouncedSaveDirty = false;
+      if (this._debouncedSaveTimer) globalThis.clearTimeout(this._debouncedSaveTimer);
+      this._debouncedSaveTimer = null;
       const batch = (this._pendingDebouncedChanges || []).splice(0);
+      if (!batch.length) return;
       const snapshot = structuredClone(this.data);
       try {
         const saved = await this._saveWithConflictMerge(snapshot);
@@ -642,12 +652,7 @@ class CiyuPlugin extends Plugin {
         }
         if (arrivedWhileSaving.length > 0) {
           this._debouncedSaveDirty = true;
-          if (!this._debouncedSaveTimer) {
-            this._debouncedSaveTimer = globalThis.setTimeout(() => {
-              this._debouncedSaveTimer = null;
-              void this.flushPendingSave().catch(err => ciyuDiagLog('commitDebounced:flushFollowup', err));
-            }, 80);
-          }
+          if (!this._debouncedSaveTimer) this._scheduleDebouncedSave(80);
         }
       } catch (err) {
         this._pendingDebouncedChanges = [...batch, ...(this._pendingDebouncedChanges || [])];
@@ -1797,6 +1802,9 @@ class CiyuPlugin extends Plugin {
       if (!card || card.due !== previousDue || (!options?.allowRelearn && card.due > Date.now())) {
         throw new Error('这张卡片的复习状态已变化。');
       }
+      if (card.reviews != null && !Array.isArray(card.reviews)) {
+        throw new Error('这张卡片的复习记录格式异常，已取消评分并保留原数据。');
+      }
       updatedCard = scheduleReview(card, grade, Date.now(), this.reviewScheduleOptions());
       draft.cards[index] = updatedCard;
     }).then(() => updatedCard);
@@ -2046,22 +2054,22 @@ class CiyuPlugin extends Plugin {
     const editor = this.app.workspace.getLeavesOfType('markdown').map(leaf => leaf.view)
       .find(view => view.file === file && view.getMode() === 'source')?.editor;
     const change = { file };
-    const removeArchiveBlock = /** @type {(content: string, term: string, blockId?: string) => { removed: boolean, ambiguous?: boolean, matchCount?: number, content: string }} */ (/** @type {unknown} */ (removeMarkdownArchiveBlock));
+    const conflictMessage = `无法确定「${term}」词块的范围，已停止删除。请检查归档笔记中的同名词条、锚点和代码块。`;
     if (editor) {
       const before = editor.getValue();
-      const res = removeArchiveBlock(before, term, blockId);
-      if (res.ambiguous) throw new Error(`归档笔记中存在 ${res.matchCount || 2} 个同名或同锚点词块「${term}」，为避免误删已中止，请在笔记中手动确认。`);
+      const res = removeMarkdownArchiveBlock(before, term, blockId);
+      if (res.ambiguous) throw new Error(conflictMessage);
       if (!res.removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
       change.before = before;
       editor.setValue(res.content);
       change.after = editor.getValue();
     } else {
       let removed = false;
-      let ambiguousCount = 0;
+      let ambiguous = false;
       await this.app.vault.process(file, text => {
-        const res = removeArchiveBlock(text, term, blockId);
+        const res = removeMarkdownArchiveBlock(text, term, blockId);
         if (res.ambiguous) {
-          ambiguousCount = res.matchCount || 2;
+          ambiguous = true;
           return text;
         }
         if (!res.removed) return text;
@@ -2070,7 +2078,7 @@ class CiyuPlugin extends Plugin {
         change.after = res.content;
         return res.content;
       });
-      if (ambiguousCount > 0) throw new Error(`归档笔记中存在 ${ambiguousCount} 个同名或同锚点词块「${term}」，为避免误删已中止，请在笔记中手动确认。`);
+      if (ambiguous) throw new Error(conflictMessage);
       if (!removed) throw new Error(`未在归档笔记中找到「${term}」词块。`);
     }
     this.noteChange(change);
@@ -2236,7 +2244,7 @@ class CiyuPlugin extends Plugin {
     const clock = [now.getHours(), now.getMinutes(), now.getSeconds()]
       .map(value => String(value).padStart(2, '0')).join('');
     const path = `${folder}/生词本-${localDay(now)}-${clock}-${randomUUID().slice(0, 6)}.tsv`;
-    await this.app.vault.adapter.write(path, ankiTsv(this.cards));
+    await this.app.vault.create(path, ankiTsv(this.cards));
     return path;
   }
 

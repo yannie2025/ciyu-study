@@ -2788,7 +2788,8 @@
 
 .ciyu-ui .ciyu-entry-editor-form .ciyu-modal-body {
   flex: 1;
-  overflow-y: auto;
+  /* 沿用弹窗正文的纵向滚动，回焦时给输入框上下留出轮廓。 */
+  scroll-padding: 8px 0;
 }
 
 .ciyu-ui .ciyu-form-two-col {

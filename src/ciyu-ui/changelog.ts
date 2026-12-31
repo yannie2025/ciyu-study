@@ -1,6 +1,6 @@
 import type { ChangelogEntry } from './types';
 
-export const CIYU_VERSION = '2.9.4';
+export const CIYU_VERSION = '2.9.6';
 
 export const CIYU_CHANGELOG_FOREWORD = {
   title: '🏝️ 关于「词屿」的缘起',
@@ -16,6 +16,26 @@ export const CIYU_CHANGELOG_FOREWORD = {
  * 仅内联近期 8 个核心版本（完整历史按需从插件目录 CHANGELOG.md 异步读取，削减 ~120 KB 冷启动同步 JS 体积）
  */
 export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
+  {
+    version: '2.9.6',
+    date: '2026-12-31',
+    title: '编辑后回到原词，保护试卷进度和文档导出',
+    highlights: [
+      '生词本保存或取消后回到原词，切到完整编辑时保留草稿。Esc 清空搜索，长列表按 End 到当前批次末尾。换词时从词头开始读。',
+      '复习时原地快速连点不再误评分，拼写提示改为 Enter。题库会标出导入失败的试卷或数量，连续保存进度失败时只提醒一次。',
+      '文档互导面板空闲时可直接收起。后台线程不可用且图片编码卡住时，可以取消等待，单张图片等待超过 10 秒会提示重试。',
+    ],
+  },
+  {
+    version: '2.9.5',
+    date: '2026-12-30',
+    title: '保护归档与试卷进度，改善长列表滚动和大批量导出',
+    highlights: [
+      '删除归档前会核对词名和锚点，保留相邻的手写内容。导出 Anki 时遇到同名文件会停止写入。',
+      '修复试卷读取较慢时新旧答案互相覆盖的问题。遇到无法识别的进度文件会暂停保存并提示检查。',
+      '改善长生词本的加载和滚动，减少大批量 PDF、PPTX 导出的等待，修复取消导出后仍继续绘制的问题。',
+    ],
+  },
   {
     version: '2.9.4',
     date: '2026-12-26',
@@ -74,26 +94,6 @@ export const CIYU_CHANGELOG: ReadonlyArray<ChangelogEntry> = [
       '【三级材质纪律 + 查词/词源混合升级】阅读纸面统一为稳定不透明底面（浅 #FFFFFF / 深 #1A1C20，零常驻模糊），仅 4 类悬浮控制层保留 Liquid Glass；查词卡语境义改为 2.5px 左强调条与 28/23/20px 词头阶梯，词源采用 0.5px 零阴影细线卡与唯一琥珀核心词根',
       '【精听无框单焦点与原卷 70ch 舒适阅读】精听去段落灰底外框与段/句双高亮，保留唯一 3px 活跃句与 scroll-margin-top: 148px 防吸顶遮挡，说话人改中性字 + 6px 柔色点；四六级原卷 Directions 去灰底改左发丝、长文 15.5px/1.74 且宽屏约束 70ch',
       '【复习四档严格等权 + 双端响应 Edge Fade】移除复习评分 data-recommended 视觉与文案诱导；底栏羽化响应 110/118/122px，吸顶播放岛新增 22px ::after 羽化（pointer-events: none），降透模式自动切为实色发丝边界防露字',
-    ],
-  },
-  {
-    version: '2.8.9',
-    date: '2026-12-17',
-    title: 'WCAG 真对比度、260px 窄栏零截断与全站无障碍微工艺 ♿📐',
-    highlights: [
-      '【词性去胶囊 + 259–341px 窄栏零截断】清理 10 条旧高权彩底词性规则，全站统一 12px 等宽斜体透明排版；结果页签建立 4 档容器断点（<260px 自动切短标签并保留完整 aria-label），12 档边界实测零截断且字号 >=12px',
-      '【真实 Alpha 合成对比度与自定义主题预警】引入 --ciyu-text-meta 消除来源小字与暗色时间戳低对比（2.22:1 → 5.95:1）；主按钮升级 #0a62cc（5.78:1），自定义主题改为双色 WCAG 择优并新增实时对比度预警行，降透模式全部切 100% 实色',
-      '【WAI-ARIA 键盘模型、减弱动态兜底与自适应模糊预算】结果页签补齐 roving tabindex / aria-controls / Home/End，桌面工具按钮以 :where() 降权实现聚焦满显；末位兜底消除减弱动态残余缩放；全站清零 >=20px 硬编码模糊并按桌面 12–16px / iPad 8–12px 收口',
-    ],
-  },
-  {
-    version: '2.8.8',
-    date: '2026-12-17',
-    title: 'CSS 减脂 41.6 KB、优化器语义修复与全生命周期零泄漏 🛡️⚡',
-    highlights: [
-      '【CSS 优化器 L4 :is() 修复与 41.6 KB 无损减脂】修正混合特异性 :is() 算权与 shorthand 映射，补充 forced-colors 高对比焦点兜底；通过死声明清理、确定性 Token 短别名通用桥与等权 .cyu/.cyu.cyu 根作用域，styles.css 由 449,934 B 降至 408,356 B 且零视觉偏差',
-      '【MediaQueryList 零残留与 OCR 代际防覆盖】glass.ts 新增幂等 disposeGlassPreferences() 覆盖全部组件与浮窗（100× 开关监听/Observer/Timer 净增 0）；lookup-session.js 增加 OCR 独立代际号与截屏防重入锁',
-      '【6 类 Portal 实时双向同步与 Popout 跨窗重建】dom.ts 升级双向同步降透/减弱动态/深浅色与 29+ 项自定义主题变量，Popout 跨文档迁移自动重建滤镜与系统偏好监听，清理 ResultCard 冗余 --ciyu-etym-cols 写入',
     ],
   },
 ];

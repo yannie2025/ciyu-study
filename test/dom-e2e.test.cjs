@@ -526,7 +526,7 @@ function createMiniDom() {
 
 function loadRuntimeWithDom(dom) {
   const code = readFileSync(path.join(__dirname, '../dist/ciyu-study/main.js'), 'utf8');
-  const exportHook = '\nmodule.exports.__test = { CiyuPlugin: module.exports, CiyuUI, initialData, computeDataQuickSig, mergePersistedData, computeRetentionTrend30d, getCiyuDiagnostics, ciyuDiagLog, analyzeListeningPhoneticsOffline, entryFields };';
+  const exportHook = '\nmodule.exports.__test = { CiyuPlugin: module.exports, CiyuUI, StudyView, initialData, computeDataQuickSig, mergePersistedData, computeRetentionTrend30d, getCiyuDiagnostics, ciyuDiagLog, analyzeListeningPhoneticsOffline, entryFields };';
   const mod = { exports: {} };
   const fakeObsidian = {
     Plugin: class {
@@ -4220,4 +4220,543 @@ test('SOUND-CARD-02: ReviewView plays sound card audio clip without text spoiler
   } finally {
     view.destroy();
   }
+});
+
+// Keep the vocabulary tests on the bundled Obsidian callbacks, using only an in-memory card.
+function vocabularyEditorFixture() {
+  const dom = createMiniDom();
+  const { CiyuUI, StudyView, CiyuPlugin, entryFields } = loadRuntimeWithDom(dom);
+  const plugin = new CiyuPlugin();
+  const card = { ...entryFields({ term: 'iris', translation: '虹膜', partOfSpeech: 'n.' }), id: 'a:1', source: 'a.md' };
+  plugin.data = { cards: [card] };
+  plugin.modelUi = { callbacks: () => ({}) };
+  plugin.commit = async mutate => mutate(plugin.data);
+  const host = Object.assign(Object.create(StudyView.prototype), { plugin, lookupSession: { callbacks: () => ({}) } });
+  const props = { searchQuery: '', dueTodayCount: 0, items: [{ id: card.id, word: card.term, meaningZh: card.translation,
+    partOfSpeech: 'n.', sourceNotePath: card.source, nextReviewLabel: '明天' }] };
+  const view = CiyuUI.createVocabularyView(props, host.callbacks().vocabulary);
+  dom.document.body.appendChild(view.element);
+  const q = selector => dom.document.querySelector(selector);
+  const edit = () => view.element.querySelectorAll('.ciyu-vocab-item').find(row => row.dataset.vocabId === card.id)
+    .querySelectorAll('button').find(b => b.title === '编辑词条');
+  const action = label => q('.ciyu-inline-editor').querySelectorAll('button').find(b => b.textContent === label);
+  return { dom, plugin, props, view, q, edit, action };
+}
+
+test('UI9 editing keeps rows mounted, cancel and save return focus to the same word after a refresh', async () => {
+  const { dom, props, view, q, edit, action } = vocabularyEditorFixture();
+  try {
+    const original = edit();
+    original.click();
+    assert.ok(original.isConnected, 'opening the editor should not rebuild a long list');
+    action('取消').click();
+    assert.ok(dom.document.activeElement === original);
+    edit().click();
+    view.update({ ...props, items: [
+      { ...props.items[0], id: 'another-card-with-the-same-word' },
+      { ...props.items[0], meaningZh: '鸢尾' },
+    ] });
+    assert.ok(!original.isConnected);
+    q('.ciyu-inline-editor').dispatchEvent(new dom.FakeEvent('submit'));
+    await new Promise(resolve => setImmediate(resolve));
+    dom.stepRaf(16);
+    assert.ok(dom.document.activeElement === edit());
+  } finally { view.destroy(); }
+});
+
+test('UI9 save and cancel keep the edit button between search and dock without moving a visible button', async () => {
+  const { dom, view, edit, action, q } = vocabularyEditorFixture();
+  const body = dom.document.createElement('div');
+  const dock = dom.document.createElement('div');
+  body.className = 'ciyu-sidebar-body';
+  dock.className = 'ciyu-floating-tab-dock';
+  dom.document.body.append(body);
+  body.appendChild(view.element);
+  const button = edit();
+  q('.ciyu-vocab-sticky-search').getBoundingClientRect = () => ({ top: 104, bottom: 132, height: 28 });
+  let bottom, dockTop;
+  body.getBoundingClientRect = () => ({ top: 100, bottom });
+  dock.getBoundingClientRect = () => ({ top: dockTop });
+  button.getBoundingClientRect = () => ({ top: 1500 - body.scrollTop, height: 32 });
+  try {
+    // 按钮高 32，搜索框下沿在 y=132。已露全的按钮保持原位。
+    for (const [edge, bar, expected, save, originalTop = 500] of [
+      [720, 600, 500], [720, 534, 500], [720, 380, 340],
+      [380, null, 340, true], [380, 90, 340], [100, 100, 500], [170, 164, 132],
+      // 从搜索框下面露出的边缘点进去，取消和保存都应退到能看清按钮的位置。
+      [720, 600, 140, false, 111], [720, 600, 140, true, 123],
+      [720, 600, 134, false, 134], [170, 164, 132, true, 111],
+      [720, 600, 132, true, 132], [170, 152, 132, false, 111],
+      [170, 168, 136, false, 111], [170, 168, 132, true, 500],
+    ]) {
+      bottom = 720;
+      dockTop = 600;
+      dom.document.body.appendChild(dock);
+      body.scrollTop = 1500 - originalTop;
+      button.click();
+      body.scrollTop = 0;
+      bottom = edge;
+      if (bar === null) dock.remove();
+      else dockTop = bar;
+      if (save) {
+        q('.ciyu-inline-editor').dispatchEvent(new dom.FakeEvent('submit'));
+        await new Promise(resolve => setImmediate(resolve));
+      } else action('取消').click();
+      dom.stepRaf(16);
+      assert.equal(dom.document.activeElement, button);
+      assert.equal(button.getBoundingClientRect().top, expected, 'viewport bottom ' + edge + ', dock ' + bar);
+    }
+  } finally { view.destroy(); }
+});
+
+test('UI9 shrinking an open editor uses the same spacing as opening in a short sidebar', () => {
+  const { dom, view, q, edit, action } = vocabularyEditorFixture();
+  const body = dom.document.createElement('div');
+  body.className = 'ciyu-sidebar-body';
+  dom.document.body.appendChild(body);
+  body.appendChild(view.element);
+  const watchers = new Set();
+  dom.document.defaultView.ResizeObserver = class {
+    constructor(fn) { this.fn = fn; }
+    observe(target) { if (target === body) watchers.add(this); }
+    disconnect() { watchers.delete(this); }
+  };
+  body.getBoundingClientRect = () => ({ top: 0, bottom: body.clientHeight });
+  const resize = height => {
+    body.clientHeight = height;
+    watchers.forEach(w => w.fn());
+  };
+  const open = () => {
+    body.scrollTop = 0;
+    edit().click();
+    const form = q('.ciyu-inline-editor');
+    form.getBoundingClientRect = () => ({
+      top: 150 - body.scrollTop, height: form.style.gap === '5px' ? 408 : 448,
+    });
+    dom.stepRaf(16);
+    return form;
+  };
+  try {
+    resize(560);
+    const form = open();
+    const field = form.querySelector('input');
+    field.value = 'draft';
+    resize(420);
+    assert.equal(form.style.gap, '5px');
+    assert.equal(form.getBoundingClientRect().top, 6);
+    assert.equal(field.value, 'draft');
+    assert.ok(dom.document.activeElement === field);
+    resize(560);
+    assert.equal(form.getBoundingClientRect().top, 6);
+    const sentence = form.querySelector('textarea');
+    sentence.getBoundingClientRect = () => {
+      const top = form.getBoundingClientRect().top + 320;
+      return { top, bottom: top + 52 };
+    };
+    sentence.focus();
+    resize(282);
+    assert.equal(sentence.getBoundingClientRect().bottom, 278);
+    assert.ok(dom.document.activeElement === sentence);
+    action('取消').click();
+    assert.equal(watchers.size, 0);
+    open();
+    body.scrollTop += 40;
+    const manual = body.scrollTop;
+    resize(420);
+    assert.equal(body.scrollTop, manual);
+    assert.equal(watchers.size, 1);
+  } finally { view.destroy(); }
+  assert.equal(watchers.size, 0);
+});
+
+test('UI9 switching editors keeps the draft, preserves newer fields, blocks conflicting saves and restores on Esc', async () => {
+  const { dom, plugin, view, q, edit, action } = vocabularyEditorFixture();
+  try {
+    edit().click();
+    const [word, , phone, meaning, source] = q('.ciyu-inline-editor').querySelectorAll('input');
+    word.value = 'irises';
+    phone.value = '/aɪ/';
+    meaning.value = '鸢尾';
+    q('.ciyu-inline-editor textarea').value = 'Blue irises.';
+    source.value = 'b.md';
+    action('编辑全部字段').click();
+    assert.ok(!q('.ciyu-entry-editor-dialog') && q('.ciyu-inline-editor [role="alert"]'));
+    source.value = 'a.md';
+    plugin.cards[0].partOfSpeech = 'n. pl.';
+    action('编辑全部字段').click();
+    await new Promise(resolve => setImmediate(resolve));
+    const field = label => q('.ciyu-entry-editor-dialog').querySelectorAll('label')
+      .find(el => el.textContent.startsWith(label)).querySelector('input, textarea');
+    assert.equal(field('原词').value, word.value);
+    assert.equal(field('音标').value, phone.value);
+    assert.equal(field('中文释义').value, meaning.value);
+    assert.equal(field('来源原句').value, 'Blue irises.');
+    assert.equal(field('词性').value, 'n. pl.');
+    dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Escape' }));
+    assert.ok(!q('.ciyu-entry-editor-dialog') && meaning.isConnected);
+    assert.equal(meaning.value, '鸢尾');
+    assert.equal(plugin.cards[0].translation, '虹膜');
+    plugin.cards[0].translation = '其他窗口';
+    action('编辑全部字段').click();
+    await new Promise(resolve => setImmediate(resolve));
+    q('.ciyu-entry-editor-dialog form').dispatchEvent(new dom.FakeEvent('submit'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(plugin.cards[0].translation, '其他窗口');
+    assert.match(q('.ciyu-entry-editor-dialog').textContent, /其他窗口/);
+    assert.ok(meaning.isConnected);
+    plugin.cards[0].translation = '虹膜';
+    q('.ciyu-entry-editor-dialog form').dispatchEvent(new dom.FakeEvent('submit'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(plugin.cards[0].translation, '鸢尾');
+    assert.equal(plugin.cards[0].partOfSpeech, 'n. pl.');
+    assert.equal(plugin.cards[0].source, 'a.md');
+    assert.ok(!q('.ciyu-inline-editor') && !q('.ciyu-entry-editor-dialog'));
+    assert.ok(dom.document.activeElement === edit());
+  } finally { view.destroy(); }
+});
+
+test('UI9 inline saving locks the submitted draft, releases it on failure and keeps the retry on the original card', async () => {
+  const { dom, plugin, view, q, edit, action } = vocabularyEditorFixture();
+  const commit = plugin.commit;
+  let rejectSave, saves = 0;
+  plugin.commit = () => new Promise((_, reject) => { rejectSave = reject; saves++; });
+  try {
+    edit().click();
+    dom.stepRaf(16);
+    const form = q('.ciyu-inline-editor');
+    const fields = form.querySelectorAll('input, textarea');
+    const buttons = form.querySelectorAll('button');
+    const submit = () => form.dispatchEvent(new dom.FakeEvent('submit'));
+    assert.equal(fields.length, 6);
+    fields[3].value = '鸢尾';
+    const save = action('保存更改');
+    dom.document.hasFocus = () => true;
+    save.focus();
+    submit();
+    submit();
+    assert.equal(saves, 1);
+    assert.ok(fields.every(field => field.readOnly));
+    assert.ok(buttons.every(button => button.disabled));
+    save.blur();
+    rejectSave(new Error('测试慢写失败'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(fields.every(field => !field.readOnly));
+    assert.ok(buttons.every(button => !button.disabled));
+    assert.equal(fields[3].value, '鸢尾');
+    assert.equal(plugin.cards[0].translation, '虹膜');
+    assert.equal(q('.ciyu-inline-editor [role="alert"]').textContent, '测试慢写失败');
+    assert.ok(dom.document.activeElement === save);
+    submit();
+    save.blur();
+    dom.document.hasFocus = () => false;
+    rejectSave(new Error('切走后写入失败'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(dom.document.activeElement === dom.document.body, 'a background window must not reclaim focus');
+    dom.document.hasFocus = () => true;
+    plugin.commit = commit;
+    fields[3].value = '鸢尾花';
+    submit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(plugin.cards[0].translation, '鸢尾花');
+    assert.ok(!q('.ciyu-inline-editor') && dom.document.activeElement === edit());
+  } finally { view.destroy(); }
+});
+
+test('UI9 full editor keeps one pending save, ignores premature Escape and lets the user retry', async () => {
+  const { dom, plugin, props, view, q, edit, action } = vocabularyEditorFixture();
+  let saves = 0, rejectSave;
+  const pending = new Promise((_, reject) => { rejectSave = reject; });
+  const commit = plugin.commit;
+  plugin.commit = () => { saves++; return pending; };
+  const submit = () => q('.ciyu-entry-editor-dialog form').dispatchEvent(new dom.FakeEvent('submit'));
+  const meaning = () => q('.ciyu-entry-editor-dialog textarea');
+  try {
+    const original = edit();
+    original.click();
+    q('.ciyu-inline-editor').querySelectorAll('input')[3].value = '鸢尾';
+    action('编辑全部字段').click();
+    await new Promise(resolve => setImmediate(resolve));
+    dom.stepRaf(16);
+    assert.ok(q('.ciyu-entry-editor-dialog').contains(dom.document.activeElement));
+    assert.equal(meaning().value, '鸢尾');
+    meaning().focus();
+    meaning().value = '紫鸢尾';
+    meaning().dispatchEvent(new dom.FakeEvent('input'));
+    const escape = () => dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Escape' }));
+    escape();
+    assert.equal(dom.document.activeElement.textContent, '继续编辑');
+    escape();
+    assert.ok(dom.document.activeElement === meaning());
+    submit();
+    submit();
+    escape();
+    assert.equal(saves, 1);
+    assert.ok(q('.ciyu-entry-editor-dialog'));
+    rejectSave(new Error('测试写入失败'));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(q('.ciyu-entry-editor-dialog').textContent, /测试写入失败/);
+    assert.equal(plugin.cards[0].translation, '虹膜');
+    assert.equal(meaning().value, '紫鸢尾');
+    assert.equal(dom.document.activeElement.textContent, '保存词条');
+    meaning().value = '紫鸢尾花';
+    meaning().dispatchEvent(new dom.FakeEvent('input'));
+    assert.ok(!q('.ciyu-entry-editor-dialog [role="alert"]'));
+    escape();
+    escape();
+    assert.ok(dom.document.activeElement === meaning());
+    plugin.commit = async change => {
+      await commit(change);
+      view.update({ ...props, items: [{ ...props.items[0], meaningZh: plugin.cards[0].translation }] });
+    };
+    submit();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(plugin.cards[0].translation, '紫鸢尾花');
+    assert.ok(!q('.ciyu-entry-editor-dialog') && !q('.ciyu-inline-editor'));
+    assert.ok(!original.isConnected && dom.document.activeElement === edit());
+  } finally { view.destroy(); }
+});
+
+test('UI9 composing Escape reaches the field without sending focus back to the host from either editor', async () => {
+  const { dom, view, q, edit, action } = vocabularyEditorFixture();
+  const hostKeys = [];
+  const host = event => hostKeys.push(event.key);
+  dom.document.addEventListener('keydown', host);
+  const check = field => {
+    field.focus();
+    let received = 0;
+    field.addEventListener('keydown', () => received++);
+    for (const state of [{ isComposing: true }, { keyCode: 229 }]) {
+      const event = new dom.FakeEvent('keydown', { key: 'Escape', ...state });
+      field.dispatchEvent(event);
+      assert.equal(event.defaultPrevented, false);
+      assert.ok(dom.document.activeElement === field && field.isConnected);
+    }
+    field.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Process', code: 'Escape', keyCode: 229 }));
+    assert.equal(received, 3);
+    assert.deepEqual(hostKeys.splice(0), ['Process']);
+  };
+  try {
+    edit().click();
+    check(q('.ciyu-inline-editor').querySelectorAll('input')[3]);
+    action('编辑全部字段').click();
+    await new Promise(resolve => setImmediate(resolve));
+    check(q('.ciyu-entry-editor-dialog textarea'));
+    dom.document.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Escape' }));
+    assert.ok(!q('.ciyu-entry-editor-dialog') && q('.ciyu-inline-editor'));
+  } finally {
+    dom.document.removeEventListener('keydown', host);
+    view.destroy();
+  }
+});
+
+test('UI9 Escape clears the actual search once and respects composition, overlays and an empty field', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const queries = [];
+  const view = CiyuUI.createVocabularyView({ items: [], searchQuery: 'iris', dueTodayCount: 0 },
+    { onSearchChange: value => queries.push(value) });
+  dom.document.body.appendChild(view.element);
+  const input = view.element.querySelector('.ciyu-search-input');
+  const escape = extra => {
+    const event = new dom.FakeEvent('keydown', { key: 'Escape', ...extra });
+    input.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    input.focus();
+    const hostKeys = [];
+    const host = event => hostKeys.push(event.key);
+    dom.document.addEventListener('keydown', host);
+    // A native search field otherwise clears the whole query before composition finishes.
+    assert.equal(escape({ isComposing: true }), true);
+    assert.equal(escape({ keyCode: 229 }), true);
+    assert.equal(escape({ key: 'Process', code: 'Escape', keyCode: 229 }), false);
+    assert.equal(input.value, 'iris');
+    input.value = '';
+    assert.equal(escape({ isComposing: true }), true);
+    input.value = 'iris';
+    assert.deepEqual(hostKeys, ['Process']);
+    dom.document.removeEventListener('keydown', host);
+    assert.ok(dom.document.activeElement === input);
+    assert.equal(input.value, 'iris');
+    assert.deepEqual(queries, []);
+    const overlay = dom.document.createElement('div');
+    overlay.className = 'ciyu-modal-backdrop';
+    dom.document.body.appendChild(overlay);
+    assert.equal(escape(), false);
+    assert.equal(escape({ isComposing: true }), false);
+    overlay.remove();
+    assert.equal(input.value, 'iris');
+    input.dispatchEvent(new dom.FakeEvent('input'));
+    assert.equal(escape(), true);
+    assert.equal(input.value, '');
+    assert.ok(dom.document.activeElement === input);
+    assert.equal(escape(), false);
+    assert.deepEqual(queries, ['']);
+  } finally { view.destroy(); }
+});
+
+test('UI9 nearby repeat taps cannot grade a reveal, deliberate ratings and keyboard activation still work', () => {
+  for (const type of ['touch', 'mouse']) {
+    const ratings = [];
+    const { dom, props, view, q } = ui13Review({ revealed: false }, { onRate: (_, rating) => ratings.push(rating) });
+    const click = (target, t, x, detail = 1) => {
+      const point = { pointerType: type, clientX: x, clientY: 504, timeStamp: t, detail };
+      target.dispatchEvent(new dom.FakeEvent('pointerdown', point));
+      target.dispatchEvent(new dom.FakeEvent('click', { ...point, clientX: x + (type === 'touch' && t > 100 ? 10 : 0) }));
+    };
+    try {
+      click(q(type === 'touch' ? '.ciyu-flashcard' : '.ciyu-review-reveal-btn'), 100, 196);
+      view.update({ ...props, revealed: true });
+      const rate = q('.ciyu-rate-btn');
+      click(rate, 220, 211);
+      click(rate, 420, 186, 2);
+      assert.equal(ratings.length, 0);
+      click(rate, 435, 124, 2);
+      rate.click();
+      click(rate, 850, 196);
+      assert.equal(ratings.length, 3);
+    } finally { view.destroy(); }
+  }
+});
+
+test('UI9 spelling shows Enter and does not reveal on an IME confirmation', () => {
+  let reveals = 0;
+  const { view, dom, q } = ui13Review({ revealed: false, mode: 'spell' }, { onReveal: () => reveals++ });
+  try {
+    assert.equal(q('.ciyu-review-reveal-btn kbd').textContent, 'Enter');
+    const input = q('.ciyu-spell-hidden-input');
+    input.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter', isComposing: true }));
+    input.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter', repeat: true }));
+    assert.equal(reveals, 0);
+    input.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Enter' }));
+    assert.equal(reveals, 1);
+  } finally { view.destroy(); }
+});
+
+test('UI9 lookup follows the displayed word, not the session or an older queued scroll restore', () => {
+  const dom = createMiniDom();
+  dom.window.HTMLElement.prototype.offsetTop = 0;
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const preferences = { glassEnabled: false, reducedTransparency: true, reducedMotion: true };
+  const state = (activeTab, term, id) => ({
+    activeTab, preferences, connectionStatus: 'connected', dueTodayCount: 0,
+    lookup: { query: term, status: 'success', recentQueries: [], suggestions: [],
+      result: { term, id, kind: 'word', partsOfSpeech: ['n.'], senses: [{ meaningZh: '词义' }],
+        derivatives: [], collocations: [], examples: [], forms: [] } },
+    vocabulary: { items: [], searchQuery: '', dueTodayCount: 0 },
+    review: { status: 'empty', mode: 'word', currentIndex: 0, totalCount: 0, revealed: false },
+    archive: { groups: [] }, settings: { endpoint: '', connectionStatus: 'disconnected', preferences, models: [],
+      selectedModelId: '', download: { status: 'idle' }, translationTest: { status: 'idle' } },
+  });
+  const view = CiyuUI.createCiyuSidebar(state('lookup', 'sea', '1'), {});
+  dom.document.body.appendChild(view.element);
+  const body = view.element.querySelector('.ciyu-sidebar-body');
+  try {
+    body.scrollTop = 175;
+    view.update(state('lookup', 'sea', '2'));
+    assert.equal(body.scrollTop, 175);
+    view.update(state('vocabulary', 'sea', '2'));
+    view.update(state('lookup', 'sea', '2'));
+    assert.equal(body.scrollTop, 175);
+    view.update(state('lookup', 'wave', '2'));
+    assert.equal(body.scrollTop, 0);
+    body.scrollTop = 84;
+    view.update(state('vocabulary', 'wave', '2'));
+    body.scrollTop = 377;
+    view.update(state('vocabulary', 'lake', '3'));
+    assert.equal(body.scrollTop, 377);
+    view.update(state('lookup', 'lake', '3'));
+    dom.stepRaf(16);
+    dom.stepRaf(16);
+    assert.equal(body.scrollTop, 0);
+  } finally { view.destroy(); }
+});
+
+test('UI9 document drawer closes locally in both views, with no accidental export cancellation', async () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  for (const archive of [false, true]) {
+    let release;
+    const callbacks = { onExportDocument: () => new Promise(resolve => { release = resolve; }) };
+    const view = archive ? CiyuUI.createArchiveView({ groups: [] }, callbacks)
+      : CiyuUI.createVocabularyView({ searchQuery: '', dueTodayCount: 0, items: [
+        { id: 'i', word: 'ice', meaningZh: '冰', nextReviewLabel: '明天' }] }, callbacks);
+    dom.document.body.appendChild(view.element);
+    const q = selector => view.element.querySelector(selector);
+    const tools = () => q('button[aria-label="' + (archive ? '归档' : '生词本') + '工具菜单"]');
+    const open = () => {
+      tools().click();
+      dom.document.querySelector('.ciyu-apple-menu button[role="menuitem"]').click();
+      return q('.ciyu-study-tool-drawer');
+    };
+    const escape = (el, isComposing = false) => el.dispatchEvent(new dom.FakeEvent('keydown', { key: 'Escape', isComposing }));
+    try {
+      const panel = open();
+      const close = panel.querySelector('button[aria-label="收起文档互导"]');
+      assert.ok(close && panel.contains(dom.document.activeElement));
+      escape(close, true);
+      assert.ok(panel.isConnected);
+      if (archive) {
+        const input = panel.querySelector('input');
+        input.files = [{ name: 'ice.txt', arrayBuffer: () => new Promise(resolve => { release = resolve; }) }];
+        input.dispatchEvent(new dom.FakeEvent('change'));
+      } else {
+        const pdf = panel.querySelector('.ciyu-mini-btn');
+        pdf.focus();
+        pdf.click();
+        assert.ok(dom.document.activeElement === panel);
+        const cancel = panel.querySelectorAll('.ciyu-mini-btn').find(b => b.textContent === '取消导出');
+        assert.equal(cancel.hidden, false);
+        cancel.focus();
+        const input = panel.querySelector('input');
+        input.files = [{ name: 'ice.txt', arrayBuffer: async () => new ArrayBuffer(4) }];
+        input.dispatchEvent(new dom.FakeEvent('change'));
+        await new Promise(resolve => setImmediate(resolve));
+        assert.ok(dom.document.activeElement === cancel, 'an unrelated update must not blur an available cancel button');
+        cancel.click();
+        assert.ok(dom.document.activeElement === panel);
+      }
+      assert.equal(escape(dom.document.activeElement), false, 'busy Escape must not blur the drawer in Obsidian');
+      assert.ok(close.disabled && panel.isConnected);
+      tools().click();
+      assert.ok(dom.document.querySelector('.ciyu-apple-menu button[role="menuitem"]').disabled);
+      tools().click();
+      panel.focus();
+      release(new ArrayBuffer(4));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(!close.disabled);
+      if (!archive) view.update({ searchQuery: '', dueTodayCount: 0, items: [] });
+      assert.ok(q('.ciyu-study-tool-drawer').contains(dom.document.activeElement));
+      escape(dom.document.activeElement);
+      assert.ok(!q('.ciyu-study-tool-drawer') && dom.document.activeElement === tools());
+      open().querySelector('button[aria-label="收起文档互导"]').click();
+      assert.ok(!q('.ciyu-study-tool-drawer') && dom.document.activeElement === tools());
+    } finally { view.destroy(); }
+  }
+});
+
+test('UI9 partial imports identify the affected papers without guessing a timeout and retry only failures', () => {
+  const dom = createMiniDom();
+  const { CiyuUI } = loadRuntimeWithDom(dom);
+  const state = multi => ({
+    examLevel: 'cet6', vaultName: 'Test', targetFolder: 'test', vaultPaths: {}, overallStatus: 'partial',
+    selectedPaperIds: [], downloadedCount: 1, totalCount: 3, indexAvailable: true,
+    sessions: [{ sessionId: '2026-06', year: '2026', month: '06', sessionLabel: '2026 年 6 月',
+      papers: [1, 2, 3].map(n => ({ id: 'p' + n, year: '2026', month: '6 月', setNumber: n, session: '2026 年 6 月',
+        title: '试卷' + n, audioStatus: 'link_only', status: n === 2 || (multi && n === 3) ? 'error' : 'downloaded',
+        errorMessage: n === 2 ? '磁盘空间不足' : '' })) }],
+  });
+  const retries = [];
+  const view = CiyuUI.createExamBankView(state(false), { onRetryFailedPapers: ids => retries.push([...ids]) });
+  const notice = () => view.element.querySelector('.ciyu-bank-inline-retry');
+  try {
+    assert.match(notice().textContent, /2026\.06.*第 2 套.*导入失败/);
+    assert.doesNotMatch(notice().textContent, /超时/);
+    notice().querySelector('button').click();
+    view.update(state(true));
+    assert.match(notice().textContent, /2 套导入失败/);
+    notice().querySelector('button').click();
+    assert.deepEqual(retries, [['p2'], ['p2', 'p3']]);
+  } finally { view.destroy(); }
 });

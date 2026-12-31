@@ -87,7 +87,14 @@ class EntryModal {
           mindmapMermaid: this.entry?.mindmapMermaid,
         });
         if (!entry.term || !entry.translation) throw new Error('请填写原词和中文释义。');
-        await this.onSave(entry);
+        // 写入完成前保持原草稿，避免重复提交或 Esc 提前关窗。
+        this.handle?.update({ ...props, busy: true });
+        try {
+          await this.onSave(entry);
+        } catch (error) {
+          this.handle?.update(props);
+          throw error;
+        }
         this.close();
       },
     });

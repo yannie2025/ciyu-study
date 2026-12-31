@@ -28,6 +28,11 @@ function dictionaryKey(value) {
     .replace(/[‘’]/gu, "'").replace(/^[("'“]+|[.!?,;:)"'”]+$/gu, '').replace(/\s+/gu, ' ');
 }
 
+function isDictionaryRecord(record) {
+  return Array.isArray(record) && typeof record[1] === 'string' && record[1].trim() !== ''
+    && isPlainJsonObject(record[2]);
+}
+
 async function gunzipBytesToUtf8(bin) {
   const bytes = bin instanceof Uint8Array ? bin : new Uint8Array(bin);
   if (typeof require === 'function' && typeof Buffer !== 'undefined') {
@@ -993,7 +998,7 @@ class Dictionaries {
         // 查词热路径仅读本地已缓存词库，避免单个可选词包缺文件时阻塞查词 12 秒
         const entries = await this.loadLocalOnly(id);
         if (!entries) continue;
-        if (Object.hasOwn(entries, key)) return this.lookupResult(pack, entries[key], term, context);
+        if (Object.hasOwn(entries, key) && isDictionaryRecord(entries[key])) return this.lookupResult(pack, entries[key], term, context);
         packs.push({ pack, entries });
       } catch (err) {
         // A missing pack should not disable the other dictionaries.
@@ -1036,7 +1041,7 @@ class Dictionaries {
       try {
         const entries = await this.loadLocalOnly(pack.id);
         if (!entries || typeof entries !== 'object') continue;
-        if (Object.hasOwn(entries, key)) return this.lookupResult(pack, entries[key], term, context);
+        if (Object.hasOwn(entries, key) && isDictionaryRecord(entries[key])) return this.lookupResult(pack, entries[key], term, context);
         fallbackPacks.push({ pack, entries });
       } catch (err) { ciyuDiagLog(`dict:findAnyPack:${pack.id}`, err); }
     }
@@ -1050,9 +1055,10 @@ class Dictionaries {
   formAliases(id, entries) {
     if (this.aliases.has(id)) return this.aliases.get(id);
     const aliases = new Map();
-    for (const [base, [, , forms]] of Object.entries(entries)) {
-      for (const [label, inflection] of Object.entries(forms)) {
-        if (label === '0' || Object.hasOwn(entries, inflection)) continue;
+    for (const [base, record] of Object.entries(entries)) {
+      if (!isDictionaryRecord(record)) continue;
+      for (const [label, inflection] of Object.entries(record[2])) {
+        if (label === '0' || typeof inflection !== 'string' || isDictionaryRecord(entries[inflection])) continue;
         if (!aliases.has(inflection)) aliases.set(inflection, base);
         else if (aliases.get(inflection) !== base) aliases.set(inflection, null);
       }

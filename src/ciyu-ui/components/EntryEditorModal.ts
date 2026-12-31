@@ -21,6 +21,7 @@ export function createEntryEditorModal(
   let initialSnapshot: EntryEditorFieldValues = { ...initialProps.values };
   let localError = '';
   let confirmingDiscard = false;
+  let lastEdited: keyof EntryEditorFieldValues = 'term';
   let wasOpen = false;
   let lastTriggerEl: HTMLElement | null = null;
 
@@ -34,6 +35,7 @@ export function createEntryEditorModal(
     if (!draft.term.trim() || !draft.translation.trim()) {
       localError = '请填写原词和中文释义。';
       render();
+      focusField(draft.term.trim() ? 'translation' : 'term');
       return;
     }
     localError = '';
@@ -42,7 +44,7 @@ export function createEntryEditorModal(
       await callbacks.onSave?.({ ...draft });
     } catch (err) {
       localError = (err as Error)?.message || '保存失败，请重试。';
-      render();
+      render('retry');
     }
   });
 
@@ -50,11 +52,26 @@ export function createEntryEditorModal(
   backdrop.hidden = !props.open;
 
   const dialog = el('div', 'ciyu-modal-dialog ciyu-entry-editor-dialog');
+  dialog.tabIndex = -1;
   dialog.setAttribute('role', 'dialog');
   dialog.setAttribute('aria-modal', 'true');
   const titleId = `ciyu-entry-modal-title-${Math.random().toString(36).slice(2, 8)}`;
   dialog.setAttribute('aria-labelledby', titleId);
   backdrop.appendChild(dialog);
+
+  function focusField(key: keyof EntryEditorFieldValues): void {
+    const field = dialog.querySelector<HTMLElement>(`[data-entry-field="${key}"]`);
+    const group = field?.closest('details');
+    if (group) group.open = true;
+    field?.focus({ preventScroll: true });
+    field?.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+  }
+
+  function continueEditing(): void {
+    confirmingDiscard = false;
+    render();
+    focusField(lastEdited);
+  }
 
   function closeModal(force = false): void {
     if (props.busy) return;
@@ -72,6 +89,10 @@ export function createEntryEditorModal(
   backdrop.addEventListener('mousedown', (e) => {
     if (e.target === backdrop) closeModal(false);
   });
+  // 让输入法先处理 Esc，避免继续冒泡使 Obsidian 把焦点移回正文。
+  dialog.addEventListener('keydown', (e) => {
+    if (props.open && e.key === 'Escape' && isImeComposing(e)) e.stopPropagation();
+  });
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (!props.open || isImeComposing(e)) return;
@@ -84,19 +105,38 @@ export function createEntryEditorModal(
     if (e.key === 'Escape') {
       consumeEscapeEvent(e);
       if (confirmingDiscard) {
-        confirmingDiscard = false;
-        render();
+        continueEditing();
         return;
       }
       closeModal(false);
     }
   };
   let boundDoc = resolveTargetDocument(backdrop);
+  // 仅在弹窗缩小时露出正在输入的字段。放大或手动滚动时保留阅读位置。
+  function watchDialogSize() {
+    const Observer = boundDoc.defaultView?.ResizeObserver;
+    if (!Observer) return;
+    let last: DOMRectReadOnly | undefined;
+    const observer = new Observer(([{ contentRect: size }]) => {
+      const prev = last;
+      last = size;
+      if (!props.open || !prev || (size.height >= prev.height && size.width >= prev.width)) return;
+      const field = boundDoc.activeElement;
+      if (field?.hasAttribute('data-entry-field') && dialog.contains(field)) {
+        field.scrollIntoView?.({ block: 'nearest', behavior: 'instant' });
+      }
+    });
+    observer.observe(dialog);
+    return observer;
+  }
+  let resize = watchDialogSize();
   const syncDocListener = () => {
     const nextDoc = resolveTargetDocument(backdrop);
     if (nextDoc !== boundDoc) {
       boundDoc.removeEventListener('keydown', onKeyDown, true);
+      resize?.disconnect();
       boundDoc = nextDoc;
+      resize = watchDialogSize();
       boundDoc.addEventListener('keydown', onKeyDown, true);
     }
   };
@@ -124,7 +164,9 @@ export function createEntryEditorModal(
       if (opts.placeholder) area.placeholder = opts.placeholder;
       area.value = draft[key] ?? '';
       area.disabled = Boolean(props.busy);
+      area.dataset.entryField = key;
       area.addEventListener('input', () => {
+        lastEdited = key;
         draft[key] = area.value;
       });
       wrap.appendChild(area);
@@ -138,6 +180,7 @@ export function createEntryEditorModal(
       input.disabled = Boolean(props.busy);
       input.dataset.entryField = key;
       input.addEventListener('input', () => {
+        lastEdited = key;
         draft[key] = input.value;
       });
       wrap.appendChild(input);
@@ -145,7 +188,7 @@ export function createEntryEditorModal(
     return wrap;
   }
 
-  function render(): void {
+  function render(focus?: 'retry'): void {
     backdrop.hidden = !props.open;
     if (!props.open) {
       if (wasOpen && lastTriggerEl?.isConnected) lastTriggerEl.focus();
@@ -154,6 +197,7 @@ export function createEntryEditorModal(
     }
     if (!wasOpen) {
       lastTriggerEl = (backdrop.ownerDocument ?? document).activeElement as HTMLElement | null;
+      lastEdited = 'term';
       draft = { ...props.values };
       initialSnapshot = { ...props.values };
       localError = '';
@@ -192,10 +236,7 @@ export function createEntryEditorModal(
       const dActs = el('div', 'ciyu-form-actions');
       const keepBtn = el('button', 'ciyu-btn ciyu-btn--glass ciyu-btn--sm', '继续编辑');
       keepBtn.type = 'button';
-      keepBtn.addEventListener('click', () => {
-        confirmingDiscard = false;
-        render();
-      });
+      keepBtn.addEventListener('click', continueEditing);
       const dropBtn = el('button', 'ciyu-btn ciyu-btn--danger ciyu-btn--sm', '放弃更改');
       dropBtn.type = 'button';
       dropBtn.addEventListener('click', () => closeModal(true));
@@ -317,6 +358,10 @@ export function createEntryEditorModal(
       errBanner.setAttribute('role', 'alert');
       errBanner.append(createIcon('alert-circle', 'sm'), el('span', undefined, errText));
       body.appendChild(errBanner);
+      if (localError) form.addEventListener('input', () => {
+        localError = '';
+        errBanner.remove();
+      }, { once: true });
     }
 
     const footer = el('footer', 'ciyu-modal-footer');
@@ -350,9 +395,15 @@ export function createEntryEditorModal(
 
     if (!wasOpen) {
       wasOpen = true;
-      queueMicrotask(() => {
-        dialog.querySelector<HTMLInputElement>('input[data-entry-field="term"]')?.focus();
-      });
+      queueMicrotask(() => focusField('term'));
+    } else if (props.busy) {
+      dialog.focus({ preventScroll: true });
+    } else if (confirmingDiscard) {
+      dialog.querySelector<HTMLButtonElement>('[role="alertdialog"] button')?.focus();
+    } else if (focus === 'retry') {
+      // 重建表单会移除原保存按钮。失败时露出错误，并让用户能直接按回车重试。
+      body.scrollTop = body.scrollHeight;
+      saveBtn.focus({ preventScroll: true });
     }
   }
 
@@ -373,6 +424,7 @@ export function createEntryEditorModal(
       render();
     },
     destroy() {
+      resize?.disconnect();
       boundDoc.removeEventListener('keydown', onKeyDown, true);
       disposeGlassPreferences(backdrop);
       backdrop.remove();

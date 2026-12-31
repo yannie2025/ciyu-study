@@ -264,12 +264,12 @@ async function ciyuZipCreateAsync(entries, signal = null, blobOutput = false) {
   for (let idx = 0; idx < entries.length; idx++) {
     const entry = entries[idx];
     const nameBytes = ciyuUtf8Encoder.encode(String(entry.name));
-    // PNG blobs are immutable and already compressed. Materialize one for its
-    // checksum, then keep only the original blob in the pending ZIP.
+    // PNG 只保留原 Blob。桌面端优先用已有的 zlib 校验，其他宿主仍分段处理大图。
     const media = blobOutput && entry.store && typeof entry.data?.arrayBuffer === 'function';
     const raw = media ? new Uint8Array(await entry.data.arrayBuffer()) : ciyuToUint8Array(entry.data);
     assertExportNotAborted(signal);
-    const crc = raw.length > 131072 ? await exportCrc32(raw, signal) : ciyuCrc32(raw);
+    const crc = entry.store && typeof zlib?.crc32 === 'function' ? zlib.crc32(raw)
+      : raw.length > 131072 ? await exportCrc32(raw, signal) : ciyuCrc32(raw);
     const shouldDeflate = Boolean(zlib && !entry.store && raw.length > 64);
     const body = shouldDeflate && zlib ? ciyuToUint8Array(await new Promise((resolve, reject) => {
       zlib.deflateRaw(raw, { level: 6 }, (err, data) => err ? reject(err) : resolve(data));
@@ -928,6 +928,12 @@ async function buildPptxFromSlidePngsAsync(slidePngs, signal = null) {
 function canvasWrapLines(ctx, text, maxWidth) {
   const lines = [];
   for (const rawPara of String(text || '').split(/\r?\n/u)) {
+    // 中英文短句先整行测一次。连写文字和组合表情拼合后可能变窄，仍按原规则逐字换行。
+    if (rawPara.length <= 256 && /^[\p{Script=Latin}\p{Script=Han}\p{P}0-9 ]+$/u.test(rawPara)
+        && ctx.measureText(rawPara).width <= maxWidth) {
+      lines.push(rawPara);
+      continue;
+    }
     let cur = '';
     for (const ch of rawPara) {
       const next = cur + ch;
@@ -963,29 +969,140 @@ function requireCanvas2d(canvas) {
   return ctx;
 }
 
-// toBlob takes a snapshot before the canvas is reset. Drain each page before
-// starting the next record and consume rejections even on early cancellation.
-function createPageEncoder(asyncMode, signal, keepBlob = false) {
+// 每个线程一次只接收一页的快照，排版、页序和落盘仍在主线程处理。
+const PAGE_ENCODER_SCRIPT = `
+  self.onmessage = async ({ data: { bitmap, mime, quality } }) => {
+    let page;
+    try {
+      page = new OffscreenCanvas(bitmap.width, bitmap.height);
+      page.getContext('bitmaprenderer').transferFromImageBitmap(bitmap);
+      self.postMessage(await page.convertToBlob({ type: mime, quality }));
+    } catch {
+      self.postMessage(null);
+    } finally {
+      bitmap.close();
+      if (page) page.width = page.height = 0;
+    }
+  };`;
+
+function createPageWorker(url, signal) {
+  const worker = new Worker(url);
+  let cancel;
+  function encode(canvas, mime, quality) {
+    return new Promise((resolve, reject) => {
+      const fail = () => finish(null);
+      const timer = setTimeout(fail, canvas.width === 1 ? 1500 : 10000);
+      function finish(result) {
+        if (cancel !== fail) return;
+        cancel = null;
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', fail);
+        worker.removeEventListener('messageerror', fail);
+        worker.onmessage = worker.onerror = null;
+        if (result?.type === mime && result.size > 0) resolve(result);
+        else reject(new Error('导出图片编码失败。'));
+      }
+      cancel = fail;
+      worker.onerror = event => { event.preventDefault(); fail(); };
+      worker.addEventListener('messageerror', fail);
+      worker.onmessage = event => finish(event.data);
+      signal?.addEventListener('abort', fail, { once: true });
+      if (signal?.aborted) return fail();
+      async function send() {
+        const bitmap = await createImageBitmap(canvas);
+        if (cancel !== fail) return bitmap.close();
+        try { worker.postMessage({ bitmap, mime, quality }, [bitmap]); }
+        catch (err) { bitmap.close(); throw err; }
+      }
+      send().catch(fail);
+    });
+  }
+  return { encode, close: () => { cancel?.(); worker.terminate(); } };
+}
+
+function createPageEncoder(mime, asyncMode, signal, keepBlob = false) {
+  const quality = mime === 'image/jpeg' ? 0.9 : undefined;
   const pending = [];
+  const workers = [];
+  let nextWorker = 0;
+  let checkDelay = false;
+  let encodeDirectly = false;
   let failure;
-  function encode(canvas, mime, accept) {
-    const quality = mime === 'image/jpeg' ? 0.9 : undefined;
+  let cancelMain;
+  function release() {
+    // 下一页绘制也可能在 flush 前失败，结束上一页尚未完成的等待。
+    cancelMain?.();
+    for (const worker of workers.splice(0)) worker.close();
+  }
+  async function prepare(count) {
+    if (!asyncMode || count < 100 || detectPlatform().isMobile) return;
+    checkDelay = keepBlob && mime === 'image/png' && typeof Buffer !== 'undefined';
+    if (typeof Worker === 'undefined' || typeof OffscreenCanvas === 'undefined' || typeof createImageBitmap !== 'function') return;
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 1;
+    let url;
+    try {
+      url = URL.createObjectURL(new Blob([PAGE_ENCODER_SCRIPT], { type: 'text/javascript' }));
+      for (let i = 0; i < 2; i++) workers.push(createPageWorker(url, signal));
+      await Promise.all(workers.map(worker => worker.encode(probe, mime, quality)));
+    } catch {
+      // 宿主禁用 Worker 或缺少离屏编码时，绘制前退回原有的逐页 toBlob。
+      release();
+    } finally {
+      releaseCanvasMemory(probe);
+      if (url) URL.revokeObjectURL(url);
+    }
+    assertExportNotAborted(signal);
+  }
+  async function encodeOnMainThread(canvas) {
+    assertExportNotAborted(signal);
+    if (encodeDirectly) {
+      const png = canvas.toDataURL(mime).split(',')[1];
+      return png ? new Blob([new Uint8Array(Buffer.from(png, 'base64'))], { type: mime }) : null;
+    }
+    // toBlob 无法中止。取消或超时后结束等待，忽略迟到的回调。
+    const start = nowExportMs();
+    let timer, cancel;
+    try {
+      const blob = await new Promise((resolve, reject) => {
+        cancel = () => resolve(null);
+        cancelMain = cancel;
+        signal?.addEventListener('abort', cancel, { once: true });
+        timer = setTimeout(() => reject(new Error('导出图片编码超时，请重试。')), 10000);
+        canvas.toBlob(resolve, mime, quality);
+      });
+      assertExportNotAborted(signal);
+      // 窗口被遮挡时，Electron 可能每秒只回调一次。仅本轮后续 PNG 改为直接编码。
+      if (checkDelay && nowExportMs() - start > 100) encodeDirectly = true;
+      return blob;
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', cancel);
+      if (cancelMain === cancel) cancelMain = null;
+    }
+  }
+  function encode(canvas, accept) {
     if (!asyncMode || typeof canvas.toBlob !== 'function' || typeof Blob === 'undefined' ||
         typeof Blob.prototype.arrayBuffer !== 'function') {
       accept(ciyuBase64ToBytes(canvas.toDataURL(mime, quality).split(',')[1] || ''));
       return;
     }
-    const job = new Promise((resolve, reject) => {
-      canvas.toBlob(blob => blob ? resolve(keepBlob ? blob : blob.arrayBuffer()) : reject(new Error('导出图片编码失败。')), mime, quality);
-    });
-    pending.push(job.then(bytes => accept(keepBlob ? bytes : new Uint8Array(bytes))).catch(err => { failure = err; }));
+    const job = workers.length
+      ? workers[nextWorker++ % workers.length].encode(canvas, mime, quality)
+      : encodeOnMainThread(canvas);
+    pending.push(job.then(async blob => {
+      if (!blob) throw new Error('导出图片编码失败。');
+      accept(keepBlob ? blob : new Uint8Array(await blob.arrayBuffer()));
+    }).catch(err => { failure = err; }));
   }
-  async function flush() {
-    if (pending.length) await Promise.all(pending.splice(0));
-    if (failure) throw failure;
+  async function flush(morePages = false) {
+    // 两个线程交替接收页面。复用线程前先等它上一次的任务，末页则全部等完。
+    const keep = morePages && workers.length ? 1 : 0;
+    if (pending.length > keep) await Promise.all(pending.splice(0, pending.length - keep));
     assertExportNotAborted(signal);
+    if (failure) throw failure;
   }
-  return { encode, flush };
+  return { encode, flush, prepare, release };
 }
 
 function createA4PdfRenderer(records, options = {}) {
@@ -1016,11 +1133,11 @@ function createA4PdfRenderer(records, options = {}) {
   let hasPage = false;
   let y = 0;
 
-  const encoder = createPageEncoder(options.asyncEncoding, options.signal);
+  const encoder = createPageEncoder('image/jpeg', options.asyncEncoding, options.signal);
   const savePage = () => {
     const page = { jpeg: new Uint8Array(0), widthPx: W, heightPx: H, pageW: 595.28, pageH: 841.89 };
     pages.push(page);
-    encoder.encode(canvas, 'image/jpeg', bytes => { page.jpeg = bytes; });
+    encoder.encode(canvas, bytes => { page.jpeg = bytes; });
   };
 
   // 每页落盘后立即释放旧画布显存（width/height 置 0），任意时刻仅驻留 1 张画布（R12 / C10）
@@ -1060,7 +1177,7 @@ function createA4PdfRenderer(records, options = {}) {
 
   newPage(true);
 
-  const renderRecord = (rec, idx) => {
+  function* renderRecord(rec, idx) {
     const innerMaxW = contentW - 44;
     const headText = `${idx + 1}. ${rec.term}`;
     const pdfPh = docFormatPhonetic(rec.phonetic);
@@ -1120,6 +1237,7 @@ function createA4PdfRenderer(records, options = {}) {
     if (y + fullCardH <= H - padBottom || fullCardH <= H - padTop - padBottom - 40) {
       if (y + fullCardH > H - padBottom) {
         newPage(false);
+        yield;
       }
 
       drawRoundedRect(ctx, padX, y, contentW, fullCardH, 16);
@@ -1205,6 +1323,7 @@ function createA4PdfRenderer(records, options = {}) {
       const minNeed = 32 + partHeaderH + 14 + lh + 22;
       if (y + minNeed > H - padBottom) {
         newPage(false);
+        yield;
       }
       const availForBody = Math.max(lh, (H - padBottom) - y - (32 + partHeaderH + 14 + 22));
       const slice = [];
@@ -1268,7 +1387,7 @@ function createA4PdfRenderer(records, options = {}) {
       y += partH + 16;
       partIdx++;
     }
-  };
+  }
 
   const finish = () => {
     if (hasPage) {
@@ -1278,14 +1397,17 @@ function createA4PdfRenderer(records, options = {}) {
     return pages;
   };
 
-  return { renderRecord, finish, flush: encoder.flush, getPageCount: () => pages.length, release: () => releaseCanvasMemory(canvas) };
+  return {
+    renderRecord, finish, prepare: encoder.prepare, flush: encoder.flush, getPageCount: () => pages.length,
+    release: () => { encoder.release(); releaseCanvasMemory(canvas); },
+  };
 }
 
 function renderA4PdfJpegPages(records, options = {}) {
   const renderer = createA4PdfRenderer(records, options);
   try {
     for (let i = 0; i < records.length; i++) {
-      renderer.renderRecord(records[i], i);
+      for (const _ of renderer.renderRecord(records[i], i)) { /* 同步编码已随换页完成 */ }
     }
     return renderer.finish();
   } finally {
@@ -1300,17 +1422,21 @@ async function renderA4PdfJpegPagesAsync(records, options = {}) {
   assertExportNotAborted(signal);
   const renderer = createA4PdfRenderer(records, { ...options, asyncEncoding: true });
   try {
+    await renderer.prepare(total);
+    assertExportNotAborted(signal);
     let lastPageCount = 0;
     let sliceStart = nowExportMs();
     for (let i = 0; i < total; i++) {
-      renderer.renderRecord(records[i], i);
+      // 单条超长释义也能跨很多页，每次换页都要限制待编码的快照数量。
+      for (const _ of renderer.renderRecord(records[i], i)) await renderer.flush(true);
       const pageCount = renderer.getPageCount();
       if ((pageCount !== lastPageCount || nowExportMs() - sliceStart >= 8) && i + 1 < total) {
-        await renderer.flush();
         lastPageCount = pageCount;
         assertExportNotAborted(signal);
         onProgress?.({ phase: 'pdf', current: i + 1, total, percent: Math.round(((i + 1) / Math.max(1, total)) * 95) });
+        assertExportNotAborted(signal);
         await yieldExportFrame();
+        assertExportNotAborted(signal);
         sliceStart = nowExportMs();
       }
     }
@@ -1318,6 +1444,7 @@ async function renderA4PdfJpegPagesAsync(records, options = {}) {
     const out = renderer.finish();
     await renderer.flush();
     onProgress?.({ phase: 'pdf', current: total, total, percent: 100 });
+    assertExportNotAborted(signal);
     return out;
   } finally {
     renderer.release();
@@ -1338,7 +1465,7 @@ function createPptSlideRenderer(records, options = {}) {
   const totalContentSlides = Math.max(1, Math.ceil(records.length / perSlide));
   const pngs = [];
 
-  const encoder = createPageEncoder(options.asyncEncoding, options.signal, options.keepBlob);
+  const encoder = createPageEncoder('image/png', options.asyncEncoding, options.signal, options.keepBlob);
 
   const scale = 1.9;
   const termPx = Math.round(typo.termSize * scale);
@@ -1367,7 +1494,7 @@ function createPptSlideRenderer(records, options = {}) {
   const closeSlideCanvas = (c) => {
     const index = pngs.length;
     pngs.push(null);
-    encoder.encode(c, 'image/png', bytes => { pngs[index] = bytes; });
+    encoder.encode(c, bytes => { pngs[index] = bytes; });
     releaseCanvasMemory(c);
     if (activeSlideCanvas === c) activeSlideCanvas = null;
   };
@@ -1636,9 +1763,11 @@ function createPptSlideRenderer(records, options = {}) {
     renderCoverSlide,
     renderContentSlide,
     renderDetailSlide,
+    prepare: encoder.prepare,
     flush: encoder.flush,
     getPngs: () => pngs,
     release: () => {
+      encoder.release();
       releaseCanvasMemory(measureCanvas);
       releaseCanvasMemory(activeSlideCanvas);
       activeSlideCanvas = null;
@@ -1667,6 +1796,8 @@ async function renderPptSlidePngsAsync(records, options = {}) {
   assertExportNotAborted(signal);
   const renderer = createPptSlideRenderer(records, { ...options, asyncEncoding: true });
   try {
+    await renderer.prepare(totalRecs);
+    assertExportNotAborted(signal);
     let sliceStart = nowExportMs();
     for (let i = 0; i < totalRecs; i++) {
       renderer.planRecord(records[i], i);
@@ -1680,11 +1811,16 @@ async function renderPptSlidePngsAsync(records, options = {}) {
     assertExportNotAborted(signal);
     const totalSlides = renderer.getTotalSlides();
     renderer.renderCoverSlide();
-    await renderer.flush();
+    await renderer.flush(totalSlides > 1);
     let doneSlides = 1;
-    const yieldIfNeeded = async () => {
-      // toBlob already resumes on a later task. Avoid an extra timer per
-      // slide, but retain a bounded slice for synchronous fallback encoders.
+    const finishSlide = async () => {
+      doneSlides++;
+      const more = doneSlides < totalSlides;
+      await renderer.flush(more);
+      const percent = more ? Math.min(99, 20 + Math.round(doneSlides / totalSlides * 80)) : 100;
+      onProgress?.({ phase: 'pptx', current: doneSlides, total: totalSlides, percent });
+      assertExportNotAborted(signal);
+      // 同步编码回退时也要定期把控制权交还给界面。
       if (nowExportMs() - sliceStart < 8) return;
       await yieldExportFrame();
       sliceStart = nowExportMs();
@@ -1693,20 +1829,15 @@ async function renderPptSlidePngsAsync(records, options = {}) {
     for (let s = 0; s < renderer.totalContentSlides; s++) {
       assertExportNotAborted(signal);
       renderer.renderContentSlide(s);
-      await renderer.flush();
-      doneSlides++;
-      onProgress?.({ phase: 'pptx', current: doneSlides, total: totalSlides, percent: 20 + Math.round((doneSlides / Math.max(1, totalSlides)) * 80) });
-      await yieldIfNeeded();
+      await finishSlide();
     }
     const detailCount = renderer.getDetailCount();
     for (let di = 0; di < detailCount; di++) {
       assertExportNotAborted(signal);
       renderer.renderDetailSlide(di);
-      await renderer.flush();
-      doneSlides++;
-      onProgress?.({ phase: 'pptx', current: doneSlides, total: totalSlides, percent: 20 + Math.round((doneSlides / Math.max(1, totalSlides)) * 80) });
-      await yieldIfNeeded();
+      await finishSlide();
     }
+    assertExportNotAborted(signal);
     return renderer.getPngs();
   } finally {
     renderer.release();

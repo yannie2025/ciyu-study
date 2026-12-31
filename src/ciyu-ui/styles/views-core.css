@@ -874,7 +874,8 @@
   flex-wrap: wrap;
 }
 
-.ciyu-ui .ciyu-vocab-list {
+.ciyu-ui .ciyu-vocab-list,
+.ciyu-ui .ciyu-vocab-list > ul {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -885,9 +886,13 @@
 .ciyu-ui .ciyu-vocab-item {
   display: flex;
   flex-direction: column;
+  contain: layout style;
+}
+
+/* 末两组用真实高度排版，首次 End 就能到达加载按钮或最后一条。 */
+.ciyu-ui .ciyu-vocab-list > :not(ul:nth-last-child(-n + 2)) {
   content-visibility: auto;
   contain-intrinsic-size: auto 108px;
-  contain: layout style;
 }
 
 .ciyu-ui .ciyu-vocab-top {

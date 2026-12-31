@@ -36,6 +36,13 @@ const names = `
   sonner-toaster confusable-row seg-refract-free-item apple-menu-sep reverse-ai-btn
   reverse-filter-scroll breakdown-trigger-btn exam-bank-notice-text bank-inline-retry-btn apple-status-dot-pill
   scaffold-timer count-pill apple-listening-hero examiner-upgrade-row
+  vocab-item vocab-list--compact batch-check note-link phonetic-row
+  vocab-meaning vocab-filter-right next-review-tag vocab-batch-bar vocab-cn-list
+  cn-inline-pill--cn cn-inline-pill--un cn-mini-tag--cn cn-mini-tag--un
+  confirm-bar mini-btn--danger apple-segmented apple-subbar-left
+  state-card state-icon--success glass-refract apple-text-action
+  quick-picks vocab-top vocab-seg vocab-sort-trigger vocab-filter-bar
+  vocab-batch-host vocab-batch-left vocab-batch-actions vocab-batch-count vocab-load-more
 `.trim().split(/\s+/);
 const anchors = new Map(names.map((s,i) => ['ciyu-' + s, 'cy_' + i.toString(36).padStart(2,'0')]));
 if (names.length > 36 ** 2) throw Error('Style anchor space exhausted');

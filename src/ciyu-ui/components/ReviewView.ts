@@ -149,6 +149,26 @@ export function createReviewView(
   };
 
   const root = el('section', 'ciyu-review-view');
+  // 触屏合成的 click 可能被浏览器移到附近按钮。比较实际按下点，只挡同一张卡的原地短连击。
+  type Press = Pick<PointerEvent, 'timeStamp' | 'clientX' | 'clientY' | 'pointerType'>;
+  let lastPress: Press | null = null;
+  let revealPress: Press | null = null;
+  root.addEventListener('pointerdown', ({ timeStamp, clientX, clientY, pointerType }) => {
+    lastPress = { timeStamp, clientX, clientY, pointerType };
+  }, true);
+  function revealByClick(e: MouseEvent): void {
+    revealPress = e.detail > 0 ? lastPress : null;
+    lastPress = null;
+    playTactileTick('flip');
+    callbacks.onReveal?.();
+  }
+
+  function repeatedReveal(e: MouseEvent): boolean {
+    if (!e.detail || !revealPress || !lastPress || lastPress.pointerType !== revealPress.pointerType) return false;
+    const elapsed = lastPress.timeStamp - revealPress.timeStamp;
+    const distance = Math.hypot(lastPress.clientX - revealPress.clientX, lastPress.clientY - revealPress.clientY);
+    return elapsed >= 0 && distance <= 16 && (elapsed <= 250 || (e.detail > 1 && elapsed <= 550));
+  }
 
   // 持久顶栏与 LiquidSegmented 外壳（切模式 / 翻卡 / 评分时不再销毁重建透镜与 ResizeObserver，120Hz 零闪跳）
   const reviewModes: ReadonlyArray<{ id: ReviewMode; label: string }> = [
@@ -688,6 +708,7 @@ export function createReviewView(
     const reopenedSameCard = Boolean(
       !props.revealed && lastCardId === cardData.id && (lastRevealed || lastMode !== props.mode)
     );
+    if (lastCardId !== cardData.id || reopenedSameCard) revealPress = null;
     lastCardId = cardData.id;
     lastRevealed = Boolean(props.revealed);
     lastMode = props.mode;
@@ -765,8 +786,7 @@ export function createReviewView(
         if (target?.closest('button, a, input, textarea, select')) return;
         const sel = root.ownerDocument?.getSelection?.();
         if (sel && !sel.isCollapsed) return;
-        playTactileTick('flip');
-        callbacks.onReveal?.();
+        revealByClick(e);
       });
     }
 
@@ -1221,7 +1241,7 @@ export function createReviewView(
         };
 
         spellInput.addEventListener('keydown', (e: KeyboardEvent) => {
-          if (e.metaKey || e.ctrlKey || e.altKey) return;
+          if (e.metaKey || e.ctrlKey || e.altKey || isImeComposing(e)) return;
           if (e.key === 'Tab') {
             e.preventDefault();
             e.stopPropagation();
@@ -1242,7 +1262,7 @@ export function createReviewView(
           if (e.key === 'Enter') {
             e.preventDefault();
             e.stopPropagation();
-            callbacks.onReveal?.();
+            if (!e.repeat) callbacks.onReveal?.();
             return;
           }
           if (e.key.length === 1 && isSpellAlpha(e.key)) {
@@ -1332,12 +1352,9 @@ export function createReviewView(
       revealBtn.append(
         createIcon('eye', 'sm'),
         el('span', undefined, isSoundCard ? '揭晓原文与误听对照' : '揭晓释义'),
-        el('kbd', 'ciyu-kbd', 'Space')
+        el('kbd', 'ciyu-kbd', !isSoundCard && props.mode === 'spell' ? 'Enter' : 'Space')
       );
-      revealBtn.addEventListener('click', () => {
-        playTactileTick('flip');
-        callbacks.onReveal?.();
-      });
+      revealBtn.addEventListener('click', revealByClick);
       revealWrap.appendChild(revealBtn);
       flashcard.appendChild(revealWrap);
     } else {
@@ -1558,8 +1575,8 @@ export function createReviewView(
         btn.append(top, el('span', 'ciyu-rate-hint', cardData.intervals[cfg.key]));
         btn.addEventListener('focus', () => guardRatingFocus(btn));
         btn.addEventListener('blur', stopFocusGuard);
-        btn.addEventListener('click', () => {
-          if (hasBlockingOverlay(root.ownerDocument)) return;
+        btn.addEventListener('click', (e) => {
+          if (repeatedReveal(e) || hasBlockingOverlay(root.ownerDocument)) return;
           playTactileTick(cfg.key === 'easy' || cfg.key === 'good' ? 'rate-good' : 'rate-hard');
           callbacks.onRate?.(cardData.id, cfg.key);
         });

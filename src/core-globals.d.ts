@@ -201,6 +201,7 @@ declare function detectPlatform(): {
   isLinux: boolean;
 };
 declare function clean(value: unknown, limit?: number): string;
+declare function isPlainJsonObject(value: unknown): boolean;
 declare function formatPhoneticDisplay(raw: unknown): string;
 declare function normalizeStructuredSelection(value: unknown, limit?: number): string;
 declare function normalizeAudioClip(raw: any): any;
@@ -229,6 +230,7 @@ declare function speechAudioCandidates(term: string, accent?: string): Array<{ p
 declare function scheduleReview(card: any, grade: string, now?: number, opts?: any): any;
 declare function reviewDelay(now: number, due: number): string;
 declare function cardMemoryMetrics(card: any, now?: number, opts?: any): any;
+declare function cardLastReviewAt(card: any): number;
 declare function computeReviewForecast7d(cards: any[], now?: number): any[];
 declare function computeVocabMilestone(cards: any[]): any;
 declare function computeRetentionTrend30d(cards: any[], windowDays?: number): any;
@@ -247,6 +249,7 @@ declare function extractJsonObject(raw: string): any;
 declare function clozeSentence(card: any, opts?: any): any;
 declare function ankiTsv(cards: any[]): string;
 declare function markdownEntry(entry: any, source?: string, heading?: number, options?: any): string;
+declare function markdownFenceMarker(line: string): RegExpExecArray | null;
 declare function mergeMarkdownWordEntry(existing: string, incoming: any, sourceLink?: string, defaultHeading?: number, options?: any): { matched?: boolean; content: string; changed: boolean; blockStart?: number; blockEnd?: number; replacementBlock?: string };
 declare function removeMarkdownArchiveBlock(content: string, termOrHeading: string, blockId?: string): { removed: boolean; ambiguous?: boolean; matchCount?: number; content: string };
 declare function collectArchiveBlockIds(content: string): Set<string>;

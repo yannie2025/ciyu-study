@@ -1398,16 +1398,18 @@ class LookupSession {
         );
         const rawLastSrc = matchedCard?.encounters?.[matchedCard.encounters.length - 1]?.source || matchedCard?.source || '';
         const cleanLastSrc = rawLastSrc ? (String(rawLastSrc).split('/').pop() || '').replace(/\.md$/iu, '') : '';
-        const rawLastReview = matchedCard?.lastReviewedAt || matchedCard?.fsrs?.lastReview || '';
-        const lastReviewTs = rawLastReview ? Date.parse(String(rawLastReview)) : NaN;
-        const lastReviewedDaysAgo = Number.isFinite(lastReviewTs)
+        const lastReviewTs = matchedCard ? cardLastReviewAt(matchedCard) : 0;
+        const reviews = matchedCard?.reviews;
+        const count = matchedCard?.fsrs?.reps ?? (Array.isArray(reviews) ? reviews.length : reviews);
+        const reps = typeof count === 'string' ? Number(count) : count;
+        const lastReviewedDaysAgo = lastReviewTs > 0
           ? Math.max(0, Math.floor((Date.now() - lastReviewTs) / 86400000))
           : undefined;
         const memoryEcho = matchedCard
           ? {
               encounterCount: Math.max(2, encCount),
               lastSource: cleanLastSrc || undefined,
-              reviewReps: Number(matchedCard.fsrs?.reps ?? matchedCard.reviews ?? 0),
+              reviewReps: Number.isFinite(reps) ? reps : 0,
               lapses: Number(matchedCard.fsrs?.lapses ?? 0),
               lastReviewedDaysAgo,
             }

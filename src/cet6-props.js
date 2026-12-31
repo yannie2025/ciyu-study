@@ -881,7 +881,7 @@ const CET6_PROPS_METHODS = {
         if (inWideLeaf || hasWide) {
           return this.plugin.closeWideCet6Workspace();
         }
-        if (section) this.activePaperSection = section;
+        if (section) this.setActiveSection(section, false);
         return this.plugin.openWideCet6Workspace('paper', paperId || this.activePaperId);
       }),
       onToggleAutoWideExam: enabled => void this.setAutoWideExam(enabled),
@@ -915,10 +915,7 @@ const CET6_PROPS_METHODS = {
         void this.openListeningSelfCheck(paperId);
       },
       onOpenLocalNote: path => safeUi(() => this.plugin.openSource(path)),
-      onJumpSection: sec => {
-        this.activePaperSection = sec;
-        this.notify();
-      },
+      onJumpSection: sec => this.setActiveSection(sec),
       onSelectBankedBlank: blankNo => {
         this.activeBankedNo = blankNo;
         this.notify();
@@ -935,7 +932,7 @@ const CET6_PROPS_METHODS = {
         this.notify();
       },
       onScrollLeftToParagraph: (section, anchorKey) => {
-        if (section) this.activePaperSection = section;
+        if (section) this.setActiveSection(section, false);
         if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
           window.dispatchEvent(new CustomEvent('ciyu:scroll-paper-anchor', { detail: { section, anchorKey } }));
         }
@@ -955,9 +952,7 @@ const CET6_PROPS_METHODS = {
       onRemoveAudioOffline: id => void this.removeAudioOffline(id),
       onAnswerObjective: (qNo, key) => {
         const targetPaperId = this.activePaperId;
-        const ans = this.userAnswers(targetPaperId);
-        if (key) ans.set(qNo, key);
-        else ans.delete(qNo);
+        const ans = this.setUserAnswer(targetPaperId, qNo, key);
         if (key && qNo >= 26 && qNo <= 35) {
           const doc = this.docCache.get(targetPaperId);
           const bankedQs = doc?.bankedCloze?.questions || [];
@@ -1009,20 +1004,19 @@ const CET6_PROPS_METHODS = {
           this.gradedPapers.delete(targetPaperId);
         }
         set?.delete(section);
-        const ans = this.userAnswers(targetPaperId);
         const doc = this.docCache.get(targetPaperId);
         if (section === 'banked') {
-          for (const q of (doc?.bankedCloze?.questions || [])) ans.delete(q.number);
-          for (let n = 26; n <= 35; n++) ans.delete(n);
+          for (const q of (doc?.bankedCloze?.questions || [])) this.setUserAnswer(targetPaperId, q.number);
+          for (let n = 26; n <= 35; n++) this.setUserAnswer(targetPaperId, n);
           this.activeBankedNo = 26;
         } else if (section === 'matching') {
-          for (const q of (doc?.matching?.questions || [])) ans.delete(q.number);
-          for (let n = 36; n <= 45; n++) ans.delete(n);
+          for (const q of (doc?.matching?.questions || [])) this.setUserAnswer(targetPaperId, q.number);
+          for (let n = 36; n <= 45; n++) this.setUserAnswer(targetPaperId, n);
         } else if (section === 'careful') {
           for (const p of (doc?.carefulReading?.passages || [])) {
-            for (const q of (p.questions || [])) ans.delete(q.number);
+            for (const q of (p.questions || [])) this.setUserAnswer(targetPaperId, q.number);
           }
-          for (let n = 46; n <= 55; n++) ans.delete(n);
+          for (let n = 46; n <= 55; n++) this.setUserAnswer(targetPaperId, n);
         }
         this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
@@ -1665,9 +1659,7 @@ const CET6_PROPS_METHODS = {
       onOpenSourceAudioLink: url => window.open(url, '_blank', 'noopener'),
       onSelectOption: (qNo, key) => {
         const targetPaperId = this.activePaperId;
-        const ans = this.userAnswers(targetPaperId);
-        if (key) ans.set(qNo, key);
-        else ans.delete(qNo);
+        this.setUserAnswer(targetPaperId, qNo, key);
         this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
         this.notify();
@@ -1686,8 +1678,7 @@ const CET6_PROPS_METHODS = {
         state.fullSubmitted = false;
         const doc = this.docCache.get(targetPaperId);
         const grp = doc?.listening.groups.find(g => g.id === groupId);
-        const ans = this.userAnswers(targetPaperId);
-        grp?.questions.forEach(q => ans.delete(q.number));
+        grp?.questions.forEach(q => this.setUserAnswer(targetPaperId, q.number));
         this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
         this.notify();
@@ -1700,8 +1691,7 @@ const CET6_PROPS_METHODS = {
       onResetFullSelfCheck: () => {
         const targetPaperId = this.activePaperId;
         this.selfCheckByPaper.set(targetPaperId, { checkedGroupIds: [], fullSubmitted: false });
-        const ans = this.userAnswers(targetPaperId);
-        for (let n = 1; n <= 25; n++) ans.delete(n);
+        for (let n = 1; n <= 25; n++) this.setUserAnswer(targetPaperId, n);
         this.markExamProgressTouched(targetPaperId);
         this.saveExamProgressDebounced();
         this.notify();

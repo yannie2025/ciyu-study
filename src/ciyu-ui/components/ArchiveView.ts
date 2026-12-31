@@ -284,7 +284,15 @@ export function createArchiveView(
 
   let drawerCleanup: (() => void) | null = null;
 
+  function toggleDocDrawer(): void {
+    activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
+    render();
+    const target = activeToolDrawer ? '.ciyu-study-tool-drawer' : 'button[aria-label="归档工具菜单"]';
+    topHost.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
+  }
+
   function render(): void {
+    const keepDocFocus = topHost.querySelector('.ciyu-study-tool-drawer')?.contains(root.ownerDocument.activeElement);
     applyStudyTypographyVars(root, props.typography);
     drawerCleanup?.();
     drawerCleanup = null;
@@ -312,22 +320,22 @@ export function createArchiveView(
     moreBtn.appendChild(createIcon('sliders', 'sm'));
     moreBtn.addEventListener('click', (e) => {
       e.stopPropagation();
+      const docBusy = !!topHost.querySelector('.ciyu-study-tool-drawer[aria-busy="true"]');
       const items: AppleMenuItem[] = [
         {
           label: '文档互导',
           subtitle: '导出或导入 PDF · Word · PPT',
           icon: 'file-text',
           checked: activeToolDrawer === 'doc',
-          onSelect: () => {
-            activeToolDrawer = activeToolDrawer === 'doc' ? null : 'doc';
-            render();
-          },
+          disabled: docBusy,
+          onSelect: toggleDocDrawer,
         },
         {
           label: '排版 Aa',
           subtitle: '切换字体预设、字号与行距',
           icon: 'sliders',
           checked: activeToolDrawer === 'typo',
+          disabled: docBusy,
           onSelect: () => {
             activeToolDrawer = activeToolDrawer === 'typo' ? null : 'typo';
             render();
@@ -356,6 +364,7 @@ export function createArchiveView(
         buildDocExchangePanel({
           owner: callbacks.exportOwner ?? callbacks,
           scope: 'archive',
+          onClose: toggleDocDrawer,
           onCleanup: fn => { drawerCleanup = fn; },
           scopeLabel: '每日归档',
           hasRecords: totalCount > 0,
@@ -363,6 +372,7 @@ export function createArchiveView(
           onImport: callbacks.onImportDocument,
         })
       );
+      if (keepDocFocus) topHost.querySelector<HTMLElement>('.ciyu-study-tool-drawer')?.focus({ preventScroll: true });
     }
 
     searchHost.hidden = props.groups.length === 0;

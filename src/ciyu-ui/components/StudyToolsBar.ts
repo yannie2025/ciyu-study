@@ -1,5 +1,6 @@
 import { showCiyuToast } from '../toast';
 import { el, runAsync } from '../dom';
+import { consumeEscapeEvent, hasBlockingOverlay, isImeComposing } from '../keyboard';
 import { createIcon } from '../icons';
 import { attachLiquidLens } from './LiquidSegmented';
 import type {
@@ -248,6 +249,7 @@ export function buildTypographyPanel(
 // The plugin lifecycle owns the task. Drawers are short-lived subscribers.
 interface ExportChannel {
   task: { format: StudyDocFormat; controller: AbortController } | null;
+  imports: number;
   subscribers: Set<() => void>;
 }
 const exportChannels = new WeakMap<object, Map<string, ExportChannel>>();
@@ -255,7 +257,7 @@ function exportChannel(owner: object, scope: string): ExportChannel {
   let channels = exportChannels.get(owner);
   if (!channels) exportChannels.set(owner, channels = new Map());
   let channel = channels.get(scope);
-  if (!channel) channels.set(scope, channel = { task: null, subscribers: new Set() });
+  if (!channel) channels.set(scope, channel = { task: null, imports: 0, subscribers: new Set() });
   return channel;
 }
 
@@ -263,15 +265,31 @@ export function buildDocExchangePanel(options: {
   owner: object;
   scope: 'vocabulary' | 'archive';
   onCleanup: (dispose: () => void) => void;
+  onClose: () => void;
   scopeLabel: string;
   hasRecords: boolean;
   onExport?: (format: StudyDocFormat, signal?: AbortSignal) => void | Promise<void>;
   onImport?: (fileName: string, bytes: Uint8Array) => void | Promise<void>;
 }): HTMLElement {
   const panel = el('div', 'ciyu-surface ciyu-study-tool-drawer');
+  panel.tabIndex = -1;
+  panel.setAttribute('role', 'group');
+  panel.setAttribute('aria-label', '文档互导');
 
   const exportRow = el('div', 'ciyu-study-tool-row');
-  exportRow.appendChild(el('span', 'ciyu-study-tool-label', `一键导出${options.scopeLabel}`));
+  const close = el('button', 'ciyu-apple-text-action', '收起');
+  close.type = 'button';
+  close.setAttribute('aria-label', '收起文档互导');
+  close.addEventListener('click', () => {
+    if (!close.disabled) options.onClose();
+  });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || e.defaultPrevented ||
+      isImeComposing(e) || hasBlockingOverlay(panel.ownerDocument)) return;
+    consumeEscapeEvent(e);
+    if (!close.disabled) options.onClose();
+  });
+  exportRow.append(el('span', 'ciyu-study-tool-label', `一键导出${options.scopeLabel}`), close);
   const exportPills = el('div', 'ciyu-study-tool-pills');
   const formats: Array<{ id: StudyDocFormat; label: string; tip: string }> = [
     { id: 'pdf', label: 'PDF 文档', tip: '按当前字体排版生成高清 A4 PDF（存入 词屿/导出/）' },
@@ -291,6 +309,16 @@ export function buildDocExchangePanel(options: {
   const exportBtns: Array<{ id: StudyDocFormat; label: string; btn: HTMLButtonElement }> = [];
   const syncExportButtons = () => {
     const exportingFormat = channel.task?.format ?? null;
+    const busy = Boolean(channel.task || channel.imports);
+    // 按钮被禁用或隐藏时浏览器会把焦点退回正文，任务结束后 Esc 就找不到抽屉了。
+    const focused = panel.ownerDocument.activeElement;
+    const cancelUnavailable = !channel.task || channel.task.controller.signal.aborted;
+    if ((focused === cancel && cancelUnavailable) || (busy && focused === close) ||
+      (channel.task && exportBtns.some(item => item.btn === focused))) {
+      panel.focus({ preventScroll: true });
+    }
+    panel.setAttribute('aria-busy', String(busy));
+    close.disabled = busy;
     cancel.hidden = !channel.task;
     cancel.disabled = Boolean(channel.task?.controller.signal.aborted);
     for (const item of exportBtns) {
@@ -333,7 +361,6 @@ export function buildDocExchangePanel(options: {
   options.onCleanup(() => channel.subscribers.delete(syncExportButtons));
   syncExportButtons();
   exportPills.appendChild(cancel);
-  exportRow.appendChild(exportPills);
 
   const importRow = el('div', 'ciyu-study-tool-row');
   importRow.appendChild(el('span', 'ciyu-study-tool-label', `一键导入${options.scopeLabel}`));
@@ -347,13 +374,18 @@ export function buildDocExchangePanel(options: {
     const file = fileInput.files?.[0];
     fileInput.value = '';
     if (!file) return;
+    channel.imports++;
     try {
+      publish();
       const buf = await file.arrayBuffer();
       await options.onImport?.(file.name, new Uint8Array(buf));
     } catch (error) {
       if ((error as { name?: string } | null)?.name !== 'AbortError') {
         showCiyuToast('无法导入「' + file.name + '」，请确认文件已下载且可读取后重试。', { tone: 'error' });
       }
+    } finally {
+      channel.imports--;
+      publish();
     }
   }));
 
@@ -374,6 +406,6 @@ export function buildDocExchangePanel(options: {
   importPills.append(importBtn, fileInput);
   importRow.append(importPills);
 
-  panel.append(exportRow, importRow, hint);
+  panel.append(exportRow, exportPills, importRow, hint);
   return panel;
 }

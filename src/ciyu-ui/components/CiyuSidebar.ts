@@ -1185,7 +1185,20 @@ export function createCiyuSidebar(
     return wideDual ? `exams:companion:${p.examWorkspace?.activePaper?.paperId ?? ''}` : `exams:${sub}`;
   };
   let activeScrollKey = scrollKeyFor(props);
+  let lastLookupTerm = props.activeTab === 'lookup' ? props.lookup.result?.term : undefined;
+  let scrollRestoreId = 0;
   let restoringScrollUntil = 0;
+  body.addEventListener('keydown', (e) => {
+    if (e.key !== 'End' || props.activeTab !== 'vocabulary' || e.defaultPrevented ||
+      e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || isImeComposing(e)) return;
+    const target = e.target as HTMLElement | null;
+    // 平滑跳转会展开途经的行，拉偏终点。只跳到现有列表末尾，下一批仍由原来的观察器加载。
+    const list = vocabHandle.element.querySelector('.ciyu-vocab-list[role="list"]');
+    if (!list || (target !== body && !list.contains(target)) ||
+      isEditableTarget(target) || hasBlockingOverlay(body.ownerDocument)) return;
+    e.preventDefault();
+    body.scrollTo({ top: body.scrollHeight, behavior: 'instant' });
+  });
   body.addEventListener(
     'scroll',
     () => {
@@ -1750,6 +1763,9 @@ export function createCiyuSidebar(
     }
 
     // 仅立即刷新当前可见页签；隐藏页签先标脏，切到该页签时再刷新
+    const term = visiblePanelId === 'lookup' ? props.lookup.result?.term : undefined;
+    const newWord = Boolean(term && term !== lastLookupTerm);
+    if (term) lastLookupTerm = term;
     if (visiblePanelId === 'lookup') {
       if (dirtyPanels.delete('lookup') || panelChanged('lookup')) {
         lookupHandle.update(props.lookup);
@@ -1803,7 +1819,10 @@ export function createCiyuSidebar(
     }
 
     // 切页签或切题库子视图后，在全部子面板（含查词/生词/归档/题库）完成 DOM 更新后再精准恢复滚动位置
-    if (scrollContextChanged) {
+    if (scrollContextChanged || newWord) {
+      // 查不同的词才回到词头。同词的流式更新、朗读和切回页签保留原阅读位置。
+      if (newWord) tabScrollTops.lookup = 0;
+      const restoreId = ++scrollRestoreId;
       const savedScroll =
         visiblePanelId === 'settings' || visiblePanelId === 'review'
           ? 0
@@ -1811,9 +1830,10 @@ export function createCiyuSidebar(
       restoringScrollUntil = Date.now() + 180;
       body.scrollTop = savedScroll;
       scheduleFrame(body, () => {
+        if (restoreId !== scrollRestoreId) return;
         body.scrollTop = savedScroll;
         scheduleFrame(body, () => {
-          body.scrollTop = savedScroll;
+          if (restoreId === scrollRestoreId) body.scrollTop = savedScroll;
         });
       });
     }

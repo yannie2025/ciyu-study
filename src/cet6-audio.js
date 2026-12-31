@@ -882,6 +882,7 @@ const CET6_AUDIO_METHODS = {
     const targetId = paperId || this.activePaperId || '202606-1';
     const resetAnswers = Boolean(options?.resetAnswers);
     this.activePaperId = targetId;
+    this._localActivePaperTouched = true;
     this.subView = 'listening';
     const doc = await this.ensurePaperLoaded(targetId);
     if (!this.fullListeningExamMode) {
@@ -907,8 +908,9 @@ const CET6_AUDIO_METHODS = {
     const sc = this.selfCheckState(targetId);
     if (resetAnswers || sc.fullSubmitted) {
       this.selfCheckByPaper.set(targetId, { checkedGroupIds: [], fullSubmitted: false });
-      const ans = this.userAnswers(targetId);
-      for (let n = 1; n <= 25; n++) ans.delete(n);
+      for (let n = 1; n <= 25; n++) this.setUserAnswer(targetId, n);
+      this.markExamProgressTouched(targetId);
+      this.saveExamProgressDebounced();
     }
 
     const paper = findExamPaper(targetId);

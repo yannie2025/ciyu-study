@@ -431,10 +431,13 @@ function computeDataQuickSig(raw) {
   return `${cards.length}:${mistakes.length}:${qtKeys.length}:${(h >>> 0).toString(36)}`;
 }
 
+function reviewLog(card) {
+  return Array.isArray(card?.reviews) ? card.reviews : [];
+}
+
 function cardLastReviewAt(card) {
-  const reviews = Array.isArray(card?.reviews) ? card.reviews : [];
   let latest = parseSyncTimestampMs(card?.fsrs?.lastReview);
-  for (const r of reviews) {
+  for (const r of reviewLog(card)) {
     const at = parseSyncTimestampMs(r?.at);
     if (at > latest) latest = at;
   }
@@ -838,11 +841,13 @@ function fsrsFactor(w = FSRS6_DEFAULT_WEIGHTS) {
   return Math.pow(0.9, -1 / decay) - 1;
 }
 
+const FSRS_DEFAULT_FACTOR = fsrsFactor();
+
 function fsrsForgettingCurve(elapsedDays, stability, w = FSRS6_DEFAULT_WEIGHTS) {
   if (!Number.isFinite(stability) || stability <= 0) return 0;
   const t = Math.max(0, Number(elapsedDays) || 0);
   const decay = w[20];
-  const factor = fsrsFactor(w);
+  const factor = w === FSRS6_DEFAULT_WEIGHTS ? FSRS_DEFAULT_FACTOR : fsrsFactor(w);
   return Math.pow(1 + (factor * t) / stability, -decay);
 }
 
@@ -892,11 +897,11 @@ function migrateLegacyFsrsState(card) {
       lastDeltaStability: Number.isFinite(existing.lastDeltaStability) ? Number(existing.lastDeltaStability) : 0,
     };
   }
-  const reviews = Array.isArray(card?.reviews) ? card.reviews : [];
+  const reviews = reviewLog(card);
   const step = Number(card?.step ?? -1);
   if (reviews.length === 0 && step < 0) return null;
   const clampedStep = Math.max(0, Math.min(REVIEW_DAYS.length - 1, step >= 0 ? step : 0));
-  const lastAt = reviews.length > 0 ? Number(reviews[reviews.length - 1]?.at || 0) : Number(card?.created || 0);
+  const lastAt = parseSyncTimestampMs(reviews.length > 0 ? reviews[reviews.length - 1]?.at : card?.created);
   const lapses = reviews.filter(r => r?.grade === 'again').length;
   return {
     stability: Math.max(0.5, REVIEW_DAYS[clampedStep]),
@@ -978,7 +983,7 @@ function scheduleReview(card, grade, now = Date.now(), options = {}) {
     }
     return {
       ...card, step: nextStep, due,
-      reviews: [...(card.reviews || []), { at: now, grade, due }],
+      reviews: [...reviewLog(card), { at: now, grade, due }],
     };
   }
 
@@ -1067,7 +1072,7 @@ function scheduleReview(card, grade, now = Date.now(), options = {}) {
       lastReview: now,
       lastDeltaStability,
     },
-    reviews: [...(card.reviews || []), { at: now, grade, due }],
+    reviews: [...reviewLog(card), { at: now, grade, due }],
   };
 }
 
@@ -1308,21 +1313,19 @@ function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
     return Array.isArray(dueCards) ? [...dueCards] : [];
   }
   const scored = new Array(dueCards.length);
+  const isFiniteNumber = Number.isFinite;
+  const fromCharCode = String.fromCharCode;
   for (let idx = 0; idx < dueCards.length; idx++) {
     const card = dueCards[idx];
     const ex = card?.fsrs;
+    const state = ex && isFiniteNumber(ex.stability) && isFiniteNumber(ex.difficulty)
+      ? ex : migrateLegacyFsrsState(card);
     let r = 0.62;
-    if (ex && typeof ex === 'object' && Number.isFinite(ex.stability) && Number.isFinite(ex.difficulty)) {
-      const stab = Math.max(0.1, Number(ex.stability));
-      const lastRev = Number.isFinite(ex.lastReview) ? Number(ex.lastReview) : 0;
-      const elapsedDays = lastRev > 0 ? Math.max(0, (now - lastRev) / 86_400_000) : 0;
-      r = clampFsrsNumber(fsrsForgettingCurve(elapsedDays, stab), 0, 1);
-    } else {
-      const state = migrateLegacyFsrsState(card);
-      if (state) {
-        const elapsedDays = state.lastReview > 0 ? Math.max(0, (now - state.lastReview) / 86_400_000) : 0;
-        r = clampFsrsNumber(fsrsForgettingCurve(elapsedDays, state.stability), 0, 1);
-      }
+    if (state) {
+      const lastRev = isFiniteNumber(state.lastReview) ? state.lastReview : 0;
+      const elapsedDays = lastRev > 0 ? (now - lastRev) / 86_400_000 : 0;
+      // 默认遗忘曲线已将负天数视为 0，返回值在 0 到 1 之间。
+      r = fsrsForgettingCurve(elapsedDays, Math.max(0.1, state.stability));
     }
     const src = card?.source ? String(card.source).toLowerCase() : '';
     const rawTerm = card?.term ? String(card.term) : '';
@@ -1330,9 +1333,9 @@ function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
     for (let k = 0; k < rawTerm.length && stem.length < 4; k++) {
       let cc = rawTerm.charCodeAt(k);
       if (cc >= 65 && cc <= 90) cc += 32;
-      if (cc >= 97 && cc <= 122) stem += String.fromCharCode(cc);
+      if (cc >= 97 && cc <= 122) stem += fromCharCode(cc);
     }
-    scored[idx] = { card, idx, r, src, stem };
+    scored[idx] = { card, r, src, stem };
   }
 
   // 选 1 张最适合开场热身的顺手词（R 最高但未完全过期溢出，优先 0.65–0.95）
@@ -1370,13 +1373,11 @@ function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
   if (n > 0) {
     const prevLink = new Int32Array(n);
     const nextLink = new Int32Array(n);
-    const alive = new Uint8Array(n);
     const srcCounts = new Map();
     const stemCounts = new Map();
     for (let i = 0; i < n; i++) {
       prevLink[i] = i - 1;
       nextLink[i] = i + 1 < n ? i + 1 : -1;
-      alive[i] = 1;
       const item = scored[i];
       if (item.src) srcCounts.set(item.src, (srcCounts.get(item.src) || 0) + 1);
       if (item.stem.length >= 4) stemCounts.set(item.stem, (stemCounts.get(item.stem) || 0) + 1);
@@ -1415,7 +1416,6 @@ function shapeFlowReviewQueue(dueCards = [], now = Date.now()) {
       if (pLink === -1) head = nLink;
       else nextLink[pLink] = nLink;
       if (nLink !== -1) prevLink[nLink] = pLink;
-      alive[bestNode] = 0;
       remaining--;
       const picked = scored[bestNode];
       if (picked.src) srcCounts.set(picked.src, (srcCounts.get(picked.src) || 1) - 1);
@@ -1889,12 +1889,19 @@ function wordBlockId(term, existingIds = null) {
   return `${suffixed}-${seq}`;
 }
 
+// 反引号围栏的说明文字里不能再有反引号，否则行首的行内代码会吞掉后面的标题。
+function markdownFenceMarker(line) {
+  const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(line);
+  if (marker?.[1][0] === '\x60' && marker[2].includes('\x60')) return null;
+  return marker;
+}
+
 function collectArchiveBlockIds(content) {
   const ids = new Set();
   let fence = null;
   for (const rawLine of String(content || '').split('\n')) {
     const trimmed = rawLine.replace(/\r$/u, '').trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    const marker = markdownFenceMarker(trimmed);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
@@ -2047,6 +2054,42 @@ function offsetToLineCh(text, offset) {
   return { line: head.length - 1, ch: head[head.length - 1].length };
 }
 
+// 合并和删除共用词块边界。普通笔记只按标题和分隔线分段，归档还要保护锚点后的手写内容。
+function wordSectionBounds(lines, start, archiveBlock) {
+  const inlineId = archiveBlock ? /\s+\^([A-Za-z0-9-]+)$/u.exec(lines[start].trim())?.[1] || '' : '';
+  let blockId = inlineId;
+  let endLine = lines.length - 1;
+  let anchorLine = -1;
+  let fence = null;
+  for (let i = start + 1; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    const marker = markdownFenceMarker(trimmed);
+    if (marker) {
+      if (!fence) fence = marker[1];
+      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
+      continue;
+    }
+    if (fence) continue;
+    if (/^#{1,6}\s+/u.test(trimmed) || /^-{3,}$/u.test(trimmed)) {
+      endLine = i - 1;
+      break;
+    }
+    if (!archiveBlock) continue;
+    const id = /^\^([A-Za-z0-9-]+)$/u.exec(trimmed)?.[1];
+    if (!id) continue;
+    // 旧版可用自定义锚点。出现第二个标记或跨越多个手写段落时，不猜哪段属于词条。
+    const custom = !id.startsWith('ciyu-');
+    if (anchorLine >= 0 || (inlineId && inlineId !== id) ||
+        (custom && !inlineId && /\n\s*\n/u.test(lines.slice(start + 1, i).join('\n').trim()))) {
+      return { blockId: blockId || id, endLine: i, conflict: true };
+    }
+    blockId = id;
+    anchorLine = i;
+    if (!custom) break;
+  }
+  return { blockId, endLine: anchorLine >= 0 ? anchorLine : endLine, conflict: Boolean(fence) };
+}
+
 /**
  * 在已有 Markdown 文本中查找同一原词的词条区块（忽略代码块），若存在则归类合并释义、搭配、例句、词根词缀与派生词，避免重复插入同名标题。
  */
@@ -2056,9 +2099,10 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
   const archiveBlock = Boolean(options.archiveBlock);
   const replaceFields = new Set(options.replaceFields || []);
 
+  const lines = content.split('\n');
   const lineRecords = [];
   let cursor = 0;
-  for (const rawLine of content.split('\n')) {
+  for (const rawLine of lines) {
     const start = cursor;
     const end = cursor + rawLine.length;
     lineRecords.push({ raw: rawLine.replace(/\r$/u, ''), start, end });
@@ -2072,7 +2116,7 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
 
   for (let i = 0; i < lineRecords.length; i++) {
     const trimmed = lineRecords[i].raw.trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    const marker = markdownFenceMarker(trimmed);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
@@ -2091,23 +2135,9 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
 
   if (matchIndex < 0) return { matched: false };
 
-  // 查找该词条小节的结束行（下一个任意级别 Markdown 标题或块分隔线 --- 之前，忽略代码块）
-  fence = null;
-  let endLineIndex = lineRecords.length - 1;
-  for (let i = matchIndex + 1; i < lineRecords.length; i++) {
-    const trimmed = lineRecords[i].raw.trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
-    if (marker) {
-      if (!fence) fence = marker[1];
-      else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
-      continue;
-    }
-    if (fence) continue;
-    if (/^#{1,6}\s+/u.test(trimmed) || /^-{3,}$/u.test(trimmed)) {
-      endLineIndex = i - 1;
-      break;
-    }
-  }
+  const bounds = wordSectionBounds(lines, matchIndex, archiveBlock);
+  if (bounds.conflict) throw new Error('锚点归属不明或代码块未闭合，已停止合并。请检查原笔记。');
+  let endLineIndex = bounds.endLine;
   while (endLineIndex > matchIndex && !lineRecords[endLineIndex].raw.trim()) {
     endLineIndex--;
   }
@@ -2127,7 +2157,7 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
   for (let i = matchIndex + 1; i <= endLineIndex; i++) {
     const raw = lineRecords[i].raw;
     const trimmed = raw.trim();
-    const fenceMarker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    const fenceMarker = markdownFenceMarker(trimmed);
     if (fenceMarker) {
       if (!inCustomFence) inCustomFence = fenceMarker[1];
       else if (fenceMarker[1][0] === inCustomFence[0] && fenceMarker[1].length >= inCustomFence.length && !fenceMarker[2].trim()) inCustomFence = null;
@@ -2239,8 +2269,8 @@ function mergeMarkdownWordEntry(content, entry, sourceLink = '', defaultHeading 
     : customLines;
   while (finalCustomLines.length && !String(finalCustomLines[0]).trim()) finalCustomLines.shift();
   if (finalCustomLines.length) rebuilt.push('', ...finalCustomLines);
-  const finalBlockId = existingBlockId || (archiveBlock ? wordBlockId(entry.term) : '');
-  if (finalBlockId) rebuilt.push('', `^${finalBlockId}`);
+  const finalBlockId = existingBlockId || bounds.blockId || (archiveBlock ? wordBlockId(entry.term) : '');
+  if (finalBlockId && (existingBlockId || !bounds.blockId)) rebuilt.push('', `^${finalBlockId}`);
 
   const replacementBlock = rebuilt.join('\n').trimEnd();
   const existingBlock = content.slice(blockStart, blockEnd);
@@ -2271,12 +2301,13 @@ function removeMarkdownArchiveBlock(content, term, blockId = '') {
   const targetBlockId = String(blockId || '').replace(/^\^/u, '').trim();
   if (!content || (!targetKey && !targetBlockId)) return { removed: false, content };
 
-  const lines = content.split('\n').map(l => l.replace(/\r$/u, ''));
+  // 只在匹配时 trim，保留其他词块原有的 CRLF、空行和 Markdown 行尾空格。
+  const lines = content.split('\n');
   const blocks = [];
   let fence = null;
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    const marker = markdownFenceMarker(trimmed);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
@@ -2285,32 +2316,9 @@ function removeMarkdownArchiveBlock(content, term, blockId = '') {
     if (fence) continue;
     const h = /^##\s+(.+)$/u.exec(trimmed);
     if (h) {
-      blocks.push({ headingLine: i, rawHeading: h[1].trim(), endLine: lines.length - 1, blockId: '' });
+      const bounds = wordSectionBounds(lines, i, true);
+      blocks.push({ headingLine: i, rawHeading: h[1].trim(), ...bounds });
     }
-  }
-
-  for (let b = 0; b < blocks.length; b++) {
-    const start = blocks[b].headingLine;
-    let end = b + 1 < blocks.length ? blocks[b + 1].headingLine - 1 : lines.length - 1;
-    // 若下一个词块前有 --- 分隔线，把当前词块结尾收在 --- 之前
-    let scanFence = null;
-    for (let i = start + 1; i <= end; i++) {
-      const trimmed = lines[i].trim();
-      const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
-      if (marker) {
-        if (!scanFence) scanFence = marker[1];
-        else if (marker[1][0] === scanFence[0] && marker[1].length >= scanFence.length && !marker[2].trim()) scanFence = null;
-        continue;
-      }
-      if (scanFence) continue;
-      if (/^#\s+/u.test(trimmed) || /^-{3,}$/u.test(trimmed)) {
-        end = i - 1;
-        break;
-      }
-      const idMatch = /^\^([A-Za-z0-9-]+)$/u.exec(trimmed);
-      if (idMatch) blocks[b].blockId = idMatch[1];
-    }
-    blocks[b].endLine = end;
   }
 
   const keyMatches = targetKey
@@ -2322,13 +2330,12 @@ function removeMarkdownArchiveBlock(content, term, blockId = '') {
 
   let targetIdx = -1;
   if (targetKey && targetBlockId) {
+    // 列表渲染后笔记可能已变更，旧锚点不能回退到只按词名删除。
     const exactMatches = keyMatches.filter(({ b }) => b.blockId === targetBlockId);
     if (exactMatches.length === 1) {
       targetIdx = exactMatches[0].idx;
     } else if (exactMatches.length > 1) {
       return { removed: false, ambiguous: true, matchCount: exactMatches.length, content };
-    } else if (keyMatches.length === 1) {
-      targetIdx = keyMatches[0].idx;
     } else if (keyMatches.length > 1) {
       return { removed: false, ambiguous: true, matchCount: keyMatches.length, content };
     }
@@ -2342,11 +2349,14 @@ function removeMarkdownArchiveBlock(content, term, blockId = '') {
   if (targetIdx < 0) return { removed: false, content };
 
   const victim = blocks[targetIdx];
+  if (victim.conflict) return { removed: false, ambiguous: true, content };
   let cutStart = victim.headingLine;
   // 向上吞掉紧邻的空行与该词块前置的 --- 分隔线
   let probe = cutStart - 1;
   while (probe >= 0 && !lines[probe].trim()) probe--;
-  if (probe >= 0 && /^-{3,}$/u.test(lines[probe].trim())) {
+  const propertiesEnd = targetIdx === 0 && lines[0].trim() === '---'
+    ? lines.findIndex((line, i) => i > 0 && line.trim() === '---') : -1;
+  if (probe >= 0 && probe !== propertiesEnd && /^-{3,}$/u.test(lines[probe].trim())) {
     cutStart = probe;
     while (cutStart > 0 && !lines[cutStart - 1].trim()) cutStart--;
   }
@@ -2360,24 +2370,22 @@ function removeMarkdownArchiveBlock(content, term, blockId = '') {
   let reFence = null;
   for (let i = 0; i < remaining.length; i++) {
     const trimmed = remaining[i].trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    const marker = markdownFenceMarker(trimmed);
     if (marker) {
       if (!reFence) reFence = marker[1];
       else if (marker[1][0] === reFence[0] && marker[1].length >= reFence.length && !marker[2].trim()) reFence = null;
       continue;
     }
     if (reFence) continue;
-    const h = /^(##\s+)(\d+\.\s+)(.+)$/u.exec(remaining[i]);
+    const h = /^(##\s+)\d+(\.\s+.+\r?)$/u.exec(remaining[i]);
     if (h) {
       seq += 1;
-      remaining[i] = `${h[1]}${seq}. ${h[3]}`;
+      remaining[i] = `${h[1]}${seq}${h[2]}`;
     }
   }
 
-  const nextContent = remaining
-    .join('\n')
-    .replace(/\n{3,}/gu, '\n\n')
-    .trimEnd() + '\n';
+  if (cutEnd === lines.length - 1 && remaining.length) remaining.push('');
+  const nextContent = remaining.join('\n');
 
   return { removed: true, content: nextContent, remainingCount: seq };
 }
@@ -2632,7 +2640,7 @@ function extractMarkdownVocabEntries(content, filePath = '') {
 
   for (let i = 0; i < lines.length; i++) {
     const trimmed = lines[i].trim();
-    const marker = /^(~{3,}|\x60{3,})(.*)$/u.exec(trimmed);
+    const marker = markdownFenceMarker(trimmed);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1][0] === fence[0] && marker[1].length >= fence.length && !marker[2].trim()) fence = null;
@@ -3101,6 +3109,10 @@ function computeRetentionTrend30d(cards, windowDays = 14) {
   const list = Array.isArray(cards) ? cards : [];
   const todayMid = new Date();
   todayMid.setHours(12, 0, 0, 0);
+  const start = new Date(todayMid);
+  start.setDate(start.getDate() - safeDays + 1);
+  const startMs = start.setHours(0, 0, 0, 0);
+  const endMs = new Date(todayMid).setHours(24, 0, 0, 0);
 
   const buckets = new Map();
   const points = [];
@@ -3127,9 +3139,9 @@ function computeRetentionTrend30d(cards, windowDays = 14) {
     if (interval >= 7 || stability >= 7 || Number(card?.repetitions || 0) >= 3) {
       currentMastered++;
     }
-    for (const r of (card?.reviews || [])) {
-      const at = Number(r?.at || 0);
-      if (!at) continue;
+    for (const r of reviewLog(card)) {
+      const at = parseSyncTimestampMs(r?.at);
+      if (at < startMs || at >= endMs) continue;
       const iso = localDay(new Date(at));
       const pt = buckets.get(iso);
       if (!pt) continue;
@@ -3191,9 +3203,9 @@ function computeWeeklyInsightReport(data) {
       newWordsCount++;
       activeDays.add(localDay(new Date(createdTs)));
     }
-    for (const r of (card.reviews || [])) {
-      const at = Number(r?.at || 0);
-      if (at >= weekAgo) {
+    for (const r of reviewLog(card)) {
+      const at = parseSyncTimestampMs(r?.at);
+      if (at >= weekAgo && at <= now) {
         reviewedCount++;
         if (r.grade === 'good' || r.grade === 'easy') goodOrEasyCount++;
         activeDays.add(localDay(new Date(at)));
@@ -3206,8 +3218,9 @@ function computeWeeklyInsightReport(data) {
   for (const card of cards) {
     const createdTs = Number(card.created || card.createdAt || 0);
     if (createdTs) allDays.add(localDay(new Date(createdTs)));
-    for (const r of (card.reviews || [])) {
-      if (r?.at) allDays.add(localDay(new Date(r.at)));
+    for (const r of reviewLog(card)) {
+      const at = parseSyncTimestampMs(r?.at);
+      if (at) allDays.add(localDay(new Date(at)));
     }
   }
   let streakDays = 0;
@@ -3256,7 +3269,7 @@ function computeWeeklyInsightReport(data) {
   const stubbornCandidates = cards
     .map(c => {
       const lapses = Number(c.lapses || 0);
-      const hardCount = (c.reviews || []).filter(r => r.grade === 'again' || r.grade === 'hard').length;
+      const hardCount = reviewLog(c).filter(r => r?.grade === 'again' || r?.grade === 'hard').length;
       const lookupCount = Number(c.lookupCount || 1) + (Array.isArray(c.encounters) ? c.encounters.length : 0);
       const score = lapses * 4 + hardCount * 2 + (lookupCount >= 3 ? lookupCount : 0);
       return {

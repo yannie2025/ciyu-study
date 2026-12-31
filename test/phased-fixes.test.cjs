@@ -3159,3 +3159,907 @@ test('OPT-A4: damaged card payload is stopped before the normalizer and a recove
   await m.plugin.commit(d=>{d.settings.dailyGoal=33;});
   assert.equal(m.getSaveCalls(),1);
 });
+
+test('Hardening: a stale anchor cannot delete a replacement with the same word', () => {
+  const { E } = loadBuiltRuntime();
+  for (const note of ['## 1. echo\n另一条释义\n^new\n', '## 1. echo ^new\n另一条释义\n']) {
+    const stale = E.removeMarkdownArchiveBlock(note, 'echo', 'old');
+    assert.equal(stale.removed, false);
+    assert.equal(stale.content, note);
+    assert.equal(E.removeMarkdownArchiveBlock(note, 'echo', 'new').removed, true);
+  }
+  assert.equal(E.removeMarkdownArchiveBlock('## echo\n回声', 'echo').removed, true);
+});
+
+test('Hardening: archive deletion leaves unrelated CRLF, code and trailing spaces intact', () => {
+  const { E } = loadBuiltRuntime();
+  const before = '## 1. keep\r\n~~~\r\nA\r\n\r\n\r\nB\r\n~~~\r\n^keep\r\n';
+  const after = '---\r\n## 3. next\r\n保留换行  \r\n';
+  const note = before + '---\r\n## 2. echo\r\n回声\r\n^echo\r\n' + after;
+  const result = E.removeMarkdownArchiveBlock(note, 'echo', 'echo');
+  assert.equal(result.content, before + after.replace('3.', '2.'));
+});
+
+test('Hardening: malformed records do not break inflections, later packs or an ordinary miss', async () => {
+  const { E, networkIntents } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  plugin.settings.dictionaryPacks = ['common', 'cet6'];
+  const packs = {
+    common: { broken: null, empty: ['', '', { p: 'wrote' }], wrong: 'abc', learn: ['', '学习', { p: 'learned' }] },
+    cet6: { write: ['', '写', { p: 'wrote' }], wrong: ['', '错误的', {}] },
+  };
+  const dict = plugin.dictionaries;
+  dict.loadLocalOnly = async id => packs[id];
+  assert.equal((await dict.find('learned', '')).entry.translation, '学习');
+  assert.equal((await dict.find('wrote', '')).entry.translation, '写');
+  assert.equal((await dict.find('wrong', '')).entry.translation, '错误的');
+  assert.equal(await dict.find('unknown', ''), null);
+  plugin.settings.dictionaryPacks = [];
+  assert.equal((await dict.findAnyPack('wrote')).entry.translation, '写');
+  assert.equal(networkIntents.length, 0);
+});
+
+test('Hardening: offline lookup → add → reopen → Anki preserves the chosen meaning and never overwrites', async () => {
+  const { E, ctx, networkIntents } = loadBuiltRuntime();
+  const mem = makeMemoryPlugin(E, null);
+  await mem.plugin.onload();
+  const dict = mem.plugin.dictionaries;
+  dict.loadLocalOnly = async id => id === 'common' ? { run: ['rʌn', 'v. 跑 & 运行', { p: 'ran' }] } : null;
+  const session = new E.LookupSession(mem.plugin);
+  await session.search('RAN');
+  assert.equal(session.status, 'success');
+  assert.equal(session.entry.forms[0], '原形：run');
+  const add = session.callbacks().onAddToVocabulary;
+  assert.equal(await add({ id: 'outdated' }), false);
+  assert.equal(await add({ id: session.id }), true);
+  session.dispose();
+
+  const { plugin } = makeMemoryPlugin(E, mem.getDisk());
+  await plugin.onload();
+  assert.equal(plugin.cards.length, 1);
+  plugin.ensureFolder = async () => {};
+  const files = new Map();
+  const vault = plugin.app.vault;
+  vault.adapter.write = async (path, text) => { files.set(path, text); };
+  vault.create = async (path, text) => {
+    if (files.has(path)) throw new Error('already exists');
+    files.set(path, text);
+  };
+  ctx.crypto = { randomUUID: () => 'abcdef' };
+  ctx.Date = class extends Date { constructor() { super(1800000000000); } };
+  const path = await plugin.exportAnki();
+  assert.match(path, /\.tsv$/);
+  assert.match(files.get(path), /"ran"\t"v\. 跑 &amp; 运行/);
+  files.set(path, '保留手动修改');
+  await assert.rejects(plugin.exportAnki(), /already exists/);
+  assert.equal(files.get(path), '保留手动修改');
+  assert.equal(networkIntents.length, 0);
+});
+
+test('Hardening: duplicate validation leaves the pending sidebar save scheduled', async () => {
+  const { E, ctx } = loadBuiltRuntime();
+  const mem = makeMemoryPlugin(E, null);
+  const { plugin } = mem;
+  await plugin.onload();
+  const word = { term: 'echo', translation: '回声' };
+  await plugin.addCard(word, '');
+  let timer;
+  ctx.setTimeout = callback => (timer = callback);
+  ctx.clearTimeout = () => { timer = null; };
+  plugin.commitDebounced(d => { d.settings.sidebarWidthPx = 303; }, []);
+  await assert.rejects(plugin.addCard(word, ''), /已有/);
+  assert.equal(typeof timer, 'function');
+  await timer();
+  await plugin.pending;
+  assert.equal(mem.getDisk().settings.sidebarWidthPx, 303);
+  assert.equal(mem.getDisk().cards.length, 1);
+});
+
+test('Hardening: slow exam restore keeps untouched answers, new choices and explicit clears', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const ctrl = plugin.cet6Controller;
+  const id = ctrl.activePaperId;
+  const original = { [id]: { 1: 'A', 2: 'B', 3: 'C', 26: 'D', 46: 'B' }, other: { 1: 'C' } };
+  let release, saved;
+  const read = new Promise(resolve => { release = resolve; });
+  plugin.app.vault.adapter = {
+    exists: async () => true, read: () => read,
+    write: async (_, text) => { saved = JSON.parse(text); },
+  };
+  const loading = ctrl.loadExamProgress();
+  ctrl.listeningCallbacks().onSelectOption(1, 'D');
+  ctrl.listeningCallbacks().onSelectOption(2, '');
+  ctrl.examWorkspaceCallbacks(true).onResetReadingSection('banked');
+  const saving = ctrl.flushExamProgress();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saved, undefined, 'no write until the file is read');
+  release(JSON.stringify({ v: 1, answers: original }));
+  await Promise.all([loading, saving]);
+  assert.deepEqual(saved.answers, { [id]: { 1: 'D', 3: 'C', 46: 'B' }, other: { 1: 'C' } });
+});
+
+test('Hardening: a slow exam write cannot overwrite a later clear, even after a failed save', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const ctrl = plugin.cet6Controller;
+  const { onSelectOption } = ctrl.listeningCallbacks();
+  let release, saved, calls = 0;
+  const blocked = new Promise(resolve => { release = resolve; });
+  plugin.app.vault.adapter.write = async (_, text) => {
+    if (++calls === 1) throw new Error('ENOSPC');
+    if (calls === 2) await blocked;
+    saved = JSON.parse(text);
+  };
+  onSelectOption(1, 'A');
+  await assert.rejects(ctrl.flushExamProgress(), /ENOSPC/);
+  const retry = ctrl.flushExamProgress();
+  await new Promise(resolve => setImmediate(resolve));
+  onSelectOption(1, '');
+  const clear = ctrl.flushExamProgress();
+  release();
+  await Promise.all([retry, clear]);
+  assert.deepEqual(saved.answers, {});
+});
+
+test('Hardening: unreadable or newer exam progress stays untouched, a clean reload does not write', async () => {
+  const { E } = loadBuiltRuntime();
+  for (const [raw, valid] of [
+    ['{', false],
+    ['{"v":2,"answers":{}}', false],
+    ['{"v":"1","answers":{}}', false],
+    ['{"v":null,"answers":{}}', false],
+    ['{"v":1,"answers":[]}', false],
+    ['{"answers":{"other":{"1":"A","2":["B"]}}}', false],
+    ['{"answers":{"other":{"1":"A"},"bad":null}}', false],
+    ['{"answers":{"other":{"1":"A"}},"gradedPapers":"other"}', false],
+    ['{"answers":{},"gradedPapers":["other",null]}', false],
+    ['{"answers":{},"scoreHistory":{"other":[{"score":0,"at":"bad"}]}}', false],
+    ['{"answers":{"other":{"1":"A"}},"scoreHistory":{"other":{"score":20}}}', false],
+    ['{"answers":{"other":{"1":"A"}},"scoreHistory":{"other":[{"score":20}]}}', true],
+    ['{"v":1,"answers":{"other":{"1":"A"}}}', true],
+  ]) {
+    const { plugin } = makeMemoryPlugin(E, null);
+    let writes = 0;
+    plugin.app.vault.adapter = {
+      exists: async p => p.endsWith('exam-progress.json'),
+      read: async () => raw,
+      write: async () => { writes++; },
+    };
+    await plugin.onload();
+    await new Promise(resolve => setImmediate(resolve));
+    const ctrl = plugin.cet6Controller;
+    if (valid) {
+      assert.equal(ctrl.userAnswers('other').get(1), 'A');
+      if (raw.includes('scoreHistory')) assert.equal(ctrl.paperScoreSummary('other').latestScore, 20);
+      await ctrl.flushExamProgress();
+    } else {
+      assert.equal(ctrl.userAnswers('other').size, 0, 'do not restore part of a damaged file');
+      ctrl.listeningCallbacks().onSelectOption(1, 'B');
+      await assert.rejects(ctrl.flushExamProgress());
+      ctrl.listeningCallbacks().onSelectOption(1, '');
+      await assert.rejects(ctrl.flushExamProgress());
+    }
+    assert.equal(writes, 0, raw);
+  }
+});
+
+test('Hardening: saving a v1 answer preserves extra fields and zero or fractional scores', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  const original = {
+    v: 1, activePaperId: '202606-1', activePaperSection: 'listening', answers: {},
+    scoreHistory: { other: [{ score: 0, correct: 0, total: 0, at: 0 }, { score: 87.5 }, { score: 240 }] },
+    extra: { keep: true },
+  };
+  let saved;
+  plugin.app.vault.adapter = {
+    exists: async p => p.endsWith('exam-progress.json'),
+    read: async () => JSON.stringify(original),
+    write: async (_, text) => { saved = JSON.parse(text); },
+  };
+  await plugin.onload();
+  const ctrl = plugin.cet6Controller;
+  ctrl.listeningCallbacks().onSelectOption(1, 'A');
+  await ctrl.flushExamProgress();
+  assert.deepEqual(saved.extra, original.extra);
+  assert.equal(saved.activePaperSection, 'listening');
+  assert.equal(saved.answers[original.activePaperId][1], 'A');
+  assert.equal(saved.scoreHistory.other[0].total, 0);
+  assert.deepEqual(saved.scoreHistory.other.map(it => it.score), [0, 87.5, 240]);
+});
+
+test('Hardening: removing an archived word keeps note properties and text after its anchor', () => {
+  const { E } = loadBuiltRuntime();
+  const header = '---\ntags: [english]\n---\n';
+  const tail = '我自己写的复习计划\n';
+  const note = header + '\n## 1. echo\n回声\n^ciyu-echo\n\n' + tail;
+  const result = E.removeMarkdownArchiveBlock(note, 'echo', 'ciyu-echo');
+  assert.equal(result.removed, true);
+  assert.equal(result.content, header + '\n' + tail);
+  const first = '---\n## 1. keep\n^keep\n';
+  const second = '---\n## 2. echo\n^echo\n';
+  assert.equal(E.removeMarkdownArchiveBlock(first + second, 'echo', 'echo').content, first);
+});
+
+test('Hardening: lookup shows the actual last review for FSRS and older cards', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const entry = { term: 'book', translation: '书' };
+  await plugin.addCard(entry, '');
+  const session = new E.LookupSession(plugin);
+  session.setEntry(entry);
+  const echo = () => session.props().result.memoryEcho;
+  assert.equal(echo().lastReviewedDaysAgo, undefined);
+  const [card] = plugin.cards;
+  await plugin.rateCard(card.id, card.due, 'good');
+  assert.equal(echo().lastReviewedDaysAgo, 0);
+  delete plugin.cards[0].fsrs;
+  plugin.cards[0].reviews[0].at = new Date(Date.now() - 2 * 86400000).toISOString();
+  assert.equal(echo().lastReviewedDaysAgo, 2);
+  assert.equal(echo().reviewReps, 1);
+  plugin.cards[0].reviews = 'bad';
+  assert.equal(echo().reviewReps, 0);
+  session.dispose();
+});
+
+test('Hardening: restarting a full listening exam persists the last cleared answer', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const ctrl = plugin.cet6Controller;
+  ctrl.ensurePaperLoaded = async () => null;
+  ctrl.safePlayAudio = () => {};
+  let saved;
+  plugin.app.vault.adapter.write = async (_, text) => { saved = JSON.parse(text); };
+  ctrl.listeningCallbacks().onSelectOption(1, 'A');
+  await ctrl.flushExamProgress();
+  assert.equal(saved.answers[ctrl.activePaperId][1], 'A');
+  await ctrl.startFullListeningExam(ctrl.activePaperId, { resetAnswers: true });
+  await ctrl.flushExamProgress();
+  assert.deepEqual(saved.answers, {});
+});
+
+test('Hardening: grading during startup keeps the latest ten attempts including the new one', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const ctrl = new E.Cet6StudyController(plugin);
+  const id = ctrl.activePaperId;
+  const history = Array.from({ length: 10 }, (_, i) => ({ at: i + 1, score: i + 1 }));
+  let saved;
+  plugin.app.vault.adapter = {
+    exists: async () => true,
+    read: async () => JSON.stringify({ v: 1, answers: {}, scoreHistory: { [id]: history } }),
+    write: async (_, text) => { saved = JSON.parse(text); },
+  };
+  const loading = ctrl.loadExamProgress();
+  ctrl.computeObjectiveScore497 = () => ({ score: 250, total: 55, correct: 30, answered: 55 });
+  ctrl.examWorkspaceCallbacks(true).onSubmitGrading();
+  await loading;
+  await ctrl.flushExamProgress();
+  assert.deepEqual(saved.scoreHistory[id].map(item => item.score), [2, 3, 4, 5, 6, 7, 8, 9, 10, 250]);
+});
+
+test('Hardening: a changed legacy review timestamp invalidates the cached order even with the same due date', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const now = Date.now();
+  const daysAgo = days => now - days * 86400000;
+  plugin.data.cards = ['one', 'two', 'three'].map((term, i) => ({
+    id: term, term, due: now, step: 0, reviews: [{ at: daysAgo(1 + 2 * i), grade: 'good' }],
+  }));
+  const view = new E.StudyView({}, plugin);
+  assert.equal(view.reviewProps(plugin.cards).currentCard.id, 'one');
+  plugin.cards[0].reviews[0].at = daysAgo(30);
+  view.reviewCard = null;
+  assert.equal(view.reviewProps(plugin.cards).currentCard.id, 'two');
+});
+
+test('Hardening: old review dates count in both summaries and damaged history is never overwritten', async () => {
+  const { E, ctx } = loadBuiltRuntime();
+  const now = Date.now();
+  const card = { id: 'echo', term: 'echo', translation: '回声', due: now, step: 0 };
+  const recent = { at: new Date(now).toISOString(), grade: 'good' };
+  const old = { at: now - 40 * 86400000, grade: 'hard' };
+  const cards = [
+    { ...card, reviews: { unexpected: 'keep' } },
+    { ...card, id: 'other', reviews: [null, recent, old] },
+  ];
+  const mem = makeMemoryPlugin(E, { version: 1, cards });
+  const { plugin } = mem;
+  await plugin.onload();
+  const view = new E.StudyView({}, plugin);
+  assert.equal(view.reviewProps(plugin.cards).trend30d.totalReviews, 1);
+  assert.equal(ctx.computeWeeklyInsightReport(plugin.data).reviewedCount, 1);
+  await assert.rejects(plugin.rateCard(card.id, now, 'good'), /复习记录/);
+  assert.deepEqual(mem.getDisk().cards, cards);
+});
+
+test('Hardening: preview, merge and delete stop before a separately anchored personal note', () => {
+  const { E, ctx } = loadBuiltRuntime();
+  const block = E.markdownEntry({ term: 'echo', translation: '回声' }, '', 2, { archiveBlock: true, blockIndex: 1 });
+  const personal = '复习计划\n\n- **派生词**：自己写的段落\n\n^plan\n';
+  const note = '# 今日词汇\n\n' + block + '\n' + personal;
+  const [item] = ctx.archiveEntries(note, 'daily.md');
+  assert.equal(item.blockId, 'ciyu-echo');
+  assert.equal(item.derivatives.length, 0);
+  const merged = E.mergeMarkdownWordEntry(note, { term: 'echo', translation: '回响' }, '', 2, { archiveBlock: true });
+  assert.ok(merged.content.endsWith('^ciyu-echo\n\n' + personal));
+  const deleted = E.removeMarkdownArchiveBlock(merged.content, item.term, item.blockId);
+  assert.equal(deleted.removed, true);
+  assert.ok(deleted.content.endsWith(personal));
+});
+
+test('Hardening: conflicting archive anchors cannot move or remove a handwritten paragraph', () => {
+  const { E, ctx } = loadBuiltRuntime();
+  for (const note of [
+    '## 1. echo ^ciyu-echo\n回声\n\n复习计划\n^plan\n',
+    '## 1. echo\n回声\n^note\n\n复习计划\n^ciyu-echo\n',
+    '## 1. echo\n回声\n\n复习计划\n^plan\n',
+  ]) {
+    const [item] = ctx.archiveEntries(note, 'daily.md');
+    const removed = E.removeMarkdownArchiveBlock(note, item.term, item.blockId);
+    assert.equal(removed.removed, false);
+    assert.equal(removed.content, note);
+    assert.throws(() => E.mergeMarkdownWordEntry(note, { term: 'echo', translation: '回响' }, '', 2, { archiveBlock: true }), /锚点/);
+  }
+  const inline = '## 1. echo ^old-id\n回声\n';
+  const merged = E.mergeMarkdownWordEntry(inline, { term: 'echo', translation: '回响' }, '', 2, { archiveBlock: true });
+  assert.equal(merged.blockId, 'old-id');
+  assert.equal(merged.content.match(/\^[-\w]+/g).length, 1);
+});
+
+test('Hardening: switching exams then unloading during a slow read cannot replace progress with empty data', async () => {
+  const { E, ctx } = loadBuiltRuntime();
+  ctx.document.getElementById = () => null;
+  for (const phase of ['exists', 'read']) {
+    for (const v of [1, 2]) {
+      const { plugin } = makeMemoryPlugin(E, null);
+      plugin.app.workspace.detachLeavesOfType = () => {};
+      const original = { v, activePaperId: '202606-1', answers: { other: { 1: 'A' } }, scoreHistory: { other: [{ score: 87.5 }] } };
+      let release, saved = original;
+      const paused = new Promise(resolve => { release = resolve; });
+      plugin.app.vault.adapter = {
+        exists: async path => {
+          if (!path.endsWith('exam-progress.json')) return false;
+          if (phase === 'exists') await paused;
+          return true;
+        },
+        read: async () => {
+          if (phase === 'read') await paused;
+          return JSON.stringify(original);
+        },
+        write: async (_, text) => { saved = JSON.parse(text); },
+      };
+      await plugin.onload();
+      const ctrl = plugin.cet6Controller;
+      await ctrl.switchExamLevel('cet4');
+      const chosen = ctrl.activePaperId;
+      plugin.onunload();
+      release();
+      await ctrl._examProgressWrite;
+      await new Promise(resolve => setImmediate(resolve));
+      if (v === 1) {
+        assert.deepEqual(saved.answers, original.answers);
+        assert.equal(saved.scoreHistory.other[0].score, 87.5);
+        assert.equal(saved.activePaperId, chosen);
+      } else {
+        assert.equal(saved, original, 'no write at all for an unsupported version');
+      }
+    }
+  }
+});
+
+test('Hardening: inline backticks are not fences and unclosed fences cannot consume the next word', () => {
+  const { E, ctx } = loadBuiltRuntime();
+  const ticks = '\x60\x60\x60';
+  const text = fragment => '## 1. echo\n回声\n' + fragment + '\n^ciyu-echo\n---\n## 2. hello\n你好\n^ciyu-hello\n';
+  const inline = text(ticks + 'echo' + ticks + ' 用于输出');
+  const entries = ctx.archiveEntries(inline, 'daily.md');
+  assert.equal(entries.length, 2);
+  const deleted = E.removeMarkdownArchiveBlock(inline, entries[0].term, entries[0].blockId);
+  assert.equal(deleted.removed, true);
+  assert.match(deleted.content, /## 1\. hello\n你好\n\^ciyu-hello/);
+  for (const opening of [ticks + 'js', '~~~']) {
+    const note = text(opening);
+    const result = E.removeMarkdownArchiveBlock(note, 'echo');
+    assert.equal(result.removed, false);
+    assert.equal(result.content, note);
+    assert.throws(() => E.mergeMarkdownWordEntry(note, { term: 'echo', translation: '回响' }, '', 2, { archiveBlock: true }), /代码块/);
+  }
+});
+
+test('Hardening: a disk edit conflict preserves the sidebar save, a completed or uncertain write never repeats', async () => {
+  for (const outcome of ['conflict', 'success', 'uncertain', 'conflict-then-error']) {
+    const queuedError = outcome === 'conflict-then-error';
+    const { E, ctx } = loadBuiltRuntime();
+    const mem = makeMemoryPlugin(E, null);
+    const { plugin } = mem;
+    await plugin.onload();
+    await plugin.addCard({ term: 'echo', translation: '回声' }, '');
+    const original = structuredClone(plugin.cards[0]);
+    if (outcome === 'conflict' || queuedError) {
+      const external = mem.getDisk();
+      external.cards[0].translation = '外部修改';
+      mem.setDisk(external);
+    }
+    mem.resetSaveCalls();
+    let timer;
+    ctx.setTimeout = callback => (timer = callback);
+    ctx.clearTimeout = () => { timer = null; };
+    plugin.commitDebounced(d => { d.settings.sidebarWidthPx = 320; }, []);
+    const load = plugin.loadData;
+    let release;
+    const read = new Promise(resolve => { release = resolve; });
+    plugin.loadData = async () => { await read; return load(); };
+    if (outcome === 'uncertain' || queuedError) mem.setSaveError(new Error('EIO'));
+    const edit = plugin.editCard(original.id, { translation: '本地修改' }, undefined, original);
+    await new Promise(resolve => setImmediate(resolve));
+    const ticking = timer?.();
+    const next = queuedError ? plugin.commit(d => { d.settings.dailyGoal = 55; }, []) : null;
+    release();
+    if (outcome === 'success') await edit;
+    else await assert.rejects(edit, outcome === 'uncertain' ? /EIO/ : /相同字段/);
+    if (next) await assert.rejects(next, /EIO/);
+    await ticking;
+    await plugin.pending;
+    assert.equal(mem.getSaveCalls(), 1, outcome);
+    if (outcome === 'uncertain' || queuedError) continue;
+    assert.equal(mem.getDisk().settings.sidebarWidthPx, 320);
+    assert.equal(mem.getDisk().cards[0].translation, outcome === 'conflict' ? '外部修改' : '本地修改');
+  }
+});
+
+test('Hardening: navigating sections before or after progress restore saves the new location without losing answers', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  plugin.openWideCet6Workspace = async () => {};
+  for (const restored of [false, true]) {
+    for (const jump of [
+      cb => cb.onJumpSection('banked'),
+      cb => cb.onScrollLeftToParagraph('banked'),
+      cb => cb.onOpenInWideWorkspace('202606-1', 'banked'),
+    ]) {
+      const ctrl = new E.Cet6StudyController(plugin);
+      const answers = { [ctrl.activePaperId]: { 1: 'D' } };
+      let saved = { v: 1, answers, activePaperSection: 'listening' };
+      let release;
+      const paused = new Promise(resolve => { release = resolve; });
+      plugin.app.vault.adapter = {
+        exists: async () => true,
+        read: async () => { await paused; return JSON.stringify(saved); },
+        write: async (_, text) => { saved = JSON.parse(text); },
+      };
+      const loading = ctrl.loadExamProgress();
+      if (restored) { release(); await loading; }
+      await jump(ctrl.examWorkspaceCallbacks());
+      release();
+      await loading;
+      await ctrl.flushExamProgress();
+      assert.equal(ctrl.activePaperSection, 'banked');
+      assert.equal(saved.activePaperSection, 'banked');
+      assert.deepEqual(saved.answers, answers);
+    }
+  }
+});
+
+test('Hardening: a slow resume cannot send the next answer to the previously active paper', async () => {
+  const { E } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const ctrl = plugin.cet6Controller;
+  const id = ctrl.activePaperId;
+  let saved = { v: 1, activePaperId: '202606-2', answers: { '202606-2': { 2: 'C' } } };
+  plugin.app.vault.adapter = {
+    exists: async () => true,
+    read: async () => JSON.stringify(saved),
+    write: async (_, text) => { saved = JSON.parse(text); },
+  };
+  const loading = ctrl.loadExamProgress();
+  const { onSelectOption } = ctrl.listeningCallbacks();
+  onSelectOption(1, 'A');
+  await loading;
+  onSelectOption(2, 'B');
+  await ctrl.flushExamProgress();
+  assert.deepEqual(saved.answers, { [id]: { 1: 'A', 2: 'B' }, '202606-2': { 2: 'C' } });
+  assert.equal(saved.activePaperId, id);
+});
+
+test('Hardening: unloading flushes new sidebar edits without repeating an unconfirmed disk write', async () => {
+  for (const mode of ['settings-only', 'unconfirmed', 'new-edit']) {
+    const { E, ctx } = loadBuiltRuntime();
+    ctx.document.getElementById = () => null;
+    const mem = makeMemoryPlugin(E, null);
+    const { plugin } = mem;
+    plugin.app.workspace.detachLeavesOfType = () => {};
+    await plugin.onload();
+    plugin.commitDebounced(d => { d.settings.sidebarWidthPx = 320; }, []);
+    let release, entered;
+    const paused = new Promise(resolve => { release = resolve; });
+    const started = new Promise(resolve => { entered = resolve; });
+    const write = plugin.saveData;
+    plugin.saveData = async draft => {
+      entered();
+      await paused;
+      await write(draft);
+      if (mode === 'unconfirmed') throw new Error('EIO');
+    };
+    const saving = mode === 'settings-only' ? null : plugin.addCard({ term: 'echo', translation: '回声' }, '');
+    if (saving) await started;
+    if (mode === 'new-edit') plugin.commitDebounced(d => { d.settings.sidebarWidthPx = 430; }, []);
+    plugin.onunload();
+    release();
+    if (mode === 'unconfirmed') await assert.rejects(saving, /EIO/);
+    else await saving;
+    await plugin.pending;
+    assert.equal(mem.getSaveCalls(), mode === 'new-edit' ? 2 : 1, mode);
+    assert.equal(mem.getDisk().settings.sidebarWidthPx, mode === 'new-edit' ? 430 : 320);
+    assert.equal(mem.getDisk().cards.length, saving ? 1 : 0);
+  }
+});
+
+test('Hardening: cancelling PDF export stops drawing both in progress updates and between frames', async () => {
+  for (const when of ['progress', 'frame']) {
+    const { ctx, canvasDraws } = loadBuiltRuntime();
+    const records = Array.from({ length: 48 }, (_, i) => ({ term: 'echo ' + i, translation: '回声' }));
+    const ac = new AbortController();
+    let drawsAtCancel, frames = 0;
+    const cancel = () => {
+      drawsAtCancel = canvasDraws.length;
+      ac.abort();
+    };
+    ctx.setTimeout = resume => {
+      frames++;
+      if (when === 'frame') cancel();
+      queueMicrotask(resume);
+    };
+    const onProgress = () => { if (when === 'progress') cancel(); };
+    await assert.rejects(ctx.renderA4PdfJpegPagesAsync(records, { signal: ac.signal, onProgress }), { name: 'AbortError' });
+    assert.ok(drawsAtCancel > 0);
+    assert.equal(canvasDraws.length, drawsAtCancel);
+    assert.equal(frames, when === 'progress' ? 0 : 1);
+  }
+});
+
+test('Performance: short canvas lines need one measurement, long lines keep Unicode and paragraph boundaries', () => {
+  const { ctx } = loadBuiltRuntime();
+  let calls = 0;
+  const metrics = { measureText(text) { calls++; return { width: [...text].length }; } };
+  const wrap = (text, limit) => [...ctx.canvasWrapLines(metrics, text, limit)];
+  assert.deepEqual(wrap('book 书', 6), ['book 书']);
+  assert.equal(calls, 1);
+  assert.deepEqual(wrap('ab📚c\r\n\n词屿', 3), ['ab📚', 'c', '词屿']);
+  assert.deepEqual(wrap('📚A', 0), ['📚', 'A']);
+  assert.deepEqual(wrap('\n', 10), ['']);
+  assert.equal(wrap('释义'.repeat(600), 11).join(''), '释义'.repeat(600));
+  const joined = { measureText: text => ({ width: text === 'Aل' ? 3 : 2 }) };
+  assert.deepEqual([...ctx.canvasWrapLines(joined, 'Aلا', 2)], ['A', 'لا']);
+});
+
+function pageWorkerFixture() {
+  const { ctx, E } = loadBuiltRuntime();
+  const state = { live: 0, urls: 0, active: 0, peak: 0, sent: 0, completed: [], fallback: 0, timeouts: 0 };
+  ctx.Blob = Blob;
+  ctx.OffscreenCanvas = class {};
+  ctx.URL = class extends URL {
+    static createObjectURL() { state.urls++; return 'blob:probe'; }
+    static revokeObjectURL() { state.urls--; }
+  };
+  ctx.setTimeout = (fn, ms) => ms
+    ? setTimeout(() => { state.timeouts++; fn(); }, ms)
+    : queueMicrotask(fn);
+  const create = ctx.document.createElement;
+  ctx.document.createElement = tag => {
+    const canvas = create(tag);
+    canvas.toBlob = (cb, type) => { state.fallback++; cb(new Blob(['original'], { type })); };
+    return canvas;
+  };
+  ctx.createImageBitmap = async canvas => ({ width: canvas.width, close() {} });
+  ctx.Worker = class extends EventTarget {
+    constructor() { super(); state.live++; }
+    terminate() { state.live--; }
+    postMessage({ bitmap, mime }) {
+      const reply = text => this.onmessage?.({ data: new Blob([text], { type: mime }) });
+      if (bitmap.width === 1) return queueMicrotask(() => reply('probe'));
+      const index = state.sent++;
+      state.peak = Math.max(state.peak, ++state.active);
+      // 刻意让偶数页先返回，检查最终顺序与页数。
+      const schedule = index % 2 ? queueMicrotask : setImmediate;
+      schedule(() => {
+        state.active--;
+        state.completed.push(index);
+        reply(String(index));
+      });
+    }
+  };
+  return { ctx, E, state };
+}
+
+test('Performance: PDF continuations and PPTX details keep page order with at most two snapshots', async () => {
+  for (const pdf of [true, false]) {
+    const { ctx, state } = pageWorkerFixture();
+    const records = Array.from({ length: 1000 }, (_, i) => ({
+      term: 'word' + i, meaningZh: i ? '词' : '释义\n'.repeat(180),
+    }));
+    const render = pdf ? ctx.renderA4PdfJpegPagesAsync : ctx.renderPptSlidePngsAsync;
+    const completed = [];
+    const pages = await render(records, { onProgress: event => {
+      if (event.percent === 100) completed.push([event.current, event.total, state.active]);
+    } });
+    assert.ok(pages.length > (pdf ? 100 : 168));
+    assert.deepEqual(state.completed.slice(0, 2), [1, 0]);
+    assert.equal(state.peak, 2);
+    assert.deepEqual([state.live, state.urls, state.fallback], [0, 0, 0]);
+    const total = pdf ? records.length : pages.length;
+    assert.deepEqual(completed, [[total, total, 0]]);
+    pages.forEach((page, i) => assert.equal(Buffer.from(pdf ? page.jpeg : page).toString(), String(i)));
+  }
+});
+
+test('Performance: failed worker probe falls back before drawing, mobile and small exports stay serial', async () => {
+  for (const mode of ['blocked', 'empty', 'mobile', 'small']) {
+    const { ctx, state } = pageWorkerFixture();
+    let starts = 0;
+    if (mode === 'mobile') ctx.navigator.userAgent = 'iPad';
+    ctx.Worker = class extends ctx.Worker {
+      constructor() {
+        starts++;
+        if (mode === 'blocked') throw new Error('CSP');
+        super();
+      }
+      postMessage() { this.onmessage({ data: new Blob([], { type: 'image/jpeg' }) }); }
+    };
+    const records = Array.from({ length: mode === 'small' ? 99 : 100 }, () => ({ term: 'word' }));
+    const pages = await ctx.renderA4PdfJpegPagesAsync(records);
+    assert.equal(starts, { blocked: 1, empty: 2, mobile: 0, small: 0 }[mode]);
+    assert.equal(state.fallback, pages.length);
+    assert.deepEqual([state.live, state.urls], [0, 0]);
+  }
+});
+
+test('Performance: bitmap failures, unreadable messages and cancellation write nothing and release workers', async () => {
+  for (const mode of ['error', 'messageerror', 'cancel']) {
+    const { ctx, E, state } = pageWorkerFixture();
+    const ac = new AbortController();
+    let writes = 0, closed = 0;
+    const late = [];
+    const snapshot = ctx.createImageBitmap;
+    if (mode === 'messageerror') {
+      ctx.Worker = class extends ctx.Worker {
+        postMessage(data) {
+          if (data.bitmap.width === 1) return super.postMessage(data);
+          this.dispatchEvent(new Event('messageerror'));
+        }
+      };
+    }
+    ctx.createImageBitmap = canvas => {
+      if (canvas.width === 1 || mode === 'messageerror') return snapshot(canvas);
+      if (mode === 'error') throw new Error('snapshot failed');
+      queueMicrotask(() => ac.abort());
+      return new Promise(resolve => late.push(() => resolve({ close() { closed++; } })));
+    };
+    const cards = Array.from({ length: 100 }, (_, i) => ({ term: 'word' + i, created: i }));
+    const plugin = { app: { vault: { createBinary() { writes++; } } }, cards };
+    const job = E.exportStudyDocument(plugin, { format: 'pptx', signal: ac.signal });
+    await assert.rejects(job, mode === 'cancel' ? { name: 'AbortError' } : /编码失败/);
+    late.forEach(resolve => resolve());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(closed, mode === 'cancel' ? 1 : 0);
+    assert.deepEqual([writes, state.live, state.urls, state.timeouts], [0, 0, 0, 0]);
+  }
+});
+
+test('Host: PPTX uses the native checksum when available and writes identical ZIP bytes without it', async () => {
+  const { ctx } = loadBuiltRuntime();
+  const bytes = new Uint8Array(150001).map((_, i) => i % 251);
+  const entries = [{ name: 'ppt/media/image1.png', data: bytes, store: true }];
+  const expected = ctx.ciyuZipCreate(entries);
+  let calls = 0;
+  ctx.require = id => id === 'zlib' ? { crc32(data) {
+    calls++;
+    return ctx.ciyuCrc32(data);
+  } } : null;
+  const native = await ctx.ciyuZipCreateAsync(entries);
+  assert.equal(calls, 1);
+  ctx.require = () => ({});
+  const fallback = await ctx.ciyuZipCreateAsync(entries);
+  assert.deepEqual(Buffer.from(native), Buffer.from(expected));
+  assert.deepEqual(Buffer.from(fallback), Buffer.from(expected));
+  const aborted = new AbortController();
+  aborted.abort();
+  await assert.rejects(ctx.ciyuZipCreateAsync(entries, aborted.signal), { name: 'AbortError' });
+});
+
+test('Host: a delayed PNG callback only changes later desktop pages of the same large export', async () => {
+  const { ctx } = loadBuiltRuntime();
+  ctx.Blob = Blob;
+  let clock = 0;
+  ctx.performance.now = () => clock;
+  const events = [];
+  const canvas = {
+    toBlob(fn, mime) {
+      events.push('async');
+      clock += 101;
+      fn(new Blob(['png'], { type: mime }));
+    },
+    toDataURL() { events.push('direct'); return 'data:image/png;base64,cG5n'; },
+  };
+  for (const count of [100, 99]) {
+    const enc = ctx.createPageEncoder('image/png', true, null, true);
+    await enc.prepare(count);
+    for (let n = 0; n < 2; n++) {
+      let image;
+      enc.encode(canvas, value => { image = value; });
+      await enc.flush();
+      assert.equal(await image.text(), 'png');
+    }
+    enc.release();
+  }
+  assert.deepEqual(events, ['async', 'direct', 'async', 'async']);
+});
+
+test('Hardening: exam autosave warns once per failed streak and saves the latest answers on retry', async () => {
+  const { ctx, E, notices } = loadBuiltRuntime();
+  const { plugin } = makeMemoryPlugin(E, null);
+  await plugin.onload();
+  const ctrl = plugin.cet6Controller;
+  await ctrl._examProgressLoad;
+  let fire, saved, failing = true;
+  ctx.setTimeout = fn => { fire = fn; return 1; };
+  plugin.app.vault.adapter.write = async (_, text) => {
+    if (failing) throw new Error('ENOSPC');
+    saved = JSON.parse(text);
+  };
+  const answer = async key => {
+    ctrl.listeningCallbacks().onSelectOption(1, key);
+    fire(); // 直接触发防抖回调，不等 500 毫秒。
+    await ctrl._examProgressWrite;
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  const warnings = () => notices.filter(text => text.includes('试卷进度保存失败')).length;
+  await answer('A');
+  await answer('B');
+  assert.equal(warnings(), 1);
+  assert.equal(ctrl._examProgressDirty, true);
+  failing = false;
+  await ctrl.flushExamProgress();
+  assert.equal(saved.answers[ctrl.activePaperId]['1'], 'B');
+  assert.equal(ctrl._examProgressDirty, false);
+  failing = true;
+  await answer('C');
+  assert.equal(warnings(), 2);
+  await assert.rejects(ctrl.flushExamProgress(), /ENOSPC/);
+  assert.equal(warnings(), 2);
+});
+
+test('Hardening: an exam load error or unload does not trigger a second save warning', async () => {
+  for (const badRead of [true, false]) {
+    const { E, notices, ctx } = loadBuiltRuntime();
+    const { plugin } = makeMemoryPlugin(E, null);
+    ctx.document.getElementById = () => null;
+    plugin.app.workspace.detachLeavesOfType = () => {};
+    let writes = 0;
+    plugin.app.vault.adapter = {
+      exists: async path => badRead && path.endsWith('exam-progress.json'),
+      read: async () => '{',
+      write: async () => { writes++; throw new Error('ENOSPC'); },
+    };
+    await plugin.onload();
+    const ctrl = plugin.cet6Controller;
+    ctrl.listeningCallbacks().onSelectOption(1, 'B');
+    if (badRead) await assert.rejects(ctrl.flushExamProgress());
+    else plugin.onunload();
+    await ctrl._examProgressWrite;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, badRead ? 0 : 1);
+    assert.equal(notices.filter(text => text.includes('试卷进度读取失败')).length, badRead ? 1 : 0);
+    assert.equal(notices.some(text => text.includes('试卷进度保存失败')), false);
+  }
+});
+
+test('Host: a missing canvas callback can be cancelled or timed out without late writes', async () => {
+  for (const [format, mode] of [
+    ['pdf', 'cancel'], ['pdf', 'timeout'],
+    ['pptx', 'cancel'], ['pptx', 'timeout'],
+    ['ppt-images', 'cancel'], ['ppt-images', 'timeout'],
+  ]) {
+    const { ctx, E } = loadBuiltRuntime();
+    ctx.Blob = Blob;
+    const ac = new AbortController();
+    let timer, late, writes = 0;
+    const create = ctx.document.createElement;
+    ctx.document.createElement = tag => {
+      const canvas = create(tag);
+      canvas.toBlob = cb => { late = cb; };
+      return canvas;
+    };
+    ctx.setTimeout = (fn, ms) => {
+      if (!ms) return queueMicrotask(fn);
+      assert.equal(ms, 10000);
+      timer = fn;
+      return 1;
+    };
+    ctx.clearTimeout = id => { if (id === 1) timer = null; };
+    const vault = { createBinary() { writes++; }, createFolder() { writes++; } };
+    const plugin = { app: { vault }, cards: [{ term: 'echo' }] };
+    const job = E.exportStudyDocument(plugin, { format, signal: ac.signal });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(typeof late, 'function');
+    if (mode === 'cancel') ac.abort();
+    else {
+      assert.equal(typeof timer, 'function');
+      timer();
+    }
+    const result = await Promise.race([
+      job.catch(err => err),
+      new Promise(resolve => setImmediate(() => resolve(null))),
+    ]);
+    assert.ok(result, 'must settle without waiting for the missing callback');
+    if (mode === 'cancel') assert.equal(result.name, 'AbortError');
+    else assert.match(result.message, /编码超时/);
+    late(new Blob(['late'], { type: format === 'pdf' ? 'image/jpeg' : 'image/png' }));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(writes, 0);
+    assert.equal(timer, null);
+    assert.equal(require('node:events').getEventListeners(ac.signal, 'abort').length, 0);
+  }
+});
+
+test('Host: a new PDF page failing before flush releases the previous page encoder', async () => {
+  const { ctx, E } = loadBuiltRuntime();
+  ctx.Blob = Blob;
+  const ac = new AbortController();
+  const create = ctx.document.createElement;
+  let canvases = 0, late, timer;
+  ctx.document.createElement = tag => {
+    const canvas = create(tag);
+    if (tag === 'canvas' && ++canvases === 2) canvas.getContext = () => null;
+    canvas.toBlob = cb => { late = cb; };
+    return canvas;
+  };
+  ctx.setTimeout = (fn, ms) => {
+    if (!ms) return queueMicrotask(fn);
+    assert.equal(ms, 10000);
+    timer = fn;
+    return 1;
+  };
+  ctx.clearTimeout = () => { timer = null; };
+  const cards = Array.from({ length: 40 }, (_, i) => ({ term: 'word-' + i, translation: '单词' }));
+  const vault = { createBinary() { assert.fail('failed PDF must not be written'); } };
+  const plugin = { app: { vault }, cards };
+  await assert.rejects(E.exportStudyDocument(plugin, { format: 'pdf', signal: ac.signal }), /2D Canvas/);
+  assert.equal(typeof late, 'function');
+  assert.equal(timer, null);
+  assert.equal(require('node:events').getEventListeners(ac.signal, 'abort').length, 0);
+  late(new Blob(['late'], { type: 'image/jpeg' }));
+});
+
+test('Host: toBlob success and synchronous errors release the timer and abort listener', async () => {
+  const { ctx } = loadBuiltRuntime();
+  ctx.Blob = Blob;
+  const ac = new AbortController();
+  let timers = 0;
+  ctx.setTimeout = () => ++timers;
+  ctx.clearTimeout = () => timers--;
+  for (const throws of [false, true]) {
+    const enc = ctx.createPageEncoder('image/jpeg', true, ac.signal);
+    let accepted = 0;
+    enc.encode({ toBlob(cb) {
+      if (throws) throw new Error('canvas unavailable');
+      cb(new Blob(['ok'], { type: 'image/jpeg' }));
+    } }, () => accepted++);
+    if (throws) await assert.rejects(enc.flush(), /canvas unavailable/);
+    else await enc.flush();
+    enc.release();
+    assert.equal(accepted, throws ? 0 : 1);
+    assert.equal(timers, 0);
+    assert.equal(require('node:events').getEventListeners(ac.signal, 'abort').length, 0);
+  }
+});
