@@ -56,6 +56,11 @@ function audit(tab, pairs) {
 
 main(async () => {
   await call('Page.bringToFront');
+  // The baseline assumes no OS overrides. The matrix and edge probes exercise reduced settings.
+  await call('Emulation.setEmulatedMedia', { features: [
+    { name: 'prefers-reduced-motion', value: 'no-preference' },
+    { name: 'prefers-reduced-transparency', value: 'no-preference' },
+  ] });
   const rows = [];
   const shipping = read('preview/preview.css')+'\n'+shippingCss+'\n/*ciyu-shipping*/';
   const reference = read('preview/preview.css')+'\n'+referenceCss+'\n/*ciyu-expanded*/';

@@ -3,6 +3,11 @@ const { main, run, call, log, assert } = require('./probe.cjs'), { page, tabs } 
 const rows = [];
 main(async () => {
     await call('Page.bringToFront');
+    // The baseline assumes no OS overrides. The matrix and edge probes exercise reduced settings.
+    await call('Emulation.setEmulatedMedia', { features: [
+      { name: 'prefers-reduced-motion', value: 'no-preference' },
+      { name: 'prefers-reduced-transparency', value: 'no-preference' },
+    ] });
     for (const mode of ['light', 'dark'])
         for (const t of tabs) {
             await page(t, mode, 260, 640, false);
