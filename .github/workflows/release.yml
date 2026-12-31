@@ -34,8 +34,22 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The immutable 2.9.6 tag predates the two Chrome preference fixtures.
+      - name: Set the visual test environment for the 2.9.6 rebuild
+        if: github.event_name == 'workflow_dispatch' && inputs.tag == '2.9.6'
+        run: |
+          test "$(git rev-parse HEAD)" = "606702e9877c4a705d5d369001c89f0992eb231f"
+          git fetch --no-tags --depth=1 origin 48c37c0a3b1d560e602785ce58340b122828ca90
+          git restore --source=FETCH_HEAD --worktree -- scripts/visual/prefs.cjs scripts/visual/pixels.cjs
+
       - name: Typecheck, build, and test
         run: npm run verify
+
+      - name: Verify clean tagged source before packaging
+        if: github.event_name == 'workflow_dispatch' && inputs.tag == '2.9.6'
+        run: |
+          git restore --worktree -- scripts/visual/prefs.cjs scripts/visual/pixels.cjs
+          git diff --exit-code HEAD
 
       - name: Prepare release assets
         id: prep
