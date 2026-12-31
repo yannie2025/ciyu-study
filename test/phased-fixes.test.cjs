@@ -85,7 +85,12 @@ function loadBuiltRuntime(overrides = {}) {
 
   const ctx = {
     console,
-    setTimeout: (fn, ms, ...a) => { const t = setTimeout(fn, ms, ...a); t?.unref?.(); return t; },
+    setTimeout: (fn, ms, ...a) => {
+      const timer = setTimeout(fn, ms, ...a);
+      // Export yields await a zero-delay timer. Keep it alive when Node 20 has no other work.
+      if (ms > 0) timer.unref();
+      return timer;
+    },
     clearTimeout,
     setInterval: (fn, ms, ...a) => { const t = setInterval(fn, ms, ...a); t?.unref?.(); return t; },
     clearInterval,
